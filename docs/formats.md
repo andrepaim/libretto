@@ -124,6 +124,7 @@ Written by the matching tool for one recording and one edition. Nothing in it ha
 | `reasons` | Always present: an array of strings saying why the recording was not accepted, empty when it was. Audio files given out of order are reported here too |
 | `warnings` | Things worth a look that do not stop acceptance |
 | `order` | `{ "in_text_order", "text_order", "problems" }`: whether the audio files follow the order of the text |
+| `partial` | Present and `true` only when the recording was fetched in part (`fetch recording --first-file`) and the matcher was told to match it anyway (`--partial`): the timing covers only the files there, and is never accepted |
 
 Each entry of `files`:
 
