@@ -1,0 +1,398 @@
+"""Fetch a LibriVox recording, a Project Gutenberg text, or a speech model, recording every input.
+
+    python -m libretto_tools.fetch recording <librivox_id>   -> recordings/<id>/recording.json and audio/
+    python -m libretto_tools.fetch text <gutenberg_id>       -> texts/<id>/source.txt and source.json
+    python -m libretto_tools.fetch model <tiny|base>         -> models/ggml-<id>.bin
+
+Audio files are the ones LibriVox's `listen_url` names. Their size, SHA-1 and MD5 must equal what the
+Internet Archive's metadata service states; any difference is an error. Downloads resume from a
+`.part` file, and a file whose checksums already match is never downloaded again.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Callable, Iterator
+from urllib.parse import urlparse
+
+from . import paths
+
+USER_AGENT = "libretto-phase0/0.1"
+PAUSE_S = 1.0
+MIRROR = "https://aleph.pglaf.org"
+LIBRIVOX_API = "https://librivox.org/api/feed/audiobooks/?id={id}&format=json&extended=1"
+ARCHIVE_METADATA = "https://archive.org/metadata/{identifier}"
+MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{id}.bin"
+
+# The multilingual models DistillPod's phone uses.
+MODELS = {
+    "tiny": {"size": 77_691_713, "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"},
+    "base": {"size": 147_951_465, "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"},
+}
+
+
+class FetchError(Exception):
+    pass
+
+
+class ChecksumMismatch(FetchError):
+    pass
+
+
+# --- HTTP ---------------------------------------------------------------------------------------
+
+class _Response:
+    def __init__(self, status: int, headers: dict[str, str], raw):
+        self.status = status
+        self.headers = headers
+        self._raw = raw
+
+    @property
+    def body(self) -> bytes:
+        return self._raw.read() if self._raw else b""
+
+    def iter_chunks(self, size: int = 1 << 16) -> Iterator[bytes]:
+        if not self._raw:
+            return
+        while chunk := self._raw.read(size):
+            yield chunk
+
+
+class Http:
+    """A polite client: fixed User-Agent, a pause between requests, redirects followed."""
+
+    def __init__(self, pause_s: float = PAUSE_S, timeout_s: float = 60.0):
+        self.pause_s = pause_s
+        self.timeout_s = timeout_s
+        self._last = 0.0
+
+    def open(self, url: str, headers: dict[str, str] | None = None) -> _Response:
+        wait = self._last + self.pause_s - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
+        try:
+            raw = urllib.request.urlopen(request, timeout=self.timeout_s)
+            status = raw.status
+        except urllib.error.HTTPError as error:
+            raw, status = error, error.code
+        finally:
+            self._last = time.monotonic()
+        return _Response(status, dict(raw.headers.items()), raw)
+
+
+def _header(response, name: str) -> str | None:
+    for key, value in response.headers.items():
+        if key.lower() == name.lower():
+            return value
+    return None
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _write_json(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _with_ua(http, url: str, headers: dict[str, str] | None = None):
+    return http.open(url, {"User-Agent": USER_AGENT, **(headers or {})})
+
+
+def _get(http, url: str) -> bytes:
+    response = _with_ua(http, url)
+    if response.status != 200:
+        raise FetchError(f"HTTP {response.status} for {url}")
+    return response.body
+
+
+# --- LibriVox and the Internet Archive ----------------------------------------------------------
+
+def split_listen_url(url: str) -> tuple[str, str]:
+    """`https://www.archive.org/download/<identifier>/<name>` -> (identifier, name)."""
+    parts = urlparse(url).path.split("/")
+    if len(parts) != 4 or parts[1] != "download" or not parts[2] or not parts[3]:
+        raise FetchError(f"not an Internet Archive download address: {url}")
+    return parts[2], parts[3]
+
+
+def parse_librivox(response: dict) -> dict:
+    books = response.get("books") or []
+    if len(books) != 1:
+        raise FetchError(f"expected one book from LibriVox, got {len(books)}")
+    book = books[0]
+    sections = sorted(book.get("sections") or [], key=lambda s: int(s["section_number"]))
+    if not sections:
+        raise FetchError("the LibriVox record lists no sections")
+    if book.get("num_sections") not in (None, "") and int(book["num_sections"]) != len(sections):
+        raise FetchError(f"num_sections is {book['num_sections']} but {len(sections)} sections are listed")
+    files, identifiers = [], set()
+    for index, section in enumerate(sections):
+        identifier, name = split_listen_url(section["listen_url"])
+        identifiers.add(identifier)
+        files.append({
+            "index": index,
+            "name": name,
+            "url": section["listen_url"],
+            "section_number": int(section["section_number"]),
+            "section_title": section.get("title", ""),
+            "readers": [r.get("display_name", "") for r in section.get("readers") or []],
+            "playtime_s": int(section["playtime"]) if str(section.get("playtime", "")).isdigit() else None,
+        })
+    if len(identifiers) != 1:
+        raise FetchError(f"sections come from more than one Archive identifier: {sorted(identifiers)}")
+    return {
+        "librivox_id": int(book["id"]),
+        "title": book.get("title", ""),
+        "language": book.get("language", ""),
+        "url_text_source": book.get("url_text_source", ""),
+        "url_iarchive": book.get("url_iarchive", ""),
+        "ia_identifier": identifiers.pop(),
+        "files": files,
+    }
+
+
+def parse_archive(response: dict) -> dict[str, dict]:
+    out = {}
+    for f in response.get("files") or []:
+        entry = {"source": f.get("source"), "length": f.get("length"), "format": f.get("format")}
+        if "size" in f:
+            entry["size"] = int(f["size"])
+        for key in ("md5", "sha1"):
+            if key in f:
+                entry[key] = f[key].lower()
+        out[f["name"]] = entry
+    return out
+
+
+# --- checksums and downloads --------------------------------------------------------------------
+
+def file_digests(path: Path) -> dict:
+    sha1, md5, sha256, size = hashlib.sha1(), hashlib.md5(), hashlib.sha256(), 0
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            sha1.update(chunk)
+            md5.update(chunk)
+            sha256.update(chunk)
+            size += len(chunk)
+    return {"size": size, "sha1": sha1.hexdigest(), "md5": md5.hexdigest(), "sha256": sha256.hexdigest()}
+
+
+def verify(digests: dict, expected: dict, name: str, fields=("size", "sha1", "md5")) -> None:
+    """Raise ChecksumMismatch unless every field in `fields` is stated and equal."""
+    for field in fields:
+        if field not in expected:
+            raise ChecksumMismatch(f"{name}: the metadata states no {field}")
+        if digests[field] != expected[field]:
+            raise ChecksumMismatch(f"{name}: {field} is {digests[field]}, the metadata says {expected[field]}")
+
+
+def _sidecar(dest: Path) -> Path:
+    return dest.with_name(dest.name + ".headers.json")
+
+
+def _matches(dest: Path, expected: dict, fields) -> dict | None:
+    if not dest.exists():
+        return None
+    digests = file_digests(dest)
+    try:
+        verify(digests, expected, dest.name, fields)
+    except ChecksumMismatch:
+        return None
+    return digests
+
+
+def download(http, url: str, dest: Path, expected: dict, fields=("size", "sha1", "md5"),
+             log: Callable[[str], None] = lambda s: None) -> dict:
+    """Download `url` to `dest` unless it is already there with the expected checksums.
+
+    Resumes from `<dest>.part` with a Range request. Returns the digests plus the `etag` and
+    `last_modified` headers of the response that delivered the file (kept in a sidecar file, so a
+    cached file still reports them)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    digests = _matches(dest, expected, fields)
+    if digests is not None:
+        headers = json.loads(_sidecar(dest).read_text()) if _sidecar(dest).exists() else {}
+        log(f"cached  {dest.name}")
+        return {**digests, "etag": headers.get("etag"), "last_modified": headers.get("last_modified"), "downloaded": False}
+
+    part = dest.with_name(dest.name + ".part")
+    have = part.stat().st_size if part.exists() else 0
+    if "size" in expected and have > expected["size"]:
+        part.unlink()
+        have = 0
+    response = _with_ua(http, url, {"Range": f"bytes={have}-"} if have else None)
+    if response.status == 206 and have:
+        mode = "ab"
+        log(f"resume  {dest.name} from byte {have}")
+    elif response.status == 200:
+        mode = "wb"
+        log(f"fetch   {dest.name}")
+    else:
+        raise FetchError(f"HTTP {response.status} for {url}")
+    with open(part, mode) as f:
+        for chunk in response.iter_chunks():
+            f.write(chunk)
+    digests = file_digests(part)
+    try:
+        verify(digests, expected, dest.name, fields)
+    except ChecksumMismatch:
+        part.unlink()
+        raise
+    headers = {"etag": _header(response, "ETag"), "last_modified": _header(response, "Last-Modified"), "url": url}
+    _write_json(_sidecar(dest), headers)
+    os.replace(part, dest)
+    return {**digests, "etag": headers["etag"], "last_modified": headers["last_modified"], "downloaded": True}
+
+
+# --- commands -----------------------------------------------------------------------------------
+
+def fetch_recording(librivox_id: int, http=None, measure: Callable[[Path], int] | None = None,
+                    log: Callable[[str], None] = lambda s: None) -> Path:
+    """Write recordings/<id>/recording.json and download the audio files it lists."""
+    http = http or Http()
+    if measure is None:
+        from .audio import duration_ms as measure
+    api_url = LIBRIVOX_API.format(id=librivox_id)
+    book = parse_librivox(json.loads(_get(http, api_url)))
+    if book["librivox_id"] != int(librivox_id):
+        raise FetchError(f"asked LibriVox for {librivox_id}, got {book['librivox_id']}")
+    meta_url = ARCHIVE_METADATA.format(identifier=book["ia_identifier"])
+    archive = parse_archive(json.loads(_get(http, meta_url)))
+
+    out_dir = paths.recording_dir(librivox_id)
+    audio_dir = out_dir / "audio"
+    files = []
+    for f in book["files"]:
+        expected = archive.get(f["name"])
+        if expected is None:
+            raise FetchError(f"{f['name']} is not in the Archive metadata of {book['ia_identifier']}")
+        got = download(http, f["url"], audio_dir / f["name"], expected, log=log)
+        files.append({
+            "index": f["index"],
+            "name": f["name"],
+            "url": f["url"],
+            "section_number": f["section_number"],
+            "section_title": f["section_title"],
+            "readers": f["readers"],
+            "size": got["size"],
+            "sha1": got["sha1"],
+            "md5": got["md5"],
+            "etag": got["etag"],
+            "last_modified": got["last_modified"],
+            "duration_ms": measure(audio_dir / f["name"]),
+            "ia_source": expected.get("source"),
+            "ia_length": expected.get("length"),
+            "librivox_playtime_s": f["playtime_s"],
+        })
+    record = {
+        "format": 1,
+        "librivox_id": book["librivox_id"],
+        "title": book["title"],
+        "language": book["language"],
+        "url_text_source": book["url_text_source"],
+        "ia_identifier": book["ia_identifier"],
+        "fetched_at": _now(),
+        "sources": {"librivox": api_url, "archive_metadata": meta_url},
+        "files": files,
+    }
+    path = out_dir / "recording.json"
+    _write_json(path, record)
+    return path
+
+
+def mirror_candidates(gutenberg_id: int) -> list[str]:
+    """Addresses to try, in order. The directory is every digit but the last, then the id
+    (40745 -> 4/0/7/4/40745); an id of one digit lives under 0/."""
+    digits = str(int(gutenberg_id))
+    head = "/".join(digits[:-1]) or "0"
+    base = f"{MIRROR}/{head}/{digits}/"
+    return [f"{base}{digits}-0.txt", f"{base}{digits}.txt", f"{base}{digits}-8.txt"]
+
+
+def fetch_text(gutenberg_id: int, http=None, log: Callable[[str], None] = lambda s: None) -> Path:
+    """Write texts/<id>/source.txt (bytes as fetched) and source.json (address, size, SHA-256)."""
+    out_dir = paths.text_dir(gutenberg_id)
+    source, meta_path = out_dir / "source.txt", out_dir / "source.json"
+    if source.exists() and meta_path.exists():
+        meta = json.loads(meta_path.read_text())
+        if file_digests(source)["sha256"] == meta.get("sha256"):
+            log(f"cached  {source}")
+            return source
+    http = http or Http()
+    tried = []
+    for url in mirror_candidates(gutenberg_id):
+        response = _with_ua(http, url)
+        tried.append({"url": url, "status": response.status})
+        if response.status == 200:
+            body = response.body
+            out_dir.mkdir(parents=True, exist_ok=True)
+            tmp = source.with_suffix(".txt.part")
+            tmp.write_bytes(body)
+            os.replace(tmp, source)
+            _write_json(meta_path, {
+                "format": 1,
+                "gutenberg_id": int(gutenberg_id),
+                "url": url,
+                "variant": url.rsplit("/", 1)[1].removeprefix(str(int(gutenberg_id))),
+                "size": len(body),
+                "sha256": hashlib.sha256(body).hexdigest(),
+                "etag": _header(response, "ETag"),
+                "last_modified": _header(response, "Last-Modified"),
+                "fetched_at": _now(),
+                "tried": tried,
+            })
+            log(f"fetched {url}")
+            return source
+        if response.status != 404:
+            raise FetchError(f"HTTP {response.status} for {url}")
+    raise FetchError(f"no text file for Gutenberg {gutenberg_id} on the mirror: tried {[t['url'] for t in tried]}")
+
+
+def model_path(model_id: str) -> Path:
+    return paths.models_dir() / f"ggml-{model_id}.bin"
+
+
+def fetch_model(model_id: str, http=None, models: dict = MODELS, log: Callable[[str], None] = lambda s: None) -> Path:
+    if model_id not in models:
+        raise FetchError(f"unknown model {model_id}; known: {sorted(models)}")
+    dest = model_path(model_id)
+    download(http or Http(), MODEL_URL.format(id=model_id), dest, models[model_id], fields=("size", "sha256"), log=log)
+    return dest
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m libretto_tools.fetch", description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="what", required=True)
+    sub.add_parser("recording").add_argument("librivox_id", type=int)
+    sub.add_parser("text").add_argument("gutenberg_id", type=int)
+    sub.add_parser("model").add_argument("model_id", choices=sorted(MODELS))
+    args = parser.parse_args(argv)
+    log = lambda s: print(s, file=sys.stderr)
+    try:
+        if args.what == "recording":
+            print(fetch_recording(args.librivox_id, log=log))
+        elif args.what == "text":
+            print(fetch_text(args.gutenberg_id, log=log))
+        else:
+            print(fetch_model(args.model_id, log=log))
+    except FetchError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
