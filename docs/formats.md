@@ -216,3 +216,5 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.score <librivox_id> --pack` | (1), (5), (6) | a report |
 | `python -m libretto_tools.score <librivox_id> --timing <config> --recognition <config>` with no labels | (1), (3), (4) | a report with only the transcript difference, over the stretch of text the timing gives each audio file |
 | `python -m libretto_tools.score decide <batch.json>` | the reports of a batch | the outcome of the rule |
+| `python -m libretto_tools.prepare <librivox_id> --config <recognition config> --method A\|B` | as each step | fetch, text, importer, recognition and matching in order, each skipped when its output exists and is current; `--redo <step>` forces a step and those after it |
+| `python -m libretto_tools.controls <librivox_id> --recognition <config> --method A\|B --other-text <gutenberg_id>` | (1), (2), (3), `source.txt` | the three controls of proposal section 11 and whether each gave its required result, all under `controls/<librivox_id>/<config>-<method>/` (never in the recording's own folders); a different text is fetched and imported into `texts/<id>/` as usual |
