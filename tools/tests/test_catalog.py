@@ -171,3 +171,18 @@ def test_normalise_takes_the_archive_identifier_from_the_files_when_the_link_is_
     assert catalog.normalise(raw)["ia_identifier"] == "x_librivox"
     raw["sections"] = []
     assert catalog.normalise(raw)["ia_identifier"] is None
+
+
+def test_the_two_parts_can_be_copied_at_the_same_time_without_losing_each_other(data):
+    books = [book(i) for i in range(1, 8)]
+
+    class Meanwhile(CatalogHttp):
+        def open(self, url, headers=None):
+            if len(self.requests) == 1:  # while the LibriVox copy is under way, the counts are read
+                catalog.copy_downloads("2026-11-30", http=CatalogHttp([], items=items(3), scrape_count=10))
+            return super().open(url, headers)
+
+    catalog.copy_librivox("2026-11-30", http=Meanwhile(books), page_size=3)
+    manifest = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())
+    assert manifest["librivox"]["complete"] and manifest["archive"]["complete"]
+    assert catalog.load(data / "catalog" / "2026-11-30").downloads["item1_librivox"] == 999

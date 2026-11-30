@@ -87,7 +87,11 @@ def _read_manifest(folder: Path, date: str) -> dict:
     return {"format": 1, "date": date, "user_agent": fetch.USER_AGENT}
 
 
-def _save_manifest(folder: Path, manifest: dict) -> None:
+def _save_part(folder: Path, date: str, name: str, part: dict) -> None:
+    """Write one part of the manifest, keeping the other as it is on disk now, so the two copies can
+    run at the same time."""
+    manifest = _read_manifest(folder, date)
+    manifest[name] = part
     _write_bytes(folder / "manifest.json", _manifest_bytes(manifest))
 
 
@@ -159,10 +163,10 @@ def copy_librivox(date: str, http=None, page_size: int = PAGE_SIZE, pause_s: flo
             if entry["records"] < page_size:
                 part["complete"] = True
                 break
-            _save_manifest(folder, manifest)
+            _save_part(folder, date, "librivox", part)
             offset += page_size
     finally:
-        _save_manifest(folder, manifest)
+        _save_part(folder, date, "librivox", part)
     return folder
 
 
@@ -208,7 +212,7 @@ def copy_downloads(date: str, http=None, count: int = SCRAPE_COUNT, pause_s: flo
                 part["complete"] = True
                 break
     finally:
-        _save_manifest(folder, manifest)
+        _save_part(folder, date, "archive", part)
     return folder
 
 
