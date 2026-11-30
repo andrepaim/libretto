@@ -186,3 +186,51 @@ def test_command_runs_the_controls_and_writes_a_report_without_touching_the_real
     assert [c["control"] for c in report["controls"]] == ["chapter removed", "wrong order", "different text 123"]
     assert all(c["passed"] for c in report["controls"])
     assert out.count("PASS") == 3
+
+
+# --- a chapter inside one audio file, and method C ---------------------------------------------
+
+
+def test_a_chapter_can_be_chosen_from_inside_one_audio_file(scenario, tmp_path):
+    c = runner(scenario, tmp_path)
+    index = controls.inner_chapter(scenario.edition, c.reference(), within_file=True)
+    chapter = scenario.book.chapters[index]
+    # file 01 reads chapters 0, 1 and 2 of story 1: chapter 1 has text of its own file on both sides
+    assert (chapter.story, chapter.number) == (1, 1)
+
+
+def test_chapter_removed_from_inside_a_file(scenario, tmp_path):
+    result = runner(scenario, tmp_path).chapter_removed(within_file=True, make_edition=fake_chapter_edition(scenario))
+    assert result["passed"], result
+    assert "inside 01_crocodile.mp3" in result["change"]
+
+
+def c_runner(scenario, tmp_path):
+    pytest.importorskip("numpy")
+    from support_forced import SyntheticSource
+
+    source = SyntheticSource({t.name: t for t in scenario.files}, as_array=True)
+    return controls.Controls(scenario.librivox_id, RECOGNITION, "C", gutenberg_id=scenario.gutenberg_id,
+                             out_dir=tmp_path / "out-c", source=source)
+
+
+def test_the_controls_run_with_method_c(scenario, tmp_path):
+    c = c_runner(scenario, tmp_path)
+    assert c.reference()["method"] == "C"
+    for result in (c.chapter_removed(make_edition=fake_chapter_edition(scenario)),
+                   c.chapter_removed(within_file=True, make_edition=fake_chapter_edition(scenario)),
+                   c.wrong_order(),
+                   c.different_text(123, make_edition=fake_text_edition(scenario))):
+        assert result["passed"], result
+
+
+def test_wrong_order_gives_method_c_the_audio_files(scenario, tmp_path):
+    audio = paths.recording_dir(scenario.librivox_id) / "audio"
+    audio.mkdir(parents=True, exist_ok=True)
+    for name in scenario.listed:
+        (audio / name).write_bytes(b"audio")
+    c = c_runner(scenario, tmp_path)
+    c.wrong_order()
+    linked = tmp_path / "out-c" / "wrong-order" / "data" / "recordings" / str(scenario.librivox_id) / "audio"
+    assert sorted(p.name for p in linked.iterdir()) == sorted(scenario.listed)
+    assert all((linked / n).resolve() == (audio / n).resolve() for n in scenario.listed)
