@@ -109,6 +109,7 @@ class Placed:
     est_end: int
     end: int = 0
     aligned: bool | None = None  # method C: True when the time comes from the forced alignment
+    read_words: tuple[int, int] | None = None  # method C: a sentence read only in part, the words read
 
 
 @dataclass
@@ -525,29 +526,34 @@ def _finish_file(result: FileResult, params: Params) -> None:
     result.gaps = [g for g in (clear(g) for g in result.gaps) if g]
 
 
-def first_pass(method: str, segments: list[dict]) -> str:
+def first_pass(method: str, segments: list[dict], chosen: str | None = None) -> str:
     """The recognition-based method whose word times a method runs on: C uses token times when
-    there are any."""
+    there are any, unless ``chosen`` names the first pass."""
     if method == "C":
+        if chosen is not None:
+            return chosen
         return "B" if has_tokens(segments) else "A"
     return method
 
 
 def match_recording(recording: dict, recognitions: list[dict], edition_data: dict, method: str,
-                    params: Params | None = None, refine=None) -> dict:
+                    params: Params | None = None, refine=None, first: str | None = None) -> dict:
     """``refine(entry, recognition, result, edition)``, required for method C, replaces the
-    times of the sentences placed in each file's accepted regions."""
+    times of the sentences placed in each file's accepted regions. ``first`` chooses method C's
+    first pass ("A" or "B"); by default B when the recognition has token times."""
     params = params or Params()
     if method == "C" and refine is None:
         raise MatchError("method C needs an aligner")
+    if first is not None and (method != "C" or first not in ("A", "B")):
+        raise MatchError("a first pass (A or B) is chosen only for method C")
     edition = Edition(edition_data, params.locate.k)
     results: list[FileResult] = []
     readers: list[frozenset[str]] = []
     for entry, recognition in zip(recording["files"], recognitions):
         segments = recognition.get("segments") or []
-        if method == "B" and not has_tokens(segments):
+        if (method == "B" or first == "B") and not has_tokens(segments):
             raise MatchError(f"{entry['name']}: the recognition file has no token times; method B needs them")
-        heard = heard_words(segments, first_pass(method, segments))
+        heard = heard_words(segments, first_pass(method, segments, first))
         duration = int(entry.get("duration_ms") or recognition.get("audio", {}).get("duration_ms") or 0)
         if not duration:
             duration = max((h.end_ms for h in heard), default=0) + 1
@@ -681,6 +687,8 @@ def _sentence_json(p: Placed) -> dict:
     out = {"id": p.sid, "start_ms": p.start, "end_ms": p.end, "conf": p.conf}
     if p.aligned is not None:
         out["aligned"] = p.aligned
+    if p.read_words is not None:
+        out["read_words"] = list(p.read_words)
     return out
 
 
@@ -704,7 +712,7 @@ def _read_json(path: Path) -> dict:
         raise MatchError(f"missing file: {path}") from None
 
 
-def _refiner(method: str, rec_dir: Path, source, device: str | None):
+def _refiner(method: str, rec_dir: Path, source, device: str | None, cache: Path | None = None):
     """Method C's aligner, and the identity of its acoustic model; (None, None) otherwise."""
     if method != "C":
         return None, None
@@ -714,7 +722,7 @@ def _refiner(method: str, rec_dir: Path, source, device: str | None):
         if not forced.dependencies_available():
             raise MatchError("method C needs the optional dependencies: uv pip install -e '.[align]'")
         try:
-            source = forced.AudioSource(rec_dir / "audio", forced.Emitter(device=device))
+            source = forced.AudioSource(rec_dir / "audio", forced.Emitter(device=device), cache_dir=cache)
         except forced.ForcedError as error:
             raise MatchError(str(error)) from None
     return forced.Refiner(source), source.identity()
@@ -722,9 +730,11 @@ def _refiner(method: str, rec_dir: Path, source, device: str | None):
 
 def run(librivox_id: str, method: str, recognition: str, edition_path: Path | None = None,
         gutenberg_id: int | None = None, out: Path | None = None, name: str | None = None,
-        source=None, device: str | None = None) -> Path:
+        source=None, device: str | None = None, emissions_cache: Path | None = None,
+        first: str | None = None) -> Path:
     """Write a timing file. For method C, ``source`` gives the frame log-probabilities of each
-    audio file (by default the pinned acoustic model run on the decoded audio)."""
+    audio file (by default the pinned acoustic model run on the decoded audio, kept in
+    ``emissions_cache`` when one is given)."""
     rec_dir = paths.recording_dir(librivox_id)
     recording = _read_json(rec_dir / "recording.json")
     if gutenberg_id is None and edition_path is None:
@@ -751,10 +761,10 @@ def run(librivox_id: str, method: str, recognition: str, edition_path: Path | No
             engines.append(engine)
 
     params = Params()
-    refiner, model = _refiner(method, rec_dir, source, device)
+    refiner, model = _refiner(method, rec_dir, source, device, emissions_cache)
     started = time.monotonic()
     try:
-        timing = match_recording(recording, recognitions, edition, method, params, refine=refiner)
+        timing = match_recording(recording, recognitions, edition, method, params, refine=refiner, first=first)
     except Exception as error:
         if type(error).__name__ in ("ForcedError", "AudioError"):
             raise MatchError(str(error)) from None
@@ -772,7 +782,7 @@ def run(librivox_id: str, method: str, recognition: str, edition_path: Path | No
     if refiner is not None:
         from . import forced
 
-        passes = sorted({first_pass(method, r.get("segments") or []) for r in recognitions})
+        passes = sorted({first_pass(method, r.get("segments") or [], first) for r in recognitions})
         config["aligner"] = {"module": "libretto_tools.forced", "model": model, "first_pass": passes,
                              "params": forced.params_dict(refiner.params)}
         audio_s = sum(int(e.get("duration_ms") or 0) for e in recording["files"]) / 1000
@@ -803,10 +813,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, help="where to write the timing file")
     parser.add_argument("--name", help="timing <config> name; default <recognition>-<method>")
     parser.add_argument("--device", help="method C: torch device for the acoustic model (default cuda if available)")
+    parser.add_argument("--first-pass", choices=["A", "B"],
+                        help="method C: the pass it starts from (default B when the recognition has token times)")
+    parser.add_argument("--emissions-cache", nargs="?", type=Path, const=True, default=None, metavar="DIR",
+                        help="method C: keep the acoustic model's output per audio file (default cache/emissions/)")
     args = parser.parse_args(argv)
+    cache = args.emissions_cache
+    if cache is True:
+        from . import forced
+
+        cache = forced.default_cache_dir()
     try:
         out = run(args.librivox_id, args.method, args.recognition, args.edition, args.gutenberg_id, args.out, args.name,
-                  device=args.device)
+                  device=args.device, emissions_cache=cache, first=args.first_pass)
     except MatchError as error:
         print(f"match: {error}", file=sys.stderr)
         return 2

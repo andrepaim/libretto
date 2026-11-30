@@ -53,14 +53,24 @@ def rows_for(spoken: list[tuple[str, int, int]], duration_ms: int, frame_ms: int
 class SyntheticSource:
     """An emission source for ``forced.Refiner`` built from the true reading of each file."""
 
-    def __init__(self, truths: dict[str, object], frame_ms: int = 40):
+    def __init__(self, truths: dict[str, object], frame_ms: int = 40, as_array: bool = False):
         self.truths = truths
         self.vocab, self.blank, self.delimiter, self.frame_ms = VOCAB, 0, 1, frame_ms
+        self.as_array = as_array  # a numpy array, so that the aligner takes its faster path
+        self._rows: dict[str, object] = {}
 
     def emissions(self, entry: dict):
-        truth = self.truths[entry["name"]]
-        spoken = [(w.text, w.start, w.end) for w in truth.words]
-        return rows_for(spoken, truth.duration_ms, self.frame_ms, seed=len(entry["name"]))
+        name = entry["name"]
+        if name not in self._rows:
+            truth = self.truths[name]
+            spoken = [(w.text, w.start, w.end) for w in truth.words]
+            rows = rows_for(spoken, truth.duration_ms, self.frame_ms, seed=len(name))
+            if self.as_array:
+                import numpy
+
+                rows = numpy.asarray(rows, dtype=numpy.float32)
+            self._rows[name] = rows
+        return self._rows[name]
 
     def identity(self) -> dict:
         return {"name": "synthetic", "revision": "0", "model_sha256": "0" * 64, "frame_ms": self.frame_ms}
