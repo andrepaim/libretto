@@ -21,6 +21,25 @@ class SentencesTest {
     fun initials() = check("J. K. Rowling and M. Lambert came. They sat.", "J. K. Rowling and M. Lambert came.", "They sat.")
 
     @Test
+    fun aConjunctionAfterAQuotationOpensASentenceRatherThanAReportingClause() {
+        // Gutenberg 35859 and 84 (importer 0.3.0): "But Louise laughed" is not a speaker and a verb.
+        check(
+            "“You’ll smother the poor thing.” But Louise laughed and regarded the scene delightedly.",
+            "“You’ll smother the poor thing.”", "But Louise laughed and regarded the scene delightedly.",
+        )
+        check("“This is thy dirge!” As I said these words, I saw him.", "“This is thy dirge!”", "As I said these words, I saw him.")
+        check("\"Oh!\" Mrs. Bennet cried.", "\"Oh!\" Mrs. Bennet cried.")
+    }
+
+    @Test
+    fun theNumberOfAnItemAtTheStartOfABlock() {
+        // Gutenberg 61635 and 15962 (importer 0.3.0).
+        check("4. Scots, Scotch-Irish, and Welsh. They came.", "4. Scots, Scotch-Irish, and Welsh.", "They came.")
+        check("IV. Theatres, Fine Arts. Ought the State to support the arts?", "IV. Theatres, Fine Arts.", "Ought the State to support the arts?")
+        check("He came in 1851. Then he left.", "He came in 1851.", "Then he left.")
+    }
+
+    @Test
     fun thePronounIEndsASentence() = check("He saw Agrafena and I. Then we left.", "He saw Agrafena and I.", "Then we left.")
 
     @Test

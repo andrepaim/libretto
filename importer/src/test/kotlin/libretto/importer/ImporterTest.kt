@@ -276,7 +276,9 @@ class ImporterTest {
         """.trimIndent().toByteArray()
         val e = Importer.import(source, "u")
         Fixtures.checkInvariants(e, source)
-        assertEquals(listOf(1 to "A NOVEL IN NINE LETTERS", 1 to "I"), titles(e))
+        // The title holds nothing of its own and contains no other title, so it is not a chapter
+        // (importer 0.3.0); the letter's number takes the line under it as its title.
+        assertEquals(listOf(1 to "I. (FROM PYOTR IVANITCH TO IVAN PETROVITCH)"), titles(e))
         assertEquals("heading", blockOf(e, "(FROM PYOTR IVANITCH TO IVAN PETROVITCH)").kind)
         assertEquals("paragraph", blockOf(e, "DEAR SIR, PYOTR IVANITCH!").kind)
         assertEquals("other", blockOf(e, "PAGE").kind)
