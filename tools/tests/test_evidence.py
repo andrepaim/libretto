@@ -117,6 +117,30 @@ def test_a_skipped_sentence_with_nothing_heard_costs_no_highlight():
     assert row["witness_heard_its_words"] is False and row["read_unhighlighted_ms"] == 0
 
 
+def test_a_notice_inside_a_witness_sentence_is_not_book_reading():
+    # B stretches "Chapter 20" over the announcement and notice that follow it
+    said = ("chapter twenty of frankenstein this is a librivox recording all librivox recordings are in the "
+            "public domain for more information or to volunteer please visit librivox org").split()
+    words = [HeardWord(w, 500 + 600 * i, 900 + 600 * i, 0, True) for i, w in enumerate(said)]
+    words += [HeardWord(w, 24_000 + 400 * i, 24_300 + 400 * i, 1, True) for i, w in enumerate("i sat one evening".split())]
+
+    class Rec:
+        def precise(self, name, config):
+            return words
+
+        def words(self, name, config):
+            return words
+
+    witness = evidence.Timing("w-B", None, {"config": {"recognition": "base"}, "method": "B", "files": [
+        {"name": "1", "sentences": [{"id": 0, "start_ms": 500, "end_ms": 24_000}, {"id": 1, "start_ms": 24_000,
+                                                                                  "end_ms": 26_000}]}]})
+    reading = evidence.book_reading(Rec(), witness, "1")
+    assert reading[0] == (500, 900) and reading[1] == (1100, 1500)  # "chapter twenty": read
+    notice = (words[4].start_ms, words[len(said) - 1].end_ms)  # "this is a librivox recording ... org"
+    assert not [iv for iv in reading if notice[0] <= iv[0] < notice[1]]
+    assert reading[-4:] == [(w.start_ms, w.end_ms) for w in words[-4:]]
+
+
 def test_words_spread_over_a_long_phrase_are_not_evidence_of_where_reading_was():
     segments = [{"start_ms": 0, "end_ms": 30_000, "text": " the notice and then the book"},
                 {"start_ms": 30_000, "end_ms": 33_000, "text": " three more words"},

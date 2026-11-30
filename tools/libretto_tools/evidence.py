@@ -291,10 +291,19 @@ def book_reading(rec: Recording, witness: Timing, name: str) -> list[tuple[int, 
     spans = sorted((s["start_ms"], s["end_ms"]) for s in entry["sentences"])
     from bisect import bisect_right
 
+    from .notices import find_closings, find_notices
+
+    # a witness's sentence can stretch over a LibriVox notice ("Chapter 20" up to the chapter's
+    # first words): the notice and closings its words hold are not book reading
+    every = rec.words(name, witness.recognition) or []
+    norms = [w.norm for w in every]
+    notices = [(every[f.first].start_ms, every[f.last].end_ms) for f in find_notices(norms) + find_closings(norms)]
     starts = [a for a, _ in spans]
     out = []
     for w in words:
         mid = (w.start_ms + w.end_ms) // 2
+        if any(a <= mid < b for a, b in notices):
+            continue
         q = bisect_right(starts, mid) - 1
         if q >= 0 and spans[q][0] <= mid < spans[q][1]:
             out.append((w.start_ms, max(w.start_ms + 1, w.end_ms)))
