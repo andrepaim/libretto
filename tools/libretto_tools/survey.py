@@ -505,7 +505,8 @@ def survey_one(entry: dict, steps, log: Callable[[str], None] = lambda s: None, 
         item = {"name": name, "status": None, "seconds": None, "error": None}
         record["steps"].append(item)
         with lock if exclusive else contextlib.nullcontext():
-            steps.begin(record["requests"])
+            if exclusive:  # only a step holding the lock may point the shared request log at this record
+                steps.begin(record["requests"])
             started = time.monotonic()
             try:
                 cached = action()

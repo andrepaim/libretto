@@ -342,7 +342,7 @@ class OverlapSteps(FakeSteps):
             self.overlaps += 1
             self.busy.acquire()
         try:
-            _time.sleep(0.01)
+            _time.sleep(0.05)  # long enough for another worker to start recognising meanwhile
             return call()
         finally:
             self.busy.release()
@@ -364,10 +364,26 @@ class OverlapSteps(FakeSteps):
         with self.guard:
             self.recognising += 1
             self.most_recognising = max(self.most_recognising, self.recognising)
-        _time.sleep(0.2)
+        _time.sleep(0.4)  # longer than one recording's three locked steps
         with self.guard:
             self.recognising -= 1
         return FakeSteps.recognise(self, lid)
+
+
+def test_only_the_locked_steps_point_the_request_log(tmp_path):
+    """Recognition and locating run outside the lock: if they pointed the shared request log at their
+    own record, another recording's download running meanwhile would be logged in the wrong record."""
+    begun = []
+
+    class Steps(FakeSteps):
+        def begin(self, requests):
+            begun.append(len(self.calls))  # how many actions had run when the log was pointed
+            super().begin(requests)
+
+    steps = Steps()
+    survey.run_survey([entry(1, 11)], tmp_path, steps)
+    assert [name for name, _ in steps.calls] == ["text", "import", "audio", "recognise", "locate"]
+    assert begun == [0, 1, 2]  # before text, import and audio only
 
 
 def test_workers_overlap_recognition_but_never_two_requests(tmp_path):
