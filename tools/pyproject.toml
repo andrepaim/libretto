@@ -8,6 +8,10 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Method C (libretto_tools.forced): the pinned wav2vec2 CTC acoustic model, on a GPU when there
+# is one. The PyPI torch wheels for Linux bring their own CUDA libraries. The versions used are
+# written into each timing file.
+align = ["torch>=2.4", "transformers>=4.40", "safetensors>=0.4", "numpy>=1.26"]
 
 [build-system]
 requires = ["setuptools>=68"]
