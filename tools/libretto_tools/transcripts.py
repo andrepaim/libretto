@@ -383,6 +383,26 @@ def phrase_stats(segments: list[dict]) -> dict:
     }
 
 
+MARKS = ".,;:?!"
+
+
+def writing_stats(segments: list[dict], min_words: int = 5) -> dict:
+    """How much of the transcript is written as prose: punctuation marks per 100 words, and the
+    share of phrases of at least ``min_words`` words with no capital letter and no mark at all."""
+    words = marks = long = bare = 0
+    for s in segments:
+        text = s.get("text") or ""
+        n = len(norm.words(text))
+        words += n
+        marks += sum(text.count(m) for m in MARKS)
+        if n >= min_words:
+            long += 1
+            if not any(c.isupper() for c in text) and not any(m in text for m in MARKS):
+                bare += 1
+    return {"punctuation_per_100_words": 100 * marks / words if words else None,
+            "bare_phrase_share": bare / long if long else None}
+
+
 def cost(docs: list[dict]) -> dict:
     audio_ms = sum(d["audio"]["duration_ms"] for d in docs)
     elapsed = sum(d["run"]["elapsed_ms"] for d in docs)
@@ -547,6 +567,7 @@ def report(librivox_id: int, timing_config: str, recognition_configs: list[str],
             "repeats": reps,
             "wrong_stretches": wrong,
             "phrases": phrase_stats(all_segments),
+            "writing": writing_stats(all_segments),
             "cost": cost(docs),
         }
     return {"librivox_id": librivox_id, "timing": timing_config, "gutenberg_id": gid,
@@ -562,8 +583,8 @@ def render(rep: dict) -> str:
              f" of Gutenberg {rep['gutenberg_id']}", ""]
     lines.append("| model | WER | book words | s per audio hour | CPU s per audio hour | GPU MiB | phrase s median/p90 "
                  "| phrase words median/p90 | whole-second phrases | dropped / invented words "
-                 "| wrong stretches: count, seconds (loops) | repeats | ran on |")
-    lines.append("|" + "---|" * 13)
+                 "| wrong stretches: count, seconds (loops) | repeats | marks per 100 words | bare phrases | ran on |")
+    lines.append("|" + "---|" * 15)
     for config, m in rep["models"].items():
         p, c = m["phrases"], m["cost"]
         lines.append(
@@ -575,7 +596,9 @@ def render(rep: dict) -> str:
             f"| {m['wrong_stretches']['count']}, {m['wrong_stretches']['seconds']:.0f} s ({m['wrong_stretches']['loops']}) "
             f"| {m['repeats']['count']} ({m['repeats']['words']} words"
             + (f", {m['repeats']['at_joins']} at joins)" if m['repeats']['at_joins'] is not None else ")")
-            + f" | {c['ran_on']} |")
+            + f" | {_fmt(m['writing']['punctuation_per_100_words'])} "
+            f"| {_fmt(None if m['writing']['bare_phrase_share'] is None else 100 * m['writing']['bare_phrase_share'], 0)}% "
+            f"| {c['ran_on']} |")
     lines += ["", "Names: distinct spellings (correct / occurrences)"]
     for name in rep["names"]:
         cells = []

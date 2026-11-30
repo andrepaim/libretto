@@ -67,6 +67,7 @@ class Config:
     mode: str  # "phone" or "whole"
     tokens: bool
     engine: str = ENGINE_NAME
+    previous_text: bool = True  # faster-whisper: condition each window on the text before it
 
 
 FASTER = "faster-whisper"
@@ -81,6 +82,10 @@ CONFIGS = {
     "medium-gpu": Config("medium", "whole", False, FASTER),
     "large-v3-turbo-gpu": Config("large-v3-turbo", "whole", False, FASTER),
     "large-v3-gpu": Config("large-v3", "whole", False, FASTER),
+    # Without the previous text as prompt: large-v3-turbo otherwise drifts into lower case without
+    # punctuation for whole files (seen on recording 11117).
+    "large-v3-turbo-gpu-noprev": Config("large-v3-turbo", "whole", False, FASTER, previous_text=False),
+    "large-v3-gpu-noprev": Config("large-v3", "whole", False, FASTER, previous_text=False),
 }
 
 # LibriVox language names -> whisper language codes. Extend as needed.
@@ -494,7 +499,8 @@ class FasterWhisper:
         self._sha256: str | None = None
 
     @classmethod
-    def for_model(cls, model_id: str, log: Callable[[str], None] = lambda s: None) -> "FasterWhisper":
+    def for_model(cls, model_id: str, log: Callable[[str], None] = lambda s: None,
+                  options: dict | None = None) -> "FasterWhisper":
         try:
             load_cuda_libraries()
             from faster_whisper import WhisperModel
@@ -510,7 +516,7 @@ class FasterWhisper:
         started = time.monotonic()
         model = WhisperModel(str(model_dir), device="cuda", compute_type="float16")
         load_ms = int((time.monotonic() - started) * 1000)
-        return cls(model, model_id, repo, model_dir, memory=memory, load_ms=load_ms)
+        return cls(model, model_id, repo, model_dir, memory=memory, load_ms=load_ms, options=options)
 
     def transcribe(self, pcm: bytes, language: str, tokens: bool) -> list[dict]:
         if tokens:
@@ -594,8 +600,11 @@ def recognise_recording(librivox_id: int, config_name: str, engine=None, decode=
         if not files:
             raise RecognitionError(f"no audio file matches {only}")
     if engine is None:
-        make = FasterWhisper.for_model if config.engine == FASTER else WhisperCli.for_model
-        engine = make(config.model, log=log)
+        if config.engine == FASTER:
+            engine = FasterWhisper.for_model(
+                config.model, log=log, options=dict(FASTER_OPTIONS, condition_on_previous_text=config.previous_text))
+        else:
+            engine = WhisperCli.for_model(config.model, log=log)
     written = []
     for f in files:
         path = rec_dir / "audio" / f["name"]

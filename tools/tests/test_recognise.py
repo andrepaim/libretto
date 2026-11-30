@@ -216,7 +216,8 @@ def test_parse_cli_json_without_tokens():
 
 def test_configs_are_the_named_ones():
     assert set(recognise.CONFIGS) == {"tiny-phone", "base-phone", "base-phone-tokens", "base-whole", "base-whole-tokens",
-                                      "small-gpu", "medium-gpu", "large-v3-turbo-gpu", "large-v3-gpu"}
+                                      "small-gpu", "medium-gpu", "large-v3-turbo-gpu", "large-v3-gpu",
+                                      "large-v3-turbo-gpu-noprev", "large-v3-gpu-noprev"}
     c = recognise.CONFIGS["base-whole-tokens"]
     assert (c.model, c.mode, c.tokens) == ("base", "whole", True)
     assert recognise.CONFIGS["tiny-phone"].model == "tiny"
@@ -316,6 +317,31 @@ def test_gpu_configs_use_faster_whisper_on_whole_files():
         c = recognise.CONFIGS[name]
         assert (c.model, c.mode, c.tokens, c.engine) == (model, "whole", False, "faster-whisper")
     assert recognise.CONFIGS["base-phone"].engine == "whisper.cpp"
+    assert recognise.CONFIGS["large-v3-gpu"].previous_text is True
+    assert recognise.CONFIGS["large-v3-turbo-gpu-noprev"].previous_text is False
+
+
+def test_noprev_config_turns_off_conditioning_on_previous_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    rec_dir = tmp_path / "recordings" / "8"
+    (rec_dir / "audio").mkdir(parents=True)
+    (rec_dir / "audio" / "a.mp3").write_bytes(b"x")
+    (rec_dir / "recording.json").write_text(json.dumps({
+        "format": 1, "librivox_id": 8, "language": "English",
+        "files": [{"index": 0, "name": "a.mp3", "sha1": hashlib.sha1(b"x").hexdigest(), "duration_ms": 1000}]}))
+    model = FakeFasterModel([])
+    seen = {}
+
+    def for_model(model_id, log=None, options=None):
+        seen["model"], seen["options"] = model_id, options
+        return recognise.FasterWhisper(model, model_id, "repo", None, options=options)
+
+    monkeypatch.setattr(recognise.FasterWhisper, "for_model", staticmethod(for_model))
+    [path] = recognise.recognise_recording(8, "large-v3-turbo-gpu-noprev",
+                                           decode=lambda p: recognise.audio.Decoded(b"\0\0" * 16_000, 16000, 1, 16_000))
+    assert seen["model"] == "large-v3-turbo"
+    assert model.calls[0][1]["condition_on_previous_text"] is False
+    assert json.loads(path.read_text())["engine"]["params"]["condition_on_previous_text"] is False
 
 
 def test_faster_segments_convert_seconds_to_milliseconds():

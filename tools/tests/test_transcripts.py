@@ -207,6 +207,15 @@ def test_phrase_statistics_median_and_ninetieth_percentile():
     assert tr.phrase_stats([seg(0, 1500, "a"), seg(1500, 3000, "b")])["whole_second_share"] == 0.0
 
 
+def test_bare_phrases_have_neither_capitals_nor_punctuation():
+    segments = [seg(0, 1000, " He said, “Come here at once.”"), seg(1000, 2000, " yes indeed it can you see it"),
+                seg(2000, 3000, " so it was"), seg(3000, 4000, " I think so")]
+    result = tr.writing_stats(segments)
+    # phrases of at least five words with no capital letter and no . , ; : ? ! mark
+    assert result["bare_phrase_share"] == pytest.approx(1 / 2)
+    assert result["punctuation_per_100_words"] == pytest.approx(100 * 2 / 19)
+
+
 # --- cost ---
 
 def test_cost_per_audio_hour_and_where_it_ran():
