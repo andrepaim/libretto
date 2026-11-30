@@ -35,6 +35,13 @@ async function start() {
   });
   build();
   setupAudio();
+  // open at the first sentence the recording reads, not at the top of a whole collection
+  const firstTimed = Math.min(...P.timed.keys());
+  if (Number.isFinite(firstTimed)) {
+    P.autoScrolling = true;
+    P.spans.get(firstTimed)?.scrollIntoView({ block: "start" });
+    setTimeout(() => { P.autoScrolling = false; }, 300);
+  }
   document.addEventListener("keydown", onKey);
   requestAnimationFrame(tick);
 }
@@ -50,8 +57,8 @@ function build() {
     SPEEDS.map((r) => E("option", { value: r, selected: r === 1 }, `${r}×`)));
   P.skipBox = E("input", { type: "checkbox", checked: true, onchange: () => { P.skipsOn = P.skipBox.checked; } });
   P.fileList = E("ul", { class: "files" }, v.files.map((f, fi) => E("li", {
-    onclick: () => playAt(fi, 0), title: "Play this file from its start" },
-    E("span", { class: "mono" }, f.name),
+    onclick: () => playAt(fi, 0), title: `${f.name}: play this file from its start` },
+    E("span", {}, fileName(fi)),
     E("span", { class: "state" }, [f.duration_ms ? Lib.fmt(f.duration_ms, 0) : "",
       f.state && f.state !== "matched" ? ` · ${f.state.replace(/_/g, " ")}` : "",
       f.skips.length ? ` · ${f.skips.length} skip${f.skips.length > 1 ? "s" : ""}` : ""].join("")))));
@@ -91,6 +98,12 @@ function build() {
   });
   P.reader.addEventListener("scroll", () => { if (!P.autoScrolling) setFollow(false); });
   P.reader.addEventListener("scrollend", () => { P.autoScrolling = false; });
+}
+
+// "1. Chapter One", or the file name when the recording gives no title.
+function fileName(fi) {
+  const f = P.view.files[fi];
+  return `${fi + 1}. ${f.section_title || f.name}`;
 }
 
 function renderText() {
@@ -199,7 +212,8 @@ function tick() {
   if (P.fileIndex < 0) { P.timeLabel.textContent = "Press Play or click a sentence."; return; }
   const f = P.view.files[P.fileIndex];
   const t = P.audio.currentTime * 1000;
-  P.timeLabel.textContent = `${f.name}  ${Lib.fmt(t, 1)}`;
+  P.timeLabel.textContent = `${fileName(P.fileIndex)} · ${Lib.fmt(t, 1)}` +
+    (f.duration_ms ? ` of ${Lib.fmt(f.duration_ms, 0)}` : "");
   if (P.skipsOn && !P.audio.paused && P.pendingSeek === null) {
     const skip = f.skips.find((s) => t >= s.start_ms && t < s.end_ms - 20);
     if (skip) {

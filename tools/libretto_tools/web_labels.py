@@ -18,8 +18,11 @@ The seeded choices are written as rules that can be redone by hand or in any lan
 - Repeats: of the answers in force (the last answer to each question, no-highlight stretches
   left out), a tenth rounded up, the ones whose SHA-256 hex digest of
   ``libretto-labels/<librivox_id>/repeat/<seed>/<item index>`` is lowest, in that order.
-- Starting point: a sentence's place by word count between the labelled first and last
-  sentence of its file, turned into a time between their labelled starts.
+- Starting point: a sentence's place by word count between the two nearest sentences of its
+  file the listener has marked (the first, the last, the middle and the main-list answers, in
+  text order; a main-list answer only where it fits between its neighbours in time), turned
+  into a time between their marked starts. In the repeats only the first and last are used,
+  so that the starting point cannot lead back to the answer being repeated.
 """
 from __future__ import annotations
 
@@ -323,12 +326,45 @@ def default_file(book: Book, labels: dict, sentence: int) -> int | None:
     return None
 
 
-def estimate_start(book: Book, labels: dict, sentence: int, file_index: int) -> int:
-    """Where to start playing ``sentence`` in file ``file_index``, worked out from the text only.
+ANCHOR_KINDS = ("file_middle", "main")
+
+
+def _anchors(book: Book, labels: dict, file_index: int, w0: int, w1: int, t0: int, t1: int,
+             leave_out=None) -> list[tuple[int, int]]:
+    """(first word, time) of the listener's own marked sentences in a file, the first and last
+    included, in text order. The middle comes first, then each main-list answer in text order,
+    each used only where it lies strictly between its neighbours in both words and time."""
+    name = book.files[file_index]["name"]
+    points = {kind: [] for kind in ANCHOR_KINDS}
+    for (kind, _), index in answers_in_force(labels).items():
+        item = labels["items"][index]
+        if kind not in ANCHOR_KINDS or item["file"] != name or item["status"] != "marked":
+            continue
+        if item["sentence"] == leave_out:
+            continue
+        points[kind].append((book.sentences[item["sentence"]]["first_word"], item["time_ms"]))
+    kept = [(w0, t0), (w1, t1)]
+    for kind in ANCHOR_KINDS:
+        for w, t in sorted(points[kind]):
+            if not w0 < w < w1:
+                continue
+            k = next(i for i, p in enumerate(kept) if p[0] >= w)
+            if kept[k - 1][0] < w < kept[k][0] and kept[k - 1][1] < t < kept[k][1]:
+                kept.insert(k, (w, t))
+    return kept
+
+
+def estimate_start(book: Book, labels: dict, sentence: int, file_index: int,
+                   own_answers: bool = True) -> int:
+    """Where to start playing ``sentence`` in file ``file_index``, worked out from the text and
+    the listener's own answers only.
 
     Before the file has a labelled first sentence: its beginning. With only the first: there.
-    With both: the sentence's place by word count between them, as a time between their
-    starts, kept inside the file.
+    With both: the sentence's place by word count between the two nearest of the listener's
+    marked sentences of the file around it (the first, the last, the middle and the main-list
+    answers), as a time between their starts, kept inside the file. Outside the first and last
+    it goes on along the line from the first to the last. With ``own_answers`` false (the
+    repeats, which must not lead back to the first answer) only the first and last are used.
     """
     book.check_sentence(sentence)
     name = book.files[file_index]["name"]
@@ -343,9 +379,17 @@ def estimate_start(book: Book, labels: dict, sentence: int, file_index: int) -> 
     w1 = book.sentences[last["sentence"]]["first_word"]
     w = book.sentences[sentence]["first_word"]
     t0, t1 = first["time_ms"], last["time_ms"]
-    if w1 == w0:
+    if w1 <= w0:
         return t0
-    estimate = round(t0 + (w - w0) / (w1 - w0) * (t1 - t0))
+    points = [(w0, t0), (w1, t1)]
+    if own_answers and w0 < w < w1:
+        points = _anchors(book, labels, file_index, w0, w1, t0, t1, leave_out=sentence)
+    (wa, ta), (wb, tb) = points[0], points[-1]
+    for left, right in zip(points, points[1:]):
+        if left[0] <= w <= right[0]:
+            (wa, ta), (wb, tb) = left, right
+            break
+    estimate = round(ta + (w - wa) / (wb - wa) * (tb - ta))
     return max(0, min(duration, estimate))
 
 
@@ -695,7 +739,7 @@ def page_state(book: Book, labels: dict | None, now=None) -> dict:
             question = {"sentence": None, "file": original["file"], "start_ms": 0}
         else:
             question = _sentence_question(book, labels, original["sentence"],
-                                          book.file_index(original["file"]))
+                                          book.file_index(original["file"]), own_answers=False)
         question.update(index=current, kind=original["kind"])
         repeats["current"] = question
     state["repeats"] = repeats
@@ -715,13 +759,13 @@ def page_state(book: Book, labels: dict | None, now=None) -> dict:
     return state
 
 
-def _sentence_question(book, labels, sentence, file_index=None) -> dict:
+def _sentence_question(book, labels, sentence, file_index=None, own_answers=True) -> dict:
     if file_index is None:
         file_index = default_file(book, labels, sentence)
     if file_index is None:
         file_index = 0
     return {"sentence": sentence, "file": book.files[file_index]["name"],
-            "start_ms": estimate_start(book, labels, sentence, file_index)}
+            "start_ms": estimate_start(book, labels, sentence, file_index, own_answers)}
 
 
 def _quote(name: str) -> str:

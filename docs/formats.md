@@ -188,7 +188,7 @@ Each item: `{ "kind", "file", "sentence", "status", "time_ms", "end_ms", "at", "
 
 - `kind`: `"file_first"` and `"file_last"` (the first and last sentence of the book in a file), `"file_middle"`, `"main"`, `"passage"`, or `"no_highlight"` (a stretch of the passage where nothing should be highlighted; it has `time_ms` and `end_ms` and no sentence).
 - `status`: `"marked"`, `"not_read_aloud"`, `"cannot_tell"`, `"not_found"`, or `"no_book_text"` for a file that holds only a notice.
-- `time_ms`: where the first word of the sentence is heard, for `"marked"` items.
+- `time_ms`: where the first word of the sentence is heard, for `"marked"` items. It is on the time line of the tools' own decoder (`decode16k`, the same as `duration_ms` and the recognition): the labelling tool plays the audio decoded by it, because a browser's position in an MP3 after a jump is only an estimate.
 - `repeat_of`: the index of the earlier item this one repeats, for the repeats made a week later; otherwise `null`.
 - `spent_ms`: the time from showing the question to the answer, used to budget the listening.
 
@@ -196,7 +196,7 @@ When a question has several first-time answers (`repeat_of` is `null`), the last
 
 The seeded rules that pick the order, the passage, the middle sentence and the repeats are written out in the docstring of `libretto_tools/web_labels.py`, so they can be redone by hand.
 
-The labelling tool must never show a method's answer. Its starting point for a sentence comes only from the text: the position of the sentence between the labelled file boundaries.
+The labelling tool must never show a method's answer. Its starting point for a sentence comes only from the text and the listener's own answers: the position of the sentence between the sentences of its file the listener has already marked (in the repeats, only the file boundaries).
 
 ## Commands
 

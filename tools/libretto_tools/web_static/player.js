@@ -45,8 +45,8 @@ class Player {
       const file = this.files.find((f) => f.name === this.fileSelect.value);
       this.load(file, 0);
       if (this.onFileChange) this.onFileChange(file);
-    } }, this.files.map((f) => E("option", { value: f.name },
-      `${f.name} (${Lib.fmt(f.duration_ms, 0)})`)));
+    } }, this.files.map((f, i) => E("option", { value: f.name },
+      `File ${i + 1}${f.section_title ? ` (${f.section_title})` : ""}, ${Lib.fmt(f.duration_ms, 0)}`)));
     this.timeLabel = E("span", { class: "mono time" });
     this.playButton = E("button", { class: "primary", title: "Play or pause (Space)",
       onclick: () => this.toggle() }, "Play");
@@ -89,7 +89,9 @@ class Player {
       this.status);
   }
 
+  // While a file is still loading, the position is where it will start, not the element's 0.
   positionMs() {
+    if (this.pendingSeek !== null) return Math.round(this.pendingSeek);
     return Math.round(this.audio.currentTime * 1000);
   }
 
@@ -164,7 +166,8 @@ class Player {
   update() {
     this.playButton.textContent = this.audio.paused ? "Play" : "Pause";
     this.timeLabel.textContent = this.file
-      ? `${Lib.fmt(this.positionMs(), 2)} of ${Lib.fmt(this.durationMs(), 0)}` : "";
+      ? `${Lib.fmt(this.positionMs(), 2)} of ${Lib.fmt(this.durationMs(), 0)}` +
+        (this.audio.readyState < 1 ? " (loading the file…)" : "") : "";
     this.markLabel.textContent = this.mark === null ? "none" : Lib.fmt(this.mark, 3);
     const rate = this.audio.playbackRate;
     [1, 0.75, 0.5].forEach((r, i) => this.speedButtons[i].classList.toggle("active", r === rate));
@@ -247,7 +250,7 @@ class Player {
     const dpr = window.devicePixelRatio || 1;
     const width = Math.max(100, Math.floor(canvas.clientWidth * dpr));
     const height = Math.floor(120 * dpr);
-    const now = this.audio.currentTime * 1000;
+    const now = this.pendingSeek !== null ? this.pendingSeek : this.audio.currentTime * 1000;
     const loadingCount = [...this.excerpts.values()].filter((e) => e.state === "loading").length;
     const key = [width, now, this.mark, this.windowMs, this.file && this.file.name,
       loadingCount, this.lastDraw === "" ? Math.random() : "", JSON.stringify(this.bounds),
@@ -290,15 +293,22 @@ class Player {
       g.fillRect(px, height - (whole ? 10 : 5) * dpr, Math.max(1, dpr), (whole ? 10 : 5) * dpr);
       if (whole) g.fillText(Lib.fmt(t, 0), px + 3 * dpr, height - 2 * dpr);
     }
-    // the envelope
+    // the envelope, scaled so that the loudest moment in view fills the height (quiet readers
+    // and soft first sounds stay visible; at most 30 times louder than the samples)
     g.fillStyle = color("--wave");
     const mid = (height - 14 * dpr) / 2;
+    const peaks = new Array(width).fill(null);
+    let loudest = 0;
     for (let px = 0; px < width; px++) {
       const a = t0 + px * msPerPx;
       if (a < 0 || a > this.durationMs()) continue;
-      const p = this.peak(a, a + msPerPx);
-      if (p === null) continue;
-      const h = Math.max(1, Math.min(1, p) * mid);
+      peaks[px] = this.peak(a, a + msPerPx);
+      if (peaks[px] !== null && peaks[px] > loudest) loudest = peaks[px];
+    }
+    const gain = 0.95 / Math.max(loudest, 1 / 30);
+    for (let px = 0; px < width; px++) {
+      if (peaks[px] === null) continue;
+      const h = Math.max(1, Math.min(1, peaks[px] * gain) * mid);
       g.fillRect(px, mid - h, 1, 2 * h);
     }
     if (failed) {

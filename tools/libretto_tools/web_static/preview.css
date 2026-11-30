@@ -4,9 +4,9 @@ body.reading main { flex: 1; min-height: 0; width: 100%; padding: 0; display: gr
   body.reading main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .side { max-height: 40vh; }
 }
-.side { border-right: 1px solid var(--line); background: var(--panel); padding: 10px 12px; overflow-y: auto; }
+.side { border-right: 1px solid var(--line); background: var(--panel); padding: 10px 12px; overflow-y: auto; overflow-x: hidden; overflow-wrap: anywhere; }
 .side .row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 6px 0; }
-.side .time { font: 1.05rem ui-monospace, Consolas, monospace; }
+.side .time { font: 0.95rem ui-monospace, Consolas, monospace; }
 .files { list-style: none; padding: 0; margin: 6px 0; }
 .files li { padding: 4px 6px; border-radius: 4px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
 .files li:hover { background: var(--was); }

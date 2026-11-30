@@ -24,8 +24,8 @@ const STATUS_HELP = {
   no_book_text: "This file holds only a notice, no text of the book",
 };
 const KIND_LABELS = {
-  file_first: "first sentence of the book in this file",
-  file_last: "last sentence of the book in this file",
+  file_first: "the first sentence of the book in this file",
+  file_last: "the last sentence of the book in this file",
   file_middle: "a sentence from the middle of this file",
   main: "a sentence from the main list",
   passage: "a sentence of the passage",
@@ -61,7 +61,12 @@ async function start() {
 function buildLayout() {
   const playerRoot = E("div", { id: "player" });
   const keys = E("ul", { class: "keys", id: "keys" });
-  document.getElementById("app").replaceChildren(
+  const inexact = App.state.files.filter((f) => f.exact === false);
+  document.getElementById("app").replaceChildren(...[
+    inexact.length ? E("div", { class: "panel banner" }, E("p", { class: "warn" },
+      "Do not label yet: the audio decoder is missing, so after a jump the browser's position in an MP3 " +
+      "file can be off by up to a tenth of a second. Build it with tools/scripts/build_whisper.sh and " +
+      "restart the server.")) : null,
     E("details", { class: "about" },
       E("summary", {}, "What this is, and how to mark well"),
       E("div", { class: "panel" },
@@ -74,15 +79,16 @@ function buildLayout() {
         E("p", {}, "To mark accurately: play until you hear the sentence start, pause just after it, " +
           "step back with , and . (50 ms) while watching the waveform, press M, then R to check. " +
           "Marking while the audio plays adds your reaction time, so it tends to be late."),
-        E("p", {}, "Where playback starts is worked out only from where the sentence sits in the " +
-          "text, so it can be some way off. Move freely. Every answer is saved the moment you give " +
-          "it: you can close the page and carry on later."))),
+        E("p", {}, "Where playback starts is worked out from where the sentence sits in the text, " +
+          "between the sentences you have already marked, so it can be some way off at first. Move " +
+          "freely. Every answer is saved the moment you give it: you can close the page and carry on " +
+          "later."))),
     E("div", { class: "stages", id: "stages" }),
     E("div", { class: "layout" },
       E("section", { class: "panel", id: "task" }),
       E("section", { class: "panel player-panel" },
         E("h2", {}, "Listen"), playerRoot,
-        E("h3", {}, "Keyboard"), keys)));
+        E("h3", {}, "Keyboard"), keys))].filter(Boolean));
   App.player = new Player(playerRoot, App.id, App.state.files);
   App.player.onFileChange = () => { App.player.clearMark(); };
 }
@@ -149,6 +155,13 @@ async function estimate(sentence, fileName) {
 
 function fileByName(name) {
   return App.state.files.find((f) => f.name === name);
+}
+
+// "File 2 (Chapter Two)": how the page names an audio file to the listener.
+function fileLabel(name) {
+  const f = fileByName(name);
+  if (!f) return name;
+  return `File ${f.index + 1}` + (f.section_title ? ` (${f.section_title})` : "");
 }
 
 // Load the player for a new question, once per question.
@@ -237,11 +250,15 @@ function answerButtons(statuses, canMark, onAnswer, saveLabel = "Save: the first
     if (App.player.mark === null) { Lib.toast("Set a mark first (M)."); return; }
     onAnswer("marked", App.player.mark);
   };
-  return E("div", { class: "answers row" },
-    E("button", { class: "primary", title: "Enter", disabled: !canMark(),
-      onclick: () => App.enter() }, saveLabel),
-    statuses.filter((s) => s !== "marked").map((status) => E("button", {
-      title: STATUS_HELP[status], onclick: () => onAnswer(status, null) }, STATUS_LABELS[status])));
+  const others = statuses.filter((s) => s !== "marked");
+  return E("div", {},
+    E("div", { class: "answers row" },
+      E("button", { class: "primary", title: "Enter", disabled: !canMark(),
+        onclick: () => App.enter() }, saveLabel),
+      others.map((status) => E("button", {
+        title: STATUS_HELP[status], onclick: () => onAnswer(status, null) }, STATUS_LABELS[status]))),
+    others.length ? E("ul", { class: "legend small muted" }, others.map((status) =>
+      E("li", {}, E("b", {}, STATUS_LABELS[status]), `: ${STATUS_HELP[status].toLowerCase()}.`))) : null);
 }
 
 function describe(answer) {
@@ -320,52 +337,118 @@ function viewStart() {
 
 // --- 1. file boundaries -------------------------------------------------------------------
 
+// How many boundary answers are still to give: first, last and (for a long file) middle.
+function boundariesLeft() {
+  let left = 0;
+  for (const b of App.state.boundaries) {
+    if (!b.first) left++;
+    if (!b.last) left++;
+    if (b.needs_middle && !b.middle && !b.no_book_text) left++;
+  }
+  return left;
+}
+
 function viewBoundaries() {
   const s = App.state;
   const locked = s.boundaries_locked;
+  const done = s.boundaries.filter((b) => b.done).length;
+  if (!App.ui.boundary && !locked && !s.boundaries_done) {
+    // open the next question by itself, so there is always one thing to do
+    const next = s.boundaries.find((x) => !x.done);
+    if (next && !App.ui.opening) {
+      const kind = !next.first ? "file_first" : !next.last ? "file_last" : "file_middle";
+      App.ui.opening = true;
+      setTimeout(async () => {
+        try { await chooseBoundary(next.file, kind); } finally { App.ui.opening = false; }
+      }, 0);
+    }
+  }
   const rows = s.boundaries.map((b) => {
     const f = s.files[b.index];
+    const here = (kind) => App.ui.boundary && App.ui.boundary.file === b.file && App.ui.boundary.kind === kind;
     const act = (kind, label, disabled) => E("button", {
-      disabled, class: App.ui.boundary && App.ui.boundary.file === b.file && App.ui.boundary.kind === kind ? "active" : "",
-      onclick: () => chooseBoundary(b.file, kind) }, label);
-    return E("tr", {},
-      E("td", {}, E("div", { class: "mono" }, b.file), E("div", { class: "muted small" }, f.section_title || "")),
-      E("td", { class: "mono" }, Lib.fmt(f.duration_ms, 0)),
+      disabled, class: here(kind) ? "active" : "", onclick: () => chooseBoundary(b.file, kind) }, label);
+    return E("tr", { class: App.ui.boundary && App.ui.boundary.file === b.file ? "current" : "" },
+      E("td", {}, E("b", {}, `${b.index + 1}. ${f.section_title || ""}`),
+        E("div", { class: "muted small mono" }, `${b.file} · ${Lib.fmt(f.duration_ms, 0)}`)),
       E("td", { class: b.first ? "done" : "" }, describe(b.first)),
       E("td", { class: b.last ? "done" : "" }, describe(b.last)),
       E("td", { class: b.middle ? "done" : "" }, b.needs_middle ? describe(b.middle) : E("span", { class: "muted small" }, "not needed")),
-      E("td", {},
+      E("td", { class: "acts" },
         act("file_first", "First", locked || b.no_book_text),
         act("file_last", "Last", locked || b.no_book_text),
         b.needs_middle ? act("file_middle", "Middle", b.middle_sentence === null) : null,
         E("button", { disabled: locked, title: STATUS_HELP.no_book_text,
           onclick: () => noBookText(b.file) }, "No book text")));
   });
+  const left = boundariesLeft();
   const out = [
     E("h2", {}, "1. File boundaries"),
-    E("p", {}, "For each audio file, find the first and the last sentence of the book that is read in it, " +
-      "and mark when its first word begins. A file longer than 10 minutes also gets one sentence from its " +
-      "middle, which the tool chooses once the first and last are saved. A file with only a LibriVox notice " +
-      "and no book text: press “No book text”."),
-    E("table", { class: "files" },
-      E("thead", {}, E("tr", {}, ["File", "Length", "First", "Last", "Middle", ""].map((h) => E("th", {}, h)))),
-      E("tbody", {}, rows)),
+    E("p", {}, "For each audio file: which sentence of the book is read first, and which last, and where " +
+      "each one begins. A file longer than 10 minutes also gets one sentence from its middle, chosen by the " +
+      "tool. This tells the tool where each file's text lies, so it can pick sentences for stage 2."),
+    E("p", { class: "progress" }, locked || s.boundaries_done ? E("b", {}, "All files done.")
+      : [E("b", {}, `${done} of ${s.files.length}`), ` files done · ${left} answer${left === 1 ? "" : "s"} left`]),
   ];
   if (App.ui.boundary) out.push(boundaryWork());
   if (locked) {
-    out.push(E("p", { class: "muted" }, "The first and last sentences are fixed now: the main list was drawn from them."));
+    out.push(E("p", { class: "muted" }, "The boundaries are fixed now: the main list was drawn from them."));
   } else if (s.boundaries_done) {
     out.push(E("div", { class: "panel" },
       E("p", { class: "okay" }, "Every file is done."),
-      E("p", {}, "Next, the tool draws the main list from the text between these boundaries. After that " +
-        "the boundaries can no longer be changed, so check the table first."),
+      E("p", {}, "Next, the tool draws the list for stage 2 from the text between these boundaries. After " +
+        "that the boundaries can no longer be changed, so check the table below first."),
       E("button", { class: "primary", onclick: async () => {
         if (await post("begin-main")) { App.view = "main"; App.loadedKey = null; render(); }
       } }, "Make the main list")));
-  } else {
-    out.push(E("p", { class: "muted small" }, "Choose a file and what to mark with the buttons in the table."));
   }
+  out.push(E("h3", {}, "All files"),
+    E("p", { class: "muted small" }, "To change an answer, press its button again."),
+    E("table", { class: "files" },
+      E("thead", {}, E("tr", {}, ["File", "First", "Last", "Middle", ""].map((h) => E("th", {}, h)))),
+      E("tbody", {}, rows)));
   return out;
+}
+
+// Sentences the text itself suggests for a file's first or last: the story the recording is
+// named after, and its chapter named by the file's section title. Text only, never a method.
+function chapterGuess(fileIndex) {
+  const norm = (t) => Lib.fold(t || "").replace(/[^a-z0-9 ]/g, "").replace(/^(the|a|an) /, "").trim();
+  const chapters = App.edition.chapters;
+  const title = norm(App.state.title);
+  const story = chapters.findIndex((c) => c.level === 1 && title && norm(c.title) === title);
+  if (story < 0) return null;
+  const range = (c) => {
+    const ids = [];
+    App.edition.sentences.forEach((s, i) => { if (s.start >= c.start && s.end <= c.end) ids.push(i); });
+    return ids.length ? [ids[0], ids[ids.length - 1]] : null;
+  };
+  const whole = range(chapters[story]);
+  const parts = [];
+  for (let k = story + 1; k < chapters.length && chapters[k].level > 1; k++) parts.push(chapters[k]);
+  const n = numberIn(App.state.files[fileIndex].section_title);
+  const files = App.state.files.length;
+  if (n !== null && parts.length === files && n >= 1 && n <= parts.length) {
+    const r = range(parts[n - 1]);
+    // the first sentence of chapter n is its heading; the story's own title goes with chapter 1
+    if (r) {
+      return { first: n === 1 ? whole[0] : r[0], last: r[1], what: `chapter ${parts[n - 1].title}`,
+               firstWhat: n === 1 ? chapters[story].title : `chapter ${parts[n - 1].title}` };
+    }
+  }
+  if (files === 1 && whole) return { first: whole[0], last: whole[1], what: chapters[story].title };
+  return { first: fileIndex === 0 ? whole[0] : null, last: fileIndex === files - 1 ? whole[1] : null,
+           what: chapters[story].title };
+}
+
+function numberIn(text) {
+  const words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+  const t = Lib.fold(text || "");
+  const digits = t.match(/\b(\d{1,3})\b/);
+  if (digits) return Number(digits[1]);
+  for (let k = words.length - 1; k >= 1; k--) if (new RegExp(`\\b${words[k]}\\b`).test(t)) return k;
+  return null;
 }
 
 function boundaryEntry(file) {
@@ -381,6 +464,7 @@ async function chooseBoundary(file, kind) {
   let startMs = 0;
   if (previous && previous.time_ms !== null) startMs = previous.time_ms;
   else if (kind === "file_middle") startMs = await estimate(b.middle_sentence, file);
+  else if (kind === "file_last") startMs = Math.max(0, fileByName(file).duration_ms - 60000);
   App.loadedKey = null;
   present(`b:${file}:${kind}`, file, startMs, previous ? previous.time_ms : null);
   render();
@@ -390,24 +474,28 @@ function boundarySuggestions(file, kind) {
   const s = App.state;
   const i = s.boundaries.findIndex((b) => b.file === file);
   const out = [];
+  const guess = chapterGuess(i);
+  const add = (label, id) => { if (id !== null && id !== undefined && !out.some((o) => o[1] === id)) out.push([label, id]); };
   if (kind === "file_first") {
     for (let j = i - 1; j >= 0; j--) {
       const last = s.boundaries[j].last;
       if (last && last.sentence !== null) {
-        if (last.sentence + 1 < App.edition.sentences.length) out.push(["after the previous file's last", last.sentence + 1]);
+        if (last.sentence + 1 < App.edition.sentences.length) add("after the previous file's last", last.sentence + 1);
         break;
       }
     }
-    if (!out.length && i === 0) out.push(["start of the text", 0]);
+    if (guess) add(`start of ${guess.firstWhat || guess.what}`, guess.first);
+    if (!out.length && i === 0) add("start of the text", 0);
   } else if (kind === "file_last") {
     for (let j = i + 1; j < s.boundaries.length; j++) {
       const first = s.boundaries[j].first;
       if (first && first.sentence !== null) {
-        if (first.sentence > 0) out.push(["before the next file's first", first.sentence - 1]);
+        if (first.sentence > 0) add("before the next file's first", first.sentence - 1);
         break;
       }
     }
-    if (!out.length && i === s.boundaries.length - 1) out.push(["end of the text", App.edition.sentences.length - 1]);
+    if (guess) add(`end of ${guess.what}`, guess.last);
+    if (!out.length && i === s.boundaries.length - 1) add("end of the text", App.edition.sentences.length - 1);
   }
   return out;
 }
@@ -415,7 +503,7 @@ function boundarySuggestions(file, kind) {
 function boundaryWork() {
   const ui = App.ui.boundary;
   const b = boundaryEntry(ui.file);
-  const head = E("h2", {}, `${ui.file}: the ${KIND_LABELS[ui.kind]}`);
+  const head = E("h2", {}, `${fileLabel(ui.file)}: ${KIND_LABELS[ui.kind]}`);
   if (ui.kind === "file_middle") {
     const id = b.middle_sentence;
     return E("div", { class: "panel" }, head,
@@ -430,13 +518,20 @@ function boundaryWork() {
   }
   const first = ui.kind === "file_first";
   return E("div", { class: "panel" }, head,
-    E("p", {}, first
-      ? "Listen from the start of the file (skip the LibriVox notice), find the first sentence of the book " +
-        "you hear, search for it below and choose it. Then mark where its first word begins."
-      : "Go to the end of the file, find the last sentence of the book you hear (before any closing notice), " +
-        "search for it below and choose it. Then mark where its first word begins."),
+    E("ol", { class: "steps" },
+      E("li", {}, first
+        ? "Play from the start. Skip the LibriVox announcement (“This is a LibriVox recording…”) and listen " +
+          "for the first sentence of the book itself."
+        : "Play the last minute (playback starts there). Ignore the closing announcement (“End of chapter…”) and " +
+          "listen for the last sentence of the book."),
+      E("li", {}, "Choose that sentence: press a “Likely” button, or type a few words you heard into the search " +
+        "box and click the sentence. Check it against what you hear; the arrows move one sentence."),
+      E("li", {}, "Find where its first word begins, press M (or “Mark here”), then Enter to save.")),
+    E("p", { class: "small muted" }, "Headings such as the title or “II” are sentences too: if the reader reads " +
+      "one as part of the book, it can be the first sentence. A title spoken only inside the announcement does " +
+      "not count."),
     first ? null : E("div", { class: "row" }, E("button", {
-      onclick: () => App.player.seek(App.player.durationMs() - 60000) }, "Go to the last minute of the file")),
+      onclick: () => App.player.seek(App.player.durationMs() - 60000) }, "Back to the last minute of the file")),
     picker(ui, boundarySuggestions(ui.file, ui.kind), () => render()),
     answerButtons(["marked", "cannot_tell"], () => ui.chosen !== null, async (status, time) => {
       const answer = { kind: ui.kind, file: ui.file, sentence: ui.chosen, status, time_ms: time };
@@ -486,12 +581,19 @@ function viewMain() {
       "Make the main list"));
     return out;
   }
-  out.push(E("p", {}, "These sentences were picked at random. Find each one by ear and mark where its first " +
-    "word begins. If you cannot, say why: that is recorded too. Do not pass over a sentence just because it " +
-    "is hard; say “Cannot tell” only when you really cannot."),
-  E("p", { class: "progress" }, E("b", {}, `${m.marked}`), ` of ${m.needed} marked · `,
-    E("b", {}, `${m.passed}`), " passed over",
-    m.position !== null ? ` · this is number ${m.position + 1} of the list` : ""));
+  const toGo = Math.max(0, m.needed - m.marked);
+  out.push(E("p", {}, "The tool picked these sentences at random from the whole recording. They are the main " +
+    "test: the computer's timings will be scored on them."),
+  E("ol", { class: "steps" },
+    E("li", {}, "Read the sentence in yellow. Press Space: playback starts near where it should be."),
+    E("li", {}, "Listen for it. If it does not come, move with the arrow keys (1 or 5 seconds) and listen again."),
+    E("li", {}, "Pause just after its first word, step back with , and . to where the word begins, press M, " +
+      "check with R, and press Enter.")),
+  E("p", { class: "small muted" }, "If you cannot mark it, say why with one of the other buttons: that is " +
+    "recorded too. Do not pass over a sentence only because it is hard."),
+  E("p", { class: "progress" }, E("b", {}, `${m.marked} of ${m.needed}`), " marked",
+    m.passed ? ` · ${m.passed} passed over` : "",
+    toGo ? ` · ${toGo} to go` : ""));
   const review = App.ui.mainReview;
   if (review !== null) {
     out.push(mainQuestion(review.sentence, review.file, review.start_ms, review.mark, true));
@@ -527,8 +629,8 @@ function mainQuestion(sentence, file, startMs, mark, isReview) {
     isReview ? E("p", { class: "warn" }, "You are changing an earlier answer. ",
       E("button", { onclick: () => { App.ui.mainReview = null; App.loadedKey = null; render(); } }, "Back to the list")) : null,
     contextView(sentence),
-    E("p", { class: "small muted" }, `Starting point: ${Lib.fmt(startMs)} in ${file}, from where the sentence sits in the text. ` +
-      "It can be off by a fair way. Press S to come back to it."),
+    E("p", { class: "small muted" }, `Playback starts at ${Lib.fmt(startMs)} in ${fileLabel(file)}, worked out ` +
+      "from where the sentence sits in the text, so it can be some seconds off. S comes back to it."),
     answerButtons(["marked", "not_read_aloud", "cannot_tell", "not_found"], () => true, async (status, time) => {
       const answer = { kind: "main", file: App.player.file.name, sentence, status, time_ms: time };
       if (await send(answer)) {
@@ -560,12 +662,25 @@ function viewPassage() {
     const from = p.start_sentence ?? p.sentences[0];
     ui.selected = p.sentences.find((id) => id >= from && !answers[id]) ?? from;
   }
-  out.push(E("p", {}, `${p.file}, from ${Lib.fmt(p.start_ms)} to ${Lib.fmt(p.end_ms)} (shaded outside on the waveform).`),
-    E("p", {}, "Mark the start of every sentence you hear in these five minutes, in order. Begin with the " +
-      "sentence being read at the start of the passage, even if it began a little earlier. The list shows the " +
-      "sentences that are probably here; choose one by clicking it, or it moves on by itself after each save."),
-    E("p", {}, "Also mark every stretch where no sentence should be lit up: a long pause, or the reader " +
-      "talking about something that is not in the book. Press N where it begins and N again where it ends."));
+  const marks = Object.values(answers).filter((a) => a.status === "marked").map((a) => a.time_ms);
+  const reached = marks.length ? Math.max(...marks) : null;
+  const leftMs = reached === null ? p.end_ms - p.start_ms : Math.max(0, p.end_ms - reached);
+  out.push(E("p", {}, `Five minutes of ${fileLabel(p.file)}, from ${Lib.fmt(p.start_ms)} to ${Lib.fmt(p.end_ms)}, ` +
+      "chosen by the tool. Outside them the waveform is shaded. Here every sentence counts, which shows how the " +
+      "timings do on continuous listening."),
+    E("ol", { class: "steps" },
+      E("li", {}, "Begin with the sentence being read when the five minutes begin, even if it started a little " +
+        "earlier: mark where it started."),
+      E("li", {}, "Then go on in order: mark each sentence as for the main list (M, then Enter). After each save " +
+        "the next sentence in the list is chosen; click a sentence in the list to choose another."),
+      E("li", {}, "Also mark each stretch where nothing should be lit up: a long pause, or the reader saying " +
+        "something that is not in the book. Press N where it begins and N again where it ends."),
+      E("li", {}, `When you reach ${Lib.fmt(p.end_ms, 0)}, the end of the five minutes, press “The passage is ` +
+        "finished” at the bottom.")),
+    E("p", { class: "progress" }, E("b", {}, `${Object.keys(answers).length}`), " sentences answered · ",
+      reached === null ? "nothing marked yet" : `marked up to ${Lib.fmt(reached, 0)}`,
+      leftMs === 0 ? " · the end is reached" : leftMs < 60000 ? " · less than a minute to go"
+        : ` · about ${Math.round(leftMs / 60000)} of 5 minutes to go`));
   const list = E("div", { class: "list" }, p.sentences.map((id) => {
     const a = answers[id];
     return E("div", { class: "item" + (id === ui.selected ? " chosen" : ""), id: `p-${id}`,
@@ -599,6 +714,10 @@ function viewPassage() {
     }
     if (here <= ui.pendingStart) { Lib.toast("The end must be after the start.", true); return; }
     const startMs = ui.pendingStart;
+    const length = here - startMs;
+    if ((length < 300 || length > 60000) && !confirm(`Save a stretch of ${(length / 1000).toFixed(1)} seconds ` +
+        `with nothing to highlight, from ${Lib.fmt(startMs, 2)} to ${Lib.fmt(here, 2)}? A saved stretch cannot ` +
+        "be removed.")) return;
     if (await send({ kind: "no_highlight", file: p.file, status: "marked", time_ms: startMs, end_ms: here })) {
       ui.pendingStart = null;
       render();
@@ -674,7 +793,7 @@ function viewRepeats() {
   };
   if (q.kind === "file_first" || q.kind === "file_last") {
     out.push(E("div", { class: "panel" },
-      E("h2", {}, `${q.file}: the ${KIND_LABELS[q.kind]}`),
+      E("h2", {}, `${fileLabel(q.file)}: ${KIND_LABELS[q.kind]}`),
       E("p", {}, "Which sentence is it, and where does its first word begin? Search for it, choose it, and mark it. " +
         "If the file holds no book text, say so."),
       picker(rui, [], () => render()),
@@ -687,7 +806,7 @@ function viewRepeats() {
     const statuses = q.kind === "passage" ? ["marked", "not_read_aloud", "cannot_tell"]
       : ["marked", "not_read_aloud", "cannot_tell", "not_found"];
     out.push(E("div", { class: "panel" },
-      E("h2", {}, `In ${q.file}: ${KIND_LABELS[q.kind]}`),
+      E("h2", {}, `${fileLabel(q.file)}: ${KIND_LABELS[q.kind]}`),
       E("p", {}, "Mark where the first word of this sentence begins."),
       contextView(q.sentence),
       E("p", { class: "small muted" }, `Starting point: ${Lib.fmt(q.start_ms)}, from where the sentence sits in the text.`),

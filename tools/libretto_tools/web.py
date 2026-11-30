@@ -10,13 +10,15 @@ It listens on 127.0.0.1 only. Pages:
 - /preview/  plays a prepared edition, or a timing file with its edition, with the text.
 
 What it serves, and nothing else: the files in web_static/, the audio files of a recording
-(with byte ranges, so the browser can seek), short excerpts of them for the waveform, and the
-JSON the pages ask for. Every file path is resolved and must lie inside the static directory
-or a recording's audio directory.
+(with byte ranges, so the browser can seek), the same files decoded to WAV for playing (see
+web_audio: a browser's position in an MP3 is not exact after a jump), short excerpts for the
+waveform, and the JSON the pages ask for. Every file path is resolved and must lie inside the
+static directory or a recording's audio directory.
 """
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import mimetypes
 import os
@@ -28,7 +30,7 @@ import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import paths, web_audio, web_labels, web_preview
 from .web_labels import LabelError, valid_id
@@ -54,8 +56,10 @@ class App:
         self.data_dir = Path(data_dir).resolve()
         self.static_dir = Path(static_dir).resolve()
         self.editions = dict(editions or {})
+        self.decoded = web_audio.DecodedAudio()
         self._books: dict = {}
         self._lock = threading.Lock()
+        self._decode_failed: set[str] = set()
 
     # files ---------------------------------------------------------------------------------
 
@@ -76,6 +80,54 @@ class App:
         if not path.is_relative_to(self.data_dir):
             raise NotFound
         return path
+
+    def decoded_wav(self, path: Path) -> bytes | None:
+        """The file decoded to WAV for playing, or None when it is to be played as it is (a WAV
+        already, or the decoder is missing or fails, which is then reported once)."""
+        if not self.decoded.needed(path) or str(path) in self._decode_failed:
+            return None
+        try:
+            return self.decoded.wav(path)
+        except web_audio.AudioError as error:
+            if str(path) not in self._decode_failed:
+                self._decode_failed.add(str(path))
+                sys.stderr.write(f"Playing {path.name} undecoded, so times after a jump can be "
+                                 f"off by up to a tenth of a second: {error}\n")
+            return None
+
+    def exact(self, path_name: str, librivox_id: str) -> bool:
+        """Whether the browser will be at the right time after a jump in this file."""
+        if not web_audio.DecodedAudio.needed(Path(path_name)):
+            return True
+        return web_audio.DecodedAudio.available() and str(
+            self.data_dir / "recordings" / librivox_id / "audio" / path_name) not in self._decode_failed
+
+    def play_url(self, librivox_id: str, name: str) -> str:
+        return f"/play/{quote(str(librivox_id), safe='')}/{quote(name, safe='')}"
+
+    def label_state(self, store) -> dict:
+        state = web_labels.page_state(store.book, store.load())
+        lid = str(store.book.librivox_id)
+        for f in state["files"]:
+            f["url"] = self.play_url(lid, f["name"])
+            f["exact"] = self.exact(f["name"], lid)
+        return state
+
+    def for_playing(self, view: dict) -> dict:
+        """A preview with its audio played as the labelling tool plays it."""
+        lid = str(view["librivox_id"])
+        titles = {}
+        try:
+            recording = json.loads((self.data_dir / "recordings" / lid / "recording.json")
+                                   .read_text(encoding="utf-8"))
+            titles = {f["name"]: f.get("section_title", "") for f in recording.get("files", [])}
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        for f in view["files"]:
+            f["url"] = self.play_url(lid, f["name"])
+            f["exact"] = self.exact(f["name"], lid)
+            f.setdefault("section_title", titles.get(f["name"], ""))
+        return view
 
     # books ---------------------------------------------------------------------------------
 
@@ -199,36 +251,40 @@ class Handler(BaseHTTPRequestHandler):
             mimetypes.guess_type(path.name)[0] or "application/octet-stream")
         with open(path, "rb") as handle:
             size = os.fstat(handle.fileno()).st_size
-            try:
-                wanted = web_audio.parse_range(self.headers.get("Range", ""), size)
-            except web_audio.RangeNotSatisfiable:
-                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
-                self.send_header("Content-Range", f"bytes */{size}")
-                self.send_header("Content-Length", "0")
-                self.send_header("Accept-Ranges", "bytes")
-                self.end_headers()
-                return
-            start, end = wanted if wanted else (0, size - 1)
-            length = max(0, end - start + 1)
-            self.send_response(HTTPStatus.PARTIAL_CONTENT if wanted else HTTPStatus.OK)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(length))
+            self._send_ranged(handle, size, content_type, head)
+
+    def _send_ranged(self, handle, size, content_type, head=False):
+        """Send ``handle`` (a file or BytesIO of ``size`` bytes), honouring a Range header."""
+        try:
+            wanted = web_audio.parse_range(self.headers.get("Range", ""), size)
+        except web_audio.RangeNotSatisfiable:
+            self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
             self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            if wanted:
-                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()
-            if head:
-                return
-            handle.seek(start)
-            remaining = length
-            while remaining > 0:
-                block = handle.read(min(CHUNK, remaining))
-                if not block:
-                    break
-                self.wfile.write(block)
-                remaining -= len(block)
+            return
+        start, end = wanted if wanted else (0, size - 1)
+        length = max(0, end - start + 1)
+        self.send_response(HTTPStatus.PARTIAL_CONTENT if wanted else HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if wanted:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        if head:
+            return
+        handle.seek(start)
+        remaining = length
+        while remaining > 0:
+            block = handle.read(min(CHUNK, remaining))
+            if not block:
+                break
+            self.wfile.write(block)
+            remaining -= len(block)
 
     # requests ------------------------------------------------------------------------------
 
@@ -279,12 +335,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(app.inside(app.static_dir, parts[1:]), head)
         if first == "audio" and len(parts) == 3:
             return self._send_file(app.audio_path(parts[1], parts[2]), head)
+        if first == "play" and len(parts) == 3:
+            path = app.audio_path(parts[1], parts[2])
+            wav = app.decoded_wav(path)
+            if wav is None:
+                return self._send_file(path, head)
+            return self._send_ranged(io.BytesIO(wav), len(wav), "audio/wav", head)
         if first == "chunk" and len(parts) == 3:
             path = app.audio_path(parts[1], parts[2])
             start = _int_arg(query, "start_ms")
             end = _int_arg(query, "end_ms")
             try:
-                data, start_ms, kind = web_audio.excerpt(path, start, end)
+                wav = app.decoded_wav(path)
+                if wav is not None:
+                    data, start_ms, kind = web_audio.wav_excerpt(wav, start, end)
+                else:
+                    data, start_ms, kind = web_audio.excerpt(path, start, end)
             except web_audio.NoExcerpt:
                 return self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
                                    "no waveform for this kind of audio file", head)
@@ -301,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) >= 2 and parts[0] == "label":
             store = app.store(parts[1])
             if len(parts) == 2:
-                return self._json(web_labels.page_state(store.book, store.load()), head=head)
+                return self._json(app.label_state(store), head=head)
             if parts[2:] == ["edition"]:
                 return self._json(web_labels.edition_for_page(store.book), head=head)
             if parts[2:] == ["estimate"]:
@@ -318,9 +384,11 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["preview"]:
             return self._json({"previews": web_preview.list_previews(app.data_dir)}, head=head)
         if len(parts) == 3 and parts[0] == "preview" and parts[2] == "pack":
-            return self._json(web_preview.pack_view(app.data_dir, parts[1]), head=head)
+            return self._json(app.for_playing(web_preview.pack_view(app.data_dir, parts[1])),
+                              head=head)
         if len(parts) == 4 and parts[0] == "preview" and parts[2] == "timing":
-            return self._json(web_preview.timing_view(app.data_dir, parts[1], parts[3]), head=head)
+            return self._json(app.for_playing(
+                web_preview.timing_view(app.data_dir, parts[1], parts[3])), head=head)
         raise NotFound
 
     def _post(self, parts):
@@ -356,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
             store.begin_repeats(force=bool(payload.get("force")))
         else:
             raise NotFound
-        return self._json(web_labels.page_state(store.book, store.load()))
+        return self._json(self.app.label_state(store))
 
 
 def _int_arg(query, name) -> int:
@@ -405,9 +473,16 @@ def main(argv=None) -> int:
         data_dir = temporary
     else:
         data_dir = args.data or paths.data_dir()
+        decoder = Path(data_dir) / "build" / "whisper.cpp" / "bin" / "decode16k"
+        if "LIBRETTO_DECODE16K" not in os.environ and decoder.is_file():
+            os.environ["LIBRETTO_DECODE16K"] = str(decoder.resolve())
     server = make_server(data_dir, args.port, editions=editions)
     port = server.server_address[1]
     print(f"Data directory: {Path(data_dir).resolve()}")
+    if not web_audio.DecodedAudio.available():
+        print("Warning: the audio decoder is not built (tools/scripts/build_whisper.sh), so MP3 "
+              "files are played as they are, and a browser's position in them can be off by up "
+              "to a tenth of a second after a jump. Do not label like this.")
     print(f"Labelling tool: http://localhost:{port}/label/")
     print(f"Preview:        http://localhost:{port}/preview/")
     print("Stop with Ctrl+C.", flush=True)
