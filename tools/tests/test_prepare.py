@@ -215,4 +215,4 @@ def test_gutenberg_id_can_be_given(fakes):
 
 
 def test_importer_version_is_read_from_the_importer_source():
-    assert prepare.importer_version() == "0.1.0"
+    assert prepare.importer_version() == "0.2.0"
