@@ -49,18 +49,21 @@ Written by the importer from one source file.
 |---|---|
 | `importer` | Importer version, for example `"0.1.0"`. Any change that can move an offset or a sentence boundary changes it |
 | `source` | `{ "url", "sha256", "kind" }`. `kind` is `"gutenberg-txt"` for now |
-| `text` | The cleaned text as displayed: no Project Gutenberg header, footer or licence; paragraphs unwrapped to single lines; blocks separated by one blank line |
+| `text` | The cleaned text as displayed: no Project Gutenberg header, footer or licence; paragraphs unwrapped to single lines; blocks separated by one blank line. Verse, `other` blocks and headings of several lines keep a line break between their lines |
 | `text_sha256` | Checksum of `text` encoded as UTF-8 |
 | `notices` | Text the importer removed but that must stay on record (source and licence lines), as an array of strings |
 | `blocks` | In order: `{ "kind", "start", "end", "chapter" }`. `kind` is `"heading"`, `"paragraph"`, `"verse"` or `"other"`. `chapter` is an index into `chapters`, or `null` for front matter |
-| `chapters` | In order: `{ "title", "start", "end", "level" }`. A chapter is whatever the source marks as a division: a story in a collection (`level` 1), a chapter inside it (`level` 2) |
+| `chapters` | In order: `{ "title", "start", "end", "level" }`. A chapter is whatever the source marks as a division: a story in a collection (`level` 1), a chapter inside it (`level` 2). A level-1 chapter's `end` covers its level-2 parts, and a block's `chapter` is the innermost one |
+| `emphasis` | `{ "start", "end" }` for each stretch the source marked as emphasised (`_like this_`); the markers themselves are not in `text` |
 | `sentences` | In order: `{ "start", "end", "block", "first_word", "last_word" }` |
 | `words` | In order: `{ "start", "end", "norm", "sentence" }`, by rule N1 |
 
 Rules:
 
 - Blocks do not overlap and are in text order. Every sentence lies inside one block. Every word lies inside one sentence.
-- Sentences of a block, in order, cover all of its words. A heading is one sentence.
+- Sentences of a block, in order, cover all of its words. A heading is one sentence. An `other` block has one sentence per line, and a block with no words has no sentences.
+- Text that is never read aloud (a contents table, a footnote) still has words and sentences; its block kind `other` is how a reader of the file can tell.
+- The source must be valid UTF-8; otherwise the import fails.
 - The same source bytes and the same importer version always give the same file, on a desktop JVM and on Android.
 
 ## 2. Recording: `recording.json`
