@@ -444,7 +444,7 @@ class LiveSteps:
     def audio(self, lid: int):
         from . import prepare
 
-        cached = prepare.recording_state(lid) is None
+        cached = prepare.recording_state(lid, partial_ok=True) is None
         if not cached:
             fetch.fetch_recording(lid, http=self.http, log=self.log, first_only=True)
         return cached, _read(paths.recording_dir(lid) / "recording.json")
@@ -465,7 +465,7 @@ class LiveSteps:
     def locate(self, lid: int, gid: int):
         from . import match
 
-        return _read(match.run(str(lid), METHOD, CONFIG, None, gid))
+        return _read(match.run(str(lid), METHOD, CONFIG, None, gid, partial=True))
 
 
 # --- one recording, and the survey ---------------------------------------------------------------------

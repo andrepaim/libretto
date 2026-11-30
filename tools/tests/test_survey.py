@@ -435,3 +435,34 @@ def test_the_survey_root_links_the_shared_models_and_build(tmp_path):
     (root / "models").mkdir()
     with pytest.raises(survey.SurveyError):
         survey.link_shared(root, shared)
+
+
+# --- the live steps work on a recording fetched in part ----------------------------------------
+
+def test_the_live_steps_say_that_the_recording_is_fetched_in_part(tmp_path, monkeypatch):
+    """The survey fetches only the first file, and `prepare` and `match` refuse such a recording
+    unless they are told it is meant."""
+    from libretto_tools import match, paths, prepare
+
+    monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    folder = paths.recording_dir(7)
+    folder.mkdir(parents=True)
+    (folder / "recording.json").write_text(json.dumps({"partial": True, "files": []}))
+    timing = folder / "timing.json"
+    timing.write_text(json.dumps({"format": 1}))
+    seen = {}
+
+    def recording_state(lid, partial_ok=False):
+        seen["partial_ok"] = partial_ok
+        return None
+
+    def run(*args, **kwargs):
+        seen["partial"] = kwargs.get("partial", False)
+        return timing
+
+    monkeypatch.setattr(prepare, "recording_state", recording_state)
+    monkeypatch.setattr(match, "run", run)
+    steps = survey.LiveSteps(http=object())
+    steps.audio(7)
+    steps.locate(7, 11)
+    assert seen == {"partial_ok": True, "partial": True}
