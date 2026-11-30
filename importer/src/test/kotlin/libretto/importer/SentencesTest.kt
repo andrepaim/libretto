@@ -49,6 +49,121 @@ class SentencesTest {
         check("“Oh!” said I. “No.”", "“Oh!” said I.", "“No.”")
     }
 
+    // A reporting clause after a quotation belongs to its sentence, whatever ends the quotation.
+
+    @Test
+    fun aReportingClauseWithATitledSpeaker() {
+        check("\"Oh!\" Mrs. Bennet cried. \"Lizzy!\"", "\"Oh!\" Mrs. Bennet cried.", "\"Lizzy!\"")
+        // Gutenberg 40745.
+        check(
+            "\"Still on business?\" Mr. Pralinsky observed affably, in a slightly ingratiating tone, playing with his hat.",
+            "\"Still on business?\" Mr. Pralinsky observed affably, in a slightly ingratiating tone, playing with his hat.",
+        )
+    }
+
+    @Test
+    fun aReportingClauseAfterAPeriodInsideTheQuotation() = check(
+        // Gutenberg 11.
+        "“It’s the first position in dancing.” Alice said; but was dreadfully puzzled by the whole thing, and longed to change the subject.",
+        "“It’s the first position in dancing.” Alice said; but was dreadfully puzzled by the whole thing, and longed to change the subject.",
+    )
+
+    @Test
+    fun reportingVerbsBeyondSaidAndCried() {
+        // Gutenberg 40745, 36034, 11 and 98.
+        check("\"Enough!\" Klinevitch decided. \"I see there is excellent material.\"", "\"Enough!\" Klinevitch decided.", "\"I see there is excellent material.\"")
+        check("\"Who denies it!\" I hastened to answer. \"Anything may happen.\"", "\"Who denies it!\" I hastened to answer.", "\"Anything may happen.\"")
+        check("“Stupid things!” Alice began in a loud, indignant voice.", "“Stupid things!” Alice began in a loud, indignant voice.")
+        check("\"But how about Ivan Matveitch?\" I put in, after letting the old man babble on.", "\"But how about Ivan Matveitch?\" I put in, after letting the old man babble on.")
+        check("“Was it dreaded by him?” Mr. Lorry ventured to ask.", "“Was it dreaded by him?” Mr. Lorry ventured to ask.")
+        check("“An invitation from the Queen to play croquet.” The Frog-Footman repeated, in the same solemn tone.", "“An invitation from the Queen to play croquet.” The Frog-Footman repeated, in the same solemn tone.")
+    }
+
+    @Test
+    fun aPronounOtherThanIAfterAQuotationStartsASentence() = check(
+        // Gutenberg 11 and 98.
+        "“I suppose they are the jurors.” She said this last word two or three times over to herself. “Very much.” He said it with an involuntary shudder.",
+        "“I suppose they are the jurors.”", "She said this last word two or three times over to herself.", "“Very much.”", "He said it with an involuntary shudder.",
+    )
+
+    @Test
+    fun indirectSpeechAfterAQuotationStartsASentence() = check(
+        "\"I fancied just before morning two men kept talking close by me.\" Okeanov said that he recognized Zimoveykin.",
+        "\"I fancied just before morning two men kept talking close by me.\"", "Okeanov said that he recognized Zimoveykin.",
+    )
+
+    @Test
+    fun aClauseThatIntroducesTheNextQuotationStartsASentence() = check(
+        // Gutenberg 98.
+        "Defarge went back to the counter, and said, “Certainly, a little like.” Madame sternly retorted, “I tell you a good deal like.” " +
+            "Jacques Three pacifically remarked, “He is so much in your mind, see you, madame.”",
+        "Defarge went back to the counter, and said, “Certainly, a little like.”", "Madame sternly retorted, “I tell you a good deal like.”",
+        "Jacques Three pacifically remarked, “He is so much in your mind, see you, madame.”",
+    )
+
+    @Test
+    fun aClauseThatContinuesTheSameQuotationStaysInItsSentence() {
+        // Gutenberg 40745 and 36034.
+        check(
+            "\"Upon my word, Timofey Semyonitch!\" I cried, \"you are demanding almost supernatural self-sacrifice.\"",
+            "\"Upon my word, Timofey Semyonitch!\" I cried, \"you are demanding almost supernatural self-sacrifice.\"",
+        )
+        check("'My benefactor!' I cried, 'I've wronged you.'", "'My benefactor!' I cried, 'I've wronged you.'")
+        check("\"And, and ...\" Vasya went on, \"I have never spoken to you of this.\"", "\"And, and ...\" Vasya went on, \"I have never spoken to you of this.\"")
+    }
+
+    @Test
+    fun aNameAfterAQuotationWithoutAReportingVerbStartsASentence() {
+        check("\"Aïe!\" The lady dashed downstairs.", "\"Aïe!\"", "The lady dashed downstairs.")
+        check("“Am I not?” Mr. Lorry opened his eyes.", "“Am I not?”", "Mr. Lorry opened his eyes.")
+        check("\"Nothing, I just mentioned it!\" Emelyanoushka, my boy, I thought.", "\"Nothing, I just mentioned it!\"", "Emelyanoushka, my boy, I thought.")
+    }
+
+    @Test
+    fun aFreeStandingEllipsisThatClosesAQuotationEndsTheSentence() {
+        // Gutenberg 40745.
+        check(
+            "\"Unique opportunity! Fine tea, from our own plantations ...\" I made a nice little sum.",
+            "\"Unique opportunity!", "Fine tea, from our own plantations ...\"", "I made a nice little sum.",
+        )
+        check("\"A shout ... some one shouted: 'wolf' ...\" I faltered out.", "\"A shout ... some one shouted: 'wolf' ...\" I faltered out.")
+    }
+
+    @Test
+    fun aDashDirectlyAfterTheEndOfASentenceStartsTheNext() {
+        // Gutenberg 11 and 40745.
+        check(
+            "“Where’s the other ladder?—Why, I hadn’t to bring but one; Bill’s got the other—Bill! fetch it here, lad!—Here, put ’em up at this corner.”",
+            "“Where’s the other ladder?", "—Why, I hadn’t to bring but one; Bill’s got the other—Bill! fetch it here, lad!", "—Here, put ’em up at this corner.”",
+        )
+        check(
+            "And what did I behold! I saw--oh, heavens!--I saw the luckless Ivan Matveitch.",
+            "And what did I behold!", "I saw--oh, heavens!", "--I saw the luckless Ivan Matveitch.",
+        )
+        check("\"Well,\" said I.--\"Then go.\"", "\"Well,\" said I.", "--\"Then go.\"")
+    }
+
+    @Test
+    fun aDashAfterAnAbbreviationDoesNotEndASentence() {
+        check("P.S.--My little boy has been ailing for the last week.", "P.S.--My little boy has been ailing for the last week.")
+        check("He spoke to Mr.--Smith, I think.", "He spoke to Mr.--Smith, I think.")
+    }
+
+    @Test
+    fun titlesInCapitals() = check(
+        // Gutenberg 1661.
+        "“MY DEAR MR. SHERLOCK HOLMES,—You really did it very well. You took me in completely.”",
+        "“MY DEAR MR. SHERLOCK HOLMES,—You really did it very well.", "You took me in completely.”",
+    )
+
+    @Test
+    fun aTimeBeforeACapitalEndsTheSentence() {
+        // Ambiguous from the characters alone. Sentence-final "p.m." is the usual case, and a
+        // missed boundary would merge two sentences into one highlight.
+        check("The train left at 9.15 p.m. We followed it.", "The train left at 9.15 p.m.", "We followed it.")
+        check("It was 9 p.m. on Monday.", "It was 9 p.m. on Monday.")
+    }
+
     @Test
     fun aQuotationEndingASentence() = check(
         "\"I will go.\" He went. \"Will you?\" She would not.",

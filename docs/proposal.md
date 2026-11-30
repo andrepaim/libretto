@@ -1,6 +1,6 @@
 # Libretto: proposal and plan
 
-Status: proposal, revision 3, 30 November 2026. Nothing is built yet.
+Status: proposal, revision 3, 30 November 2026. Phase 0 is under way on the branch `phase-0`; no app code exists yet.
 
 This revision follows three rounds of review against the DistillPod code (commit `8b204f7`, version 0.39.0-alpha.1) and the speech library it pins (whisper.cpp `482279b`). What changed is listed in [appendix B](#appendix-b-what-changed-since-the-first-version). The owner's first decisions, made the same day, are recorded in [section 12](#12-decisions-for-the-owner).
 
@@ -65,6 +65,8 @@ This is from store listings and web pages on 30 November 2026, not from using th
 | LibriVox player apps on Android | Browse and play the catalog | Listening only, as far as I know; today's search returned no Android listing to confirm it |
 | Storyteller (self-hosted) | Matches the user's own e-book and audiobook | Needs a server and the user's own files |
 | Lectern (Android) | Reads e-books aloud with sentence highlighting | Synthetic voice, not human narration |
+
+The Phase 0 desk check ([phase0-desk-checks.md](phase0-desk-checks.md), section 4) found this table incomplete. Mimesa, on Android, lists LibriVox recordings with "synced text highlighting", and HushBook can now follow a real e-book the user adds. Whether either shows the real text for the free catalog with no setup is not known from their listings. The hands-on look settles it.
 
 Read-along is therefore **not new**. What appears to be open on Android is the combination: the free catalog, the real text, no setup, no ads, open source, and an AI companion that runs on the user's own ChatGPT account. If the hands-on look in Phase 0 finds an Android app that already does all of that well, the proposal should be reconsidered.
 
@@ -409,7 +411,7 @@ Three points are open and belong to the owner:
 | The field is not empty | Others do read-along | Hands-on comparison in Phase 0; compete on real text, free catalog and polish |
 | Two apps for one maintainer | Each fix twice | Record where copied code came from; shared-modules decision at Phase 6 |
 | GPL obligations are missed | Copied code carries them from the first shared build | Publish matching source with every build given to others |
-| The name | "Libretto" is a common word | Web search found no current app in this category; trademark registers not checked yet |
+| The name | "Libretto" is a common word, and the name is taken in this category: Google Play lists a reading and study app called "Libretto" under Books & Reference, and the App Store an e-book reader called "Libretto: Read & Study" (found on 30 November 2026, see [phase0-desk-checks.md](phase0-desk-checks.md), section 3) | The owner decides on the name before anything is published. The trademark registers still have to be searched by hand |
 
 ## 11. Plan
 
@@ -497,6 +499,20 @@ The floor for a single work is 80% and not 90% because it rests on 30 sentences.
 The cost limit is tight on purpose. For a book of 4.8 hours in 19 audio files it allows about 14 minutes, or 45 seconds a file. If the checklist cannot be done in that time, either the checklist relies more on the automatic report or fewer books are prepared. The pilot shows which.
 
 "Stop" ends the work on matching the real text. It does not end the project. The owner decided that the product then uses transcripts made from the audio, as DistillPod does: the text on screen is what was recognised, phrase by phrase, so it is always in step with the voice, and the AI companion works from it. What that product looks like is in section 7.
+
+**How the tools read the rule.** Building the scoring tools showed places where the wording above can be read two ways. The tools (`libretto_tools.score`) take the readings below. They are confirmed by the owner together with the numbers, before the test set is opened.
+
+- *Main score.* The first 30 marked sentences count, in the order of the list. "Within one second" includes exactly 1.000 seconds. Repeated labels are used only for the repeat agreement.
+- *The error that 95% stay under.* Taken over all 30 sentences, with a sentence that was not placed, or placed in another file, counted as an error without limit. If such a sentence falls at the 95% mark, the figure is reported as "more than 5% not placed".
+- *Wrong screen in the passage.* Measured from the first marked sentence start in the passage to the end of the passage, because what is being read before the first mark is not known. A sentence highlighted during a stretch marked "nothing should be highlighted" counts as wrong. A run of exactly 10 seconds passes.
+- *Sampled placement.* A file's first and last sentence are the first and last, in time order, that the edition places in that file. The middle sentence is right if it is the one on screen at the marked time, within one sentence. A file marked as holding only a notice is right only if nothing is placed in it. A boundary the listener marked "cannot tell" or "not found" is counted as not checked, not as wrong.
+- *Repeat agreement.* The 90% is taken over all repeated labels of the batch together, not work by work. A batch with no repeats is not valid.
+- *Step 1.* Applied to every test work, accepted or not. A work with no five-minute passage or no file-boundary labels makes the measurement not valid.
+- *Step 2.* A control with no result counts as failed. A checking cost of exactly 3.0 minutes per hour passes.
+- *Step 3.* "A perfect score on the four reserve works" means all four accepted with 30 of 30. When the reserve is run, step 1 is applied to the reserve works and step 2 to all ten.
+- *Step 4.* The phone route has no skip and no cost condition, because nobody checks it. Its controls are run with its own configuration; the prepared route's control results do not count for it.
+- *Coarse placement.* The place is estimated by word count, in a straight line between the marked starts of the first and last sentence of the file. A positive error means the estimate is ahead of the listener, which is the direction that can give the story away.
+- *Labelling.* A title spoken only inside the LibriVox announcement is not the book's first sentence in that file. The first sentence is where the reading itself begins.
 
 **Also in this phase.**
 
@@ -722,6 +738,11 @@ After the owner's second set of decisions:
 
 - The AI companion is built right after the one-book app and before the catalog. The phases were renumbered: AI companion is Phase 3, catalog and player Phase 4, reading and the prepared set Phase 5, the phone route Phase 6.
 - A "stop" in Phase 0 no longer ends the project. The product then uses transcripts made from the audio.
+
+During Phase 0:
+
+- The rule's readings that the scoring tools had to choose are written out in section 11, for the owner to confirm with the numbers.
+- Appendix A notes that LibriVox's own section count is not reliable.
 
 After the owner's first decisions:
 

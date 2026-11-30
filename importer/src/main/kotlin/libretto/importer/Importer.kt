@@ -5,13 +5,13 @@ import java.security.MessageDigest
 /**
  * Turns one Project Gutenberg plain-text file into an [Edition] (docs/formats.md section 1).
  *
- * The result depends only on the bytes and on [VERSION]: no clock, locale, default charset or
- * platform text routine is consulted. The few Unicode table lookups are listed in [Chars] and
- * [Norm].
+ * The result depends only on the bytes and on [VERSION]: no clock, locale, character set or
+ * platform text routine is consulted. Character data comes from the importer's own tables for one
+ * pinned Unicode version ([Chars], [Norm], [UnicodeTables]) and UTF-8 from [Utf8].
  */
 object Importer {
     /** Any change that can move an offset or a sentence boundary changes this. */
-    const val VERSION = "0.1.0"
+    const val VERSION = "0.2.0"
     const val KIND = "gutenberg-txt"
 
     fun import(bytes: ByteArray, sourceUrl: String): Edition {
@@ -64,7 +64,7 @@ object Importer {
             importer = VERSION,
             source = Source(sourceUrl, sourceSha, KIND),
             text = full,
-            textSha256 = sha256Hex(full.toByteArray(Charsets.UTF_8)),
+            textSha256 = sha256Hex(Utf8.encode(full)),
             notices = body.notices,
             blocks = blocks,
             chapters = chapters,

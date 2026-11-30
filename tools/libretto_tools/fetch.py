@@ -1,7 +1,9 @@
 """Fetch a LibriVox recording, a Project Gutenberg text, or a speech model, recording every input.
 
-    python -m libretto_tools.fetch recording <librivox_id>   -> recordings/<id>/recording.json and audio/
+    python -m libretto_tools.fetch recording <librivox_id> [--first-file]
+                                                             -> recordings/<id>/recording.json and audio/
     python -m libretto_tools.fetch text <gutenberg_id>       -> texts/<id>/source.txt and source.json
+                                                                (from the first of MIRRORS that serves it in time)
     python -m libretto_tools.fetch model <tiny|base>         -> models/ggml-<id>.bin
 
 Audio files are the ones LibriVox's `listen_url` names. Their size, SHA-1 and MD5 must equal what the
@@ -27,7 +29,18 @@ from . import paths
 
 USER_AGENT = "libretto-phase0/0.1"
 PAUSE_S = 1.0
-MIRROR = "https://aleph.pglaf.org"
+# Project Gutenberg mirrors, tried in this order; never gutenberg.org itself. Each was checked on
+# 2026-11-30 to serve book 40745 (40745-0.txt) with the SHA-256 recorded when it was first fetched
+# (abd682b5...5165) and the same Last-Modified; aleph.pglaf.org, the first mirror used, served it at
+# about 1.7 KB/s that day and is last. A mirror that does not answer, answers with an error, or does not
+# deliver the whole file within TEXT_TIME_LIMIT_S is passed over for the next.
+MIRRORS = (
+    "https://mirrors.xmission.com/gutenberg",
+    "https://mirror.csclub.uwaterloo.ca/gutenberg",
+    "https://www.mirrorservice.org/sites/ftp.ibiblio.org/pub/docs/books/gutenberg",
+    "https://aleph.pglaf.org",
+)
+TEXT_TIME_LIMIT_S = 60.0
 LIBRIVOX_API = "https://librivox.org/api/feed/audiobooks/?id={id}&format=json&extended=1"
 ARCHIVE_METADATA = "https://archive.org/metadata/{identifier}"
 MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{id}.bin"
@@ -50,24 +63,38 @@ class ChecksumMismatch(FetchError):
 # --- HTTP ---------------------------------------------------------------------------------------
 
 class _Response:
-    def __init__(self, status: int, headers: dict[str, str], raw):
+    def __init__(self, status: int, headers: dict[str, str], raw, done=None):
         self.status = status
         self.headers = headers
         self._raw = raw
+        self._done = done
+
+    def _finished(self) -> None:
+        if self._done:
+            self._done()
 
     @property
     def body(self) -> bytes:
-        return self._raw.read() if self._raw else b""
+        data = self._raw.read() if self._raw else b""
+        self._finished()
+        return data
 
     def iter_chunks(self, size: int = 1 << 16) -> Iterator[bytes]:
         if not self._raw:
             return
-        while chunk := self._raw.read(size):
-            yield chunk
+        try:
+            while chunk := self._raw.read(size):
+                yield chunk
+        finally:
+            self._finished()
 
 
 class Http:
-    """A polite client: fixed User-Agent, a pause between requests, redirects followed."""
+    """A polite client: fixed User-Agent, a pause between requests, redirects followed.
+
+    The pause is counted from the end of the previous answer: from its last byte when the body was
+    read, otherwise from its headers. A large answer can stream for many seconds after its headers,
+    and counting from them would send the next request with no gap at all."""
 
     def __init__(self, pause_s: float = PAUSE_S, timeout_s: float = 60.0):
         self.pause_s = pause_s
@@ -86,7 +113,10 @@ class Http:
             raw, status = error, error.code
         finally:
             self._last = time.monotonic()
-        return _Response(status, dict(raw.headers.items()), raw)
+        return _Response(status, dict(raw.headers.items()), raw, done=self._mark)
+
+    def _mark(self) -> None:
+        self._last = time.monotonic()
 
 
 def _header(response, name: str) -> str | None:
@@ -143,6 +173,10 @@ def parse_librivox(response: dict) -> dict:
     stated = int(stated) if str(stated or "").isdigit() else None
     files, identifiers = [], set()
     for index, section in enumerate(sections):
+        if not section.get("listen_url"):
+            # a project still in progress lists its sections before their audio exists (22985)
+            raise FetchError(f"section {section['section_number']} has no audio address (listen_url is "
+                             f"{section.get('listen_url')!r}): the recording is not published yet")
         identifier, name = split_listen_url(section["listen_url"])
         identifiers.add(identifier)
         files.append({
@@ -264,8 +298,12 @@ def download(http, url: str, dest: Path, expected: dict, fields=("size", "sha1",
 # --- commands -----------------------------------------------------------------------------------
 
 def fetch_recording(librivox_id: int, http=None, measure: Callable[[Path], int] | None = None,
-                    log: Callable[[str], None] = lambda s: None) -> Path:
-    """Write recordings/<id>/recording.json and download the audio files it lists."""
+                    log: Callable[[str], None] = lambda s: None, first_only: bool = False) -> Path:
+    """Write recordings/<id>/recording.json and download the audio files it lists.
+
+    With ``first_only`` only the first file in listening order is downloaded. ``files`` then holds
+    that one file, ``partial`` is true, and ``not_fetched`` lists every other file the catalog lists,
+    as LibriVox gives it (nothing about them was downloaded or measured)."""
     http = http or Http()
     if measure is None:
         from .audio import duration_ms as measure
@@ -279,7 +317,17 @@ def fetch_recording(librivox_id: int, http=None, measure: Callable[[Path], int] 
     out_dir = paths.recording_dir(librivox_id)
     audio_dir = out_dir / "audio"
     files = []
-    for f in book["files"]:
+    wanted = book["files"][:1] if first_only else book["files"]
+    left_out = [{
+        "index": f["index"],
+        "name": f["name"],
+        "url": f["url"],
+        "section_number": f["section_number"],
+        "section_title": f["section_title"],
+        "readers": f["readers"],
+        "librivox_playtime_s": f["playtime_s"],
+    } for f in book["files"][len(wanted):]]
+    for f in wanted:
         expected = archive.get(f["name"])
         if expected is None:
             raise FetchError(f"{f['name']} is not in the Archive metadata of {book['ia_identifier']}")
@@ -311,27 +359,46 @@ def fetch_recording(librivox_id: int, http=None, measure: Callable[[Path], int] 
         "fetched_at": _now(),
         "sources": {"librivox": api_url, "archive_metadata": meta_url},
         "librivox_num_sections": book["librivox_num_sections"],
+        "files_listed": len(book["files"]),
+        "partial": bool(left_out),
         "files": files,
+        "not_fetched": left_out,
     }
-    if book["librivox_num_sections"] not in (None, len(files)):
-        print(f"note: LibriVox states {book['librivox_num_sections']} sections but lists {len(files)}; "
-              f"fetched the {len(files)} listed", file=sys.stderr)
+    listed = len(book["files"])
+    if book["librivox_num_sections"] not in (None, listed):
+        print(f"note: LibriVox states {book['librivox_num_sections']} sections but lists {listed}; "
+              f"fetched {len(files)} of the {listed} listed", file=sys.stderr)
     path = out_dir / "recording.json"
     _write_json(path, record)
     return path
 
 
-def mirror_candidates(gutenberg_id: int) -> list[str]:
-    """Addresses to try, in order. The directory is every digit but the last, then the id
+def mirror_candidates(gutenberg_id: int, mirror: str) -> list[str]:
+    """Addresses to try on one mirror, in order. The directory is every digit but the last, then the id
     (40745 -> 4/0/7/4/40745); an id of one digit lives under 0/."""
     digits = str(int(gutenberg_id))
     head = "/".join(digits[:-1]) or "0"
-    base = f"{MIRROR}/{head}/{digits}/"
+    base = f"{mirror}/{head}/{digits}/"
     return [f"{base}{digits}-0.txt", f"{base}{digits}.txt", f"{base}{digits}-8.txt"]
 
 
-def fetch_text(gutenberg_id: int, http=None, log: Callable[[str], None] = lambda s: None) -> Path:
-    """Write texts/<id>/source.txt (bytes as fetched) and source.json (address, size, SHA-256)."""
+def _read_within(response, deadline: float, clock) -> bytes | None:
+    """The whole body, or None if it is not all there by `deadline`."""
+    parts = []
+    for chunk in response.iter_chunks():
+        parts.append(chunk)
+        if clock() > deadline:
+            return None
+    return b"".join(parts)
+
+
+def fetch_text(gutenberg_id: int, http=None, mirrors=MIRRORS, time_limit_s: float = TEXT_TIME_LIMIT_S,
+               clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] = lambda s: None) -> Path:
+    """Write texts/<id>/source.txt (bytes as fetched) and source.json (address, mirror, size, SHA-256).
+
+    Mirrors are tried in order. On each, the file names are tried in order while the mirror answers
+    404; any other answer, a failure to connect, or a file not delivered within `time_limit_s` moves
+    on to the next mirror. Every attempt is recorded in `tried`."""
     out_dir = paths.text_dir(gutenberg_id)
     source, meta_path = out_dir / "source.txt", out_dir / "source.json"
     if source.exists() and meta_path.exists():
@@ -339,13 +406,28 @@ def fetch_text(gutenberg_id: int, http=None, log: Callable[[str], None] = lambda
         if file_digests(source)["sha256"] == meta.get("sha256"):
             log(f"cached  {source}")
             return source
-    http = http or Http()
+    http = http or Http(timeout_s=time_limit_s)
     tried = []
-    for url in mirror_candidates(gutenberg_id):
-        response = _with_ua(http, url)
-        tried.append({"url": url, "status": response.status})
-        if response.status == 200:
-            body = response.body
+    for mirror in mirrors:
+        for url in mirror_candidates(gutenberg_id, mirror):
+            start = clock()
+            attempt = {"url": url, "status": None, "error": None}
+            tried.append(attempt)
+            try:
+                response = _with_ua(http, url)
+                attempt["status"] = response.status
+                body = _read_within(response, start + time_limit_s, clock) if response.status == 200 else None
+            except OSError as error:  # includes failures to connect and socket time-outs
+                attempt["error"] = f"{type(error).__name__}: {error}"
+                body = None
+            attempt["elapsed_ms"] = round((clock() - start) * 1000)
+            if attempt["status"] == 404:
+                continue
+            if attempt["status"] == 200 and body is None and attempt["error"] is None:
+                attempt["error"] = f"time limit of {time_limit_s:g} s passed before the file was complete"
+            if body is None:
+                log(f"skip    {mirror}: {attempt['error'] or 'HTTP ' + str(attempt['status'])}")
+                break
             out_dir.mkdir(parents=True, exist_ok=True)
             tmp = source.with_suffix(".txt.part")
             tmp.write_bytes(body)
@@ -354,6 +436,7 @@ def fetch_text(gutenberg_id: int, http=None, log: Callable[[str], None] = lambda
                 "format": 1,
                 "gutenberg_id": int(gutenberg_id),
                 "url": url,
+                "mirror": mirror,
                 "variant": url.rsplit("/", 1)[1].removeprefix(str(int(gutenberg_id))),
                 "size": len(body),
                 "sha256": hashlib.sha256(body).hexdigest(),
@@ -364,9 +447,8 @@ def fetch_text(gutenberg_id: int, http=None, log: Callable[[str], None] = lambda
             })
             log(f"fetched {url}")
             return source
-        if response.status != 404:
-            raise FetchError(f"HTTP {response.status} for {url}")
-    raise FetchError(f"no text file for Gutenberg {gutenberg_id} on the mirror: tried {[t['url'] for t in tried]}")
+    raise FetchError(f"no text file for Gutenberg {gutenberg_id} on any mirror: "
+                     + "; ".join(f"{t['url']} -> {t['error'] or t['status']}" for t in tried))
 
 
 def model_path(model_id: str) -> Path:
@@ -384,14 +466,17 @@ def fetch_model(model_id: str, http=None, models: dict = MODELS, log: Callable[[
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m libretto_tools.fetch", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="what", required=True)
-    sub.add_parser("recording").add_argument("librivox_id", type=int)
+    recording = sub.add_parser("recording")
+    recording.add_argument("librivox_id", type=int)
+    recording.add_argument("--first-file", action="store_true",
+                           help="download only the first audio file in listening order (recording.json says so)")
     sub.add_parser("text").add_argument("gutenberg_id", type=int)
     sub.add_parser("model").add_argument("model_id", choices=sorted(MODELS))
     args = parser.parse_args(argv)
     log = lambda s: print(s, file=sys.stderr)
     try:
         if args.what == "recording":
-            print(fetch_recording(args.librivox_id, log=log))
+            print(fetch_recording(args.librivox_id, log=log, first_only=args.first_file))
         elif args.what == "text":
             print(fetch_text(args.gutenberg_id, log=log))
         else:

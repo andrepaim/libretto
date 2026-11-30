@@ -27,13 +27,21 @@ internal class Layout(val blocks: List<LBlock>, val chapters: List<LChapter>)
  * 4. Levels: the highest rank that contains lower-ranked headings is level 1 and the headings
  *    below it level 2; without such a rank every heading is level 1. A numbered division (BOOK,
  *    "I. A SCANDAL IN BOHEMIA") needs to contain others once, an unnumbered title twice. Only two
- *    levels exist: a third, deeper kind of heading also becomes level 2.
+ *    levels exist: a third, deeper kind of heading also becomes level 2. In a collection whose
+ *    works have parts, the titles rank above the parts ([worksAboveParts]).
+ *
+ * Bracketed notes (illustrations, footnotes), credits, a transcriber's note and the publisher's
+ * matter after a final printer's imprint are `other`; the `/* ... */` transcription markup of
+ * some files is removed from its line ([unmark]).
  *
  * Every test here is on explicit characters; letter case comes from [Chars].
  */
 internal object Structure {
     /** Lower is higher in the hierarchy. */
     object Rank {
+        /** A titled work of a collection whose own divisions are parts (see [worksAboveParts]). */
+        const val WORK = -10
+        const val NONE = Int.MIN_VALUE
         const val VOLUME = 0
         const val BOOK = 10
         const val PART = 20
@@ -77,6 +85,22 @@ internal object Structure {
     private val creditPrefixes = listOf(
         "PRODUCED BY", "E-TEXT PREPARED BY", "ETEXT PREPARED BY", "THIS EBOOK WAS PRODUCED BY", "THIS ETEXT WAS PRODUCED BY",
         "TRANSCRIBED FROM", "TRANSCRIBER'S NOTE", "TRANSCRIBER’S NOTE", "[TRANSCRIBER'S NOTE", "[TRANSCRIBER’S NOTE",
+        "PRINTED IN ", "PRINTED BY ",
+    )
+    private val transcriberTitles = setOf("TRANSCRIBER'S NOTE", "TRANSCRIBER'S NOTES", "TRANSCRIBER’S NOTE", "TRANSCRIBER’S NOTES")
+
+    /** Bracketed notes that are not the book's text: illustrations, footnotes, transcribers' notes. */
+    private val notePrefixes = listOf(
+        "[ILLUSTRATION", "[FOOTNOTE", "[TRANSCRIBER", "[NOTE", "[SIDENOTE", "[EDITOR", "[DECORATION", "[FRONTISPIECE",
+        "[IMAGE", "[PICTURE", "[PLATE", "[MUSIC", "[TABLE", "[BLANK PAGE", "[COPYRIGHT",
+    )
+
+    /** The directives of the `/* ... */` transcription markup (Gutenberg 1342). */
+    private val markupDirectives = setOf("NIND", "IND", "RIGHT", "LEFT", "CENTER", "CENTRE")
+    private val ordinals = setOf(
+        "FIRST", "SECOND", "THIRD", "FOURTH", "FIFTH", "SIXTH", "SEVENTH", "EIGHTH", "NINTH", "TENTH",
+        "ELEVENTH", "TWELFTH", "THIRTEENTH", "FOURTEENTH", "FIFTEENTH", "SIXTEENTH", "SEVENTEENTH",
+        "EIGHTEENTH", "NINETEENTH", "TWENTIETH",
     )
     private val numberWords = listOf(
         "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN", "ELEVEN", "TWELVE",
@@ -221,9 +245,9 @@ internal object Structure {
         val counts = IntArray(2)
         var i = 0
         while (i < s.length) {
-            val c = s.codePointAt(i)
+            val c = Chars.codeAt(s, i)
             if (Chars.isUpper(c)) counts[0]++ else if (Chars.isLower(c)) counts[1]++
-            i += Character.charCount(c)
+            i += Chars.charCount(c)
         }
         return counts
     }
@@ -245,12 +269,12 @@ internal object Structure {
             var first = -1
             var i = 0
             while (i < w.length) {
-                val c = w.codePointAt(i)
+                val c = Chars.codeAt(w, i)
                 if (Chars.isLetter(c)) {
                     if (first < 0) first = c
                     letters++
                 }
-                i += Character.charCount(c)
+                i += Chars.charCount(c)
             }
             if (letters >= 4) {
                 long++
@@ -266,7 +290,7 @@ internal object Structure {
         r.clean.size <= maxLines && r.clean.all { it.length in 1..60 } && lastChar(r.clean.last()) != ',' && lastChar(r.clean.last()) != ';'
 
     private fun headOf(r: Raw): Head? {
-        if (r.cls != Cls.TEXT) return null
+        if (r.cls != Cls.TEXT || r.trimmed[0].startsWith("[")) return null
         if (!headingShaped(r, 3)) return null
         val first = r.clean[0]
         val title = r.clean.joinToString(" ")
@@ -279,13 +303,18 @@ internal object Structure {
             val rest = first.substring(i)
             if (r.clean.size == 1 && (rest.isEmpty() || rest == ".")) return Head(Pattern.NUMERAL, Rank.NUMERAL, title)
             if (rest.startsWith(". ") && rest.length > 2) {
-                val c = rest.codePointAt(2)
+                val c = Chars.codeAt(rest, 2)
                 if (Chars.isUpper(c) || rest[2] == '"' || rest[2] == '“') return Head(Pattern.NUMBERED_TITLE, Rank.NUMBERED_TITLE, title)
             }
         }
         val u = Chars.asciiUpper(first)
         val bare = if (u.endsWith(".")) u.substring(0, u.length - 1) else u
         if (r.clean.size == 1 && bare in named) return Head(Pattern.NAMED, Rank.TITLE, title)
+        // "FIRST NIGHT", "SECOND NIGHT": an ordinal and one word, in capitals, numbers a division.
+        val space = first.indexOf(' ')
+        if (r.clean.size == 1 && space > 0 && first.indexOf(' ', space + 1) < 0 && isCapitals(first) && first.substring(0, space) in ordinals) {
+            return Head(Pattern.NUMERAL, Rank.CHAPTER, title)
+        }
         if (r.clean.all { isCapitals(it) }) return Head(Pattern.CAPITALS, Rank.TITLE, title)
         return null
     }
@@ -342,7 +371,23 @@ internal object Structure {
 
     // ---- Raw blocks ----------------------------------------------------------------------------
 
-    private fun rawBlocks(lines: List<String>): List<Raw> {
+    /**
+     * A line of the `/* ... */` transcription markup without its markers and directive
+     * (`/* NIND “My dear friend, */` is `“My dear friend,`), keeping its indentation; a line of
+     * markers alone becomes blank.
+     */
+    private fun unmark(line: String): String {
+        val t = Chars.trim(line)
+        if (t == "/*" || t == "*/") return ""
+        if (t.length < 4 || !t.startsWith("/*") || !t.endsWith("*/")) return line
+        var inner = Chars.trim(t.substring(2, t.length - 2))
+        val space = inner.indexOf(' ')
+        if (space > 0 && inner.substring(0, space) in markupDirectives) inner = Chars.trim(inner.substring(space + 1))
+        return if (inner.isEmpty()) "" else line.substring(0, Chars.leadingSpaces(line)) + inner
+    }
+
+    private fun rawBlocks(source: List<String>): List<Raw> {
+        val lines = source.map { unmark(it) }
         val blocks = ArrayList<Raw>()
         var gap = 0
         var current = ArrayList<String>()
@@ -389,12 +434,28 @@ internal object Structure {
         return out
     }
 
+    /** A bracketed note (`[Illustration: ...]`, `[Footnote 1: ...]`, `[1] ...`), not text of the book. */
+    private fun isNote(r: Raw): Boolean {
+        val u = Chars.asciiUpper(r.clean[0])
+        if (notePrefixes.any { u.startsWith(it) }) return true
+        // A footnote's body under its mark: "[1] The author...", "[A] ...".
+        val close = u.indexOf(']')
+        return close in 2..4 && (1 until close).all { Chars.isAsciiDigit(u[it]) || Chars.isAsciiUpper(u[it]) }
+    }
+
+    private fun isTranscriberTitle(r: Raw): Boolean {
+        if (r.clean.size != 1) return false
+        var u = Chars.asciiUpper(r.clean[0])
+        if (u.endsWith(":") || u.endsWith(".")) u = u.substring(0, u.length - 1)
+        return u in transcriberTitles
+    }
+
     private fun classify(blocks: List<Raw>) {
         for (r in blocks) {
             val u = Chars.asciiUpper(r.clean[0])
             r.cls = when {
                 r.trimmed.all { isSeparator(it) } -> Cls.SEPARATOR
-                r.trimmed[0].startsWith("[") -> Cls.BRACKET
+                r.trimmed[0].startsWith("[") && isNote(r) -> Cls.BRACKET
                 creditPrefixes.any { u.startsWith(it) } -> Cls.CREDIT
                 r.clean.size == 1 && u in endWords -> Cls.END
                 isContentsTitle(r) -> Cls.CONTENTS
@@ -419,6 +480,23 @@ internal object Structure {
                 if (blocks[i].cls == Cls.CONTENTS) blocks[i].inContents = true
                 i++
             }
+        }
+        // A transcriber's note under its own title takes the blocks that follow it closely.
+        i = 0
+        while (i < blocks.size) {
+            if (blocks[i].cls == Cls.CREDIT && isTranscriberTitle(blocks[i])) {
+                var j = i + 1
+                while (j < blocks.size && blocks[j].gap <= 2) blocks[j++].cls = Cls.CREDIT
+                i = j
+            } else {
+                i++
+            }
+        }
+        // A printer's imprint followed by no prose ends the book: what follows it (a publisher's
+        // list of other titles) is not the book's text either.
+        val imprint = blocks.indexOfLast { it.cls == Cls.CREDIT && Chars.asciiUpper(it.clean[0]).startsWith("PRINTED ") }
+        if (imprint >= 0 && (imprint + 1 until blocks.size).none { blocks[it].cls == Cls.TEXT && isProse(blocks[it]) }) {
+            for (k in imprint + 1 until blocks.size) if (blocks[k].cls == Cls.TEXT) blocks[k].cls = Cls.CREDIT
         }
         for (r in blocks) r.head = if (r.inContents) null else headOf(r) ?: headInBracket(r)
     }
@@ -475,7 +553,51 @@ internal object Structure {
             line.indexOf(',') < 0 && line.none { Chars.isAsciiDigit(it) } && isTitleCase(line)
     }
 
-    private class Candidate(val first: Int, val end: Int, val head: Head, val title: String)
+    private class Candidate(val first: Int, val end: Int, var head: Head, val title: String)
+
+    /** A title without the footnote marks in it: `NOTES FROM UNDERGROUND[1]`. */
+    private fun withoutNoteMarks(title: String): String {
+        if (title.indexOf('[') < 0) return title
+        val b = StringBuilder(title.length)
+        var i = 0
+        while (i < title.length) {
+            if (title[i] == '[') {
+                var j = i + 1
+                while (j < title.length && j - i <= 4 && (Chars.isAsciiDigit(title[j]) || title[j] == '*')) j++
+                if (j > i + 1 && j < title.length && title[j] == ']') {
+                    i = j + 1
+                    continue
+                }
+            }
+            b.append(title[i++])
+        }
+        return Gutenberg.collapse(b.toString())
+    }
+
+    /**
+     * In a collection, a work can be divided into parts (Gutenberg 36034: NOTES FROM UNDERGROUND,
+     * then PART I and PART II, then the next story), although a part normally ranks above an
+     * unnumbered title. When a title in capitals is followed at once by a PART (or a BOOK or a
+     * VOLUME), and at least two such divisions follow before the next title, the titles of the
+     * book are works above its parts. A novel whose parts hold titled chapters has a title
+     * between its first two parts, so it is not taken for a collection.
+     */
+    private fun worksAboveParts(candidates: List<Candidate>) {
+        var found = false
+        for (c in 0 until candidates.size - 1) {
+            val a = candidates[c]
+            if (a.head.pattern != Pattern.CAPITALS || candidates[c + 1].head.rank > Rank.PART || a.end != candidates[c + 1].first) continue
+            var parts = 0
+            var n = c + 1
+            while (n < candidates.size && candidates[n].head.rank != Rank.TITLE) {
+                if (candidates[n].head.rank <= Rank.PART) parts++
+                n++
+            }
+            if (parts >= 2) found = true
+        }
+        if (!found) return
+        for (cand in candidates) if (cand.head.rank == Rank.TITLE) cand.head = Head(cand.head.pattern, Rank.WORK, cand.head.title)
+    }
 
     private fun joinTitle(a: String, b: String): String {
         val last = lastChar(a)
@@ -513,9 +635,10 @@ internal object Structure {
                 if (h.pattern == Pattern.KEYWORD || h.pattern == Pattern.NAMED) title = joinTitle(title, raws[end].clean.joinToString(" "))
                 end++
             }
-            candidates.add(Candidate(k, end, h, title))
+            candidates.add(Candidate(k, end, h, withoutNoteMarks(title)))
             k = end
         }
+        worksAboveParts(candidates)
 
         // Keep a candidate when prose follows it, or when a kept lower-ranked heading follows at once.
         val kept = BooleanArray(candidates.size)
@@ -533,7 +656,7 @@ internal object Structure {
 
         // Levels.
         val ranks = heads.map { it.head.rank }.distinct().sorted()
-        var parentRank = -1
+        var parentRank = Rank.NONE
         for (rank in ranks) {
             var containers = 0
             for ((h, cand) in heads.withIndex()) {
@@ -545,7 +668,8 @@ internal object Structure {
             // Numbered divisions (BOOK, PART, "I. A SCANDAL IN BOHEMIA") are made to hold others,
             // so one that does is enough. An unnumbered title (EXTRACTS before Moby-Dick's first
             // chapter, a PREFACE) must do so at least twice.
-            val numbered = heads.all { it.head.rank != rank || it.head.pattern == Pattern.KEYWORD || it.head.pattern == Pattern.NUMBERED_TITLE }
+            val numbered = rank == Rank.WORK ||
+                heads.all { it.head.rank != rank || it.head.pattern == Pattern.KEYWORD || it.head.pattern == Pattern.NUMBERED_TITLE }
             if (containers >= 2 || (containers >= 1 && numbered)) {
                 parentRank = rank
                 break
@@ -554,7 +678,7 @@ internal object Structure {
         val levels = IntArray(heads.size)
         var seenParent = false
         for ((h, cand) in heads.withIndex()) {
-            if (parentRank < 0 || cand.head.rank <= parentRank) {
+            if (parentRank == Rank.NONE || cand.head.rank <= parentRank) {
                 levels[h] = 1
                 seenParent = seenParent || cand.head.rank <= parentRank
             } else {
