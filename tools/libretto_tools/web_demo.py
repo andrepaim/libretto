@@ -319,7 +319,8 @@ def write_demo(data_dir: Path) -> dict:
         "edition": {"text_sha256": edition["text_sha256"], "importer": edition["importer"],
                     "gutenberg_id": gid},
         "recording": {"librivox_id": lid}, "files": timing_files, "unread": [],
-        "accepted": {"accepted": True, "reasons": []},
+        "accepted": True,
+        "reasons": [],
     }
     (rec_dir / "timing").mkdir(exist_ok=True)
     _write_json(rec_dir / "timing" / "demo.json", timing)
