@@ -305,6 +305,8 @@ class ForcedParams:
     read_conf: float = 0.6         # ... that scores at least this ...
     read_gain_per_token: float = 1.0  # ... and fits the audio better than leaving it out, by this per token,
                                    # was read: the sentence stays, timed from those words
+    read_apart: bool = True        # a sentence taken out is looked for alone in the audio between its neighbours,
+    apart_search_ms: int = 45_000  # ... or this far beyond the one neighbour it has
     edge_guard_ms: int = 300       # a stretch aligned this close to an edge of its audio ...
     widen_ms: int = 3000           # ... is given this much more audio there, ...
     widen_rounds: int = 2          # ... at most this many times
@@ -561,8 +563,14 @@ def refine_region(placed, pairs, book_idx, heard, segments, edition, spoken: Spo
     one that raises the path's log-probability most is taken. A sentence kept in part stays,
     timed from the first word of its run; only the rest of its words is out.
 
-    ``notes``, when given, receives one entry for each sentence taken out (``"dropped"``) or kept
-    in part (``"partly_read"``): its confidence before, the gain, the tokens, the threshold, and
+    A sentence taken out is then looked for alone (when ``read_apart``), in the audio left between
+    its neighbours' words, with free edges: when at least ``read_tokens`` long it scores
+    ``read_conf`` there, it was read apart from them (a heading said before the LibriVox notice)
+    and stays where it was found.
+
+    ``notes``, when given, receives one entry for each sentence taken out (``"dropped"``), kept
+    in part (``"partly_read"``) or found apart (``"read_apart"``, with ``apart_conf`` and the
+    audio searched, ``apart_ms``): its confidence before, the gain, the tokens, the threshold, and
     for a dropped one the audio left between its neighbours (``gap_ms``) with what the model
     heard best there (``heard``)."""
     sentences = edition["sentences"]
@@ -586,6 +594,7 @@ def refine_region(placed, pairs, book_idx, heard, segments, edition, spoken: Spo
     partial: dict[int, tuple[int, int]] = {}  # sentence read in part -> (first, last) text word read
     unread_words: set[int] = set()            # the other words of those sentences
     found: dict[int, dict] = {}
+    dropped_in: dict[int, tuple[int, int]] = {}  # the audio of the stretch a sentence was taken out of
 
     def tokens_of(a: int, b: int) -> int:
         return sum(len(spoken.tokens(t, vocab)) for t in range(a, b + 1))
@@ -675,6 +684,7 @@ def refine_region(placed, pairs, book_idx, heard, segments, edition, spoken: Spo
                 found[sid] = note
                 if note["kind"] == "dropped":
                     dropped.add(sid)
+                    dropped_in[sid] = (stretch.start_ms, stretch.end_ms)
                 else:
                     a, b = note["read_words"]
                     partial[sid] = (a, b)
@@ -686,6 +696,38 @@ def refine_region(placed, pairs, book_idx, heard, segments, edition, spoken: Spo
             for t, wt in result.words.items():
                 if stretch.keep_first <= t <= stretch.keep_last:
                     times[t] = wt
+    # A sentence taken out may have been read apart from its neighbours: a heading said before the
+    # LibriVox notice, twenty seconds before the chapter's first words. Squeezed against them it
+    # scores badly; aligned alone, with free edges, in the audio left between them, it is found.
+    for sid in sorted(dropped) if params.read_apart else []:
+        s = sentences[sid]
+        fw, lw = s["first_word"], s["last_word"]
+        if tokens_of(fw, lw) < params.read_tokens:
+            continue
+        timed = sorted(times)
+        q = bisect_right(timed, lw)
+        before = timed[q - 1] if q > 0 and timed[q - 1] < fw else None
+        after = timed[q] if q < len(timed) else None
+        # with no aligned word on one side, look as far as apart_search_ms beyond the other: a
+        # heading said before the notice lies outside the audio its stretch was given
+        lo, hi = dropped_in[sid]
+        b = times[after].start_ms if after is not None else hi
+        a = times[before].end_ms if before is not None else max(0, min(lo, b - params.apart_search_ms))
+        if after is None:
+            b = min(duration_ms, max(hi, a + params.apart_search_ms))
+        if not 0 < b - a <= params.max_stretch_ms:
+            continue
+        alone = align_stretch(Stretch(fw, lw, fw, lw, a, b), list(range(fw, lw + 1)), emissions, spoken, vocab,
+                              blank, delimiter, frame_ms, params)
+        words = [alone.words.get(t) for t in range(fw, lw + 1)] if alone.ok else [None]
+        if not all(words):
+            continue
+        conf = sentence_conf(sentence_score(words, params), params)
+        if conf < params.read_conf:
+            continue
+        dropped.discard(sid)
+        times.update(zip(range(fw, lw + 1), words))
+        found[sid] = {**found[sid], "kind": "read_apart", "apart_conf": conf, "apart_ms": [a, b]}
     out = []
     for sid in sids:
         if sid in dropped:
@@ -820,7 +862,8 @@ class Refiner:
 
         regions = [r for r in result.regions if r.accepted and r.placed]
         stats = {"stretches": 0, "failed_stretches": 0, "aligned_sentences": 0, "fallback_sentences": 0,
-                 "dropped_sentences": [], "partly_read_sentences": [], "checked": [], "aligned_ms": 0,
+                 "dropped_sentences": [], "partly_read_sentences": [], "read_apart_sentences": [], "checked": [],
+                 "aligned_ms": 0,
                  "inner_star_ms": 0, "mean_score": None}
         result.forced = stats
         if not regions:
@@ -839,6 +882,7 @@ class Refiner:
                 notes=notes)
             stats["checked"].extend(notes)
             stats["partly_read_sentences"].extend(n["sentence"] for n in notes if n["kind"] == "partly_read")
+            stats["read_apart_sentences"].extend(n["sentence"] for n in notes if n["kind"] == "read_apart")
             region.placed = _monotone([Placed(r.sid, r.start, r.conf, r.end, aligned=r.aligned, read_words=r.read_words)
                                        for r in refined])
             if dropped:

@@ -14,6 +14,7 @@ from support_match import Noise, make_book, sentence_errors, share_within, write
 
 from libretto_tools import ctc, forced, match
 from libretto_tools.align import EXACT, SUBSTITUTED
+from libretto_tools.heard import HeardWord
 from libretto_tools.forced import ForcedParams, Stretch
 
 # --- what the model should hear ---------------------------------------------------------------
@@ -283,6 +284,42 @@ def test_a_single_short_word_in_a_pause_does_not_save_a_skipped_sentence():
     assert dropped == [1]
     assert [n["kind"] for n in notes] == ["dropped"]
     assert notes[0]["heard"] == "QUEEN"
+
+
+@pytest.mark.parametrize("heading_paired", [True, False])
+def test_a_heading_read_before_the_notice_is_found_where_it_was_said(heading_paired):
+    # "Chapter 20. [This is a LibriVox recording ...] I sat one evening ...": the heading is said,
+    # then 20 s of notice no text stands for, then the chapter. Squeezed against the chapter's
+    # first words it scores badly and the drop rule takes it out; alone, it is found at 0.7 s.
+    # The recognition pass may have heard it inside the notice and paired nothing of it, so that
+    # its stretch of audio begins only a little before the chapter's first words.
+    text = ["chapter", "20"] + WORDS[:7]
+    edition = toy_edition(text, [2, 7])
+    edition["blocks"] = [{"kind": "heading", "start": 0, "end": 10, "chapter": None},
+                         {"kind": "paragraph", "start": 11, "end": len(edition["text"]), "chapter": None}]
+    edition["sentences"][1]["block"] = 1
+    spoken = forced.SpokenText(edition)
+    notice = [(w, 2000 + 600 * i, 2400 + 600 * i) for i, w in
+              enumerate("this is a librivox recording all librivox recordings are in the public domain for more "
+                        "information or to volunteer please visit librivox org recording by".split())]
+    said = [("chapter", 700, 1100), ("twenty", 1150, 1500)] + notice + timeline(WORDS[:7], start=21000)
+    rows = rows_for(said, 26000, 20, p=0.9995)
+    heard = [HeardWord("chapter", 700, 13000, 0, True)] + heard_for(said[-7:])
+    pairs = {0: (0, EXACT), **{t: (t - 1, EXACT) for t in range(2, 9)}}
+    if not heading_paired:
+        heard = heard[1:]
+        pairs = {t: (t - 2, EXACT) for t in range(2, 9)}
+    sentences = [placed(0, 700 if heading_paired else 20300, 0.7), placed(1, 21000)]
+    notes: list = []
+    refined, _, dropped = forced.refine_region(
+        sentences, pairs, list(range(len(heard))), heard, [], edition, spoken, rows, VOCAB, 0, 1, 20, 26000,
+        ForcedParams(min_words=3, target_words=6), notes=notes)
+    assert dropped == []
+    by_sid = {r.sid: r for r in refined}
+    assert abs(by_sid[0].start - 700) <= 40 and by_sid[0].aligned
+    assert abs(by_sid[1].start - 21000) <= 40
+    [note] = notes
+    assert note["kind"] == "read_apart" and note["sentence"] == 0 and note["apart_conf"] >= 0.6
 
 
 def test_a_read_sentence_with_a_low_score_is_kept():

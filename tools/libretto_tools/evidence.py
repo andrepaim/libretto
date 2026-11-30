@@ -433,7 +433,8 @@ def checked_table(rows: list[dict]) -> str:
         lines.append(f"{r.get('timing', '')} {r['kind']:11} {r['file']} sentence {r['sentence']}: {r['text'][:100]!r}")
         lines.append(f"    aligner: conf {r['conf']} gain {r['gain']} needed {r['needed']} tokens {r['tokens']}"
                      + (f"; read words {r['read_words']} conf {r['read_conf']} gain over none {r['read_gain']}"
-                        if r["kind"] == "partly_read" else f"; model heard in the gap: {r.get('heard')!r}"))
+                        if r["kind"] == "partly_read" else f"; found alone with conf {r['apart_conf']} in {r['apart_ms']}"
+                        if r["kind"] == "read_apart" else f"; model heard in the gap: {r.get('heard')!r}"))
         a, b = r["between_ms"]
         lines.append(f"    between neighbours {a / 1000:.2f}-{b / 1000:.2f} s"
                      + (f", voiced {r['voiced_ms'] / 1000:.2f} s ({r['voiced_share'] * 100:.0f}%)" if "voiced_ms" in r else "")
