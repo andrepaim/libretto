@@ -18,6 +18,7 @@ Everything below sits under the data directory (`$LIBRETTO_DATA`, by default `da
 ```
 data/
   texts/<gutenberg_id>/source.txt          the file as fetched from a mirror
+  texts/<gutenberg_id>/source.json         where it came from, and its SHA-256
   texts/<gutenberg_id>/edition.json        importer output (1)
   recordings/<librivox_id>/recording.json  what was fetched, and from where (2)
   recordings/<librivox_id>/audio/<name>    the audio files
@@ -25,7 +26,8 @@ data/
   recordings/<librivox_id>/timing/<config>.json               (4)
   recordings/<librivox_id>/pack/<librivox_id>.edition-pack.json  (5)
   labels/<librivox_id>.json                (6)
-  models/                                  speech models
+  models/                                  speech models, checked against known checksums
+  build/whisper.cpp/                       the recogniser and the audio decoder, built by tools/scripts/build_whisper.sh
 ```
 
 `<stem>` is the audio file name without its extension. `<config>` is a short name for a set of settings, for example `base-phone` or `base-whole-tokens`.
@@ -69,9 +71,10 @@ Written by the fetch tool. It records exactly what was downloaded, so that every
 |---|---|
 | `librivox_id`, `title`, `language`, `url_text_source`, `ia_identifier` | From the LibriVox catalog service |
 | `fetched_at` | ISO 8601 date and time |
-| `files` | In listening order: `{ "index", "name", "url", "section_title", "readers", "size", "sha1", "md5", "etag", "last_modified", "duration_ms", "ia_source" }` |
+| `files` | In listening order: `{ "index", "name", "url", "section_number", "section_title", "readers", "size", "sha1", "md5", "etag", "last_modified", "duration_ms", "ia_source", "ia_length", "librivox_playtime_s" }` |
+| `sources` | The addresses the catalog and file information were read from |
 
-`size`, `sha1` and `md5` are computed from the downloaded bytes and must equal what the Internet Archive's metadata service states; a difference is an error. `etag` and `last_modified` are the response headers of the download. `duration_ms` is measured by decoding the file. `ia_source` is the Archive's `"original"` or `"derivative"`.
+`url` is the address LibriVox gives, before any redirect. `size`, `sha1` and `md5` are computed from the downloaded bytes and must equal what the Internet Archive's metadata service states; a difference is an error. `etag` and `last_modified` are the response headers of the download. `duration_ms` is measured from the samples the tools' own decoder produces, which can differ by a few milliseconds from what a phone's decoder reports. `ia_source` is the Archive's `"original"` or `"derivative"`.
 
 ## 3. Recognition: `recognition/<stem>.<config>.json`
 
@@ -80,10 +83,12 @@ Written by the recognition tool for one audio file.
 | Field | Meaning |
 |---|---|
 | `audio` | `{ "name", "sha1", "duration_ms" }` |
-| `engine` | `{ "name", "revision", "model", "model_sha256", "language", "mode", "window_ms", "lead_in_ms", "params" }`. `mode` is `"phone"` (the audio is cut into windows as DistillPod's app does: 120-second windows, each decoded with 2 seconds of lead-in) or `"whole"` (the file in one run) |
+| `config` | The name of the configuration, as in the file name |
+| `engine` | `{ "name", "revision", "model", "model_sha256", "language", "mode", "window_ms", "lead_in_ms", "params" }`. `mode` is `"phone"` (the audio is cut into windows as DistillPod's app does: 120-second windows, each decoded with 2 seconds of lead-in) or `"whole"` (the file in one run, with `window_ms` and `lead_in_ms` `null`) |
+| `run` | How long the recognition took |
 | `segments` | In time order: `{ "start_ms", "end_ms", "text", "tokens" }` |
 
-`tokens` is present only when token times were asked for: `{ "text", "start_ms", "end_ms", "p" }` in order, with the recogniser's special tokens left out. Token text keeps its leading space when it starts a word, as the recogniser gives it.
+`tokens` is present only when token times were asked for: `{ "text", "start_ms", "end_ms", "p", "dtw_ms" }` in order, with the recogniser's special tokens left out. Token text keeps its leading space when it starts a word, as the recogniser gives it; pieces that only together form one character are merged into one token. `start_ms` and `end_ms` are the recogniser's own token times and can be `null`. `dtw_ms` is a second estimate of when the token was spoken, from the recogniser's attention alignment. `engine.params.token_times` says how both were produced. In phone mode a segment's tokens are clipped and trimmed with their segment.
 
 ## 4. Timing: `timing/<config>.json`
 
@@ -171,7 +176,9 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | Command | Reads | Writes |
 |---|---|---|
 | `python -m libretto_tools.fetch recording <librivox_id>` | LibriVox, Internet Archive | (2) and the audio |
-| `python -m libretto_tools.fetch text <gutenberg_id>` | A Project Gutenberg mirror | `source.txt` |
+| `python -m libretto_tools.fetch text <gutenberg_id>` | A Project Gutenberg mirror | `source.txt`, `source.json` |
+| `python -m libretto_tools.fetch model <tiny\|base>` | The model's public address | the model, checked |
+| `tools/scripts/build_whisper.sh` | `third_party/whisper.cpp` | the recogniser and decoder under `build/` |
 | `./gradlew :importer:run --args="<source.txt> --source-url <url> --out <edition.json>"` | `source.txt` | (1) |
 | `python -m libretto_tools.recognise <librivox_id> --config <name>` | audio | (3) |
 | `python -m libretto_tools.match <librivox_id> --method A --recognition <config>` | (1), (3) | (4) |

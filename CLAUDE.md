@@ -19,6 +19,9 @@ Read-along audiobooks for Android: free LibriVox recordings with the book's text
 cd tools && uv venv .venv && uv pip install -e '.[dev]'
 .venv/bin/python -m pytest -q
 
+# Recogniser (once): the pinned whisper.cpp and the audio decoder, built into data/build/
+git submodule update --init third_party/whisper.cpp && tools/scripts/build_whisper.sh
+
 # Importer (JDK 17; on this machine: export JAVA_HOME=$HOME/.local/share/distillpod-tools/jdk-17.0.21+9)
 ./gradlew :importer:test
 ```
