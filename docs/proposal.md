@@ -1,14 +1,22 @@
 # Libretto: proposal and plan
 
-Status: proposal, written 30 November 2026. Nothing is built yet.
+Status: proposal, revision 3, 30 November 2026. Nothing is built yet.
+
+This revision follows three rounds of review against the DistillPod code (commit `8b204f7`, version 0.39.0-alpha.1) and the speech library it pins (whisper.cpp `482279b`). What changed is listed in [appendix B](#appendix-b-what-changed-since-the-first-version). The owner's first decisions, made the same day, are recorded in [section 12](#12-decisions-for-the-owner).
 
 ## 1. Summary
 
 Libretto is an Android app for free public-domain audiobooks where **you can read the book while you listen to it**. The audio comes from LibriVox. The text is the real edition the narrator read from, not a machine transcript. The sentence being spoken is highlighted, tapping a sentence moves the audio there, and you can switch between reading and listening without losing your place.
 
-It is a sibling of DistillPod and reuses its hard parts: the player, on-device speech recognition and the ChatGPT connection. It is a separate app in a separate repository with its own store listing.
+It is a sibling of DistillPod, in a separate repository with its own store listing. It reuses DistillPod's playback parts, downloader, ChatGPT connection and release tooling. The part that makes Libretto, matching one particular recording to one particular edition of the text, does not exist in DistillPod and is new work.
 
-The one thing that is not known is how well the book text can be matched to the audio on a phone. The plan therefore starts with a short feasibility phase on a small set of books, with a go or no-go decision before any app code is written.
+The primary audience, chosen by the owner, is people who like audiobooks and AI features. That makes the AI companion a main part of the product, not an extra.
+
+The plan has three ideas:
+
+1. **Measure first.** A feasibility phase with a fixed test, before any app code. Its rule decides whether read-along uses the real text of the book or, if that is not good enough, a transcript made from the audio.
+2. **Prepared editions first.** The first releases only offer read-along for books matched ahead of time on a computer and checked. They contain no speech recognition at all. Matching on the phone, for the long tail of the catalog, is a later and separate decision with its own test.
+3. **The distinguishing feature early.** The first build on a phone is one prepared book, read and listened to end to end. The catalog and search come after that.
 
 What I need from the owner is listed in [section 12](#12-decisions-for-the-owner).
 
@@ -16,24 +24,27 @@ What I need from the owner is listed in [section 12](#12-decisions-for-the-owner
 
 ### The promise
 
-> Thousands of classic audiobooks, free, with the book open in front of you as it is read.
+> Thousands of classic audiobooks, free, with an AI companion that knows where you are in the book. For a growing set of them, the book is open in front of you as it is read.
+
+At launch the set with read-along is small: the recordings that have been prepared and checked. Every other recording plays as an audiobook. The AI companion needs to know the listener's place in the text, so how many books it works on depends on the same preparation, or on the coarser map described in section 7.
 
 ### Who it is for
 
-1. **Readers of classics who switch between eyes and ears.** Listen on the walk, read on the sofa, keep one place in the book.
-2. **Language learners.** Hearing a native reader while seeing the words is a known study method, and classic texts are full of words worth looking up. Portuguese speakers learning English are an obvious first group.
-3. **People who follow better with text in front of them**, for focus or accessibility reasons.
+1. **People who like audiobooks and AI features.** They listen first. They want a recap after a week away, an answer about a character, an old word explained, without the ending being given away.
+2. **Readers of classics who switch between eyes and ears.** Listen on the walk, read on the sofa, keep one place in the book.
+3. **Language learners.** Hearing a native reader while seeing the words is a known study method, and classic texts are full of words worth looking up. Portuguese speakers learning English are an obvious first group.
+4. **People who follow better with text in front of them**, for focus or accessibility reasons.
 
-I recommend designing for group 1 and making sure nothing blocks group 2. This is a decision for the owner.
+The owner chose group 1 as the primary audience. The design is for them, and nothing should block the other three.
 
 ### One session, start to finish
 
 1. Open the app and search "dostoevsky", or browse "Short reads under 2 hours".
-2. Open *The Crocodile*. The book page shows two recordings, their readers and lengths, and a badge saying read-along is available.
-3. Tap Play. Chapter one starts streaming. The reader view shows the text and follows the voice.
+2. Open *The Crocodile*. The book page shows two recordings, their readers and lengths. One of them carries the badge "Read-along ready".
+3. Tap Play on that recording. Chapter one starts, and the reader view shows the text and follows the voice.
 4. Put the phone in a pocket and keep listening. Later, open the app: the text is at the sentence being spoken.
-5. Pause, read two pages by eye, tap Play: the audio continues from where the reading stopped.
-6. A week later, tap "The story so far" for a recap that covers only what has been heard.
+5. Pause, read two pages by eye, tap a sentence: the audio continues from there.
+6. A week later, tap "The story so far" for a recap that stops at the current place in the book.
 
 ### What it is not
 
@@ -55,7 +66,7 @@ This is from store listings and web pages on 30 November 2026, not from using th
 | Storyteller (self-hosted) | Matches the user's own e-book and audiobook | Needs a server and the user's own files |
 | Lectern (Android) | Reads e-books aloud with sentence highlighting | Synthetic voice, not human narration |
 
-Read-along is therefore **not new**. What appears to be open on Android is the combination: the free catalog, the real text, no setup, no ads, open source, and an optional AI companion that runs on the user's own ChatGPT account. If the hands-on look in Phase 0 finds an Android app that already does all of that well, the proposal should be reconsidered.
+Read-along is therefore **not new**. What appears to be open on Android is the combination: the free catalog, the real text, no setup, no ads, open source, and an AI companion that runs on the user's own ChatGPT account. If the hands-on look in Phase 0 finds an Android app that already does all of that well, the proposal should be reconsidered.
 
 ## 4. Where the books come from
 
@@ -63,8 +74,10 @@ Read-along is therefore **not new**. What appears to be open on Android is the c
 
 - LibriVox states that all its recordings are in the public domain in the USA and that anyone "may do whatever you like with our recordings", including selling them. Book summaries and cover art in its catalog are public domain too.
 - It has a public catalog service that returns, per book: title, authors with birth and death years, translators, language, genres, total length, chapters with titles, lengths, readers and audio links, cover art, and a link to the text the reader used.
-- The audio files are hosted by the Internet Archive, which also publishes a download count per recording. That count is a usable popularity signal for ranking.
+- The audio files are hosted by the Internet Archive, which also publishes a download count per recording. That count is a candidate popularity signal for ranking.
 - The catalog service asks heavy users to be considerate and caps a request at 500 books.
+
+Libretto streams and downloads the audio from the Internet Archive. It does not host copies.
 
 ### Text: Project Gutenberg
 
@@ -75,164 +88,268 @@ Read-along is therefore **not new**. What appears to be open on Android is the c
 ### Rights
 
 - "Public domain in the USA" does not mean public domain everywhere. A work whose author or translator died less than 70 years ago can still be protected in Brazil and the EU.
-- The catalog gives death years for authors and lists translators, so the app can filter by country rule where the data exists. This needs a decision and is in the plan as an explicit task.
-- Project Gutenberg's name is a trademark with its own terms. How Libretto credits the text source must be checked against those terms before release. I could not read them today because the site was down.
+- The catalog gives death years for authors and lists translators, so the app can filter by country rule where the data exists. A death-year filter is a rule of thumb. It does not prove the status of one particular translation.
+- A prepared edition that includes the book text is a copy of that text published at a public address, and so is a catalog with summaries and covers. The rights rule therefore has to be decided before the first of these files is published, which happens in Phase 4 for the catalog and Phase 5 for prepared editions, not at the Play release. Where the rights for a text are unresolved, the text is left out.
+- Project Gutenberg's name is a trademark with its own terms. How Libretto credits the text source, and whether a cleaned copy of a text may be republished, must be checked against those terms in Phase 0. I could not read them today because the site was down.
 
 ## 5. What I measured
 
-Measured on 30 November 2026 from the public catalog. Method is in the [appendix](#appendix-how-the-numbers-were-obtained).
+Measured on 30 November 2026 from the public catalog. Method is in [appendix A](#appendix-a-how-the-numbers-were-obtained).
 
 | Question | Result |
 |---|---|
-| Books in the LibriVox catalog | Between 22,500 and 23,000 |
-| Books whose text link points to Project Gutenberg | 57% of a 1,200-book sample |
+| Recordings in the LibriVox catalog | Between 22,500 and 23,000 |
+| Recordings whose text link points to Project Gutenberg | 57% of a 1,200-recording sample |
 | Text link points to an Internet Archive scan | 20% |
 | Text link points to another site | 14% |
 | No text link | 9% |
 | English | 89% of the sample |
 | German, Spanish, French | 4%, 2.5%, 1.3% |
 | Portuguese recordings | 107 in the Internet Archive collection |
-| Median book length | 4.8 hours |
-| Books under 2 hours | 26% |
-| Books over 10 hours | 18% |
-| Median chapters per book | 19 |
-| Audio size at the standard 64 kbit/s | About 29 MB per hour, so about 140 MB for a median book |
+| Median recording length | 4.8 hours |
+| Recordings under 2 hours | 26% |
+| Recordings over 10 hours | 18% |
+| Median audio files per recording | 19 |
+| Audio size at the standard 64 kbit/s | About 29 MB per hour, so about 140 MB for a median recording |
 
-Two consequences:
+What these numbers do and do not say:
 
-- **Roughly half the catalog can have true read-along.** That is still more than 12,000 books. The rest need a fallback (section 7).
-- **The whole catalog is small.** At about 300 bytes per book without descriptions and about 800 with them, the full index is under 20 MB before compression. Search can run on the phone.
+- **Roughly 13,000 recordings link to a Project Gutenberg text, by projection.** That is 57% of the catalog size. It counts recordings, not works, and a link is not proof that the linked text is the edition that was read. The sample is six blocks of 200 neighbouring catalog entries, not a random draw, so the 57% itself is rough. How many recordings can really have read-along is known only for recordings checked end to end.
+- **The catalog is probably small enough to search on the phone, but that is not measured.** The first version estimated under 20 MB from about 800 bytes per recording. That figure covers the listing fields only. It leaves out chapters, readers, audio links and the search index. The real file is built and measured at the start of Phase 4.
 
-Speech recognition speed, from DistillPod's own benchmark on the Galaxy S22 (90-second clips):
+Speech recognition speed, from DistillPod's own benchmark on a Galaxy S22 Ultra. This matters only for matching on the phone (Phase 6):
 
-| Model | Time to process one hour of audio | A 15-minute chapter |
-|---|---|---|
-| Tiny | About 6 minutes (9 minutes in long real-world runs) | About 2 minutes |
-| Base | About 14 minutes | About 3.5 minutes |
+| Model | Time to process one hour of audio | A 15-minute chapter | Sampled peak process memory (PSS) |
+|---|---|---|---|
+| Tiny | 5.8 to 6.1 minutes, from two 90-second clips (one English, one Portuguese); 8.8 minutes in the one complete episode measured (11 minutes long) | 1.4 to 2.2 minutes | 447 to 473 MiB |
+| Base | 13.5 to 15 minutes, from the same two clips | 3.4 to 3.8 minutes | 547 to 582 MiB |
 
-A chapter can be prepared in the time it takes to listen to the first few minutes of the previous one.
+The arithmetic says a chapter can be prepared faster than it is played. What has not been measured is a long Base run while audio is playing, with the screen locked and the phone on battery. The first chapter of a book also has no earlier chapter to hide its preparation behind.
 
 ## 6. The experience
 
-Search and reader screens are taste-driven. They get mockups that the owner approves before any code (Phase 1).
+Search and reader screens are taste-driven. They get mockups that the owner approves before any screen of the app is built (Phase 1).
 
 ### Find
 
 - One search field over title, author and description, working offline and instantly.
-- Filters: language, length, genre, "read-along available".
-- Shelves on the home screen: Continue, Short reads under 2 hours, Most listened, by author, by genre, by language.
-- **One work, several recordings.** Many works have more than one recording. The book page groups them and shows reader, length and whether one person reads the whole book.
-- Ranking by Internet Archive download count, so well-loved recordings come first.
+- Filters: language, length, genre, "read-along ready".
+- Shelves on the home screen: Continue, Read-along ready, Short reads under 2 hours, Popular, by author, by genre, by language.
+- **One work, several recordings.** Many works have more than one recording. The book page groups them and shows reader, length and whether one person reads the whole book. Grouping is cautious: same work, same language, same translation. Read-along status belongs to a recording, not to the work.
+- Ranking by Internet Archive download count, so well-loved recordings come first. Whether that count ranks well is checked when the catalog is built.
 
-The LibriVox site's own search is not reused. Its catalog service only matches the start of a title or an author's name, and the site cannot be embedded well in an app.
+The LibriVox site's own search is not reused. Its catalog service looks up titles and authors and does not search descriptions, and the site cannot be embedded well in an app. Libretto searches its own copy of the catalog on the phone.
 
 ### Listen
 
-Everything a book player needs, most of it already in DistillPod: background playback, lock-screen controls, speed, sleep timer including "end of chapter", streaming or download per book, resume across chapters, and one progress line for the whole book.
+Everything a book player needs: background playback, lock-screen controls, speed, sleep timer including "end of chapter", streaming or download per book, resume across chapters, and one progress line for the whole book.
 
-- **Skip LibriVox intros.** Every chapter opens with a spoken notice. Once the audio is matched to the text, the app knows where the book itself starts and can skip to it. DistillPod's reviewed-skip logic is the model.
+- **Skip LibriVox intros.** Every chapter opens with a spoken notice. At first the app skips only ranges that were identified and checked when an edition was prepared. A range the app merely failed to match to the text is never skipped: it could be a passage the reader really spoke.
 
 ### Read
 
 - A clean reader: chapters, font size, light and dark, the position remembered.
 - Bookmarks and highlights with notes.
-- Reading by eye moves the listening position, and the reverse.
+- Where a book has timings, tapping a sentence moves the audio there, and the audio moves the text.
 
 ### Read along
 
 - The sentence being spoken is highlighted and the page follows.
+- Scrolling away by hand stops the following until the reader asks for it again.
 - Tap a sentence to play from there.
-- Each book says up front which experience it offers (section 7).
+- Each recording says up front which experience it offers (section 7).
 
-### AI companion (optional, on the user's ChatGPT account)
+### AI companion (on the user's ChatGPT account)
 
-The app is complete without it. With a connected ChatGPT account:
+This is a main feature for the primary audience. Listening and reading still work fully for someone who never signs in. With a connected ChatGPT account:
 
-- **The story so far.** A recap up to the current position.
-- **Ask about the book.** Answers use only what has been read, so there are no spoilers.
+- **The story so far.** A recap up to the current place in the book.
+- **Ask about the book.** Answers are built only from the part of the book before the current place.
 - **Who is this?** Tap a character's name for who they are so far. Useful in Russian novels.
 - **Explain this passage.** Old words, references, long sentences. Optionally in the user's language.
 
-Because the true text is on the phone, these features do not need a transcript. Every AI result carries the "Report this result" control that Play requires and DistillPod already has.
+Because the true text is on the phone, these features do not need a transcript.
+
+The limit is the current place, not the furthest place ever reached. Someone who goes back to chapter 2 to listen again gets a recap of chapters 1 and 2. Someone who jumps ahead has chosen to move the limit. These features need a known place in the text, so they are available when reading by eye or when the recording has timings, and not for a recording that plays as audio only. Section 7 describes a coarser map that could bring them to many more recordings.
+
+The promise has a limit that the app should state plainly. The app controls what text it sends. It cannot control what the model already knows, and the model has read most classics. "Built only from the part before your place" is the promise; "can never reveal the ending" is not.
+
+Google Play requires a way to report an AI result from inside the app. Section 9 covers what that means for a project with no server.
 
 ## 7. How read-along works
 
+### The unit is a recording paired with an edition
+
+A timing only makes sense for one particular set of audio files and one particular text. Two recordings of the same work need two timings. Two translations of the same work are two different texts. Everything below is about one such pair.
+
 ### Matching text to audio
 
-1. Get the book text from a mirror or a prepared copy. Remove the Project Gutenberg header and licence, and split into chapters, paragraphs and sentences.
-2. Run on-device speech recognition on a chapter. DistillPod's bridge already returns timed phrases.
-3. Find where that chapter sits in the book text by searching for distinctive word sequences. Chapters arrive in order, which narrows the search.
-4. Line up the recognised words against the true words, tolerating recognition mistakes, and carry the timings over to the true sentences.
-5. Mark audio that is not in the book (the LibriVox notice, "end of chapter") as skippable.
-6. Score the match. Below a threshold, do not pretend: fall back.
+1. **Import the text.** Get the book from a mirror. Remove the Project Gutenberg header and licence. Keep two forms: the text as displayed, with its chapters and paragraphs, and a simplified form for matching (lower case, no punctuation), with a map from one to the other. Split into sentences. The importer has a version number, because a change to it changes every position.
+2. **Recognise the speech** in each audio file, to get words with approximate times.
+3. **Locate each audio file in the text.** Search for distinctive word sequences, compare the best candidate with the runner-up, and accept only a clear winner. One audio file can cover several chapters, part of a chapter, or text in a different order from the book.
+4. **Line the words up** in order against the true words, allowing for recognition mistakes, words the reader added or left out, and restarts. Carry the times over to the true sentences. Record how sure the match is for each stretch.
+5. **Mark what does not correspond**: audio with no text (the LibriVox notice, "end of chapter", a reader's remark) and text that was never read (a contents page, footnotes).
+6. **Score the result.** Below a threshold, do not pretend: the recording does not get read-along.
 
 Recognition mistakes matter much less here than in DistillPod. The transcript is never shown; it is only used to find where the known text is being spoken.
+
+### What DistillPod's speech code gives, and what is missing
+
+DistillPod's bridge returns phrases, each with a start time, an end time and its text. A phrase is whatever the recogniser grouped, typically a few seconds, and does not line up with sentences. That is enough for steps 2 and 3. Step 4 needs to know where inside a phrase a sentence starts, and there are three ways to get that. Phase 0 compares them on the same recordings:
+
+| Method | How | Where it can run |
+|---|---|---|
+| A. Phrase times | Spread the words of a phrase evenly between its start and end | Phone and desktop, with today's bridge |
+| B. Token times from the recogniser | Turn on the recogniser's timing for each token (a word or a piece of one), which the pinned library has but marks as experimental. The bridge must be extended to return it, the pieces joined into words, and the times carried across the two-minute windows the audio is processed in | Phone and desktop |
+| C. Forced alignment | Give a purpose-built aligner the audio and the stretch of text found in step 3, and let it place every word. The tool is chosen and pinned while tuning; candidates include WhisperX and Montreal Forced Aligner. It must also be tested on text that does not belong to the audio, because an aligner will place any text it is given | Desktop, in this plan |
+
+Method C is likely to be the most accurate, because it starts from the known text instead of guessing the words. It is what the Storyteller project moved to. Keeping it on the desktop is a choice of scope, and one more reason to start with prepared editions.
 
 ### Two ways to get the timings
 
 | Route | How | Good for |
 |---|---|---|
-| **Prepared editions** | Matching is run ahead of time on a desktop, checked, and the small timing file is published as a static download | The most popular few hundred books: instant read-along, verified quality, no work on the phone |
-| **On the phone** | The steps above run chapter by chapter, ahead of the listener | The long tail of the catalog |
+| **Prepared editions** | Matching is run ahead of time on a desktop with the best method available, checked, and published as a small static download | The most popular books: instant read-along, verified quality, no speech model and no processing on the phone |
+| **On the phone** | The steps above run on the phone with method A or B, section by section, ahead of the listener | The long tail of the catalog |
 
-A timing file is tens of kilobytes per book. Prepared editions need no server, only static files, which GitHub can host.
+I recommend building prepared editions first and treating the phone route as a separate decision (Phase 6). The first releases then do no speech recognition on the phone and contain no speech model and no native code. The feasibility question becomes "can it be done well on a desktop, at a checking cost one person can afford".
 
-I recommend building prepared editions first. They make the first release good for the books most people will pick, and they reduce the feasibility risk to "can it be done on a desktop", which is far more likely than "can it be done well on every phone".
+How many books can be prepared depends on that checking cost, which Phase 0 measures. At 3 minutes of human checking per hour of audio, a book of the median length (4.8 hours) costs about 15 minutes, and 200 books of that average length cost about 50 hours. The real figure for a chosen set of books comes from their summed lengths. "A few hundred books" is a hope until the cost has been measured.
 
-### What each book offers
+### Checking a prepared edition
 
-The book page shows one of four labels before anything is downloaded:
+The checking procedure is a written checklist, fixed while tuning in Phase 0 and then used unchanged. It covers: the automatic validation report, listening to every proposed skip against the audio, listening at the start and end of every audio file, and spot checks inside the files the report marks as least sure. A recording gets "Read-along ready" only if every audio file that contains book text is matched. A recording that fails the checklist is rejected, not repaired by hand, unless the repair is itself a step on the checklist.
+
+The cost that counts is all the human time, including time spent on recordings that end up rejected, divided by the hours of audio that were accepted.
+
+### What a prepared edition contains
+
+One file per recording-and-edition pair, never changed after it is published (a correction is a new version):
+
+- Which recording it is for, and for each audio file: its size, its length, a checksum computed from the exact bytes the timings were made from, and the validator the server sent with those bytes (the ETag header, which names one version of a file), if it sent a strong one.
+- Which text it is for: source address, checksum of the source file, importer version, and a checksum of the cleaned text.
+- The text itself, cleaned, with its sentence boundaries, if the rights rule allows it (decision in section 12). The source and licence notices that had to be kept are recorded with it, even where the reader does not show them.
+- The timing map: stretches of audio paired with stretches of text, plus the stretches on either side that have no partner.
+- The checked skippable ranges.
+- A format version and the version of the tool that made it.
+
+The phone validates a file before using it (ranges in order and inside the audio, checksums present, format understood), installs it in one step and keeps the previous working version.
+
+Timings and skips are applied only to audio whose identity is established:
+
+- **Downloaded audio**: the file's checksum equals the one in the prepared edition.
+- **Streamed audio**: only if the server gave a strong validator when the edition was prepared, and the app's requests, including requests for a part of the file, can be tied to that same validator. A first check found that the Internet Archive sends one and honours requests for part of a file. It appears to be built from the file's date and size, not its content, so it shows the file was not replaced, not that the bytes are identical. Phase 0 checks whether it is stable enough to rely on.
+- **Otherwise**: the recording streams as audio only, and read-along starts once the file has been downloaded and checked. A 15-minute chapter is about 7 MB.
+
+When a prepared edition does not carry its text, the phone fetches the text from a mirror and runs the importer. The edition is used only if the phone's importer version is the one the edition names and the cleaned text has the expected checksum. Otherwise the text and the audio are offered separately, without read-along.
+
+The text importer is one piece of code, written in Kotlin without Android dependencies, used both by the preparation tools and by the phone. Otherwise the same book could split into different sentences in the two places. It does its own sentence splitting, because the text routines built into a desktop Java and into Android do not always agree, and a test runs the same books through both and compares the sentence boundaries.
+
+### A coarser map, for the AI companion
+
+The AI companion needs to know roughly where the listener is, not which sentence is being spoken. Knowing which stretch of text each audio file covers is enough for that: the place inside a file is estimated from how far through the file the audio is. This is step 3 alone, without steps 4 and 5, and it only needs the first and last minute of each audio file to be recognised. It could be made automatically, on a desktop, for many more recordings than can be prepared and checked by hand.
+
+Phase 0 measures how good that estimate is, from the labels it already collects. If it is good enough, the AI companion could work on far more of the catalog than read-along does. A wrong estimate has a cost: a recap that stops too late can give away what comes next. So the place used for the AI would be set earlier than the estimate, by a margin that Phase 0 measures. Whether to build this is decided after Phase 0 (section 12).
+
+### If the real text does not work: transcripts
+
+The owner's decision for the case where Phase 0 ends in "stop": show a transcript of the audio instead of the book's text, as DistillPod does for podcasts.
+
+- A transcript cannot be out of step with the audio or belong to the wrong edition, because it is made from that audio. Every recording can have one, including those with no linked text.
+- It follows the voice phrase by phrase, which is what DistillPod's transcript page already does.
+- The AI companion works from it directly: "what has been heard so far" is the transcript up to the current time.
+- Its weakness is the words. A transcript misspells names, drops old words, and has no chapters or paragraphs of its own. It can be followed; it is not a clean copy of the book.
+
+The same split applies as for the real text: transcripts made ahead of time on a desktop with a large model are much better than what a phone can make, and need no human checking. Transcripts made on the phone are the phone route of Phase 6.
+
+### What each recording offers
+
+Before anything is downloaded, the catalog can say one of three things:
 
 | Label | When |
 |---|---|
-| Read-along ready | A prepared edition exists |
-| Read-along, prepared on this phone | A Project Gutenberg text exists and the match passes |
-| Listen with transcript | No usable text; the recognised text is shown, as in DistillPod |
-| Listen only | The user has no speech model installed, or the language is unsupported |
+| Read-along ready | A prepared edition exists for this recording |
+| Text available | The catalog links a usable text and the installed app can open it (from Phase 5). The text is read on its own; read-along may follow if the phone route ships |
+| Audio only | Everything else |
+
+If the phone route ships, each audio file gets its own state after processing: preparing, matched, partly matched, or not matched. A text that fails to match can still be read by eye. For recordings with no usable text there would be a "transcript" state, in which the recognised text is shown, as in DistillPod.
 
 ## 8. Architecture
 
 ### Shape
 
-One Android app, Kotlin and Compose, in the same style as DistillPod: Room for storage, Media3 for playback, WorkManager for background preparation, whisper.cpp through a native bridge for speech recognition.
+- **The app.** Kotlin and Compose, in the same style as DistillPod: Room for storage, Media3 for playback, WorkManager for downloads and catalog refresh. In the first releases there is no speech recognition and no native code. Downloads still run in the background; whether they also use a foreground service with a notification, as DistillPod's do, is settled in Phase 2 and declared for Play.
+- **The preparation tools.** Run on a desktop. They import a text, run a matching method, produce a prepared edition and a review report.
+- **The catalog job.** A scheduled GitHub job that builds the catalog file.
+- **Static files.** The catalog and the prepared editions are published as static downloads. Libretto runs no server for the catalog, the text or playback. The one exception is an endpoint that receives AI result reports, needed for the AI companion to ship on Play (section 9).
+
+If the phone route is adopted, speech recognition runs in a dedicated foreground service, as DistillPod learned to do, not as ordinary background jobs. DistillPod's notes describe why: Android can refuse or delay each job, and the work stopped when the screen locked.
 
 ### Data
 
 | Thing | Holds |
 |---|---|
-| Catalog | Books, authors, translators, genres, recordings, chapters, popularity, text link; full-text index |
-| Shelf | The user's books, download state, position, finished chapters |
-| Text edition | Cleaned book text with chapter, paragraph and sentence boundaries, and its source and checksum |
-| Timing | Per chapter: sentence to time, match score, skippable ranges, and whether it is prepared or built on the phone |
-| Marks | Bookmarks, highlights, notes |
-| AI results | Recaps and conversations, tied to a position |
+| Work | Title, authors, original language |
+| Edition | One text of a work: translation, source address, source checksum, importer version; display text with structure, matching text, and the map between them |
+| Recording | One LibriVox recording of a work: language, readers, total length, popularity, Internet Archive identifier, link to its edition if any |
+| Audio file | One file of a recording, in order: address, size, checksum, measured length |
+| Timing map | For one recording and one edition: paired stretches of audio and text, how sure each is, checked skippable ranges, whether prepared or built on the phone, tool versions |
+| Shelf | The user's recordings, download state, finished files |
+| Position | See below |
+| Marks | Bookmarks, highlights and notes, each tied to a range of an edition version and keeping the quoted words and the words around them. After an edition update a mark is moved only if that context is found in exactly one place; otherwise it is kept and shown as unplaced |
+| AI results | Recaps and conversations, tied to an edition version and to the place in the text they stop at |
 
-The position in a book is one value. Where a timing exists it is a place in the text; otherwise it is a chapter and a time.
+### Position
+
+The reader sees one place to resume. The app stores more than that, because a single value loses information:
+
+- The exact audio place: recording, audio file, the checksum of that file, milliseconds. A sentence alone would lose a pause in the middle of a sentence, and a position in a file that has since changed must not be trusted.
+- The text place, when there is one: edition version and sentence.
+- Which of the two was set last, and by what: listening or reading.
+
+Where a timing map exists, each place can be worked out from the other. Where it does not, reading and listening are separate: the app keeps a text place and an audio place and does not claim that one follows from the other. Going from a chapter of the text to its audio file is offered only where that pairing has been checked.
+
+Phase 1 writes down the rules that the mockups must answer: when reading by eye changes the resume place (my recommendation: only on an explicit action, such as tapping a sentence, not by scrolling); what happens when the reader resumes in a passage that was never read aloud; and what carries over when the reader switches to another recording of the same work.
 
 ### Catalog pipeline
 
 A scheduled GitHub job, not the app, talks to LibriVox:
 
-1. Page through the catalog politely, 500 books per request with pauses. That is about 46 requests for a full build; later runs ask only for what changed.
-2. Add Internet Archive download counts.
-3. Group recordings of the same work.
-4. Apply the rights rules that are decided.
-5. Publish one compressed catalog file as a static download.
+1. Page through the catalog politely, 500 recordings per request with pauses. That is about 46 requests for the listing. Chapter details and download counts are further requests and are counted when the job is built.
+2. Add Internet Archive download counts, with the date they were read.
+3. Group recordings of the same work, cautiously, with a hand-kept corrections file for the cases the rule gets wrong.
+4. Apply the rights rule that is decided, and keep the author and translator years in the file either way.
+5. Publish the catalog as a static download with a format version.
 
-The app downloads that file on first run and refreshes it occasionally. No user's search ever reaches LibriVox.
+Rules for the job: keep LibriVox's own identifiers so a shelf entry survives a rebuild; make a rebuild from the same input give the same output; rebuild in full, because the service's "since" filter returns "only the projects cataloged since that date", so it does not report edits or removals; handle recordings that disappear. The published files are release assets or pages, not files in the Git history.
+
+Rules for the phone: download a new catalog, verify it, then switch to it in one step. The shelf and positions are stored separately and survive a failed or missing refresh. A small catalog of the prepared recordings ships inside the app, so the first launch shows books even without a connection. The screen then makes clear which books are only listed and which are downloaded and can play offline.
+
+Whether the catalog is one file or a small search index plus per-recording detail files is decided by measurement at the start of Phase 4: transfer size, size on the phone, import time, and search time on the S22.
 
 ### Reuse from DistillPod
 
-DistillPod has about 29,000 lines of app code and 40,000 lines of tests.
+DistillPod has about 27,000 lines of app code and about 40,000 lines of tests. Those totals are a poor guide to effort, because much of that code serves podcasts, sync, voice and YouTube. This is what carries over, part by part:
 
-| Reused | Not reused |
-|---|---|
-| Player service, speed, sleep timer | Feeds, subscriptions, OPML |
-| Speech recognition bridge and background queue | Episode queue and home screen |
-| ChatGPT sign-in and requests | YouTube sources |
-| Report-this-result, privacy link, diagnostics | Share cards and social posts |
-| Theme, release and CI scripts, secrets guard | Cross-device sync (later, if wanted) |
-| Play build switches and bundle workflow | |
+| Part | In DistillPod | Carries over as |
+|---|---|---|
+| Speed rules, sleep-timer logic, skip-range logic | Small pure classes with tests | **Copy.** "End of chapter" pauses at the end of the current audio file, so it is right when a chapter is one file and needs work when a file holds several chapters. The timer lives in memory and is lost if the service dies. |
+| Progress checkpoints | Writes the position exactly at pause, seek and file change, and at most every 10 seconds while playing | **Adapt** to recording, audio file and position. The writes are queued, so the 10 seconds is how often a write is attempted, not a promise about how old the saved place can be after an abrupt kill. |
+| Playback service | 573 lines that also own Android Auto, voice, the cloud queue, YouTube video and the widget | **Rebuild** around the same Media3 pattern: a playlist of audio files, book-aware restore, whole-book progress. Copy the audio-focus, headphone-unplug and wake settings. |
+| Downloader | Resumable HTTP transfer with checksums and space limits; the layer above it works per podcast episode | **Copy** the transfer together with the address check it calls, which lives in the podcast code, and reword its storage message, which points to DistillPod's settings. **Rebuild** the layer above for books: several files per book, partial success, protection of files in use. |
+| Background-network handling | Tells Android's network block apart from a missing network | **Copy.** |
+| Transcript page | A paragraph list with selectable text that follows playback by paragraph, seeks from a timestamp beside each paragraph, and searches | **Adapt** as a starting point for the reader. Its unit is a paragraph of recognised phrases, not a sentence of an edition. Sentence highlighting, tap on a sentence, and marks that last are new. |
+| ChatGPT sign-in and requests | About 700 lines, largely independent of the rest | **Copy** with new names, its own consent screen and its own grant. The book features need new prompts and new retrieval. |
+| Report-this-result | A dialog that opens the user's email app | **Adapt.** Opening an email app leaves Libretto, which Play's rule does not accept (section 9). |
+| Theme | Dark palette, spacing, shapes, Inter and Newsreader fonts in Latin subsets | **Adapt.** Light mode, reader typography, large text and non-Latin fallback are new. |
+| Secrets and personal-data guard | Workflow and scripts | **Copy** with Libretto's own list of reviewed assets. |
+| CI workflow | 554 lines covering Firebase, voice, Play, native and emulator jobs | **Rebuild** a small one from the same checks. |
+| Play bundle workflow and checks | Signing, certificate, bundle and alignment verification | **Adapt**: new package, keys and inputs. The verifier fails when the build has no native library, which will be the normal case for Libretto's first releases. The check becomes: the build contains exactly the native libraries it is meant to, which may be none, and every one that is present passes the alignment check. |
+| Build switches | Remove YouTube, the update check and sync from the Play build | **Not needed at first.** Libretto has none of the three. The pattern is there if a feature must be left out of the Play build later. |
+| Speech bridge and audio decoder | About 350 lines: one clip in, phrases out; reloads the model for every clip | **Phone route only. Copy and extend** for token times; rename the native entry points, which contain DistillPod's package name. |
+| Transcription queue and service | About 900 lines tied to episodes, publisher transcripts, saved moments and YouTube | **Phone route only. Rebuild** around audio files of a recording, keeping the service, checkpoint and recovery design. |
+| Diagnostics | Opt-in Sentry reporting with podcast-specific event lists | **Adapt or leave out.** Needs its own project and disclosures. |
+| Not reused | Feeds, subscriptions, OPML, episode queue, YouTube, share cards, voice, Android Auto, cross-device sync | |
 
 ### How the code is shared
 
@@ -241,7 +358,11 @@ The owner chose a separate repository. That leaves two ways to share code:
 - **Copy** the needed parts into Libretto. Fast. Fixes must then be made twice.
 - **Extract** shared modules in DistillPod and include them in Libretto as a Git submodule, the same way DistillPod includes whisper.cpp. One fix reaches both apps. It needs a restructuring of DistillPod first.
 
-I recommend copying for the prototype and the first alpha, then deciding at the end of Phase 4, when it is clear which parts really stayed the same. The ChatGPT sign-in and the speech bridge are the first candidates for extraction, because fixes there are security or correctness fixes that both apps need.
+I recommend copying, recording for each copied part the DistillPod commit it came from, and bringing its tests along. The decision on shared modules comes with the phone route (Phase 6), because the speech bridge is the part most likely to need the same fix in both apps. The ChatGPT sign-in is the other candidate.
+
+### Licence
+
+DistillPod's own app code, core and build scripts are GPL-3.0-only, and its third-party parts keep their own licences and notices. Code copied from it keeps those terms. This applies from the first build given to anyone other than the owner, including alpha testers, not from the day the repository becomes public: whoever receives the app must be able to get the exact matching source and the notices. I recommend GPL-3.0-only for Libretto's own code as well.
 
 ### Working rules
 
@@ -252,112 +373,289 @@ From Phase 2 the repository adopts DistillPod's rules: issues claimed before wor
 Libretto is planned for Google Play from the first public version, so the lessons from DistillPod apply from day one instead of being retrofitted:
 
 - Target the current Android version, ship a bundle, use a separate upload key.
-- No self-update code and no extractors in the Play build.
-- A privacy policy page, the data safety answers and the AI-result reporting control are part of the first release.
+- No self-update code and no extractors.
+- Ask for as little as possible: no microphone permission, and no unencrypted traffic if every source can be reached over HTTPS (checked when the catalog is built). The first releases need the media-playback kind of foreground service, and a data-transfer one if downloads use it. The phone route would add a media-processing one, which DistillPod's Play notes flag as likely to be questioned.
+- A privacy policy page and the data safety answers are part of the first release.
 - Listing texts and images are prepared the same way as DistillPod's, with real captures only.
 - The LibriVox and Project Gutenberg names appear as plain credits with a non-affiliation line, never in the title or icon.
+- The matching source for each build is published, as the licence requires.
 
-Whether Play asks for a new 12-tester closed test for a second app on the same developer account needs checking.
+Three points are open and belong to the owner:
+
+- **Reporting an AI result.** Google Play's policy asks that users can report AI-generated content "without needing to exit the app". DistillPod's control opens the user's email app, which leaves the app. The rule for Libretto: the AI companion is enabled in the Play build only once a user can send a report from inside Libretto and the maintainer can be shown to receive it. That needs a small hosted endpoint, the one thing in this plan that is not a static file. Without it, the AI companion is left out of the Play build. It could still be offered in a build published on GitHub, as DistillPod's is. How DistillPod's own review goes is useful to know but does not settle it. With the audience the owner chose, a Play build without the AI companion would lack a main feature, so I recommend planning for the endpoint. It is built for the Play release, in Phase 7.
+- **ChatGPT plan use in a second app.** DistillPod's Play notes record that OpenAI documents this kind of sign-in for open-source, locally run apps on a computer and does not mention phones. Libretto would be a second app relying on the same reading. Because the product now leans on the AI companion, this is looked into in Phase 0, not left for later.
+- **The closed test.** DistillPod's Play notes say new personal accounts need 12 testers for 14 days before production. Whether that applies again to a second app on the same account is checked in Play Console.
 
 ## 10. Risks
 
 | Risk | Why it matters | Answer |
 |---|---|---|
-| Text and audio do not match well enough | It is the product | Phase 0 measures it before anything is built; prepared editions; honest labels and fallback |
-| Editions differ | The linked text may not be the exact edition read | Match score per chapter; fall back when low |
+| Text and audio do not match well enough | The real text is what sets Libretto apart from transcript apps | Phase 0 measures it on books kept aside for the test, with a fixed rule; if it fails, the product uses transcripts instead |
+| Checking a prepared edition costs too much time | It limits how many books get read-along | Phase 0 measures minutes of checking per hour of audio; the size of the prepared set follows from it |
+| Editions differ | The linked text may not be the exact edition read | Wrong-edition test in Phase 0; confidence per stretch; no read-along when low |
+| A skip removes part of the book | Worse than no skip | Only checked ranges are skipped; "not matched" never means "skip" |
+| Audio files change after an edition is prepared, which can happen because the files LibriVox links to are derived copies the Internet Archive can regenerate | Timings would be wrong | Checksum of the prepared bytes in the edition; timings only on audio whose identity is established; otherwise audio only |
+| Streamed audio cannot be tied to the prepared bytes | Read-along would have to wait for a download | Checked in Phase 0; a 15-minute file is about 7 MB, so the wait depends on the file and the connection |
+| The phone cannot keep up, or Android stops the work | The long tail gets no read-along | Phone route is a separate decision with its own device test; the app is complete without it |
+| The phone route is tested on one phone only | It may fail on slower phones | A pass on the S22 alone ships it as an opt-in trial; wider use needs a pass on a slower phone |
 | Readers vary in quality | First impressions | Rank by popularity; show the reader; prefer single-reader recordings |
-| Rights outside the USA | Play distributes worldwide | Filter by author and translator death year per country; decide before release |
-| Project Gutenberg blocks or is down | No text, no read-along | Mirrors and prepared copies; never the main site |
-| Project Gutenberg's name terms | Credit wording | Read the terms and settle the wording in Phase 0 |
-| Long books on slow phones | Preparation time and battery | Chapter by chapter, ahead of the listener; charging and Wi-Fi rules as in DistillPod |
+| Rights outside the USA | Play distributes worldwide; prepared editions and the catalog are public files | Rule decided before the first file is published and applied to each one; text left out where unresolved; filter by author and translator death year per country |
+| Project Gutenberg blocks or is down | No text, no read-along | Mirrors; prepared editions carry their text where allowed; never the main site |
+| Project Gutenberg's name and redistribution terms | Credit wording; whether cleaned text may be republished | Read the terms in Phase 0 |
+| Play requires AI reports to be sent from inside the app | Email does not meet it, and a static-files project has nowhere to receive reports | A small report endpoint, built in Phase 7 |
+| OpenAI does not allow plan use in this app | The AI companion is a main feature for the chosen audience and could not ship | Looked into in Phase 0; if it cannot be settled, the owner decides whether the product is still worth building |
+| The AI companion only works where the place in the text is known | At launch that is the small prepared set | The coarser map of section 7, measured in Phase 0 |
+| The AI reveals the plot from its own knowledge | Breaks the "no spoilers" expectation | Promise only what the app controls; measure leakage on famous books |
 | The field is not empty | Others do read-along | Hands-on comparison in Phase 0; compete on real text, free catalog and polish |
-| Two apps for one maintainer | Each fix twice | Shared modules decision at Phase 4 |
+| Two apps for one maintainer | Each fix twice | Record where copied code came from; shared-modules decision at Phase 6 |
+| GPL obligations are missed | Copied code carries them from the first shared build | Publish matching source with every build given to others |
 | The name | "Libretto" is a common word | Web search found no current app in this category; trademark registers not checked yet |
 
 ## 11. Plan
 
-Each phase ends with something that can be checked. No phase starts before the previous one's check passes. No dates are given; sizes are relative.
+Each phase ends with something that can be checked, and a phase starts only when the check before it has passed. Phase 6 is optional: it can be skipped or dropped, and the later phases do not wait for it. No dates are given; sizes are relative.
 
-### Phase 0: Feasibility (small)
+### Phase 0: Feasibility (medium to large)
 
-The purpose is the go or no-go decision.
+The purpose is two decisions: whether prepared read-along is good enough and affordable, and whether matching on the phone stays in the plan as a candidate.
 
-- Build a desktop prototype of the matching steps in section 7, using the same speech models the phone uses.
-- Run it on ten recordings chosen to be different: a short story (*The Crocodile*, both recordings), a long single-reader novel, a many-reader novel, a play, a poetry collection, a non-fiction book, a Portuguese book, a German or Spanish book, and one with an Internet Archive scan as its text.
-- For each, measure how much of the text was placed and, on hand-checked samples, how far sentence starts are from the truth.
-- Use three Android read-along apps for an hour each and write down what they do well and badly.
-- Read Project Gutenberg's terms and settle the credit wording.
+**Scope of the test.** The first product is English prose read by a single reader, with a Project Gutenberg text. The decision is made on that kind of book only.
+
+**What is built.**
+
+- The text importer, already in its final form: Kotlin that runs on a desktop and later on the phone. Building it once means sentence numbering does not change after the test.
+- The matching tools for methods A, B and C from section 7.
+- The prepared-edition file format and its validator.
+- A desktop preview: a page that plays a prepared edition with its highlight. It is used for checking editions and for the listening test.
+- A labelling tool (below).
+
+**Books.**
+
+- *Tuning set*, used freely while building the tools: *The Crocodile* (both recordings) and two more recordings.
+- *Test set*: ten works, listed in order before any of them is opened. The first six are the test and the last four are held in reserve. They are chosen by a written rule from a dated copy of the catalog. My proposal: the most-downloaded English prose recordings read by one reader, with a Project Gutenberg link, one per author, leaving out the tuning works and any recording longer than 8 hours, taken in order of downloads.
+- *Exploration set*, reported separately and not part of the decision: a play, a poetry collection, a many-reader novel, a Portuguese book, a German or Spanish book, and one whose only text is an Internet Archive scan.
+- *Controls*, each with the result the tools must give:
+  - A different translation of a test work: no prepared edition is accepted.
+  - The right text with one chapter removed: the tools report that chapter's audio as having no text, pair nothing across the gap, and the recording is not accepted.
+  - The audio files in the wrong order: each file is still paired with its own part of the text, and the validator reports the order before anything is published.
+
+**Fixed before the test set is opened**, and written down with the results:
+
+- The ten works in order, and the catalog copy they were chosen from.
+- One configuration for the prepared route and one for the phone route: method, model, tool versions and thresholds, chosen on the tuning set. The other configurations are also run on the test set, for information, but only these two decide.
+- The importer version, and the checking checklist from section 7 with the spot checks it makes and the repairs it allows.
+- The random seeds and rules that pick the sentences and the five-minute passages, and the exact changes made for the controls (which translation, which chapter, which order).
+- The numbers in the rule below.
+
+**Order of work.** First the tools produce an edition for each of the six test works. Then all six are checked with the checklist, timed, and accepted or rejected, and the accepted files are fixed by their checksums. Only after that are any labels made, so no check can lean on a label. The reserve works, if used, go through the same order as a second batch. A tool that fails on a valid book counts as a rejected work.
+
+**The truth to compare against.** A person has to listen: the owner, or someone he asks. The labelling tool plays the audio and lets the listener move freely. Its starting point for a sentence is worked out only from where the sentence sits in the text, never from a method's answer. For each sentence the listener marks where the first word is heard, or records one of: not read aloud, cannot tell, not found. For each test work:
+
+- For every audio file: the first and the last sentence of the book in it, or "no book text" for a file that holds only a notice. For every file longer than 10 minutes, one sentence from its middle as well.
+- 30 sentences for the main score. The tool makes a random ordered list of sentences for the work, and the listener goes down it until 30 have a marked start. Every sentence passed over is recorded with its reason. The pilot sets how long to search for one sentence and how many may be passed over; if 30 cannot be reached within those limits, the measurement for that work is not valid.
+- One continuous five-minute passage, picked by the tool's rule. The listener marks the start of every sentence, and any stretch where no sentence should be highlighted, such as a long pause or the reader's own remark.
+
+A tenth of the labels are repeated a week later, in random order and without showing the first answer. A repeated time agrees if it is within 0.3 seconds of the first; a repeated "not read aloud" or "cannot tell" agrees if it is the same; a repeated file boundary agrees if it names the same sentence. If fewer than 90% agree, the labels are redone. This shows whether the labelling is repeatable. It cannot show a steady habit of marking early or late.
+
+One tuning work is labelled first, as a pilot, and the time for six and for ten works is budgeted from it. My guess is five to nine hours of listening for the six test works, and more if the reserve is used. The pilot replaces that guess.
+
+**What is measured.**
+
+- *Main score*: of the 30 marked sentences of a work, the share whose start is within one second of the truth. A sentence the method did not place, or placed in the wrong part of the book, is a miss. For the prepared route the edition is scored as it stood after the check; for the phone route the output is scored as the tools produced it.
+- How early or late the misses are, the median error, and the error that 95% of sentences stay under.
+- In the five-minute passages, the longest run of seconds during which the screen would be wrong: a different sentence highlighted from the one being read, or nothing highlighted while a sentence of the book is being read.
+- *Sampled placement*: whether each labelled file boundary and middle sentence falls on the right sentence, within one sentence.
+- Whether any proposed skip overlaps book content, checked by listening to each one.
+- What each control produced.
+- *Checking cost*: all the human minutes spent checking, including on rejected works, divided by the hours of audio accepted. Labelling is a cost of the experiment and is not counted here. The accepted works, their hours and the checking minutes for each work are reported next to the combined figure.
+- Computer time per hour of audio.
+- *Coarse placement*, for the AI companion: using only the file boundaries and how far through a file the audio is, how far the estimated place is from the true place for the 30 marked sentences, in seconds and in words of text. This needs no extra labels. It is reported and is not part of the rule.
+- The main score both over all test works as the tools produced them, and over the accepted works.
+- A listening test with the desktop preview: the owner follows one accepted work for 30 minutes at normal speed and at 1.5 times, and notes each time the highlight is visibly wrong. This informs the decision; it is not part of the rule.
+
+**The rule.** These numbers are my proposal and the owner confirms them before the test set is opened. The steps are applied in order.
+
+1. *Is the measurement valid?* If the labels were not repeatable, 30 sentences could not be marked for a work, or the tools did not run as fixed, the measurement is repeated once with nothing changed. If it fails again the result is "not decided", and nothing is concluded about the product.
+2. *Conditions the prepared route must meet.* If any fails, stop.
+   - At least four of the six test works are accepted by the check.
+   - No accepted work has a skip that overlaps book content.
+   - Every control gave its stated result.
+   - Every sampled placement in the accepted works is right.
+   - No accepted work scores below 80% on its own 30 sentences. The check has to catch a bad edition.
+   - In the five-minute passages of accepted works, the screen is never wrong for longer than 10 seconds at a stretch. The 10 seconds is tried on the tuning works and confirmed before the test.
+   - Checking costs at most 3 minutes per accepted hour of audio.
+3. *The score over all accepted works together.*
+   - 95% or more: go.
+   - 90% or more but under 95%: if a perfect score on the four reserve works could still bring the total to 95%, run them, once, with nothing changed. Step 2 is applied again to all ten works, with at least seven accepted. Then 95% or more over the accepted works is go, and anything else is stop. If even a perfect reserve could not reach 95%, stop.
+   - Under 90%: stop.
+4. *The phone route*, considered only if step 3 ended in go. Its fixed configuration runs on the six test works with no human checking or repair, and its own threshold decides which works it accepts. It stays a candidate if it accepts at least four of the six, scores 95% or more over those, and meets the same conditions as the prepared route on each accepted work: the 80% floor, every sampled placement right, the 10-second limit, and every control giving its stated result. Otherwise Phase 6 is removed from the plan. Staying a candidate only keeps Phase 6; Phase 6 has its own test on a phone.
+
+What a go means: books like the ones on the list, up to 8 hours long, can be prepared at the measured accuracy and cost. It says nothing yet about longer novels.
+
+The floor for a single work is 80% and not 90% because it rests on 30 sentences. With 30 sentences, a 90% floor would fail at least one of six works about one time in three, by chance alone, for a method that truly places 95% of sentences. The 80% floor catches a badly wrong edition. It does not certify a single book: a book that is truly right only 80% of the time would still pass it more often than not. The limit on wrong stretches and the check of each edition are what guard a single book.
+
+The cost limit is tight on purpose. For a book of 4.8 hours in 19 audio files it allows about 14 minutes, or 45 seconds a file. If the checklist cannot be done in that time, either the checklist relies more on the automatic report or fewer books are prepared. The pilot shows which.
+
+"Stop" ends the work on matching the real text. It does not end the project. The owner decided that the product then uses transcripts made from the audio, as DistillPod does: the text on screen is what was recognised, phrase by phrase, so it is always in step with the voice, and the AI companion works from it. What that product looks like is in section 7.
+
+**Also in this phase.**
+
+- *Screening survey*, with no listening. Take 60 recordings at random from a stated group: English, with a Project Gutenberg link, one reader according to the catalog. Report how many texts import and how many first audio files find a place with a clear winner. This screens the tools on books nobody chose. It is not a measure of how much of the catalog can have read-along: a clear winner can be wrong, and only the first file is tried.
+- Check the facts the plan rests on. A first pass on *The Crocodile* is in appendix A. Still to do on more recordings: whether the Internet Archive's validator stays the same across its servers and over time, and how often the 64 kbit/s files are regenerated.
+- Read Project Gutenberg's terms and settle the credit wording and whether cleaned text may be republished.
+- Find out whether OpenAI's terms cover ChatGPT plan use in this app, starting from what DistillPod's Play notes recorded.
+- Use three Android read-along apps for an hour each. The question to answer: does any of them already give a reader of classics the free catalog with the real text and no setup?
 - Check the name against trademark registers and the Play Store.
 
-**Check:** a written result. Proposed bar: on single-reader prose with the Base model, at least 95% of sentences start within one second of the truth, and every chapter is located correctly. If the bar is missed on the phone models but met with a larger desktop model, the project continues with prepared editions only. If it is missed everywhere, the project stops or becomes "listen with transcript".
+**Check:** a written result with the measurements, examples of failures, and the outcome according to the rule. If the outcome is go, the phase also hands over the importer, the prepared editions of the accepted works with their expected sentence times, and the desktop preview.
 
 ### Phase 1: Design (small)
 
-- Mockups of: home and shelves, search and filters, book page with recordings, player, reader, read-along, and the AI companion.
-- App icon and palette. Related to DistillPod, not identical.
+- Mockups of: home and shelves, search and filters, book page with recordings and labels, player, reader, read-along, and the AI companion.
+- The position rules from section 8, written down.
+- App icon and palette, light and dark. Related to DistillPod, not identical.
 
-**Check:** the owner approves the mockups.
+**Check:** the owner approves the mockups, and each of these can be walked through on them without a gap: play, read by eye, resume; switch to another recording; a recording that waits for its download before read-along starts; a text with no timings; large text.
 
-### Phase 2: A good LibriVox player (medium)
+### Phase 2: One prepared book on the phone (medium)
 
-- Repository scaffolding, CI, working rules.
-- Catalog pipeline and the published catalog file.
-- On-phone catalog with search, filters and shelves.
-- Book page, streaming and downloads, playback with whole-book progress, sleep timer, speed.
+The first build exists to test the feature that makes the product, before the catalog is built around it. It takes the importer and a checked prepared edition from Phase 0 and the rules from Phase 1.
 
-**Check:** alpha 1 installed on the owner's phone. A book can be found, played over several days and finished, with no AI and no text.
+- Repository scaffolding, a small CI, working rules, licence files.
+- A minimal app with one prepared book and nothing else: download with checksum verification, player, reader, highlight, follow, tap to play, checked intro skip, resume.
+- The audio is downloaded before it plays. Streaming comes in Phase 4.
+- The prepared edition is installed from a file that comes with the build, not from a public address.
+- No catalog, no search, no AI, no speech model.
 
-### Phase 3: Reading (medium)
+The other accepted editions from Phase 0 can be loaded the same way, to confirm that nothing is tied to the one book. If streaming with timings or a published edition service is pulled into this phase, it is large, not medium.
 
-- Text download from mirrors, cleaning and chapter splitting.
-- Reader view, bookmarks, highlights.
-- "Listen with transcript" for books without a text.
+**Check:** alpha 1 on the owner's phone. The owner listens to and reads the whole book and reports where the highlight was wrong. In addition, each of these is tested and written down:
 
-**Check:** alpha 2. A book can be read by eye in the app, and chapter positions line up with the audio chapters.
+- After a pause or a seek has been saved, and then a kill, the app reopens at the exact audio file and position.
+- After a kill during playback, the app reopens at the last saved place. How far that is behind the place it stopped is measured at normal and at double speed and written down. DistillPod aims to save every 10 seconds of elapsed time, which is 20 seconds of audio at double speed.
+- Lock-screen controls work.
+- The sleep timer set to "end of chapter" stops at a known chapter boundary.
+- A prepared edition that does not fit the audio is refused.
+- The downloaded book plays offline.
+- For 20 stored sentence times, tapping the sentence moves the player to within 0.2 seconds of the stored time. Whether the stored time is right is what Phase 0 measured.
 
-### Phase 4: Read-along (large)
+### Phase 3: AI companion (medium)
 
-- Prepared-edition pipeline and the first set of books, chosen by popularity.
-- Highlighting, follow mode, tap to play, intro skipping.
-- Matching on the phone for books outside the prepared set.
-- The four labels.
+Built on the one-book app of Phase 2, before the catalog, because it is one of the two features that make the product. Listening and reading must keep working fully for someone who never signs in.
+
+- ChatGPT sign-in, carried over from DistillPod, with Libretto's own consent screen.
+- The story so far, Ask about the book, Who is this, Explain this passage.
+- The text that may be sent is cut at the current place before anything else happens: before search, before neighbouring passages are added, before earlier conversation or stored recaps are reused. The features are off where the place in the text is not known.
+- Long books do not fit in one request. Recaps are built chapter by chapter and stored, each tied to the edition version and the place it stops at; a chapter too long for one request is split the same way. A stored recap is reused only if it stops at or before the current place.
+- Reporting of results from inside the app. The small endpoint that receives the reports (section 9) can wait until Phase 7, since it is Play that requires it.
+
+**Check:** alpha 2. Later-chapter facts are planted in a test book. Nothing the app adds to a request (book text, earlier conversation, stored recaps) contains them, including after going back to an earlier chapter with an older conversation. What the user types is checked separately, since the user can type anything. What appears on screen while an answer is still arriving is checked the same way. Declined sign-in, an exhausted allowance and no network each leave listening and reading working. Separately, on three famous books, how often the model reveals later events from its own knowledge is measured and reported, and the wording in the app matches what was found.
+
+### Phase 4: Catalog and full player (large)
+
+- The rights rule is decided and applied before the catalog is published.
+- Catalog job and the published catalog, with the measurements from section 8 deciding its shape.
+- On-phone catalog with search, filters and shelves; grouping of recordings; book page with the labels "Read-along ready" and "Audio only".
+- Streaming and downloads per book, storage management, whole-book progress. Read-along on streamed audio only if Phase 0 found that a stream can be tied to the prepared bytes.
+
+**Check:** alpha 3. A book without read-along can be found, played over several days and finished. Tested and written down: search answers within a time limit set at the start of the phase, on the S22, including names with accents; an interrupted download resumes; the app reopens offline with its shelf and positions; a failed catalog refresh changes nothing.
+
+### Phase 5: Reading and the prepared set (medium)
+
+- Reading by eye for any recording with a usable text, imported on the phone by the shared importer. The label "Text available" appears with this.
+- Bookmarks, highlights and notes that survive a font change, a restart and an updated edition.
+- Light and dark, large text, a pass with TalkBack.
+- The first 20 prepared editions, then more in order of popularity, as far as the measured checking cost allows. The rights rule is applied to each one before it is published.
+- Publishing and updating prepared editions.
+
+**Check:** alpha 4. Twenty prepared recordings pass validation and the checklist. Marks survive the three changes above, and a mark that cannot be placed again is kept and shown as unplaced. One book without timings whose chapters have been paired with audio files by hand leads from each chapter to the right file. One book where that pairing is not known offers reading and listening separately and claims nothing more.
+
+### Phase 6: Matching on the phone (large, optional, only if Phase 0 kept it)
+
+- Speech bridge copied from DistillPod and extended as Phase 0 found necessary; model download.
+- A queue and foreground service rebuilt around the audio files of a recording: the current and next file first. After a jump or a change of recording, queued work that is no longer needed is cancelled and finished results are kept.
+- A first highlight that does not wait for a whole chapter. The bridge returns its result only when a whole window of audio is done, and DistillPod's windows are two minutes long, so this needs shorter first windows or partial results, tried and measured.
+- A visible "audio ready, text preparing" state.
+- "Transcript" for recordings with no usable text.
 - Decision on shared modules with DistillPod.
 
-**Check:** alpha 3. The owner listens to and reads one whole prepared book and one book prepared on the phone, and reports where the highlight was wrong.
+**Check:** a device test, with limits set at the start of the phase. Whole consecutive audio files are prepared while playing at the highest speed, on battery, with the screen locked. Measured: on a fresh install, the time to get the model and the audio, and then the time from having the audio to the first match that passes its threshold; whether preparation stays ahead of playback; memory, battery per hour, heat, and gaps in the audio. Pause, a killed app, low storage and lost Wi-Fi each recover. The phone build meets the Phase 0 conditions for the phone route on the Phase 0 test set. Then alpha 5: the owner listens to and reads one book prepared on the phone.
 
-### Phase 5: AI companion (medium)
+A pass on the S22 alone ships the phone route as a trial the user turns on, described as tested on that phone. Offering it to everyone needs a pass on a slower phone. If the device test fails, the phone route is dropped and the app keeps its three labels.
 
-- ChatGPT sign-in, carried over from DistillPod.
-- The story so far, Ask about the book, Who is this, Explain this passage.
-- Reporting control and position limits that prevent spoilers.
+### Phase 7: Google Play (medium)
 
-**Check:** alpha 4. Spoiler test: questions about later chapters are not answered from later text.
+- Listing, images, privacy policy, data safety, foreground-service declarations.
+- The endpoint that receives AI result reports, and a test that a report sent from the app arrives.
+- Bundle workflow, published source for the build, a way for the reviewer to try the AI companion if it is included.
+- Closed test, then the production request.
 
-### Phase 6: Google Play (medium)
-
-- Rights filter by country.
-- Listing, images, privacy policy, data safety.
-- Bundle workflow, closed test, production request.
-
-**Check:** the app is live on Play.
+**Check:** two separate things. First, what the project controls: a signed bundle from which installable packages are generated and installed; the build contains exactly the native libraries it is meant to, and each one present passes the alignment check; matching source is published; the catalog, the prepared editions and any text inside the build are checked against the rights rule; declarations and disclosures match what the app does; the closed test is completed. Second, Google's approval, which is an outcome to track, not a task.
 
 ### Later, not planned in detail
 
-Tablets and landscape reading, Android Auto, cross-device sync, exporting highlights, the user's own audiobook files, word-level highlighting, more languages in the interface.
+Tablets and landscape reading, Android Auto, cross-device sync, exporting highlights, the user's own audiobook files, word-level highlighting, more languages in the interface, read-along for plays and poetry.
 
 ## 12. Decisions for the owner
 
+The decisions are grouped by when they are needed.
+
+**Decided by the owner, 30 November 2026**
+
+| Decision | Outcome |
+|---|---|
+| Primary audience | People who like audiobooks and AI features |
+| Start with Phase 0 before any app code | Yes |
+| First product limited to English single-reader prose | Yes |
+| Prepared editions first; phone route decided separately | Yes |
+| Licence | GPL-3.0, written as GPL-3.0-only to match the DistillPod code that is copied |
+| A pilot on one tuning book | Approved. The listener is taken to be the owner unless he names someone else |
+| Sharing code with DistillPod | The owner asked for a recommendation. Mine is to copy, record the source commit of each copied part, and look again at Phase 6 |
+| Build the AI companion before the catalog, right after the one-book build | Yes |
+| If sentence-level read-along with the real text is not good enough | Use transcripts made from the audio, as DistillPod does. On an audiobook the focus is the audio, and a transcript serves it |
+
+**Open, raised by the last two decisions**
+
 | Decision | My recommendation |
 |---|---|
-| Primary audience | Readers of classics; keep language learners unblocked |
-| Start with Phase 0 before any app code | Yes |
-| Prepared editions hosted as static files | Yes |
-| Price | Free, no ads, open source |
-| Licence when the repository goes public | GPL-3.0, the same as DistillPod, since code is carried over |
+| Make transcripts the base for every recording, and the real text an upgrade where it has been prepared, instead of using transcripts only if the real text fails | Yes. See the note below |
+
+**After the pilot, before the test books are opened**
+
+| Decision | My recommendation |
+|---|---|
+| The Phase 0 rule and its numbers | As in section 11 |
+| Time for checking, labelling, the repeats a week later and the listening test, and the extra time if the four reserve books are needed | Budgets taken from the pilot. My guess for labelling the six test books alone is five to nine hours |
+| Whether the product is worth building if four of the six listed books pass | The rule says go at that level. The owner should agree with that before seeing any result |
+
+**After Phase 0, before the app is built**
+
+| Decision | My recommendation |
+|---|---|
+| What to do if an Android app already offers the same thing well | Reconsider the product, even if the technical test passed |
+| Build the coarser map for the AI companion | Decide from the Phase 0 measurement |
+| ChatGPT plan use in Libretto | Phase 0 reports what OpenAI's terms say. If it cannot be settled, decide whether the product is still worth building |
 | Application ID (permanent once on Play) | `io.github.andrepaim.libretto`, a namespace that is provably the owner's |
-| Sharing code with DistillPod | Copy now, decide on shared modules at Phase 4 |
-| Anonymous diagnostics as in DistillPod | Yes, opt-in, decided before alpha 1 |
-| Rights rule outside the USA | Filter by death year where data exists; needs the owner's view on risk |
+| Oldest Android version supported | Android 10, as DistillPod |
+| Price | Free, no ads, open source |
+| Diagnostics as in DistillPod | DistillPod's are opt-in and pseudonymous: they carry a random installation identifier. Decide before alpha 3; leaving them out is a reasonable choice |
+
+**Before anything is published at a public address (Phase 4)**
+
+| Decision | My recommendation |
+|---|---|
+| Rights rule: which countries, and what to do where the rights in a recording, a translation, a summary or a cover are unresolved | Filter by death year where data exists and leave out what is unresolved; needs the owner's view on risk |
+| Prepared editions hosted as static files | Yes |
+| Prepared editions include the book text | Yes, where the rights rule allows it, if Project Gutenberg's terms permit republishing cleaned text |
+
+**Before the phone route and the Play release**
+
+| Decision | My recommendation |
+|---|---|
+| Phone route tested on the S22 only | Ship it as a trial the user turns on; offer it to everyone only after a slower phone passes |
+| What limits the AI companion | The current place in the book, not the furthest place reached |
+| AI result reporting on Play | Build the small report endpoint in Phase 7 |
+| Play's closed test | Check in Play Console whether it applies to this app. If it does, plan for finding 12 testers |
 
 ## 13. Out of scope for version 1
 
@@ -365,17 +663,72 @@ Tablets and landscape reading, Android Auto, cross-device sync, exporting highli
 - Books that are not in LibriVox.
 - Commercial audiobooks or anything with copy protection.
 - Synthetic voices.
-- A server of any kind. Everything is static files and the phone.
+- A server for the catalog, the text or playback. Everything is static files and the phone. The exception is an endpoint that receives AI result reports, needed for the AI companion to ship on Play (section 9).
 
-## Appendix: how the numbers were obtained
+## Appendix A: how the numbers were obtained
 
-- **Catalog size.** Asked the LibriVox catalog service for one book at increasing offsets. Offset 22,500 returned a book; offset 23,000 returned none. The Internet Archive's LibriVox collection reported 21,984 items.
-- **Sample.** Six requests of 200 books each at offsets 500, 4,000, 9,000, 14,000, 19,000 and 21,500, with the fields title, language, text link, total seconds, number of sections, authors.
+- **Catalog size.** Asked the LibriVox catalog service for one recording at increasing offsets. Offset 22,500 returned one; offset 23,000 returned none. The Internet Archive's LibriVox collection reported 21,984 items.
+- **Sample.** Six requests of 200 recordings each at offsets 500, 4,000, 9,000, 14,000, 19,000 and 21,500, with the fields title, language, text link, total seconds, number of sections, authors. These are blocks of neighbouring entries, not a random sample.
 - **Portuguese count.** Internet Archive search of the LibriVox collection for language Portuguese: 107.
 - **Popularity signal.** The Internet Archive reported 140,420 downloads for the first recording of *The Crocodile*.
-- **Speech recognition speed.** `docs/android/evidence/s22-podcast-benchmark.json` and `docs/android/background-transcription.md` in the DistillPod repository.
-- **DistillPod code size.** Line counts of Kotlin and C++ files on DistillPod's `main` branch.
-- **Not verified.** Project Gutenberg's own policy pages (site down; the policy is quoted from a search result of its robot access page), competitor features (listings only), trademark status of the name.
+- **Speech recognition speed.** `docs/android/evidence/s22-podcast-benchmark.json`, `docs/android/evidence/s22-full-episode.json` and `docs/android/podcast-benchmark.md` in the DistillPod repository. Four runs: one English and one Portuguese 90-second clip, each with the Tiny and the Base model. Also one complete episode of 646 seconds processed in 94 seconds with the Tiny model. The benchmark notes say short clips must not be extrapolated to multi-hour runs.
+- **DistillPod code size.** Line counts of Kotlin and C++ files at commit `8b204f7`: about 26,600 in the main source sets, about 1,600 more in build-switch variants, about 40,000 in tests.
+- **What the speech code returns.** Read in `app/src/main/cpp/WhisperBridge.cpp` and `include/whisper.h` of the pinned library: one result per recognised phrase with start, end and text, returned when the whole clip is done; per-token timing exists in the library, is off, and is marked experimental.
+- **The chance figure for the 90% floor.** If each sentence is placed with probability 0.95, a work has four or more misses in 30 with probability 0.061, and at least one of six works does with probability 0.31.
+- **Play's AI reporting requirement.** Google's AI-Generated Content policy page, read through a web search on 30 November 2026.
+- **Upstream facts checked on 30 November 2026, on *The Crocodile*.** The LibriVox catalog service returned both recordings with the same text link (Project Gutenberg 40745), one in 4 audio files and one in 6, so audio files are not chapters. Its documentation says the "since" filter "returns only the projects cataloged since that date" and that "^" anchors the beginning of a search term. The Internet Archive's metadata service gave, for every audio file, its size, MD5 and SHA-1 checksums and length. The 64 kbit/s files that LibriVox links to are marked there as derived from the 128 kbit/s originals. The audio address redirected over HTTPS to a storage server, which sent a strong ETag and a Last-Modified date and answered a request for part of the file. The first file is 15.6 MB for 32 minutes. A Project Gutenberg mirror (aleph.pglaf.org) offered the book as plain text and as HTML.
+- **Raw data.** The catalog responses behind the figures in section 5 were not kept. Phase 0 keeps a dated copy of what it reads.
+- **Not verified.** Project Gutenberg's own policy pages (site down; the policy is quoted from a search result of its robot access page); whether the linked texts are the editions read; whether cleaned text may be republished; what the Internet Archive exposes per audio file; whether the Internet Archive's validator is stable across servers and over time; competitor features (listings only); trademark status of the name; OpenAI's position on ChatGPT plan use in a phone app; whether Play's closed test applies to a second app.
+
+## Appendix B: what changed since the first version
+
+After the first review:
+
+- Read-along is planned around a recording paired with an edition, with a map between stretches of audio and stretches of text, instead of timings per chapter.
+- Prepared editions are the first product. Matching on the phone moved to its own later phase with its own device test, and the first releases contain no speech recognition.
+- Phase 0 has a test set kept apart from tuning, hand-labelled truth, controls, a fixed rule, and a measurement of checking cost. It grew from small to medium or more.
+- A new Phase 2 puts one prepared book on a phone before the catalog and search are built.
+- The reuse table lists parts as copy, adapt or rebuild. The playback service and the transcription queue are rebuilds; the speech code returns phrases, not sentence or word times.
+- Position stores an exact audio place and a text place, not one value.
+- Labels are per recording.
+- Intro skipping is limited to checked ranges.
+- The claims "roughly half the catalog" and "under 20 MB" became measurements to make.
+- The licence applies from the first shared build. Play's in-app AI reporting requirement, OpenAI's terms for a second app and the closed test are listed as open points.
+- Each phase check lists things that can be tested, not only that the owner used the app.
+
+After the second review:
+
+- The Phase 0 rule is a sequence of steps that classifies every result. The configurations that decide are chosen before the test set is opened, the ten test works are listed in advance, and the main score is the 30 random sentences per work.
+- Checking an edition is a fixed checklist, done before the labels are made, and its cost includes rejected recordings.
+- Each control has a stated expected result, and file placement is called what it is: a sampled check.
+- The labelling time is a guess to be replaced by a pilot, and the labelling tool does not depend on any method's answer.
+- Phase 0 hands over the importer in its final form, checked editions and a desktop preview. Phase 2 is one book, from downloaded audio, with restore and tap tests that can actually be met.
+- Timings apply only to audio whose identity is established; streaming with timings depends on what the Internet Archive offers.
+- The promise says read-along covers a growing set, not the whole catalog, and the 60-recording survey is described as a screen of the tools.
+- The phone route, if tested on one phone only, ships as a trial.
+- The AI companion is limited by the current place in the book; reporting on Play has its own rule and does not wait for DistillPod's review.
+- Corrected: the benchmark description, what the transcript page and the downloader already do, the Play bundle check for a build without native code, and two statements about DistillPod's authorship and diagnostics that the evidence did not support.
+
+After the third review:
+
+- The main score is defined so that it can always be computed: 30 marked sentences per work from a random ordered list, with every sentence passed over recorded.
+- All six test works are checked and fixed before any label is made. The five-minute passages, the controls and the allowed repairs are fixed in advance, and "wrong highlight" includes showing nothing while the book is being read.
+- The phone route must meet the same per-work conditions as the prepared route. The reserve works are run only if they could still change the outcome.
+- The text says what the 80% floor and the cost limit can and cannot show, and what a go covers.
+- The restore test promises only what DistillPod's checkpoint code can deliver, and the Play check keeps the alignment test for any native library present.
+- The owner's decisions are grouped by when they are needed, and three that the body implied were added.
+
+After the owner's second set of decisions:
+
+- The AI companion is built right after the one-book app and before the catalog. The phases were renumbered: AI companion is Phase 3, catalog and player Phase 4, reading and the prepared set Phase 5, the phone route Phase 6.
+- A "stop" in Phase 0 no longer ends the project. The product then uses transcripts made from the audio.
+
+After the owner's first decisions:
+
+- The primary audience is people who like audiobooks and AI features. The AI companion is a main feature and its phase is no longer optional.
+- OpenAI's terms are looked into in Phase 0, and the report endpoint is planned for, not left as a choice.
+- A coarser map, enough for the AI companion to know roughly where a listener is, is described and measured in Phase 0 at no extra labelling cost.
+- Two questions the audience choice raises are listed as open in section 12.
 
 ## Sources
 
@@ -390,3 +743,5 @@ Tablets and landscape reading, Android Auto, cross-device sync, exporting highli
 - Librivox for iOS: https://apps.apple.com/us/app/librivox/id663993233
 - Storyteller, alignment write-up: https://runtimewire.com/article/storyteller-v3-ctc-aligner-immersive-reading
 - Lectern for Android: https://apkpure.com/lectern-epub-pdf-reader/nl.hofstack.lectern
+- Google Play, AI-Generated Content policy: https://support.google.com/googleplay/android-developer/answer/13985936
+- Google Play, testing requirements for new personal accounts: https://support.google.com/googleplay/android-developer/answer/14151465
