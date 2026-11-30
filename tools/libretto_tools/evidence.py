@@ -55,6 +55,7 @@ ONSET_VOICE_MS = 50        # ... and starts at least this much voiced audio
 ONSET_TOLERANCE_MS = 200
 WITNESS_MARGIN_MS = 1000   # what a witness heard this close to a checked stretch is shown
 MAX_SPREAD_MS = 10_000     # a word spread over a longer phrase does not say where it was heard
+MAX_WORD_MS = 3_000        # nor does a word said for longer than this
 
 
 class EvidenceError(Exception):
@@ -207,10 +208,13 @@ def start_agreement(a: dict, b: dict) -> dict:
 def precise_words(segments: list[dict], max_spread_ms: int = MAX_SPREAD_MS):
     """The recognised words whose time says where they were heard: timed by tokens, or spread
     over a phrase no longer than ``max_spread_ms`` (a whole-file model can return one phrase of
-    30 seconds that covers a notice it did not write down)."""
+    30 seconds that covers a notice it did not write down), and never a word said for longer than
+    ``MAX_WORD_MS`` (Base writes "CHAPTER VI." for 25 s of announcement and notice, its tokens
+    stretched over all of it)."""
     method = "B" if has_tokens(segments) else "A"
     return [w for w in heard_words(segments, method)
-            if w.from_tokens or segments[w.segment]["end_ms"] - segments[w.segment]["start_ms"] <= max_spread_ms]
+            if (w.from_tokens or segments[w.segment]["end_ms"] - segments[w.segment]["start_ms"] <= max_spread_ms)
+            and w.end_ms - w.start_ms <= MAX_WORD_MS]
 
 
 # --- the inputs -------------------------------------------------------------------------------
@@ -281,6 +285,15 @@ class Recording:
         return self._precise.get((name, config)) if self.words(name, config) is not None else None
 
 
+def notice_spans(rec: Recording, name: str, config: str) -> list[tuple[int, int]]:
+    """(start, end) ms of the LibriVox notices and closings found in the words a recognition heard."""
+    from .notices import find_closings, find_notices
+
+    every = rec.words(name, config) or []
+    norms = [w.norm for w in every]
+    return [(every[f.first].start_ms, every[f.last].end_ms) for f in find_notices(norms) + find_closings(norms)]
+
+
 def book_reading(rec: Recording, witness: Timing, name: str) -> list[tuple[int, int]]:
     """Where in a file the witness heard book text: its recognised words (``precise_words``) whose
     middle lies in a sentence its own timing places there."""
@@ -291,13 +304,9 @@ def book_reading(rec: Recording, witness: Timing, name: str) -> list[tuple[int, 
     spans = sorted((s["start_ms"], s["end_ms"]) for s in entry["sentences"])
     from bisect import bisect_right
 
-    from .notices import find_closings, find_notices
-
     # a witness's sentence can stretch over a LibriVox notice ("Chapter 20" up to the chapter's
     # first words): the notice and closings its words hold are not book reading
-    every = rec.words(name, witness.recognition) or []
-    norms = [w.norm for w in every]
-    notices = [(every[f.first].start_ms, every[f.last].end_ms) for f in find_notices(norms) + find_closings(norms)]
+    notices = notice_spans(rec, name, witness.recognition)
     starts = [a for a, _ in spans]
     out = []
     for w in words:
@@ -339,7 +348,9 @@ def summarise(rec: Recording, timings: list[Timing], use_audio: bool = True) -> 
             v = voiced(name) if use_audio else None
             placed = [(s["start_ms"], s["end_ms"]) for s in f["sentences"]]
             reading = merge([iv for w in timings for iv in book_reading(rec, w, name)], 0)
-            stretch = longest_unplaced(reading, placed, v, duration)
+            # a notice ends a stretch: what is heard on its two sides is not one reading
+            notices = [iv for w in timings for iv in notice_spans(rec, name, w.recognition)]
+            stretch = longest_unplaced(reading, placed + notices, v, duration)
             entry = {"name": name, "state": f["state"], "placed": len(placed),
                      "longest_unplaced_ms": (stretch[1] - stretch[0]) if stretch else 0,
                      "longest_unplaced_at": list(stretch) if stretch else None}

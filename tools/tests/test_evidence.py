@@ -145,6 +145,10 @@ def test_words_spread_over_a_long_phrase_are_not_evidence_of_where_reading_was()
     segments = [{"start_ms": 0, "end_ms": 30_000, "text": " the notice and then the book"},
                 {"start_ms": 30_000, "end_ms": 33_000, "text": " three more words"},
                 {"start_ms": 33_000, "end_ms": 60_000, "text": " long",
-                 "tokens": [{"text": " long", "start_ms": 33_100, "end_ms": 33_400}]}]
+                 "tokens": [{"text": " long", "start_ms": 33_100, "end_ms": 33_400}]},
+                {"start_ms": 60_000, "end_ms": 85_000, "text": " CHAPTER VI.",  # the notice swallowed
+                 "tokens": [{"text": " CH", "start_ms": 60_600, "end_ms": 63_700},
+                            {"text": "APTER", "start_ms": 63_700, "end_ms": 73_000},
+                            {"text": " VI", "start_ms": 73_000, "end_ms": 84_800}]}]
     words = evidence.precise_words(segments)
     assert [w.norm for w in words] == ["three", "more", "words", "long"]
