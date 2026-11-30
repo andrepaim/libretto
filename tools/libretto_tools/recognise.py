@@ -12,6 +12,10 @@ Configurations:
   base-phone-tokens        as base-phone, with per-token times.
   base-whole               the file in one run with the same decoding settings.
   base-whole-tokens        as base-whole, with per-token times.
+  small-gpu, medium-gpu,   larger Whisper models for transcripts made ahead of time on a desktop:
+  large-v3-turbo-gpu,      faster-whisper (CTranslate2) on an NVIDIA GPU in float16, the file in one
+  large-v3-gpu             run, beam search of 5 with faster-whisper's usual fallback settings. Needs
+                           the optional dependency group `transcribe` (uv pip install -e '.[transcribe]').
 
 The phone logic follows DistillPod's TranscriptionRepository.kt (the chunk loop) and ChunkJoin.kt
 (trimRepeatedOverlap) at DistillPod commit 8b204f715d3d175b49089420c0f31e17b79effee, translated to
@@ -25,9 +29,11 @@ import hashlib
 import json
 import os
 import re
+import resource
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -60,7 +66,10 @@ class Config:
     model: str
     mode: str  # "phone" or "whole"
     tokens: bool
+    engine: str = ENGINE_NAME
 
+
+FASTER = "faster-whisper"
 
 CONFIGS = {
     "tiny-phone": Config("tiny", "phone", False),
@@ -68,6 +77,10 @@ CONFIGS = {
     "base-phone-tokens": Config("base", "phone", True),
     "base-whole": Config("base", "whole", False),
     "base-whole-tokens": Config("base", "whole", True),
+    "small-gpu": Config("small", "whole", False, FASTER),
+    "medium-gpu": Config("medium", "whole", False, FASTER),
+    "large-v3-turbo-gpu": Config("large-v3-turbo", "whole", False, FASTER),
+    "large-v3-gpu": Config("large-v3", "whole", False, FASTER),
 }
 
 # LibriVox language names -> whisper language codes. Extend as needed.
@@ -350,6 +363,202 @@ class WhisperCli:
         }
 
 
+# --- faster-whisper on the GPU ------------------------------------------------------------------
+
+# The decoding settings, passed explicitly so that what is recorded is what was used. They are
+# faster-whisper 1.2's defaults for WhisperModel.transcribe.
+FASTER_OPTIONS = {
+    "beam_size": 5,
+    "best_of": 5,
+    "patience": 1.0,
+    "length_penalty": 1.0,
+    "repetition_penalty": 1.0,
+    "no_repeat_ngram_size": 0,
+    "temperature": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+    "compression_ratio_threshold": 2.4,
+    "log_prob_threshold": -1.0,
+    "no_speech_threshold": 0.6,
+    "condition_on_previous_text": True,
+    "prompt_reset_on_temperature": 0.5,
+    "initial_prompt": None,
+    "suppress_blank": True,
+    "suppress_tokens": [-1],
+    "without_timestamps": False,
+    "word_timestamps": False,
+    "vad_filter": False,
+}
+
+
+def load_cuda_libraries() -> list[str]:
+    """Load the CUDA 12 and cuDNN 9 libraries of the nvidia-* wheels, so that CTranslate2 finds
+    them without a system CUDA toolkit or LD_LIBRARY_PATH. Returns the libraries loaded."""
+    import ctypes
+    import importlib
+
+    found = []
+    for package in ("nvidia.cublas", "nvidia.cudnn", "nvidia.cuda_nvrtc"):
+        try:
+            module = importlib.import_module(package)
+        except ImportError:
+            continue
+        for root in module.__path__:
+            found += sorted(str(p) for p in (Path(root) / "lib").glob("lib*.so*"))
+    loaded, pending = [], found
+    while pending:  # in whatever order their dependencies allow
+        failed = []
+        for path in pending:
+            try:
+                ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+                loaded.append(path)
+            except OSError:
+                failed.append(path)
+        if len(failed) == len(pending):
+            break
+        pending = failed
+    return loaded
+
+
+def faster_segments(segments) -> list[dict]:
+    """faster-whisper segments (times in seconds) -> segments in clip time (ms)."""
+    return [{"start_ms": int(round(s.start * 1000)), "end_ms": int(round(s.end * 1000)), "text": s.text}
+            for s in segments]
+
+
+def nvidia_smi_memory() -> int | None:
+    """MiB in use on GPU 0, or None when nvidia-smi cannot say."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-i", "0"],
+                             capture_output=True, text=True, timeout=10)
+        return int(out.stdout.strip().splitlines()[0]) if out.returncode == 0 else None
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+
+
+class GpuMemory:
+    """The peak GPU memory in use while recognising, above what was in use before the model was
+    loaded. nvidia-smi reports the whole device (per-process figures are not available under WSL),
+    so anything else using the GPU at the same time is counted too."""
+
+    def __init__(self, read: Callable[[], int | None] = nvidia_smi_memory, every_s: float = 0.25):
+        self.read = read
+        self.every_s = every_s
+        self.baseline = read()
+        self.peak = self.baseline
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def sample(self) -> None:
+        value = self.read()
+        if value is not None and (self.peak is None or value > self.peak):
+            self.peak = value
+
+    def start(self) -> None:
+        self._stop.clear()
+
+        def loop():
+            while not self._stop.wait(self.every_s):
+                self.sample()
+
+        self._thread = threading.Thread(target=loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join()
+            self._thread = None
+        self.sample()
+
+    def used_mib(self) -> int | None:
+        if self.baseline is None or self.peak is None:
+            return None
+        return self.peak - self.baseline
+
+
+class FasterWhisper:
+    """faster-whisper (CTranslate2) on an NVIDIA GPU. The model is loaded when the engine is made,
+    so that loading is not counted in the first file's time; run_info() reports it."""
+
+    def __init__(self, model, model_id: str, repo: str, model_dir: Path | None, device: str = "cuda",
+                 compute_type: str = "float16", memory: GpuMemory | None = None, load_ms: int | None = None,
+                 options: dict | None = None):
+        self.model = model
+        self.model_id = model_id
+        self.repo = repo
+        self.model_dir = Path(model_dir) if model_dir else None
+        self.device = device
+        self.compute_type = compute_type
+        self.memory = memory
+        self.load_ms = load_ms
+        self.options = dict(FASTER_OPTIONS if options is None else options)
+        self._sha256: str | None = None
+
+    @classmethod
+    def for_model(cls, model_id: str, log: Callable[[str], None] = lambda s: None) -> "FasterWhisper":
+        try:
+            load_cuda_libraries()
+            from faster_whisper import WhisperModel
+            from faster_whisper.utils import _MODELS, download_model
+        except ImportError as error:
+            raise RecognitionError(f"faster-whisper is not installed ({error}); "
+                                   "run: uv pip install -e '.[transcribe]'") from None
+        cache = paths.models_dir() / "faster-whisper"
+        repo = _MODELS.get(model_id, model_id)
+        log(f"model {model_id}: {repo}, cached in {cache}")
+        model_dir = Path(download_model(model_id, cache_dir=str(cache)))
+        memory = GpuMemory()
+        started = time.monotonic()
+        model = WhisperModel(str(model_dir), device="cuda", compute_type="float16")
+        load_ms = int((time.monotonic() - started) * 1000)
+        return cls(model, model_id, repo, model_dir, memory=memory, load_ms=load_ms)
+
+    def transcribe(self, pcm: bytes, language: str, tokens: bool) -> list[dict]:
+        if tokens:
+            raise RecognitionError("token times are not offered for the faster-whisper configurations")
+        if self.memory:
+            self.memory.start()
+        try:
+            segments, _info = self.model.transcribe(audio.pcm_to_float32(pcm), language=language,
+                                                    task="transcribe", **self.options)
+            return faster_segments(list(segments))
+        finally:
+            if self.memory:
+                self.memory.stop()
+
+    def run_info(self) -> dict:
+        return {"gpu_memory_mib": self.memory.used_mib() if self.memory else None,
+                "gpu_memory_baseline_mib": self.memory.baseline if self.memory else None,
+                "model_load_ms": self.load_ms}
+
+    def describe(self, tokens: bool = False) -> dict:
+        import importlib.metadata as metadata
+
+        def version(name):
+            try:
+                return metadata.version(name)
+            except metadata.PackageNotFoundError:
+                return None
+
+        if self._sha256 is None and self.model_dir and (self.model_dir / "model.bin").exists():
+            self._sha256 = sha256_file(self.model_dir / "model.bin")
+        return {
+            "name": FASTER,
+            "revision": f"faster-whisper {version('faster-whisper')}, ctranslate2 {version('ctranslate2')}",
+            "model": self.repo,
+            "model_sha256": self._sha256,
+            "params": {
+                "program": "faster_whisper.WhisperModel.transcribe",
+                "model_id": self.model_id,
+                "model_revision": self.model_dir.name if self.model_dir else None,
+                "device": self.device,
+                "compute_type": self.compute_type,
+                "task": "transcribe",
+                **self.options,
+                "audio_decoder": "decode16k, as for the whisper.cpp configurations; samples / 32768 as float32",
+            },
+        }
+
+
 # --- the command --------------------------------------------------------------------------------
 
 def _now() -> str:
@@ -362,6 +571,13 @@ def _sha1(path: Path) -> str:
         while chunk := f.read(1 << 20):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _cpu_seconds() -> float:
+    """Processor time used so far by this process and the programs it has waited for."""
+    own = resource.getrusage(resource.RUSAGE_SELF)
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return own.ru_utime + own.ru_stime + children.ru_utime + children.ru_stime
 
 
 def recognise_recording(librivox_id: int, config_name: str, engine=None, decode=audio.decode,
@@ -377,7 +593,9 @@ def recognise_recording(librivox_id: int, config_name: str, engine=None, decode=
         files = [f for f in files if str(f["index"]) in only or f["name"] in only]
         if not files:
             raise RecognitionError(f"no audio file matches {only}")
-    engine = engine or WhisperCli.for_model(config.model, log=log)
+    if engine is None:
+        make = FasterWhisper.for_model if config.engine == FASTER else WhisperCli.for_model
+        engine = make(config.model, log=log)
     written = []
     for f in files:
         path = rec_dir / "audio" / f["name"]
@@ -390,9 +608,11 @@ def recognise_recording(librivox_id: int, config_name: str, engine=None, decode=
             log(f"warning: {f['name']} decodes to {duration} ms, recording.json says {f['duration_ms']} ms")
         log(f"{f['name']}: {duration / 1000:.1f} s, {config_name}")
         started = time.monotonic()
+        cpu_started = _cpu_seconds()
         run = run_phone if config.mode == "phone" else run_whole
         segments = run(engine, decoded.pcm, duration, language, config.tokens, log=log)
         elapsed_ms = int((time.monotonic() - started) * 1000)
+        cpu_ms = int((_cpu_seconds() - cpu_started) * 1000)
         described = engine.describe(config.tokens)
         params = dict(described.get("params", {}))
         params["token_times"] = TOKEN_TIMES.replace("<model>", config.model) if config.tokens else None
@@ -412,8 +632,9 @@ def recognise_recording(librivox_id: int, config_name: str, engine=None, decode=
                 "lead_in_ms": LEAD_IN_MS if config.mode == "phone" else None,
                 "params": params,
             },
-            "run": {"elapsed_ms": elapsed_ms, "cpu_count": os.cpu_count(),
-                    "seconds_per_audio_hour": round(elapsed_ms / 1000 / (duration / 3_600_000), 1) if duration else None},
+            "run": {"elapsed_ms": elapsed_ms, "cpu_ms": cpu_ms, "cpu_count": os.cpu_count(),
+                    "seconds_per_audio_hour": round(elapsed_ms / 1000 / (duration / 3_600_000), 1) if duration else None,
+                    **(engine.run_info() if hasattr(engine, "run_info") else {})},
             "segments": segments,
         }
         out = rec_dir / "recognition" / f"{Path(f['name']).stem}.{config_name}.json"

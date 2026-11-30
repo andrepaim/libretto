@@ -8,6 +8,9 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Larger Whisper models on an NVIDIA GPU (libretto_tools.recognise, faster-* configurations).
+# The CUDA 12 and cuDNN 9 libraries come as wheels; no system CUDA toolkit is needed.
+transcribe = ["faster-whisper>=1.1,<2", "nvidia-cublas-cu12>=12.4,<13", "nvidia-cudnn-cu12>=9.1,<10"]
 
 [build-system]
 requires = ["setuptools>=68"]

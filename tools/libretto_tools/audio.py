@@ -103,6 +103,21 @@ def slice_ms(pcm: bytes, start_ms: int, length_ms: int) -> bytes:
     return pcm[start_ms * BYTES_PER_MS : (start_ms + length_ms) * BYTES_PER_MS]
 
 
+def pcm_to_float32(pcm: bytes):
+    """16-bit PCM -> float32 samples in [-1, 1), divided by 32768 as Whisper's own loaders do.
+    A numpy array when numpy is installed (the `transcribe` group brings it), otherwise array('f')."""
+    try:
+        import numpy
+    except ImportError:
+        import array
+        ints = array.array("h")
+        ints.frombytes(pcm)
+        if sys.byteorder == "big":
+            ints.byteswap()
+        return array.array("f", (x / 32768 for x in ints))
+    return numpy.frombuffer(pcm, dtype="<i2").astype(numpy.float32) / numpy.float32(32768)
+
+
 def write_wav(path: Path, pcm: bytes) -> None:
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
