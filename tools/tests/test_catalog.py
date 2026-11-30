@@ -1,0 +1,173 @@
+import hashlib
+import json
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+from libretto_tools import catalog, fetch
+from support_catalog import CatalogHttp, book, person_id, section
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    return tmp_path
+
+
+def items(n):
+    return [{"identifier": f"item{i}_librivox", "downloads": 1000 - i} for i in range(1, n + 1)]
+
+
+def test_librivox_copy_pages_until_a_short_page_and_keeps_every_response(data):
+    http = CatalogHttp([book(i) for i in range(1, 8)])
+    folder = catalog.copy_librivox("2026-11-30", http=http, page_size=3)
+    assert folder == data / "catalog" / "2026-11-30"
+    urls = [u for u, _ in http.requests]
+    offsets = [int(parse_qs(urlparse(u).query)["offset"][0]) for u in urls]
+    assert offsets == [0, 3, 6]
+    for url, headers in http.requests:
+        q = parse_qs(urlparse(url).query)
+        assert q["limit"] == ["3"] and q["extended"] == ["1"] and q["format"] == ["json"]
+        assert headers["User-Agent"] == fetch.USER_AGENT
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert manifest["format"] == 1
+    assert manifest["date"] == "2026-11-30"
+    assert manifest["user_agent"] == fetch.USER_AGENT
+    part = manifest["librivox"]
+    assert part["complete"] is True and part["page_size"] == 3 and part["records"] == 7
+    assert [p["records"] for p in part["pages"]] == [3, 3, 1]
+    for page in part["pages"]:
+        body = (folder / page["path"]).read_bytes()
+        assert hashlib.sha256(body).hexdigest() == page["sha256"]
+        assert page["size"] == len(body)
+        assert page["status"] == 200
+        assert page["requested_at"].endswith("Z") and page["received_at"].endswith("Z")
+        assert page["url"] in urls
+
+
+def test_librivox_copy_ends_on_the_not_found_answer_after_a_full_page(data):
+    http = CatalogHttp([book(i) for i in range(1, 7)])
+    folder = catalog.copy_librivox("2026-11-30", http=http, page_size=3)
+    pages = json.loads((folder / "manifest.json").read_text())["librivox"]["pages"]
+    assert [p["status"] for p in pages] == [200, 200, 404]
+    assert [p["records"] for p in pages] == [3, 3, 0]
+
+
+def test_librivox_copy_never_asks_again_for_what_it_has(data):
+    books = [book(i) for i in range(1, 8)]
+    catalog.copy_librivox("2026-11-30", http=CatalogHttp(books), page_size=3)
+    before = (data / "catalog" / "2026-11-30" / "manifest.json").read_bytes()
+    again = CatalogHttp(books)
+    catalog.copy_librivox("2026-11-30", http=again, page_size=3)
+    assert again.requests == []
+    assert (data / "catalog" / "2026-11-30" / "manifest.json").read_bytes() == before
+
+
+def test_librivox_copy_resumes_after_a_failure_and_retries_a_busy_answer(data):
+    books = [book(i) for i in range(1, 8)]
+    third = catalog.librivox_page_url(6, 3)
+    with pytest.raises(catalog.CatalogError):
+        catalog.copy_librivox("2026-11-30", http=CatalogHttp(books, fail={third: 99}), page_size=3,
+                              retries=2, backoff_s=0)
+    manifest = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())
+    assert manifest["librivox"]["complete"] is False
+    assert len(manifest["librivox"]["pages"]) == 2
+    assert manifest["librivox"]["errors"][0]["status"] == 503
+    again = CatalogHttp(books, fail={third: 1})
+    catalog.copy_librivox("2026-11-30", http=again, page_size=3, retries=2, backoff_s=0)
+    assert [u for u, _ in again.requests] == [third, third]
+    manifest = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())
+    assert manifest["librivox"]["complete"] is True and manifest["librivox"]["records"] == 7
+
+
+def test_librivox_copy_refuses_a_different_page_size_for_an_existing_copy(data):
+    books = [book(i) for i in range(1, 8)]
+    catalog.copy_librivox("2026-11-30", http=CatalogHttp(books), page_size=3)
+    with pytest.raises(catalog.CatalogError, match="page size"):
+        catalog.copy_librivox("2026-11-30", http=CatalogHttp(books), page_size=4)
+
+
+def test_librivox_copy_refuses_more_than_500_a_request(data):
+    with pytest.raises(catalog.CatalogError):
+        catalog.copy_librivox("2026-11-30", http=CatalogHttp([]), page_size=501)
+
+
+def test_download_counts_follow_the_cursor_and_are_dated(data):
+    http = CatalogHttp([book(i) for i in range(1, 4)], items=items(5), scrape_count=2)
+    catalog.copy_librivox("2026-11-30", http=http, page_size=10)
+    http.requests.clear()
+    catalog.copy_downloads("2026-11-30", http=http, count=2)
+    urls = [u for u, _ in http.requests]
+    assert len(urls) == 3
+    first = parse_qs(urlparse(urls[0]).query)
+    assert first["q"] == ["collection:librivoxaudio"]
+    assert "downloads" in first["fields"][0] and "identifier" in first["fields"][0]
+    assert "cursor" not in first
+    assert parse_qs(urlparse(urls[1]).query)["cursor"] == ["2"]
+    manifest = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())
+    part = manifest["archive"]
+    assert part["complete"] is True and part["items"] == 5 and part["total"] == 5
+    assert part["read_at"].endswith("Z")
+    assert manifest["librivox"]["complete"] is True  # untouched
+    again = CatalogHttp([], items=items(5))
+    catalog.copy_downloads("2026-11-30", http=again, count=2)
+    assert again.requests == []
+
+
+def test_load_verifies_every_response_against_the_manifest(data):
+    http = CatalogHttp([book(i) for i in range(1, 4)], items=items(3), scrape_count=10)
+    folder = catalog.copy_librivox("2026-11-30", http=http, page_size=10)
+    catalog.copy_downloads("2026-11-30", http=http)
+    copy = catalog.load(folder)
+    assert [r["id"] for r in copy.records] == [1, 2, 3]
+    assert copy.downloads["item1_librivox"] == 999
+    assert copy.manifest_sha256 == hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()
+    page = folder / json.loads((folder / "manifest.json").read_text())["librivox"]["pages"][0]["path"]
+    page.write_bytes(page.read_bytes().replace(b"Book 1", b"Book X"))
+    with pytest.raises(catalog.CatalogError, match="SHA-256"):
+        catalog.load(folder)
+
+
+def test_load_refuses_an_incomplete_copy(data):
+    books = [book(i) for i in range(1, 8)]
+    with pytest.raises(catalog.CatalogError):
+        catalog.copy_librivox("2026-11-30", http=CatalogHttp(books, fail={catalog.librivox_page_url(3, 3): 9}),
+                              page_size=3, retries=0, backoff_s=0)
+    with pytest.raises(catalog.CatalogError, match="incomplete"):
+        catalog.load(data / "catalog" / "2026-11-30")
+
+
+def test_load_refuses_ids_out_of_order_or_twice(data):
+    books = [book(1), book(3), book(2)]
+    folder = catalog.copy_librivox("2026-11-30", http=CatalogHttp(books, items=[]), page_size=10)
+    catalog.copy_downloads("2026-11-30", http=CatalogHttp([], items=[]))
+    with pytest.raises(catalog.CatalogError, match="order"):
+        catalog.load(folder)
+
+
+def test_normalise_a_record():
+    raw = book(7, "  The  Book ", authors=[("Anton", "Chekhov", "1860", "1904")],
+               translators=[("Constance", "Garnett", "1861", "1946")], genres=("Short Stories", "Humor"),
+               readers=("5", "5", "6"), secs=5400, ia="the_book_librivox")
+    raw["sections"][2]["readers"].append({"reader_id": "5", "display_name": "Reader 5"})
+    rec = catalog.normalise(raw)
+    assert rec["id"] == 7
+    assert rec["title"] == "The Book"
+    assert rec["authors"] == [{"id": int(person_id(("Anton", "Chekhov"))), "first_name": "Anton", "last_name": "Chekhov",
+                               "dob": "1860", "dod": "1904"}]
+    assert rec["translators"][0]["last_name"] == "Garnett"
+    assert rec["genres"] == ["Short Stories", "Humor"]
+    assert rec["genre_ids"] == [0, 1]
+    assert rec["seconds"] == 5400
+    assert rec["ia_identifier"] == "the_book_librivox"
+    assert rec["section_count"] == 3
+    assert rec["readers"] == [{"id": 5, "name": "Reader 5", "sections": 3}, {"id": 6, "name": "Reader 6", "sections": 1}]
+    assert rec["sections_without_reader"] == 0
+
+
+def test_normalise_takes_the_archive_identifier_from_the_files_when_the_link_is_missing():
+    raw = book(8, ia="x_librivox")
+    raw["url_iarchive"] = ""
+    assert catalog.normalise(raw)["ia_identifier"] == "x_librivox"
+    raw["sections"] = []
+    assert catalog.normalise(raw)["ia_identifier"] is None
