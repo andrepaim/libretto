@@ -777,12 +777,16 @@ def _refiner(method: str, rec_dir: Path, source, device: str | None, cache: Path
 def run(librivox_id: str, method: str, recognition: str, edition_path: Path | None = None,
         gutenberg_id: int | None = None, out: Path | None = None, name: str | None = None,
         source=None, device: str | None = None, emissions_cache: Path | None = None,
-        first: str | None = None) -> Path:
+        first: str | None = None, partial: bool = False) -> Path:
     """Write a timing file. For method C, ``source`` gives the frame log-probabilities of each
     audio file (by default the pinned acoustic model run on the decoded audio, kept in
     ``emissions_cache`` when one is given)."""
     rec_dir = paths.recording_dir(librivox_id)
     recording = _read_json(rec_dir / "recording.json")
+    left_out = len(recording.get("not_fetched") or [])
+    if recording.get("partial") and not partial:
+        raise MatchError(f"recording.json was fetched in part (fetch recording --first-file; {left_out} audio "
+                         "files not fetched): fetch the whole recording, or give --partial to match the files there")
     if gutenberg_id is None and edition_path is None:
         gutenberg_id = _gutenberg_id(recording.get("url_text_source"))
         if gutenberg_id is None:
@@ -816,6 +820,12 @@ def run(librivox_id: str, method: str, recognition: str, edition_path: Path | No
             raise MatchError(str(error)) from None
         raise
     timing["edition"]["gutenberg_id"] = gutenberg_id
+    if recording.get("partial"):
+        # matched only because asked: the files there are not the recording
+        timing["partial"] = True
+        timing["accepted"] = False
+        timing["reasons"].append(f"the recording was fetched in part: {left_out} audio files were not fetched "
+                                 "and are not in this timing")
     timing["recording"]["librivox_id"] = recording.get("librivox_id", librivox_id)
     config = {
         "tool": "libretto_tools.match",
@@ -859,6 +869,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, help="where to write the timing file")
     parser.add_argument("--name", help="timing <config> name; default <recognition>-<method>")
     parser.add_argument("--device", help="method C: torch device for the acoustic model (default cuda if available)")
+    parser.add_argument("--partial", action="store_true",
+                        help="match a recording fetched in part (fetch --first-file); it is never accepted")
     parser.add_argument("--first-pass", choices=["A", "B"],
                         help="method C: the pass it starts from (default B when the recognition has token times)")
     parser.add_argument("--emissions-cache", nargs="?", type=Path, const=True, default=None, metavar="DIR",
@@ -871,7 +883,7 @@ def main(argv: list[str] | None = None) -> int:
         cache = forced.default_cache_dir()
     try:
         out = run(args.librivox_id, args.method, args.recognition, args.edition, args.gutenberg_id, args.out, args.name,
-                  device=args.device, emissions_cache=cache, first=args.first_pass)
+                  device=args.device, emissions_cache=cache, first=args.first_pass, partial=args.partial)
     except MatchError as error:
         print(f"match: {error}", file=sys.stderr)
         return 2

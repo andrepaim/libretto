@@ -203,6 +203,32 @@ def test_a_missing_audio_file_fetches_the_recording_again(fakes):
     assert steps(fakes.calls)[0] == "recording"
 
 
+def test_a_recording_fetched_in_part_is_not_current(fakes):
+    run()
+    path = fakes.root / f"recordings/{LID}/recording.json"
+    record = json.loads(path.read_text())
+    record.update(files=record["files"][:1], partial=True, not_fetched=[{"name": "b.mp3"}])
+    write_json(path, record)
+    assert "fetched in part" in prepare.recording_state(LID)
+    assert prepare.recording_state(LID, partial_ok=True) is None  # the survey wants only the first file
+    fakes.calls.clear()
+    run()
+    assert steps(fakes.calls)[0] == "recording"
+
+
+def test_a_failing_import_keeps_the_importer_s_own_message(tmp_path, monkeypatch):
+    import subprocess
+
+    stderr = "\n".join(["importer: the source is not valid UTF-8 at byte 1234", "", "FAILURE: Build failed with an exception.",
+                        "", "* What went wrong:", "Execution failed for task ':importer:run'.",
+                        "> Process 'command java' finished with non-zero exit value 1", "", "* Try:",
+                        "> Run with --stacktrace option to get the stack trace.", "BUILD FAILED in 2s"])
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", stderr))
+    with pytest.raises(prepare.PrepareError) as error:
+        prepare.run_importer(tmp_path / "source.txt", "https://example.org/1.txt", tmp_path / "edition.json")
+    assert "not valid UTF-8 at byte 1234" in str(error.value)
+
+
 def test_redo_forces_a_step_and_everything_after_it(fakes):
     run()
     fakes.calls.clear()

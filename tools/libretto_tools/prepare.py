@@ -76,12 +76,20 @@ def run_importer(source: Path, url: str, out: Path, log: Callable[[str], None] =
     result = subprocess.run(command, cwd=paths.REPO_ROOT, capture_output=True, text=True)
     if result.returncode != 0 or not partial.exists():
         partial.unlink(missing_ok=True)
-        detail = (result.stderr or result.stdout).strip().splitlines()[-5:]
         hint = "" if os.environ.get("JAVA_HOME") else " (JAVA_HOME is not set; the importer needs JDK 17)"
-        raise PrepareError(f"the importer failed on {source}{hint}: " + " | ".join(detail))
+        raise PrepareError(f"the importer failed on {source}{hint}: " + " | ".join(importer_message(result)))
     os.replace(partial, out)
     for line in result.stdout.strip().splitlines():
         log(f"  {line}")
+
+
+def importer_message(result) -> list[str]:
+    """The importer's own lines from a failed Gradle run: what it printed before Gradle's
+    "FAILURE:" report, or Gradle's last lines when it printed nothing."""
+    lines = [l for l in (result.stderr or "").splitlines() + (result.stdout or "").splitlines() if l.strip()]
+    stop = next((i for i, l in enumerate(lines) if l.startswith("FAILURE:")), len(lines))
+    own = lines[:stop][-10:]
+    return own or lines[-5:]
 
 
 def _read(path: Path):
@@ -102,12 +110,16 @@ def _sha256(path: Path) -> str:
 # --- what is current ----------------------------------------------------------------------------
 
 
-def recording_state(librivox_id) -> str | None:
-    """None when the recording is current, otherwise why not."""
+def recording_state(librivox_id, partial_ok: bool = False) -> str | None:
+    """None when the recording is current, otherwise why not. A recording fetched in part
+    (``fetch recording --first-file``) is not current unless ``partial_ok``."""
     folder = paths.recording_dir(librivox_id)
     record = _read(folder / "recording.json")
     if record is None:
         return "no recording.json"
+    if record.get("partial") and not partial_ok:
+        return (f"recording.json was fetched in part (fetch recording --first-file): "
+                f"{len(record.get('not_fetched') or [])} audio files not fetched")
     for f in record.get("files") or []:
         path = folder / "audio" / f["name"]
         if not path.exists():
