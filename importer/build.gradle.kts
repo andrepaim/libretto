@@ -27,6 +27,8 @@ tasks.named<JavaExec>("run") {
 tasks.test {
     // The shared vectors in testdata/ are read in place, never copied.
     systemProperty("libretto.repoRoot", rootProject.projectDir.absolutePath)
+    // The real books of data/ include one of 626,000 words (Gutenberg 2760).
+    maxHeapSize = "2g"
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

@@ -7,14 +7,17 @@ import org.junit.Test
 
 /**
  * The structural rules and determinism on whatever real books have been downloaded into
- * `data/texts/<id>/source.txt` (never committed). Skipped when there are none.
+ * `data/texts/<id>/source.txt` and `data/survey/<date>/texts/<id>/source.txt` (never committed).
+ * Skipped when there are none.
  */
 class RealBooksTest {
     private val sources: List<File>
         get() {
             val root = System.getProperty("libretto.repoRoot") ?: return emptyList()
             val data = System.getenv("LIBRETTO_DATA")?.let { File(it) } ?: File(root, "data")
-            return File(data, "texts").listFiles()?.map { File(it, "source.txt") }?.filter { it.isFile }?.sortedBy { it.path } ?: emptyList()
+            // The tuning texts, and the screening survey's texts (data/survey/<date>/texts/<id>/).
+            val dirs = listOf(File(data, "texts")) + (File(data, "survey").listFiles()?.map { File(it, "texts") } ?: emptyList())
+            return dirs.flatMap { d -> d.listFiles()?.map { File(it, "source.txt") }?.filter { it.isFile } ?: emptyList() }.sortedBy { it.path }
         }
 
     @Test

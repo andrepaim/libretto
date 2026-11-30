@@ -18,7 +18,7 @@ object Importer {
         val sourceSha = sha256Hex(bytes)
         val decoded = Gutenberg.decode(bytes)
         val body = Gutenberg.strip(Gutenberg.splitLines(decoded.text))
-        val layout = Structure.build(body.lines)
+        val layout = Structure.build(body.lines, body.title)
 
         val text = StringBuilder()
         val blocks = ArrayList<Block>(layout.blocks.size)

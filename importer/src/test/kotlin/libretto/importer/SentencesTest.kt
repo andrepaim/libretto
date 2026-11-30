@@ -21,6 +21,14 @@ class SentencesTest {
     fun initials() = check("J. K. Rowling and M. Lambert came. They sat.", "J. K. Rowling and M. Lambert came.", "They sat.")
 
     @Test
+    fun theNumberOfAnItemAtTheStartOfABlock() {
+        // Gutenberg 61635 and 15962 (importer 0.3.0).
+        check("4. Scots, Scotch-Irish, and Welsh. They came.", "4. Scots, Scotch-Irish, and Welsh.", "They came.")
+        check("IV. Theatres, Fine Arts. Ought the State to support the arts?", "IV. Theatres, Fine Arts.", "Ought the State to support the arts?")
+        check("He came in 1851. Then he left.", "He came in 1851.", "Then he left.")
+    }
+
+    @Test
     fun thePronounIEndsASentence() = check("He saw Agrafena and I. Then we left.", "He saw Agrafena and I.", "Then we left.")
 
     @Test

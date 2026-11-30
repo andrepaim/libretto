@@ -14,6 +14,8 @@ package libretto.importer
  *   `-ly` (`"Oh!" Mrs. Bennet cried.`, `“In dancing.” Alice said;`, `"Hush!" I put in`);
  * - a period after a title (`Mr.`, `MR.`, `St.`), a single capital other than `I` (an initial), a
  *   Latin abbreviation (`e.g.`) or `P.S.`; after `No.` or a month (`Dec.`) when a number follows;
+ * - the period of an item's number that opens a block (`4. Scots, Scotch-Irish, and Welsh.`,
+ *   `IV. Theatres`): one to three digits or a roman numeral;
  * - an ellipsis that stands free between spaces (`her ... I`) is a pause, unless a closing
  *   quotation mark follows it (`plantations ..." I made`).
  * A period after `p.m.` or another abbreviation not listed here ends the sentence when a capital
@@ -170,6 +172,10 @@ object Sentences {
 
     private fun isTitle(word: String) = Chars.asciiUpper(word) in titles
 
+    /** One to three ASCII digits, or a roman numeral in capitals of up to six letters. */
+    private fun isItemNumber(s: String): Boolean =
+        (s.length in 1..3 && s.all { Chars.isAsciiDigit(it) }) || (s.length in 1..6 && s.all { it in "IVXLC" })
+
     private fun isInitial(word: String) = word.length == 1 && word != "I" && Chars.isUpper(word[0].code)
 
     /** The first character of the next word, after any opening quotes, brackets and dashes. */
@@ -285,6 +291,8 @@ object Sentences {
             // An ellipsis standing free between spaces is a pause, not an end, unless it closes a quotation.
             return quoted || !(i > from && isWhite(text[i - 1]))
         }
+        // The number of an item at the start of a block: `4. Scots, Scotch-Irish, and Welsh.`
+        if (dots == 1 && j == k && isItemNumber(text.substring(from, i))) return false
         val word = wordBefore(text, from, i)
         if (isTitle(word) || word in abbreviations) return false
         if (word in beforeNumber && nextIsDigit(text, m, to)) return false
