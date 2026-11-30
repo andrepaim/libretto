@@ -56,6 +56,15 @@ def test_parse_librivox_refuses_empty_or_inconsistent_responses():
         fetch.parse_librivox(broken)
 
 
+def test_parse_librivox_says_so_when_a_section_has_no_audio_yet():
+    # Recording 22985 (2026-11-30): a project still in progress lists its sections with listen_url null
+    pending = librivox_response()
+    for section in pending["books"][0]["sections"]:
+        section["listen_url"] = None
+    with pytest.raises(fetch.FetchError, match="no audio address"):
+        fetch.parse_librivox(pending)
+
+
 def test_listen_url_names_item_and_file():
     assert fetch.split_listen_url(A1) == ("crocodile_1607_librivox", "croc_01_64kb.mp3")
     with pytest.raises(fetch.FetchError):
@@ -227,6 +236,55 @@ def test_fetch_recording_writes_recording_json(data):
     for url, headers in http.requests:
         assert headers.get("User-Agent") == fetch.USER_AGENT
         assert urlparse(url).hostname != "gutenberg.org"
+
+
+def test_a_whole_fetch_records_that_nothing_was_left_out(data):
+    fetch.fetch_recording(11117, http=recording_http(), measure=lambda path: 1)
+    rec = json.loads((data / "recordings" / "11117" / "recording.json").read_text())
+    assert rec["partial"] is False and rec["not_fetched"] == [] and rec["files_listed"] == 2
+
+
+def test_fetch_recording_can_take_only_the_first_file_in_listening_order(data):
+    """The survey needs only the first file; the record says which files were not fetched."""
+    http = recording_http()
+    fetch.fetch_recording(11117, http=http, measure=lambda path: 42, first_only=True)
+    # croc_02 comes first in LibriVox's answer but is section 2: the first in listening order is croc_01
+    assert [u for u, _ in http.requests] == [LV_URL, IA_URL, A1]
+    audio = data / "recordings" / "11117" / "audio"
+    assert (audio / "croc_01_64kb.mp3").read_bytes() == AUDIO_1
+    assert not (audio / "croc_02_64kb.mp3").exists()
+    rec = json.loads((data / "recordings" / "11117" / "recording.json").read_text())
+    assert [f["name"] for f in rec["files"]] == ["croc_01_64kb.mp3"]
+    assert rec["files"][0]["sha1"] == hashlib.sha1(AUDIO_1).hexdigest()
+    assert rec["partial"] is True
+    assert rec["files_listed"] == 2
+    assert rec["not_fetched"] == [{
+        "index": 1, "name": "croc_02_64kb.mp3", "url": A2, "section_number": 2,
+        "section_title": "Chapter Two", "readers": ["Tony Addison"], "librivox_playtime_s": 1052}]
+
+
+def test_a_whole_fetch_after_a_partial_one_completes_the_record(data):
+    fetch.fetch_recording(11117, http=recording_http(), measure=lambda path: 1, first_only=True)
+    again = recording_http()
+    fetch.fetch_recording(11117, http=again, measure=lambda path: 1)
+    assert [u for u, _ in again.requests] == [LV_URL, IA_URL, A2]  # the first file is already there
+    rec = json.loads((data / "recordings" / "11117" / "recording.json").read_text())
+    assert [f["name"] for f in rec["files"]] == ["croc_01_64kb.mp3", "croc_02_64kb.mp3"]
+    assert rec["partial"] is False and rec["not_fetched"] == []
+
+
+def test_the_command_line_takes_first_file(data, monkeypatch):
+    seen = {}
+
+    def fake(librivox_id, log=None, first_only=False):
+        seen.update(librivox_id=librivox_id, first_only=first_only)
+        return "x"
+
+    monkeypatch.setattr(fetch, "fetch_recording", fake)
+    assert fetch.main(["recording", "11117", "--first-file"]) == 0
+    assert seen == {"librivox_id": 11117, "first_only": True}
+    assert fetch.main(["recording", "11117"]) == 0
+    assert seen == {"librivox_id": 11117, "first_only": False}
 
 
 def test_fetch_recording_does_not_download_a_file_that_already_matches(data):
