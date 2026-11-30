@@ -16,7 +16,8 @@ object Importer {
 
     fun import(bytes: ByteArray, sourceUrl: String): Edition {
         val sourceSha = sha256Hex(bytes)
-        val body = Gutenberg.strip(Gutenberg.splitLines(Gutenberg.decode(bytes)))
+        val decoded = Gutenberg.decode(bytes)
+        val body = Gutenberg.strip(Gutenberg.splitLines(decoded.text))
         val layout = Structure.build(body.lines)
 
         val text = StringBuilder()
@@ -60,7 +61,7 @@ object Importer {
             check(next == blockWords.size) { "block $index has words outside its sentences" }
         }
 
-        return Edition(
+        val edition = Edition(
             importer = VERSION,
             source = Source(sourceUrl, sourceSha, KIND),
             text = full,
@@ -72,6 +73,7 @@ object Importer {
             words = words,
             emphasis = emphasis,
         )
+        return edition.copy(checks = Checks.of(edition, decoded.charset))
     }
 
     fun sha256Hex(bytes: ByteArray): String {

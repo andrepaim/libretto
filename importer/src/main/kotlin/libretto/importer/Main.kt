@@ -39,6 +39,15 @@ fun main(args: Array<String>) {
         "importer ${Importer.VERSION}: ${edition.chapters.size} chapters (level 1: ${levels[1] ?: 0}, level 2: ${levels[2] ?: 0}), " +
             "${edition.blocks.size} blocks, ${edition.sentences.size} sentences, ${edition.words.size} words -> $out",
     )
+    if (edition.checks.isEmpty()) {
+        println("checks: none")
+    } else {
+        println("checks: ${edition.checks.size} to look at")
+        for (c in edition.checks) {
+            val place = listOfNotNull(c.chapter?.let { "chapter $it" }, c.block?.let { "block $it" }).joinToString(", ")
+            println("  ${c.sign}${if (place.isEmpty()) "" else " ($place)"}: ${c.detail}")
+        }
+    }
 }
 
 private fun usage(problem: String): Nothing {

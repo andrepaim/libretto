@@ -47,6 +47,13 @@ object EditionJson {
         array(out, "emphasis", e.emphasis) { o, s ->
             o.append("{\"start\": ").append(s.start).append(", \"end\": ").append(s.end).append('}')
         }
+        out.append(",\n")
+        array(out, "checks", e.checks) { o, c ->
+            o.append("{\"sign\": ").also { string(it, c.sign) }
+            o.append(", \"chapter\": ").append(c.chapter?.toString() ?: "null")
+            o.append(", \"block\": ").append(c.block?.toString() ?: "null")
+            o.append(", \"detail\": ").also { string(it, c.detail) }.append('}')
+        }
         out.append("\n}\n")
         return Utf8.encode(out.toString())
     }
