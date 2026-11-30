@@ -87,8 +87,8 @@ Written by the recognition tool for one audio file.
 |---|---|
 | `audio` | `{ "name", "sha1", "duration_ms" }` |
 | `config` | The name of the configuration, as in the file name |
-| `engine` | `{ "name", "revision", "model", "model_sha256", "language", "mode", "window_ms", "lead_in_ms", "params" }`. `mode` is `"phone"` (the audio is cut into windows as DistillPod's app does: 120-second windows, each decoded with 2 seconds of lead-in) or `"whole"` (the file in one run, with `window_ms` and `lead_in_ms` `null`) |
-| `run` | How long the recognition took |
+| `engine` | `{ "name", "revision", "model", "model_sha256", "language", "mode", "window_ms", "lead_in_ms", "params" }`. `mode` is `"phone"` (the audio is cut into windows as DistillPod's app does: 120-second windows, each decoded with 2 seconds of lead-in) or `"whole"` (the file in one run, with `window_ms` and `lead_in_ms` `null`). `name` is `"whisper.cpp"` or `"faster-whisper"`; for the latter `revision` names the faster-whisper and CTranslate2 versions, `model` the model's repository and `params.model_revision` its snapshot |
+| `run` | How long the recognition took: `elapsed_ms` (wall clock), `cpu_ms` (processor time of the tool and the programs it ran), and for the GPU configurations `gpu_memory_mib` (peak device memory above what was in use before the model was loaded), `gpu_memory_baseline_mib` and `model_load_ms` |
 | `segments` | In time order: `{ "start_ms", "end_ms", "text", "tokens" }` |
 
 `tokens` is present only when token times were asked for: `{ "text", "start_ms", "end_ms", "p", "dtw_ms" }` in order, with the recogniser's special tokens left out. Token text keeps its leading space when it starts a word, as the recogniser gives it; pieces that only together form one character are merged into one token. `start_ms` and `end_ms` are the recogniser's own token times and can be `null`. `dtw_ms` is a second estimate of when the token was spoken, from the recogniser's attention alignment. `engine.params.token_times` says how both were produced. In phone mode a segment's tokens are clipped and trimmed with their segment.
@@ -202,3 +202,4 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.score <librivox_id> --timing <config>` | (1), (4), (6) | a report |
 | `python -m libretto_tools.score <librivox_id> --pack` | (1), (5), (6) | a report |
 | `python -m libretto_tools.score decide <batch.json>` | the reports of a batch | the outcome of the rule |
+| `python -m libretto_tools.transcripts <librivox_id> --timing <config> --recognition <config> ...` | (1), (3), (4) | a report on transcript quality and cost |
