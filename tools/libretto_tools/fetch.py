@@ -2,6 +2,7 @@
 
     python -m libretto_tools.fetch recording <librivox_id>   -> recordings/<id>/recording.json and audio/
     python -m libretto_tools.fetch text <gutenberg_id>       -> texts/<id>/source.txt and source.json
+                                                                (from the first of MIRRORS that serves it in time)
     python -m libretto_tools.fetch model <tiny|base>         -> models/ggml-<id>.bin
 
 Audio files are the ones LibriVox's `listen_url` names. Their size, SHA-1 and MD5 must equal what the
@@ -27,7 +28,18 @@ from . import paths
 
 USER_AGENT = "libretto-phase0/0.1"
 PAUSE_S = 1.0
-MIRROR = "https://aleph.pglaf.org"
+# Project Gutenberg mirrors, tried in this order; never gutenberg.org itself. Each was checked on
+# 2026-11-30 to serve book 40745 (40745-0.txt) with the SHA-256 recorded when it was first fetched
+# (abd682b5...5165) and the same Last-Modified; aleph.pglaf.org, the first mirror used, served it at
+# about 1.7 KB/s that day and is last. A mirror that does not answer, answers with an error, or does not
+# deliver the whole file within TEXT_TIME_LIMIT_S is passed over for the next.
+MIRRORS = (
+    "https://mirrors.xmission.com/gutenberg",
+    "https://mirror.csclub.uwaterloo.ca/gutenberg",
+    "https://www.mirrorservice.org/sites/ftp.ibiblio.org/pub/docs/books/gutenberg",
+    "https://aleph.pglaf.org",
+)
+TEXT_TIME_LIMIT_S = 60.0
 LIBRIVOX_API = "https://librivox.org/api/feed/audiobooks/?id={id}&format=json&extended=1"
 ARCHIVE_METADATA = "https://archive.org/metadata/{identifier}"
 MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{id}.bin"
@@ -321,17 +333,32 @@ def fetch_recording(librivox_id: int, http=None, measure: Callable[[Path], int] 
     return path
 
 
-def mirror_candidates(gutenberg_id: int) -> list[str]:
-    """Addresses to try, in order. The directory is every digit but the last, then the id
+def mirror_candidates(gutenberg_id: int, mirror: str) -> list[str]:
+    """Addresses to try on one mirror, in order. The directory is every digit but the last, then the id
     (40745 -> 4/0/7/4/40745); an id of one digit lives under 0/."""
     digits = str(int(gutenberg_id))
     head = "/".join(digits[:-1]) or "0"
-    base = f"{MIRROR}/{head}/{digits}/"
+    base = f"{mirror}/{head}/{digits}/"
     return [f"{base}{digits}-0.txt", f"{base}{digits}.txt", f"{base}{digits}-8.txt"]
 
 
-def fetch_text(gutenberg_id: int, http=None, log: Callable[[str], None] = lambda s: None) -> Path:
-    """Write texts/<id>/source.txt (bytes as fetched) and source.json (address, size, SHA-256)."""
+def _read_within(response, deadline: float, clock) -> bytes | None:
+    """The whole body, or None if it is not all there by `deadline`."""
+    parts = []
+    for chunk in response.iter_chunks():
+        parts.append(chunk)
+        if clock() > deadline:
+            return None
+    return b"".join(parts)
+
+
+def fetch_text(gutenberg_id: int, http=None, mirrors=MIRRORS, time_limit_s: float = TEXT_TIME_LIMIT_S,
+               clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] = lambda s: None) -> Path:
+    """Write texts/<id>/source.txt (bytes as fetched) and source.json (address, mirror, size, SHA-256).
+
+    Mirrors are tried in order. On each, the file names are tried in order while the mirror answers
+    404; any other answer, a failure to connect, or a file not delivered within `time_limit_s` moves
+    on to the next mirror. Every attempt is recorded in `tried`."""
     out_dir = paths.text_dir(gutenberg_id)
     source, meta_path = out_dir / "source.txt", out_dir / "source.json"
     if source.exists() and meta_path.exists():
@@ -339,13 +366,28 @@ def fetch_text(gutenberg_id: int, http=None, log: Callable[[str], None] = lambda
         if file_digests(source)["sha256"] == meta.get("sha256"):
             log(f"cached  {source}")
             return source
-    http = http or Http()
+    http = http or Http(timeout_s=time_limit_s)
     tried = []
-    for url in mirror_candidates(gutenberg_id):
-        response = _with_ua(http, url)
-        tried.append({"url": url, "status": response.status})
-        if response.status == 200:
-            body = response.body
+    for mirror in mirrors:
+        for url in mirror_candidates(gutenberg_id, mirror):
+            start = clock()
+            attempt = {"url": url, "status": None, "error": None}
+            tried.append(attempt)
+            try:
+                response = _with_ua(http, url)
+                attempt["status"] = response.status
+                body = _read_within(response, start + time_limit_s, clock) if response.status == 200 else None
+            except OSError as error:  # includes failures to connect and socket time-outs
+                attempt["error"] = f"{type(error).__name__}: {error}"
+                body = None
+            attempt["elapsed_ms"] = round((clock() - start) * 1000)
+            if attempt["status"] == 404:
+                continue
+            if attempt["status"] == 200 and body is None and attempt["error"] is None:
+                attempt["error"] = f"time limit of {time_limit_s:g} s passed before the file was complete"
+            if body is None:
+                log(f"skip    {mirror}: {attempt['error'] or 'HTTP ' + str(attempt['status'])}")
+                break
             out_dir.mkdir(parents=True, exist_ok=True)
             tmp = source.with_suffix(".txt.part")
             tmp.write_bytes(body)
@@ -354,6 +396,7 @@ def fetch_text(gutenberg_id: int, http=None, log: Callable[[str], None] = lambda
                 "format": 1,
                 "gutenberg_id": int(gutenberg_id),
                 "url": url,
+                "mirror": mirror,
                 "variant": url.rsplit("/", 1)[1].removeprefix(str(int(gutenberg_id))),
                 "size": len(body),
                 "sha256": hashlib.sha256(body).hexdigest(),
@@ -364,9 +407,8 @@ def fetch_text(gutenberg_id: int, http=None, log: Callable[[str], None] = lambda
             })
             log(f"fetched {url}")
             return source
-        if response.status != 404:
-            raise FetchError(f"HTTP {response.status} for {url}")
-    raise FetchError(f"no text file for Gutenberg {gutenberg_id} on the mirror: tried {[t['url'] for t in tried]}")
+    raise FetchError(f"no text file for Gutenberg {gutenberg_id} on any mirror: "
+                     + "; ".join(f"{t['url']} -> {t['error'] or t['status']}" for t in tried))
 
 
 def model_path(model_id: str) -> Path:

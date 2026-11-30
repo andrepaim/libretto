@@ -27,6 +27,13 @@ data/
   recordings/<librivox_id>/pack/<librivox_id>.edition-pack.json  (5)
   recordings/<librivox_id>/review/<config>.json                   (7)
   labels/<librivox_id>.json                (6)
+  catalog/<date>/manifest.json             a dated copy of the LibriVox catalog and the Archive's download counts (8)
+  catalog/<date>/librivox/offset-<NNNNNN>.json   the catalog service's answers, byte for byte
+  catalog/<date>/archive/scrape-<NNN>.json       the Archive's scrape answers, byte for byte
+  testset/<date>/testset.json              the test set chosen from catalog/<date> (9)
+  testset/<date>/survey.json               the screening-survey population and draw (9)
+  validators/<date>/<librivox_id>.<HHMMSS>Z.json  the Archive's validators for a recording's files (10)
+  validators/<date>/derivatives.<HHMMSS>Z.json    when the 64 kbit/s files were made, for a sample (10)
   models/                                  speech models, checked against known checksums
   build/whisper.cpp/                       the recogniser and the audio decoder, built by tools/scripts/build_whisper.sh
 ```
@@ -243,6 +250,52 @@ Each item: `{ "index", "kind", "file", "file_index", "segments", "sentences", "s
 - `answers`: what the item may be answered; `answer`: the answer in force (the last one given), `null` until then; `history`: every answer given, `{ "answer", "at", "session" }`.
 - `ms`: the counted time while the item was shown.
 - `restore`: the times a removed sentence would get if the person hears it in its gap, worked out by the checklist's rule when the check began, or `null` when the rule allows no repair there (`restore_rule` says why).
+## 8. Catalog copy: `catalog/<date>/`
+
+Written by `libretto_tools.catalog`. The answers are kept exactly as received; `manifest.json` says how each was obtained, and its own SHA-256 names the copy.
+
+| Field | Meaning |
+|---|---|
+| `date` | The date in the folder name, the day the copy was begun |
+| `user_agent` | The User-Agent every request carried |
+| `librivox` | `{ "page_size", "complete", "records", "pages", "errors" }`. `pages` in offset order: `{ "url", "requested_at", "received_at", "elapsed_ms", "status", "size", "sha256", "records", "path" }`. The last page has fewer records than `page_size`, or is the service's 404 "could not be found" answer. `errors` lists answers other than 200 or 404 that were retried |
+| `archive` | `{ "collection", "fields", "count", "complete", "items", "total", "read_at", "pages" }`. `read_at` is when the first scrape request was sent: the date the download counts were read. `total` is the number of items the Archive says the collection has |
+
+Each LibriVox page is the service's `extended=1` JSON answer for `limit=<page_size>&offset=<n>`, in its own order (project id, ascending). Each Archive page is a scrape answer over `collection:librivoxaudio` with the fields `identifier,downloads,month,week,publicdate,title,language`. A copy is read through `catalog.load`, which refuses it if either part is incomplete, any file differs from the SHA-256 in the manifest, or the LibriVox ids are not strictly increasing.
+
+## 9. Test set and survey: `testset/<date>/`
+
+Written by `libretto_tools.testset` from catalog copy `<date>` alone. The rule is written out in the module's docstring and repeated in `rule.text`.
+
+`testset.json`:
+
+| Field | Meaning |
+|---|---|
+| `rule` | `{ "version", "text", "max_seconds", "poetry_genres", "drama_genres", "opened_gutenberg", "opened_works" }` |
+| `catalog` | `{ "date", "manifest_sha256", "records", "downloads_read_at", "archive_items" }` |
+| `options` | The reading taken of each open choice |
+| `steps` | `{ "name", "left" }` for each condition in order: how many recordings are left after it |
+| `works` | The ten, in order: `{ "rank", "role", "librivox_id", "title", "authors", "translators", "reader", "seconds", "sections", "downloads", "gutenberg_id", "url_text_source", "ia_identifier", "url_librivox", "genres" }`. `role` is `"test"` for ranks 1 to 6 and `"reserve"` for 7 to 10 |
+| `next` | The next ten, the same way, with `role` `"next"` |
+| `passed_over` | Every recording with more downloads than the last of `next` that was not taken: `{ "librivox_id", "title", "authors", "downloads", "position", "reason" }`. `position` is its place among all recordings of the copy by downloads |
+| `choices` | For each open choice: `{ "name", "default", "alternative", "text", "lets_in", "keeps_out", "alternative_ten", "titles", "eligible_with_alternative" }` |
+
+`survey.json`: `{ "seed", "size", "top", "population", "top_ids", "listed", "opened", "excluded", "pool", "draw", "draw_details" }`. `population` is every recording of the group (English, a Project Gutenberg book link, one reader). `excluded` are the opened works, the `top` most downloaded of the group, the twenty listed in `testset.json`, and every recording of the same work as any of these. `draw` is `random.Random(seed).sample` of `size` from the rest, in increasing id order.
+
+## 10. Archive validators: `validators/<date>/`
+
+Written by `libretto_tools.archive_check`, with header requests only (HEAD, or a GET of byte 0 when HEAD is refused).
+
+`<librivox_id>.<HHMMSS>Z.json`, beside the raw metadata answer `<librivox_id>.<HHMMSS>Z.metadata.json`:
+
+| Field | Meaning |
+|---|---|
+| `checked_at`, `ia_identifier`, `metadata_url`, `metadata_path` | When, and from what |
+| `servers_named` | Every `{ "server", "dir" }` the metadata names: `server`, `d1`, `d2`, `workable_servers`, `alternate_locations` |
+| `files` | Per audio file of the recording (2): `metadata` (`size`, `mtime`, `source`, `original`, `md5`, `original_mtime`), `recording` (the `etag` and `last_modified` recorded when the audio was fetched), `redirect` (`hops` from the LibriVox address to the storage server, and that server's `status`, `etag`, `last_modified`, `length`), `servers` (the same, asked of each named server directly), and the comparisons `same_etag_on_all_servers`, `same_as_recording`, `etag_is_mtime_and_size`, `strong` |
+| `summary` | How many files pass each comparison |
+
+`derivatives.<HHMMSS>Z.json`: a seeded sample of recordings from a catalog copy, and for each 64 kbit/s MP3 its `mtime`, its original's `mtime` and `seconds_after_original`, with the raw metadata answers in `derivatives/`.
 
 ## Commands
 
@@ -251,7 +304,7 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | Command | Reads | Writes |
 |---|---|---|
 | `python -m libretto_tools.fetch recording <librivox_id>` | LibriVox, Internet Archive | (2) and the audio |
-| `python -m libretto_tools.fetch text <gutenberg_id>` | A Project Gutenberg mirror | `source.txt`, `source.json` |
+| `python -m libretto_tools.fetch text <gutenberg_id>` | Project Gutenberg mirrors, in the order of `fetch.MIRRORS`, never gutenberg.org itself | `source.txt`, `source.json`; `source.json` names the `mirror` that served the file and lists every address `tried` with its status, error and time. A mirror that fails or does not deliver the whole file within 60 seconds is passed over |
 | `python -m libretto_tools.fetch model <tiny\|base>` | The model's public address | the model, checked |
 | `tools/scripts/build_whisper.sh` | `third_party/whisper.cpp` | the recogniser and decoder under `build/` |
 | `./gradlew :importer:run --args="<source.txt> --source-url <url> --out <edition.json>"` | `source.txt` | (1) |
@@ -269,3 +322,11 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.prepare <librivox_id> --config <recognition config> --method A\|B` | as each step | fetch, text, importer, recognition and matching in order, each skipped when its output exists and is current; `--redo <step>` forces a step and those after it |
 | `python -m libretto_tools.controls <librivox_id> --recognition <config> --method A\|B --other-text <gutenberg_id>` | (1), (2), (3), `source.txt` | the three controls of proposal section 11 and whether each gave its required result, all under `controls/<librivox_id>/<config>-<method>/` (never in the recording's own folders); a different text is fetched and imported into `texts/<id>/` as usual |
 | `python -m libretto_tools.transcripts <librivox_id> --timing <config> --recognition <config> ...` | (1), (3), (4) | a report on transcript quality and cost |
+| `python -m libretto_tools.catalog librivox --date <date> [--page-size 100] [--pause 3]` | The LibriVox catalog service | (8), resuming what is there |
+| `python -m libretto_tools.catalog downloads --date <date>` | The Archive's scrape service | (8) |
+| `python -m libretto_tools.catalog summary --date <date>` | (8) | checks the copy and prints its size and requests |
+| `python -m libretto_tools.testset select --catalog <date>` | (8) | `testset.json` (9) |
+| `python -m libretto_tools.testset survey --catalog <date> [--seed S]` | (8) | `survey.json` (9) |
+| `python -m libretto_tools.testset markdown --catalog <date>` | (8) | prints the tables of `docs/phase0-test-set.md` |
+| `python -m libretto_tools.archive_check servers <librivox_id> ...` | (2), the Archive's metadata and storage servers | (10) |
+| `python -m libretto_tools.archive_check derivatives --catalog <date> --exclude <testset.json>` | (8), the Archive's metadata | (10) |
