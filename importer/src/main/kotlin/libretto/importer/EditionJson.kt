@@ -48,7 +48,7 @@ object EditionJson {
             o.append("{\"start\": ").append(s.start).append(", \"end\": ").append(s.end).append('}')
         }
         out.append("\n}\n")
-        return out.toString().toByteArray(Charsets.UTF_8)
+        return Utf8.encode(out.toString())
     }
 
     private fun <T> array(out: StringBuilder, name: String, items: List<T>, item: (StringBuilder, T) -> Unit) {

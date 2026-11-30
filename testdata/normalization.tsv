@@ -15,3 +15,14 @@ rock 'n' roll	rock n roll
 ﬁre and Æsop	fire and æsop
 ½ a loaf, 3rd time, No. 7	a loaf 3rd time no 7
 --- *** ...	
+# Edge cases of the pinned Unicode data (testdata/n1-unicode.txt) and of rule N1 itself.
+ΟΔΟΣ ΟΔΟΣ.	οδοσ οδοσ
+donʼt ŉ	dont n
+İstanbul	istanbul
+ǅemal ǈubljana	dzemal ljubljana
+ﬃ Ａｂｃ 𝐀𝐁	ffi abc ab
+ẞ Ω K Å	ß ω k a
+x² Ⅻ ①	x
+café au lait	cafe au lait
+한국어	한국어
+٣ ª œuvre	٣ a œuvre

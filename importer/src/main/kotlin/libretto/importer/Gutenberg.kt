@@ -1,9 +1,5 @@
 package libretto.importer
 
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
-
 /** The book's lines between the Project Gutenberg markers, and the marker lines themselves. */
 internal class Body(val lines: List<String>, val notices: List<String>)
 
@@ -11,18 +7,11 @@ internal class Body(val lines: List<String>, val notices: List<String>)
 internal object Gutenberg {
     /**
      * Strict UTF-8: malformed bytes are an error rather than a replacement character, because
-     * replacement is where decoders on different platforms are most likely to differ. A leading
+     * replacement is where decoders on different platforms are most likely to differ ([Utf8]). A leading
      * byte order mark is dropped and every line ending becomes `\n`.
      */
     fun decode(bytes: ByteArray): String {
-        val decoder = Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-        val text = try {
-            decoder.decode(ByteBuffer.wrap(bytes)).toString()
-        } catch (e: CharacterCodingException) {
-            throw ImportException("the source is not valid UTF-8 (${e.javaClass.simpleName})")
-        }
+        val text = Utf8.decode(bytes) ?: throw ImportException("the source is not valid UTF-8")
         val out = StringBuilder(text.length)
         var i = if (text.startsWith("﻿")) 1 else 0
         while (i < text.length) {

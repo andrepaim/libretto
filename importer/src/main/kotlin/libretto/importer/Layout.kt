@@ -221,9 +221,9 @@ internal object Structure {
         val counts = IntArray(2)
         var i = 0
         while (i < s.length) {
-            val c = s.codePointAt(i)
+            val c = Chars.codeAt(s, i)
             if (Chars.isUpper(c)) counts[0]++ else if (Chars.isLower(c)) counts[1]++
-            i += Character.charCount(c)
+            i += Chars.charCount(c)
         }
         return counts
     }
@@ -245,12 +245,12 @@ internal object Structure {
             var first = -1
             var i = 0
             while (i < w.length) {
-                val c = w.codePointAt(i)
+                val c = Chars.codeAt(w, i)
                 if (Chars.isLetter(c)) {
                     if (first < 0) first = c
                     letters++
                 }
-                i += Character.charCount(c)
+                i += Chars.charCount(c)
             }
             if (letters >= 4) {
                 long++
@@ -279,7 +279,7 @@ internal object Structure {
             val rest = first.substring(i)
             if (r.clean.size == 1 && (rest.isEmpty() || rest == ".")) return Head(Pattern.NUMERAL, Rank.NUMERAL, title)
             if (rest.startsWith(". ") && rest.length > 2) {
-                val c = rest.codePointAt(2)
+                val c = Chars.codeAt(rest, 2)
                 if (Chars.isUpper(c) || rest[2] == '"' || rest[2] == '“') return Head(Pattern.NUMBERED_TITLE, Rank.NUMBERED_TITLE, title)
             }
         }

@@ -3,7 +3,8 @@ package libretto.importer
 /**
  * Sentence splitting for prose and verse, with explicit character rules only: no
  * `java.text.BreakIterator` and no regular expressions, whose results differ between a desktop
- * JVM and Android. The only Unicode lookups are the case and letter tests in [Chars].
+ * JVM and Android. The only Unicode lookups are the case and letter tests in [Chars], from the
+ * importer's own tables.
  *
  * A sentence ends after a run of `.`, `!`, `?` or `…`, plus any closing quotes and brackets,
  * when white space follows and the next word starts with a capital letter or a digit (after
@@ -125,7 +126,7 @@ object Sentences {
         var p = m
         while (p < to && isOpener(text[p])) p++
         if (p >= to) return false
-        val c = text.codePointAt(p)
+        val c = Chars.codeAt(text, p)
         return Chars.isUpper(c) || Chars.isDigit(c)
     }
 
