@@ -123,7 +123,7 @@ def test_the_score_reads_a_pack_the_same_way(edition, recording):
 
     files = placement_with_errors([0] * 29 + [None])
     timing = make_timing(edition, recording, files)
-    built = build_pack(edition, recording, timing, checklist="1", minutes=1)
+    built = build_pack(edition, recording, timing, reviewed=True, checklist="1", minutes=1)
     result = main_score(main_labels(edition, 30), Placement.from_pack(built))
     assert result["hits"] == 29 and result["unplaced"] == [29]
 

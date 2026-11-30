@@ -1,0 +1,277 @@
+"""Run the whole preparation chain for one recording, skipping what is already done.
+
+    python -m libretto_tools.prepare <librivox_id> --config <recognition config> --method A|B \\
+        [--gutenberg-id <id>] [--redo recording|text|edition|recognition|timing]
+
+Steps, in order, each skipped when its output exists and is current:
+
+1. recording    fetch the recording: current when recording.json exists and every audio file it
+                lists is present with the listed size.
+2. text         fetch the Project Gutenberg text: current when source.txt has the SHA-256 that
+                source.json records.
+3. edition      run the importer (Gradle, JDK 17 from JAVA_HOME): current when edition.json was made
+                from this source.txt (its checksum) by the importer version in the source tree. File
+                times are not used: a checkout gives every source file a new one, and the importer's
+                version changes with any change that can move an offset (docs/formats.md section 1).
+4. recognition  recognise each audio file: a file is current when its recognition file exists, was
+                made from the audio bytes recording.json lists, with the pinned recogniser revision.
+                Only the files that are not current are recognised.
+5. timing       run the matcher: current when timing/<config>-<method>.json was made from this
+                edition, by this matcher version with today's thresholds, and is newer than the
+                edition and every recognition file it reads.
+
+``--redo <step>`` runs that step and every later one whatever their state. The Gutenberg text is the
+one the recording's catalog entry links, unless ``--gutenberg-id`` names another.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Callable
+
+from . import audio, fetch, match, paths, recognise
+
+STEPS = ["recording", "text", "edition", "recognition", "timing"]
+IMPORTER_DIR = paths.REPO_ROOT / "importer"
+
+
+class PrepareError(Exception):
+    pass
+
+
+def importer_version() -> str:
+    """The importer version in the source tree (``Importer.VERSION``)."""
+    source = (IMPORTER_DIR / "src/main/kotlin/libretto/importer/Importer.kt").read_text(encoding="utf-8")
+    found = re.search(r'const val VERSION = "([^"]+)"', source)
+    if not found:
+        raise PrepareError("cannot find Importer.VERSION in the importer source")
+    return found.group(1)
+
+
+def run_importer(source: Path, url: str, out: Path, log: Callable[[str], None] = lambda s: None) -> None:
+    """Import ``source`` into ``out`` with the project's importer, through Gradle.
+
+    The edition is written next to ``out`` first and moved into place only when the importer
+    succeeds, so a failed run leaves no half-written edition behind."""
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    partial = out.with_name(out.stem + ".part.json")
+    arguments = " ".join(shlex.quote(str(a)) for a in (Path(source).resolve(), "--source-url", url,
+                                                       "--out", partial.resolve()))
+    command = [str(paths.REPO_ROOT / "gradlew"), "-q", "--console=plain", ":importer:run", f"--args={arguments}"]
+    result = subprocess.run(command, cwd=paths.REPO_ROOT, capture_output=True, text=True)
+    if result.returncode != 0 or not partial.exists():
+        partial.unlink(missing_ok=True)
+        detail = (result.stderr or result.stdout).strip().splitlines()[-5:]
+        hint = "" if os.environ.get("JAVA_HOME") else " (JAVA_HOME is not set; the importer needs JDK 17)"
+        raise PrepareError(f"the importer failed on {source}{hint}: " + " | ".join(detail))
+    os.replace(partial, out)
+    for line in result.stdout.strip().splitlines():
+        log(f"  {line}")
+
+
+def _read(path: Path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# --- what is current ----------------------------------------------------------------------------
+
+
+def recording_state(librivox_id) -> str | None:
+    """None when the recording is current, otherwise why not."""
+    folder = paths.recording_dir(librivox_id)
+    record = _read(folder / "recording.json")
+    if record is None:
+        return "no recording.json"
+    for f in record.get("files") or []:
+        path = folder / "audio" / f["name"]
+        if not path.exists():
+            return f"audio file {f['name']} is missing"
+        if f.get("size") is not None and path.stat().st_size != f["size"]:
+            return f"audio file {f['name']} is {path.stat().st_size} bytes, recording.json says {f['size']}"
+    if not record.get("files"):
+        return "recording.json lists no audio files"
+    return None
+
+
+def text_state(gutenberg_id) -> str | None:
+    folder = paths.text_dir(gutenberg_id)
+    meta = _read(folder / "source.json")
+    if meta is None or not (folder / "source.txt").exists():
+        return "no source.txt"
+    if _sha256(folder / "source.txt") != meta.get("sha256"):
+        return "source.txt does not have the checksum source.json records"
+    return None
+
+
+def edition_state(gutenberg_id) -> str | None:
+    folder = paths.text_dir(gutenberg_id)
+    edition = _read(folder / "edition.json")
+    meta = _read(folder / "source.json") or {}
+    if edition is None:
+        return "no edition.json"
+    if (edition.get("source") or {}).get("sha256") != meta.get("sha256"):
+        return "edition.json was made from another source.txt"
+    if edition.get("importer") != importer_version():
+        return f"edition.json was made by importer {edition.get('importer')}, the source tree is {importer_version()}"
+    return None
+
+
+def _recognition_path(librivox_id, name: str, config: str) -> Path:
+    return paths.recording_dir(librivox_id) / "recognition" / f"{Path(name).stem}.{config}.json"
+
+
+def stale_recognitions(librivox_id, config: str) -> dict[str, str]:
+    """Audio file name -> why its recognition is not current, for every file that is not."""
+    record = _read(paths.recording_dir(librivox_id) / "recording.json") or {}
+    stale = {}
+    for f in record.get("files") or []:
+        doc = _read(_recognition_path(librivox_id, f["name"], config))
+        if doc is None:
+            stale[f["name"]] = "missing"
+        elif (doc.get("audio") or {}).get("sha1") != f.get("sha1"):
+            stale[f["name"]] = "made from other audio bytes"
+        elif doc.get("config") != config:
+            stale[f["name"]] = f"made with config {doc.get('config')}"
+        elif (doc.get("engine") or {}).get("revision") != recognise.PINNED_REVISION:
+            stale[f["name"]] = "made by another recogniser revision"
+    return stale
+
+
+def timing_path(librivox_id, config: str, method: str) -> Path:
+    return paths.recording_dir(librivox_id) / "timing" / f"{config}-{method}.json"
+
+
+def timing_state(librivox_id, gutenberg_id, config: str, method: str) -> str | None:
+    path = timing_path(librivox_id, config, method)
+    timing = _read(path)
+    if timing is None:
+        return "no timing file"
+    edition_path = paths.text_dir(gutenberg_id) / "edition.json"
+    edition = _read(edition_path) or {}
+    made = timing.get("edition") or {}
+    if made.get("text_sha256") != edition.get("text_sha256") or made.get("importer") != edition.get("importer"):
+        return "the timing was made from another edition"
+    settings = timing.get("config") or {}
+    if settings.get("version") != match.VERSION:
+        return f"the timing was made by matcher {settings.get('version')}, this is {match.VERSION}"
+    if settings.get("params") != match.Params().as_dict():
+        return "the timing was made with other matcher thresholds"
+    if timing.get("method") != method or settings.get("recognition") != config:
+        return "the timing was made with another method or recognition"
+    inputs = [edition_path] + [
+        _recognition_path(librivox_id, f["name"], config)
+        for f in (_read(paths.recording_dir(librivox_id) / "recording.json") or {}).get("files") or []
+    ]
+    newest = max((p.stat().st_mtime for p in inputs if p.exists()), default=0.0)
+    if path.stat().st_mtime < newest:
+        return "an input changed after the timing was made"
+    return None
+
+
+# --- the chain ----------------------------------------------------------------------------------
+
+
+def gutenberg_id_of(librivox_id) -> int:
+    record = _read(paths.recording_dir(librivox_id) / "recording.json") or {}
+    found = match._gutenberg_id(record.get("url_text_source"))
+    if found is None:
+        raise PrepareError("the recording's catalog entry links no Project Gutenberg text; give --gutenberg-id")
+    return found
+
+
+def prepare(librivox_id, config: str, method: str, *, gutenberg_id: int | None = None,
+            redo: str | None = None, say: Callable[[str], None] = print) -> Path:
+    """Run every step that is not current, in order. Returns the timing file."""
+    if config not in recognise.CONFIGS:
+        raise PrepareError(f"unknown recognition config {config}; known: {sorted(recognise.CONFIGS)}")
+    if method == "B" and not recognise.CONFIGS[config].tokens:
+        raise PrepareError(f"method B needs token times; {config} has none (use a -tokens config)")
+    forced = set(STEPS[STEPS.index(redo):]) if redo else set()
+    log = lambda s: print(s, file=sys.stderr, flush=True)
+
+    def step(name: str, why_not_current: str | None, action: Callable[[], str | None], current_note: str):
+        if why_not_current is None and name not in forced:
+            say(f"{name}: skipped ({current_note})")
+            return
+        reason = "asked to redo" if name in forced else why_not_current
+        started = time.monotonic()
+        detail = action()
+        say(f"{name}: ran ({reason}) in {time.monotonic() - started:.1f} s" + (f": {detail}" if detail else ""))
+
+    step("recording", recording_state(librivox_id),
+         lambda: str(fetch.fetch_recording(int(librivox_id), log=log)), "recording.json and its audio files present")
+
+    gid = gutenberg_id if gutenberg_id is not None else gutenberg_id_of(librivox_id)
+    step("text", text_state(gid), lambda: str(fetch.fetch_text(gid, log=log)), f"texts/{gid}/source.txt present")
+
+    def do_edition():
+        folder = paths.text_dir(gid)
+        meta = _read(folder / "source.json") or {}
+        run_importer(folder / "source.txt", meta.get("url") or f"gutenberg:{gid}", folder / "edition.json", log=log)
+        return str(folder / "edition.json")
+
+    step("edition", edition_state(gid), do_edition, f"edition.json current, importer {importer_version()}")
+
+    stale = stale_recognitions(librivox_id, config)
+    if "recognition" in forced:
+        record = _read(paths.recording_dir(librivox_id) / "recording.json") or {}
+        stale = {f["name"]: "asked to redo" for f in record.get("files") or []}
+
+    def do_recognition():
+        written = recognise.recognise_recording(int(librivox_id), config, only=sorted(stale), log=log)
+        return f"{len(written)} file(s): " + ", ".join(f"{n} ({why})" for n, why in sorted(stale.items()))
+
+    step("recognition", f"{len(stale)} file(s) not current" if stale else None, do_recognition,
+         f"every audio file has a current {config} recognition")
+
+    out = timing_path(librivox_id, config, method)
+
+    def do_timing():
+        path = match.run(str(librivox_id), method, config, None, gid, None, None)
+        timing = _read(path) or {}
+        states = ", ".join(f"{f.get('name')}: {f.get('state')}" for f in timing.get("files") or [])
+        return f"{path}; accepted: {timing.get('accepted')}" + (f"; {states}" if states else "")
+
+    step("timing", timing_state(librivox_id, gid, config, method), do_timing, f"{out.name} current")
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m libretto_tools.prepare", description=__doc__.split("\n")[0])
+    parser.add_argument("librivox_id")
+    parser.add_argument("--config", required=True, help="recognition config, as for libretto_tools.recognise")
+    parser.add_argument("--method", required=True, choices=["A", "B"])
+    parser.add_argument("--gutenberg-id", type=int, help="the text to use (default: the one the catalog links)")
+    parser.add_argument("--redo", choices=STEPS, help="run this step and every later one whatever their state")
+    args = parser.parse_args(argv)
+    try:
+        out = prepare(args.librivox_id, args.config, args.method, gutenberg_id=args.gutenberg_id, redo=args.redo)
+    except (PrepareError, fetch.FetchError, recognise.RecognitionError, match.MatchError, audio.AudioError) as error:
+        print(f"prepare: {error}", file=sys.stderr)
+        return 1
+    print(f"timing: {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

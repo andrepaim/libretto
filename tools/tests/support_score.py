@@ -20,26 +20,45 @@ def sha256(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def make_edition(blocks: list[list[str]], gutenberg_id: int = 999) -> dict:
-    """An edition whose blocks are paragraphs, each a list of sentences joined by single spaces."""
+def make_edition(blocks: list, gutenberg_id: int = 999, chapters: list[dict] | None = None) -> dict:
+    """An edition whose blocks are each a list of sentences joined by single spaces.
+
+    A block is a list of sentences (a paragraph of chapter 0), or ``{"kind", "sentences", "chapter"}``.
+    ``chapters`` is ``[{"title", "level", "parent"}]`` (``parent`` an index or absent); each chapter
+    runs from the first to the last block of it or of its parts. By default one chapter covers all.
+    """
     text_parts: list[str] = []
     block_rows = []
     sentence_rows = []
     offset = 0
-    for block_index, sentences in enumerate(blocks):
+    for block_index, spec in enumerate(blocks):
+        if not isinstance(spec, dict):
+            spec = {"kind": "paragraph", "sentences": spec, "chapter": 0}
         if block_index:
             text_parts.append("\n\n")
             offset += 2
         block_start = offset
-        for sentence_index, sentence in enumerate(sentences):
+        for sentence_index, sentence in enumerate(spec["sentences"]):
             if sentence_index:
                 text_parts.append(" ")
                 offset += 1
             text_parts.append(sentence)
             sentence_rows.append({"start": offset, "end": offset + len(sentence), "block": block_index})
             offset += len(sentence)
-        block_rows.append({"kind": "paragraph", "start": block_start, "end": offset, "chapter": 0})
+        block_rows.append({"kind": spec["kind"], "start": block_start, "end": offset, "chapter": spec["chapter"]})
     text = "".join(text_parts)
+    if chapters is None:
+        chapter_rows = [{"title": "One", "start": 0, "end": len(text), "level": 1}]
+    else:
+        def family(index):
+            return {index} | {i for i, c in enumerate(chapters) if c.get("parent") == index}
+
+        chapter_rows = []
+        for index, spec in enumerate(chapters):
+            own = [b for b in block_rows if b["chapter"] in family(index)]
+            chapter_rows.append(
+                {"title": spec["title"], "start": own[0]["start"], "end": own[-1]["end"], "level": spec["level"]}
+            )
     word_rows = []
     for start, end in word_spans(text):
         norm = normalize_word(text[start:end])
@@ -63,7 +82,7 @@ def make_edition(blocks: list[list[str]], gutenberg_id: int = 999) -> dict:
         "text_sha256": sha256(text),
         "notices": ["This eBook is for the use of anyone anywhere."],
         "blocks": block_rows,
-        "chapters": [{"title": "One", "start": 0, "end": len(text), "level": 1}],
+        "chapters": chapter_rows,
         "sentences": sentence_rows,
         "words": word_rows,
     }
@@ -73,6 +92,39 @@ def numbered_edition(count: int, gutenberg_id: int = 999) -> dict:
     """``count`` sentences of four words each, ten to a paragraph: "Sentence number 7 here." """
     sentences = [f"Sentence number {i} here." for i in range(count)]
     return make_edition([sentences[i : i + 10] for i in range(0, count, 10)], gutenberg_id)
+
+
+def chaptered_edition(gutenberg_id: int = 999) -> dict:
+    """Front matter, then three stories; the second has two parts. Sentence numbers:
+
+    0 front matter heading; story A: 1 heading, 2-3, 4-5; story B: 6 heading, 7 part I heading,
+    8-9, 10 part II heading, 11-12; story C: 13 heading, 14-15.
+    """
+    def block(kind, chapter, *sentences):
+        return {"kind": kind, "chapter": chapter, "sentences": list(sentences)}
+
+    s = lambda i: f"Sentence number {i} here."
+    blocks = [
+        block("heading", None, "Front matter title."),
+        block("heading", 0, "Story A."),
+        block("paragraph", 0, s(2), s(3)),
+        block("paragraph", 0, s(4), s(5)),
+        block("heading", 1, "Story B."),
+        block("heading", 2, "Part I."),
+        block("paragraph", 2, s(8), s(9)),
+        block("heading", 3, "Part II."),
+        block("paragraph", 3, s(11), s(12)),
+        block("heading", 4, "Story C."),
+        block("paragraph", 4, s(14), s(15)),
+    ]
+    chapters = [
+        {"title": "Story A", "level": 1},
+        {"title": "Story B", "level": 1},
+        {"title": "I", "level": 2, "parent": 1},
+        {"title": "II", "level": 2, "parent": 1},
+        {"title": "Story C", "level": 1},
+    ]
+    return make_edition(blocks, gutenberg_id, chapters)
 
 
 def make_recording(durations: dict[str, int], librivox_id: int = 42) -> dict:

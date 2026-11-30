@@ -5,6 +5,9 @@
     python -m libretto_tools.score <librivox_id> --edition <edition.json>   (label-only measures)
     python -m libretto_tools.score decide <batch.json>
 
+Without a labels file, ``--timing`` (or ``--pack``) with ``--recognition`` still measures the
+transcript difference, taking the stretch of text each audio file covers from the timing.
+
 The per-work command writes a JSON report (default ``recordings/<id>/score/<source>.json``) and
 prints a short summary. ``decide`` reads a batch file listing the reports of the test works with
 what the reports cannot know (accepted by the check, checking minutes, hours of audio) and prints
@@ -41,7 +44,7 @@ class ScoreError(Exception):
 
 def score_work(
     edition: dict,
-    labels: dict,
+    labels: dict | None,
     placement: Placement | None = None,
     *,
     recognitions: dict[str, dict] | None = None,
@@ -49,8 +52,30 @@ def score_work(
     source: dict | None = None,
     thresholds: Thresholds | None = None,
 ) -> dict:
-    """The JSON report for one work. Measures that need a placement are null without one."""
+    """The JSON report for one work. Measures that need a placement are null without one, and
+    measures that need labels are null without labels (``labels`` None): then only the transcript
+    difference is measured, over the spans the placement gives."""
     t = thresholds or Thresholds()
+    if labels is None:
+        if placement is None or recognitions is None:
+            raise ScoreError("Without labels only the transcript difference can be measured; it needs a "
+                             "placement and recognitions.")
+        return {
+            "format": 1,
+            "tool": {"name": "libretto_tools.score", "version": tool_version()},
+            "work": work or "unnamed",
+            "librivox_id": None,
+            "text_sha256": edition.get("text_sha256"),
+            "source": source or {"kind": placement.source},
+            "labels": None,
+            "main": None,
+            "passage": None,
+            "placement": None,
+            "skips": None,
+            "coarse": None,
+            "transcript": transcript_difference(edition, recognitions, dict(placement.spans)),
+            "repeats": None,
+        }
     if labels.get("text_sha256") != edition.get("text_sha256"):
         raise ScoreError(
             f"The labels were made on text {labels.get('text_sha256')}, the edition is "
@@ -63,6 +88,7 @@ def score_work(
         "librivox_id": labels.get("librivox_id"),
         "text_sha256": edition.get("text_sha256"),
         "source": source or {"kind": placement.source if placement else "labels only"},
+        "labels": {"items": len(labels.get("items") or [])},
         "main": None,
         "passage": None,
         "placement": None,
@@ -164,6 +190,9 @@ def summary(report: dict) -> str:
             )
         if transcript["no_span"]:
             lines.append(f"  No known text span for: {', '.join(transcript['no_span'])}.")
+    if report.get("labels", True) is None:
+        lines.append("No labels: only the transcript difference was measured.")
+        return "\n".join(lines)
     repeats = report["repeats"]
     if repeats["repeats"]:
         lines.append(
@@ -258,7 +287,21 @@ def _score_command(args) -> int:
             f"The {source['kind']} was made for text {expected_sha}, but {edition_path} has "
             f"{edition.get('text_sha256')}."
         )
-    labels = _read(Path(args.labels) if args.labels else paths.labels_dir() / f"{args.librivox_id}.json", "labels")
+    labels_path = Path(args.labels) if args.labels else paths.labels_dir() / f"{args.librivox_id}.json"
+    if labels_path.exists() or args.labels:
+        labels = _read(labels_path, "labels")
+    elif not args.recognition:
+        raise ScoreError(
+            f"There is no labels file {labels_path}. Without labels only the transcript difference can be "
+            "measured: give --recognition <config> with --timing or --pack."
+        )
+    elif placement is None:
+        raise ScoreError(
+            f"There is no labels file {labels_path}, so the stretch of text each audio file covers must come "
+            "from a timing file or a pack: give --timing <config> or --pack."
+        )
+    else:
+        labels = None
 
     recognitions = None
     if args.recognition:
@@ -271,7 +314,10 @@ def _score_command(args) -> int:
         if missing:
             print(f"No recognition output with config {args.recognition} for: {', '.join(missing)}", file=sys.stderr)
 
-    report = score_work(edition, labels, placement, recognitions=recognitions, work=args.work, source=source)
+    report = score_work(edition, labels, placement, recognitions=recognitions, work=args.work or args.librivox_id,
+                        source=source)
+    if report["librivox_id"] is None:
+        report["librivox_id"] = int(args.librivox_id) if args.librivox_id.isdigit() else args.librivox_id
     out = Path(args.out) if args.out else folder / "score" / f"{source['kind'].replace(' ', '-')}-{source.get('name', 'labels').replace(' ', '-')}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")

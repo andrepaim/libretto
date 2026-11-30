@@ -75,7 +75,7 @@ def test_cli_scores_a_timing_and_writes_a_report(world, capsys):
 
 def test_cli_scores_a_pack(world, capsys):
     root, edition, recording, timing, _ = world
-    built = build_pack(edition, recording, timing, checklist="1", minutes=2)
+    built = build_pack(edition, recording, timing, reviewed=True, checklist="1", minutes=2)
     write_json(root / "recordings/42/pack/42.edition-pack.json", built)
     assert score.main(["42", "--pack", "--out", str(root / "p.json")]) == 0
     report = json.loads((root / "p.json").read_text())
@@ -97,6 +97,39 @@ def test_label_only_measures_need_no_timing(world, capsys):
     assert score.main(["42", "--edition", str(root / "texts/999/edition.json"), "--out", str(root / "l.json")]) == 0
     report = json.loads((root / "l.json").read_text())
     assert report["main"] is None and report["coarse"]["estimated"] == 30
+
+
+def test_transcript_difference_needs_no_labels(world, capsys):
+    root = world[0]
+    (root / "labels/42.json").unlink()
+    assert score.main(["42", "--timing", "c-test", "--recognition", "base", "--out", str(root / "t.json")]) == 0
+    out = capsys.readouterr().out
+    report = json.loads((root / "t.json").read_text())
+    transcript = report["transcript"]
+    # The stretch of text of each file comes from the timing: a.mp3 0-19, b.mp3 20-39.
+    assert [(f["file"], f["span"], f["edits"]) for f in transcript["files"]] == [
+        ("a.mp3", [0, 19], 0), ("b.mp3", [20, 39], 4)]
+    assert transcript["wer"] == 4 / 160
+    assert report["labels"] is None
+    assert report["main"] is None and report["coarse"] is None and report["repeats"] is None
+    assert "Transcript difference: 2.5%" in out
+    assert "No labels" in out
+
+
+def test_without_labels_and_without_recognition_there_is_nothing_to_score(world, capsys):
+    root = world[0]
+    (root / "labels/42.json").unlink()
+    assert score.main(["42", "--timing", "c-test"]) == 1
+    err = capsys.readouterr().err
+    assert "labels" in err and "--recognition" in err
+
+
+def test_transcript_difference_without_labels_needs_a_timing_or_pack(world, capsys):
+    root = world[0]
+    (root / "labels/42.json").unlink()
+    edition = str(root / "texts/999/edition.json")
+    assert score.main(["42", "--edition", edition, "--recognition", "base"]) == 1
+    assert "--timing" in capsys.readouterr().err
 
 
 def test_summary_mentions_an_invalid_measurement(world):

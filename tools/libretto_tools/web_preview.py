@@ -94,19 +94,34 @@ def pack_view(data_dir: Path, librivox_id) -> dict:
     text = pack["text"]
     if not text.get("included"):
         text = _find_edition(data_dir, text["text_sha256"])
+    text, local = _local_text(text)
     durations = {f["name"]: f.get("duration_ms") for f in pack["recording"]["files"]}
     files = []
     for entry in pack["timing"]["files"]:
         files.append({
             "name": entry["name"], "url": f"/audio/{quote(str(librivox_id))}/{quote(entry['name'], safe='')}",
             "duration_ms": durations.get(entry["name"]),
-            "sentences": [[s["id"], s["start_ms"], s["end_ms"]] for s in entry["sentences"]],
+            "sentences": [[local[s["id"]], s["start_ms"], s["end_ms"]] for s in entry["sentences"]
+                          if s["id"] in local],
             "skips": [dict(s) for s in entry.get("skips", [])],
         })
     title = _recording(data_dir, librivox_id).get("title", "")
     view = _view(librivox_id, title, f"prepared edition {path.name}, version {pack.get('version')}",
                  text, files)
+    view["sentence_ids"] = sorted(local, key=local.get)
     return view
+
+
+def _local_text(text: dict) -> tuple[dict, dict[int, int]]:
+    """The page finds sentences and blocks by their position in their arrays. A pack names them by
+    the edition's identifiers and may carry only part of the text (formats.md section 5), so number
+    them from 0 here; offsets already count from the start of the included text. Returns the text
+    and a map from edition sentence identifier to position. Rows with no ``id`` (a whole edition, or
+    a pack written before identifiers were explicit) are numbered by position."""
+    block_at = {b.get("id", i): i for i, b in enumerate(text["blocks"])}
+    local = {s.get("id", i): i for i, s in enumerate(text["sentences"])}
+    sentences = [dict(s, block=block_at.get(s["block"], s["block"])) for s in text["sentences"]]
+    return dict(text, sentences=sentences), local
 
 
 def timing_view(data_dir: Path, librivox_id, config: str) -> dict:

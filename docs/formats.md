@@ -138,11 +138,19 @@ One file per recording-and-edition pair, built by `pack build` from a timing fil
 | `version` | A whole number, starting at 1 |
 | `tool` | `{ "name", "version" }` of the tool that built it |
 | `recording` | `{ "librivox_id", "ia_identifier", "files": [{ "name", "size", "sha1", "duration_ms", "etag" }] }`, in listening order, copied from the recording (2). `etag` is the ETag the server sent with the bytes the timings were made from if it was a strong one, otherwise `null` |
-| `text` | `{ "source_url", "source_sha256", "importer", "text_sha256", "gutenberg_id", "sentence_count", "included" }`. `sentence_count` is the length of the edition's `sentences`, so that sentence identifiers can be checked when the text is not included. When `included` is true it also holds `text`, `blocks`, `chapters`, `sentences` and `notices` exactly as in the edition. Words are not included |
+| `text` | `{ "source_url", "source_sha256", "importer", "text_sha256", "gutenberg_id", "sentence_count", "included" }`. These name the whole edition: `text_sha256` is the checksum of the edition's whole `text`, and `sentence_count` the length of its `sentences`, so that sentence identifiers can be checked when the text is not included. When `included` is true the pack also carries the part of the text the recording covers, described below, as `start`, `end`, `included_sha256`, `text`, `blocks`, `chapters`, `sentences` and `notices`. Words are not included |
 | `timing` | `{ "method", "config", "files", "unread" }`. `config` and `unread` are copied from the timing file (4). `files` has one entry per audio file of the timing, in order: `{ "name", "state", "sentences": [{ "id", "start_ms", "end_ms" }], "skips": [{ "start_ms", "end_ms", "kind" }] }`. `state` is copied from the timing file. `skips` holds only proposed skips a person has listened to and confirmed |
-| `review` | `{ "reviewed", "checklist", "reviewed_at", "minutes", "problems" }`. `checklist` names the version of the checklist used, `minutes` is the human checking time for this recording. `reviewed` is `false` for a pack built anyway for inspection from a timing the checks refused; `problems` then says why, and is empty otherwise |
+| `review` | `{ "reviewed", "checklist", "reviewed_at", "minutes", "problems" }`. `reviewed` is `true` only when the person who did the checklist said so (`pack build --reviewed`), and then `checklist` names the version of the checklist used, `reviewed_at` the time of the check and `minutes` the human checking time for this recording. `reviewed` is `false` for a pack built anyway for inspection (`--force`), from a timing the checks refused or with no one's word that it was checked; `problems` then says why, and is empty otherwise. In such a pack `checklist`, `reviewed_at` and `minutes` may be `null` |
 
-Checksums: `sha1` is 40 lower-case hex digits; `source_sha256` and `text_sha256` are 64.
+**The included text.** A recording often covers only part of its edition (one story of a collection), so the pack carries only the smallest run of whole parts of the text that holds every sentence placed in `timing`. The parts are the top-level chapters, each with every chapter inside it (a chapter is top-level when no chapter of a lower `level` contains it), and each stretch of blocks that lies outside every chapter (front matter, for example). When the edition has no chapters, or nothing is placed, the whole text is included.
+
+- `start` and `end` are the offsets in the edition's `text` (UTF-16 code units, as everywhere) where the included text begins and ends: the start of its first block, or 0 when that is the edition's first block; the end of its last block, or the end of the edition's text when that is the last block. `text` is exactly the edition's `text` from `start` to `end`, and `end - start` is its length.
+- `included_sha256` is the checksum of the included `text` encoded as UTF-8.
+- `blocks`, `chapters` and `sentences` are the edition's rows that lie inside the included text, in order, each with an explicit `id`: its index in the edition's array. Every other field keeps its value from the edition, so a sentence's `block`, a block's `chapter` and a sentence's `first_word` and `last_word` are still edition identifiers. Their `start` and `end` count from the start of the included text: an offset in the pack plus `text.start` is the offset in the edition. A chapter is included when it lies wholly inside the included text.
+- `notices` is the edition's `notices`, whole.
+- Sentence identifiers in `timing` are the edition's identifiers, and each one must be among the included `sentences`.
+
+Checksums: `sha1` is 40 lower-case hex digits; `source_sha256`, `text_sha256` and `included_sha256` are 64.
 
 A validator must refuse a pack when:
 
@@ -154,7 +162,12 @@ A validator must refuse a pack when:
 - a sentence identifier does not exist in the text;
 - a sentence appears in two files, or twice in one;
 - a skip overlaps a sentence of the same file (sharing an end point is not an overlap);
-- `text_sha256` does not match an included `text`, or `sentence_count` does not match the included `sentences`;
+- an included text does not have the checksum `included_sha256`, or `end - start` is not its length;
+- an included block, chapter or sentence has no whole-number `id`, the identifiers do not increase, or its offsets lie outside the included text;
+- an included sentence's `block`, or a block's `chapter`, is not among the included rows, or an included sentence's `id` is not below `sentence_count`;
+- a sentence of `timing` is not among the included sentences, when the text is included;
+- the audio files are not in text order: a file's lowest placed sentence comes before the lowest placed sentence of a file listed earlier;
+- `review.reviewed` is true and `checklist`, `reviewed_at` or `minutes` is missing;
 - `review.reviewed` is not true, unless the caller asked to accept a pack built for inspection.
 
 ## 6. Labels: `labels/<librivox_id>.json`
@@ -198,8 +211,11 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `./gradlew :importer:run --args="<source.txt> --source-url <url> --out <edition.json>"` | `source.txt` | (1) |
 | `python -m libretto_tools.recognise <librivox_id> --config <name>` | audio | (3) |
 | `python -m libretto_tools.match <librivox_id> --method A --recognition <config>` | (1), (3) | (4) |
-| `python -m libretto_tools.pack build <librivox_id> --timing <config>` and `pack validate <file>` | (1), (2), (4) | (5) |
+| `python -m libretto_tools.pack build <librivox_id> --timing <config> --reviewed --checklist <version> --minutes <minutes>` (or `--force` for a pack for inspection) and `pack validate <file>` | (1), (2), (4) | (5) |
 | `python -m libretto_tools.web` | (1), (2), (5), audio | (6); serves the labelling tool and the preview |
 | `python -m libretto_tools.score <librivox_id> --timing <config>` | (1), (4), (6) | a report |
 | `python -m libretto_tools.score <librivox_id> --pack` | (1), (5), (6) | a report |
+| `python -m libretto_tools.score <librivox_id> --timing <config> --recognition <config>` with no labels | (1), (3), (4) | a report with only the transcript difference, over the stretch of text the timing gives each audio file |
 | `python -m libretto_tools.score decide <batch.json>` | the reports of a batch | the outcome of the rule |
+| `python -m libretto_tools.prepare <librivox_id> --config <recognition config> --method A\|B` | as each step | fetch, text, importer, recognition and matching in order, each skipped when its output exists and is current; `--redo <step>` forces a step and those after it |
+| `python -m libretto_tools.controls <librivox_id> --recognition <config> --method A\|B --other-text <gutenberg_id>` | (1), (2), (3), `source.txt` | the three controls of proposal section 11 and whether each gave its required result, all under `controls/<librivox_id>/<config>-<method>/` (never in the recording's own folders); a different text is fetched and imported into `texts/<id>/` as usual |
