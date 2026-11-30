@@ -17,3 +17,6 @@ build/
 local.properties
 .idea/
 *.iml
+
+# Agent worktrees
+/.claude/worktrees/
