@@ -368,3 +368,21 @@ def test_a_long_book_is_located_and_aligned_in_seconds(tmp_path):
     errors, _ = sentence_errors(scenario, timing)
     assert share_within(errors, 1.0) >= 0.9
     assert elapsed < 30
+
+
+def test_a_recording_fetched_in_part_is_matched_only_when_asked_and_never_accepted(tmp_path, capsys):
+    # fetch recording --first-file: recording.json lists one file and says the others were left out
+    scenario = write_scenario(tmp_path, seed=7, noise=Noise(wer=0.1))
+    path = scenario.data_dir / f"recordings/{scenario.librivox_id}/recording.json"
+    record = json.loads(path.read_text())
+    record.update(files=record["files"][:1], partial=True, not_fetched=[{"name": f["name"]} for f in record["files"][1:]])
+    path.write_text(json.dumps(record))
+    out = scenario.data_dir / "partial.json"
+    with data_env(scenario.data_dir):
+        code = match.main([str(scenario.librivox_id), "--method", "A", "--recognition", "test", "--out", str(out)])
+    assert code == 2 and not out.exists()
+    assert "fetched in part" in capsys.readouterr().err
+    timing = run(scenario, "A", extra=("--partial",))
+    assert timing["partial"] is True and timing["accepted"] is False
+    assert any("fetched in part" in r and "4 audio files" in r for r in timing["reasons"])
+    assert timing["files"][0]["state"] == "matched"

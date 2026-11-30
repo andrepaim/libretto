@@ -124,6 +124,7 @@ Written by the matching tool for one recording and one edition. Nothing in it ha
 | `reasons` | Always present: an array of strings saying why the recording was not accepted, empty when it was. Audio files given out of order are reported here too |
 | `warnings` | Things worth a look that do not stop acceptance |
 | `order` | `{ "in_text_order", "text_order", "problems" }`: whether the audio files follow the order of the text |
+| `partial` | Present and `true` only when the recording was fetched in part (`fetch recording --first-file`) and the matcher was told to match it anyway (`--partial`): the timing covers only the files there, and is never accepted |
 
 Each entry of `files`:
 
@@ -142,12 +143,13 @@ Rules: within a file, sentence times do not overlap and are in order. A sentence
 
 Method C (forced alignment, `libretto_tools.forced`) adds:
 
-- `config.aligner`: `{ "module", "model", "first_pass", "params" }`. `model` pins the acoustic model: `name`, `repo`, `revision` (a Hugging Face commit), `model_sha256` and `files_sha256`, `frame_ms`, the window used to compute it, `device`, and the `torch` and `transformers` versions. `first_pass` is the recognition-based method (`"A"` or `"B"`) whose pass located the files and chose the sentences read.
+- `config.aligner`: `{ "module", "model", "first_pass", "params" }`. `model` pins the acoustic model: `name`, `repo`, `revision` (a Hugging Face commit), `model_sha256` and `files_sha256`, `frame_ms`, the window used to compute it, `device`, and the `torch` and `transformers` versions. `first_pass` is the recognition-based method (`"A"` or `"B"`) whose pass located the files and chose the sentences read: B when the recognition has token times, unless `--first-pass` chose.
 - On each sentence, `aligned`: `true` when its times come from the alignment, `false` when no stretch could be aligned and it keeps the first pass's times (its `conf` is then halved). `conf` of an aligned sentence is `exp` of the mean, over its model tokens, of how far each token's best log-probability falls below the best the model gave any token in that frame; wrong text scores near 0.
-- On each file, `forced`: what the alignment did there, including `dropped_sentences`, sentences the first pass placed but the aligner showed were not read. They are left out of `sentences` and listed in `unread`.
+- On a sentence the reader read only in part, `read_words`: `[first, last]`, the edition words that were read (from its first word, or up to its last). Its `start_ms` is where the first of those is heard and its `conf` is theirs.
+- On each file, `forced`: what the alignment did there, including `dropped_sentences`, sentences the first pass placed but the aligner showed were not read. They are left out of `sentences` and listed in `unread`. `partly_read_sentences` lists those kept with `read_words`, `read_apart_sentences` those the drop rule took out but that were then found read apart from their neighbours (a heading said before the LibriVox notice, aligned alone in the audio between them). `checked` has one entry per sentence of these kinds: `kind` (`"dropped"`, `"partly_read"` or `"read_apart"`, the last with `apart_conf` and the audio searched, `apart_ms`), `sentence`, its `conf` and `tokens` before, `gain` (how much the log-probability of the stretch's path rose) and `needed` (the gain the rule asked for); for a dropped sentence `gap_ms`, the audio left between its neighbours' words, and `heard`, what the model heard best there (letters, `null` when the sentence had no aligned neighbour on one side); for a partly read one `read_words`, `read_conf` and `read_gain` (the gain over leaving the whole sentence out).
 - `run`: wall-clock seconds, for the record. It is not a setting.
 
-The default file name is `timing/<recognition config>-<method>.json`. The matcher takes `--edition`, `--gutenberg-id`, `--out` and `--name`, so a control can be run against an altered edition without overwriting anything.
+The default file name is `timing/<recognition config>-<method>.json`. The matcher takes `--edition`, `--gutenberg-id`, `--out` and `--name`, so a control can be run against an altered edition without overwriting anything. With `--emissions-cache` method C keeps the acoustic model's output for each audio file under `cache/emissions/<audio sha1>.<model digest>.npy` in the data directory (a cache: deleting it only costs the time to compute it again).
 
 ## 5. Prepared edition: `pack/<librivox_id>.edition-pack.json`
 
@@ -336,9 +338,9 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `tools/scripts/build_whisper.sh` | `third_party/whisper.cpp` | the recogniser and decoder under `build/` |
 | `./gradlew :importer:run --args="<source.txt> --source-url <url> --out <edition.json>"` | `source.txt` | (1) |
 | `python -m libretto_tools.recognise <librivox_id> --config <name>` | audio | (3) |
-| `python -m libretto_tools.match <librivox_id> --method A --recognition <config>` | (1), (3) | (4) |
+| `python -m libretto_tools.match <librivox_id> --method A --recognition <config>` | (1), (2), (3) | (4). A recording fetched in part (`partial` in (2)) is refused unless `--partial` is given; that timing is never accepted |
 | `python -m libretto_tools.forced fetch` | Hugging Face, the pinned revision | the acoustic model of method C, checked |
-| `python -m libretto_tools.match <librivox_id> --method C --recognition <config>` | (1), (2), (3), audio, the model | (4) |
+| `python -m libretto_tools.match <librivox_id> --method C --recognition <config> [--first-pass A\|B] [--emissions-cache]` | (1), (2), (3), audio, the model | (4) |
 | `python -m libretto_tools.pack build <librivox_id> --timing <config> --review [<record>]` (add `--force` for a pack for inspection) and `pack validate <file>` | (1), (2), (4), (7) | (5) |
 | `python -m libretto_tools.web` | (1), (2), (4), (5), audio | (6) and (7); serves the labelling tool, the preview and the check page |
 | `python -m libretto_tools.check <librivox_id> --timing <config>` | (1), (2), (4) | prints the checklist's items for that timing file and the audio they play |
@@ -346,8 +348,10 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.score <librivox_id> --pack` | (1), (5), (6) | a report |
 | `python -m libretto_tools.score <librivox_id> --timing <config> --recognition <config>` with no labels | (1), (3), (4) | a report with only the transcript difference, over the stretch of text the timing gives each audio file |
 | `python -m libretto_tools.score decide <batch.json>` | the reports of a batch | the outcome of the rule |
-| `python -m libretto_tools.prepare <librivox_id> --config <recognition config> --method A\|B` | as each step | fetch, text, importer, recognition and matching in order, each skipped when its output exists and is current; `--redo <step>` forces a step and those after it |
-| `python -m libretto_tools.controls <librivox_id> --recognition <config> --method A\|B --other-text <gutenberg_id>` | (1), (2), (3), `source.txt` | the three controls of proposal section 11 and whether each gave its required result, all under `controls/<librivox_id>/<config>-<method>/` (never in the recording's own folders); a different text is fetched and imported into `texts/<id>/` as usual |
+| `python -m libretto_tools.prepare <librivox_id> --config <recognition config> --method A\|B\|C [--first-pass A\|B]` | as each step | fetch, text, importer, recognition and matching in order, each skipped when its output exists and is current; `--redo <step>` forces a step and those after it. Any recognition config, the GPU ones included. Method C also needs the model and is current only with the same aligner settings and first pass; a first pass other than the default goes to `timing/<config>-C-from-<A\|B>.json` |
+| `python -m libretto_tools.controls <librivox_id> --recognition <config> --method A\|B\|C --other-text <gutenberg_id> [--within-file]` | (1), (2), (3), `source.txt`, for C audio and the model | the three controls of proposal section 11 and whether each gave its required result, all under `controls/<librivox_id>/<config>-<method>/` (never in the recording's own folders); a different text is fetched and imported into `texts/<id>/` as usual. `--within-file` removes a chapter from inside one audio file's stretch of text (written to `chapter-removed-within-file/`) |
+| `python -m libretto_tools.evidence summary <librivox_id> --timing <file> ...` and `evidence checked <librivox_id> --timing <C file> [--witness <file> ...]` | (2), (3), (4), audio | evidence without labels: acceptance, sentences placed, sentence starts at speech onsets, the longest stretch of reading with nothing placed, agreement between timings; and every sentence method C took out or kept in part, with what each witness heard there |
+| `tools/scripts/tuning.sh <librivox_id> [config ...]` | (3), audio, the model | the tuning timings of methods A, B and C under `timing/tuning/`, and the evidence on them |
 | `python -m libretto_tools.transcripts <librivox_id> --timing <config> --recognition <config> ...` | (1), (3), (4) | a report on transcript quality and cost |
 | `python -m libretto_tools.catalog librivox --date <date> [--page-size 100] [--pause 3]` | The LibriVox catalog service | (8), resuming what is there |
 | `python -m libretto_tools.catalog downloads --date <date>` | The Archive's scrape service | (8) |

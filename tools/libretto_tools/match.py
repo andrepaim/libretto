@@ -38,7 +38,7 @@ from .locate import Chain, LocateParams, Region, TextIndex, locate
 from .notices import Found, NoticeParams, closing_at, find_closings, find_notices
 from .norm import words as norm_words
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 STOP_WORDS = frozenset("the a an of and in on at by to for with from".split())
 # Words of the announcement after a notice ("Recording by Jane Doe. The Crocodile, by ...").
@@ -65,6 +65,7 @@ class MatchParams:
     closing_tail_words: int = 20        # words after "End of ..." that belong to the closing
     other_min_words: int = 5            # shorter unexplained runs are recognition noise
     unread_hole_words: int = 20         # unpaired text inside a region at least this long is unread
+    hole_warn_ms: int = 10_000          # warn of this much audio between two placed sentences when the text between is unplaced
     # file state (step 6)
     skip_margin_ms: int = 1500          # proposed skips stop this far short of book text
     min_skip_ms: int = 1000             # a shorter proposed skip is dropped (it stays in audio_without_text)
@@ -109,6 +110,7 @@ class Placed:
     est_end: int
     end: int = 0
     aligned: bool | None = None  # method C: True when the time comes from the forced alignment
+    read_words: tuple[int, int] | None = None  # method C: a sentence read only in part, the words read
 
 
 @dataclass
@@ -306,7 +308,27 @@ def _place_sentences(pairs, book_idx, heard, edition: Edition, params: Params) -
         a, b = max(a, lo), min(b, hi)
         return exact_prefix[b - lo] - exact_prefix[a - lo] if b > a else 0
 
-    first_sid = edition.word_sentence[max(0, lo - mp.extrapolate_max_words)]
+    # Before the first paired word, a sentence is placed only when it is the one holding that word,
+    # or a heading of its chapter or of one holding it ("CHAPTER III" misheard): short lines there
+    # (a contents line, a caption, a date, the book's title) would otherwise be placed at the
+    # announcement although nobody reads them (survey fault M1).
+    first_sid = edition.word_sentence[lo]
+    blocks = edition.data.get("blocks") or []
+    chapters = edition.data.get("chapters") or []
+
+    def heading_of(sid, chapter):
+        block = edition.sentences[sid].get("block")
+        b = blocks[block] if block is not None and block < len(blocks) else None
+        if b is None or b["kind"] != "heading" or chapter is None or b.get("chapter") is None:
+            return False
+        outer, inner = chapters[b["chapter"]], chapters[chapter]
+        return outer["start"] <= inner["start"] and inner["end"] <= outer["end"]
+
+    own = edition.sentences[first_sid].get("block")
+    chapter = blocks[own].get("chapter") if own is not None and own < len(blocks) else None
+    while first_sid > 0 and lo - edition.sentences[first_sid - 1]["first_word"] <= mp.extrapolate_max_words \
+            and heading_of(first_sid - 1, chapter):
+        first_sid -= 1
     last_sid = edition.word_sentence[hi - 1]
     out = []
     for sid in range(first_sid, last_sid + 1):
@@ -344,9 +366,15 @@ def _start_of(t, times, paired, mp: MatchParams):
 
 
 def _monotone(placed: list[Placed]) -> list[Placed]:
-    """Sentences in text order must start in time order: where two disagree, keep the surer."""
+    """Sentences in text order must start in time order: where two disagree, keep the surer. Two
+    that start at the same instant do not disagree: the recogniser often gives several words one
+    time ("My dear! I will fly ..."), and the later sentence is kept a millisecond after."""
     kept: list[Placed] = []
     for p in sorted(placed, key=lambda p: p.sid):
+        if kept and p.start == kept[-1].start:
+            p.start += 1
+            if p.est_end < p.start:
+                p.est_end = p.start
         while kept and p.start <= kept[-1].start and p.conf > kept[-1].conf:
             kept.pop()
         if kept and p.start <= kept[-1].start:
@@ -525,29 +553,34 @@ def _finish_file(result: FileResult, params: Params) -> None:
     result.gaps = [g for g in (clear(g) for g in result.gaps) if g]
 
 
-def first_pass(method: str, segments: list[dict]) -> str:
+def first_pass(method: str, segments: list[dict], chosen: str | None = None) -> str:
     """The recognition-based method whose word times a method runs on: C uses token times when
-    there are any."""
+    there are any, unless ``chosen`` names the first pass."""
     if method == "C":
+        if chosen is not None:
+            return chosen
         return "B" if has_tokens(segments) else "A"
     return method
 
 
 def match_recording(recording: dict, recognitions: list[dict], edition_data: dict, method: str,
-                    params: Params | None = None, refine=None) -> dict:
+                    params: Params | None = None, refine=None, first: str | None = None) -> dict:
     """``refine(entry, recognition, result, edition)``, required for method C, replaces the
-    times of the sentences placed in each file's accepted regions."""
+    times of the sentences placed in each file's accepted regions. ``first`` chooses method C's
+    first pass ("A" or "B"); by default B when the recognition has token times."""
     params = params or Params()
     if method == "C" and refine is None:
         raise MatchError("method C needs an aligner")
+    if first is not None and (method != "C" or first not in ("A", "B")):
+        raise MatchError("a first pass (A or B) is chosen only for method C")
     edition = Edition(edition_data, params.locate.k)
     results: list[FileResult] = []
     readers: list[frozenset[str]] = []
     for entry, recognition in zip(recording["files"], recognitions):
         segments = recognition.get("segments") or []
-        if method == "B" and not has_tokens(segments):
+        if (method == "B" or first == "B") and not has_tokens(segments):
             raise MatchError(f"{entry['name']}: the recognition file has no token times; method B needs them")
-        heard = heard_words(segments, first_pass(method, segments))
+        heard = heard_words(segments, first_pass(method, segments, first))
         duration = int(entry.get("duration_ms") or recognition.get("audio", {}).get("duration_ms") or 0)
         if not duration:
             duration = max((h.end_ms for h in heard), default=0) + 1
@@ -581,6 +614,12 @@ def match_recording(recording: dict, recognitions: list[dict], edition_data: dic
         if inside:
             warnings.append(f"text inside the recording's span was never read: {inside[:10]}")
 
+    unread_ids = {sid for a, b in unread for sid in range(a, b + 1)}
+    for result in results:
+        for a, b, start, end in unplaced_holes(result.placed, params.match.hole_warn_ms, unread_ids):
+            warnings.append(f"{result.name}: sentences {a}-{b} are not placed, in {(end - start) / 1000:.1f} s "
+                            f"of audio at {start / 1000:.1f} s")
+
     order = _order(results)
     for result in results:
         starts = [min(r.pairs) for r in result.regions if r.accepted and r.pairs]
@@ -608,6 +647,19 @@ def match_recording(recording: dict, recognitions: list[dict], edition_data: dic
         "warnings": warnings,
         "order": order,
     }
+
+
+def unplaced_holes(placed: list[Placed], max_ms: int, unread: set[int] = frozenset()) -> list[tuple[int, int, int, int]]:
+    """(first, last sentence, start, end ms) of each stretch of more than ``max_ms`` between two
+    sentences placed one after the other in time whose text has unplaced sentences between them
+    that were not found unread: read text nothing would highlight for that long."""
+    out = []
+    ordered = sorted(placed, key=lambda p: p.start)
+    for p, q in zip(ordered, ordered[1:]):
+        between = range(p.sid + 1, q.sid)
+        if between and any(sid not in unread for sid in between) and q.start - p.end > max_ms:
+            out.append((p.sid + 1, q.sid - 1, p.end, q.start))
+    return out
 
 
 def _unread(results: list[FileResult], edition: Edition) -> list[list[int]]:
@@ -681,6 +733,8 @@ def _sentence_json(p: Placed) -> dict:
     out = {"id": p.sid, "start_ms": p.start, "end_ms": p.end, "conf": p.conf}
     if p.aligned is not None:
         out["aligned"] = p.aligned
+    if p.read_words is not None:
+        out["read_words"] = list(p.read_words)
     return out
 
 
@@ -704,7 +758,7 @@ def _read_json(path: Path) -> dict:
         raise MatchError(f"missing file: {path}") from None
 
 
-def _refiner(method: str, rec_dir: Path, source, device: str | None):
+def _refiner(method: str, rec_dir: Path, source, device: str | None, cache: Path | None = None):
     """Method C's aligner, and the identity of its acoustic model; (None, None) otherwise."""
     if method != "C":
         return None, None
@@ -714,7 +768,7 @@ def _refiner(method: str, rec_dir: Path, source, device: str | None):
         if not forced.dependencies_available():
             raise MatchError("method C needs the optional dependencies: uv pip install -e '.[align]'")
         try:
-            source = forced.AudioSource(rec_dir / "audio", forced.Emitter(device=device))
+            source = forced.AudioSource(rec_dir / "audio", forced.Emitter(device=device), cache_dir=cache)
         except forced.ForcedError as error:
             raise MatchError(str(error)) from None
     return forced.Refiner(source), source.identity()
@@ -722,11 +776,17 @@ def _refiner(method: str, rec_dir: Path, source, device: str | None):
 
 def run(librivox_id: str, method: str, recognition: str, edition_path: Path | None = None,
         gutenberg_id: int | None = None, out: Path | None = None, name: str | None = None,
-        source=None, device: str | None = None) -> Path:
+        source=None, device: str | None = None, emissions_cache: Path | None = None,
+        first: str | None = None, partial: bool = False) -> Path:
     """Write a timing file. For method C, ``source`` gives the frame log-probabilities of each
-    audio file (by default the pinned acoustic model run on the decoded audio)."""
+    audio file (by default the pinned acoustic model run on the decoded audio, kept in
+    ``emissions_cache`` when one is given)."""
     rec_dir = paths.recording_dir(librivox_id)
     recording = _read_json(rec_dir / "recording.json")
+    left_out = len(recording.get("not_fetched") or [])
+    if recording.get("partial") and not partial:
+        raise MatchError(f"recording.json was fetched in part (fetch recording --first-file; {left_out} audio "
+                         "files not fetched): fetch the whole recording, or give --partial to match the files there")
     if gutenberg_id is None and edition_path is None:
         gutenberg_id = _gutenberg_id(recording.get("url_text_source"))
         if gutenberg_id is None:
@@ -751,15 +811,21 @@ def run(librivox_id: str, method: str, recognition: str, edition_path: Path | No
             engines.append(engine)
 
     params = Params()
-    refiner, model = _refiner(method, rec_dir, source, device)
+    refiner, model = _refiner(method, rec_dir, source, device, emissions_cache)
     started = time.monotonic()
     try:
-        timing = match_recording(recording, recognitions, edition, method, params, refine=refiner)
+        timing = match_recording(recording, recognitions, edition, method, params, refine=refiner, first=first)
     except Exception as error:
         if type(error).__name__ in ("ForcedError", "AudioError"):
             raise MatchError(str(error)) from None
         raise
     timing["edition"]["gutenberg_id"] = gutenberg_id
+    if recording.get("partial"):
+        # matched only because asked: the files there are not the recording
+        timing["partial"] = True
+        timing["accepted"] = False
+        timing["reasons"].append(f"the recording was fetched in part: {left_out} audio files were not fetched "
+                                 "and are not in this timing")
     timing["recording"]["librivox_id"] = recording.get("librivox_id", librivox_id)
     config = {
         "tool": "libretto_tools.match",
@@ -772,7 +838,7 @@ def run(librivox_id: str, method: str, recognition: str, edition_path: Path | No
     if refiner is not None:
         from . import forced
 
-        passes = sorted({first_pass(method, r.get("segments") or []) for r in recognitions})
+        passes = sorted({first_pass(method, r.get("segments") or [], first) for r in recognitions})
         config["aligner"] = {"module": "libretto_tools.forced", "model": model, "first_pass": passes,
                              "params": forced.params_dict(refiner.params)}
         audio_s = sum(int(e.get("duration_ms") or 0) for e in recording["files"]) / 1000
@@ -803,10 +869,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, help="where to write the timing file")
     parser.add_argument("--name", help="timing <config> name; default <recognition>-<method>")
     parser.add_argument("--device", help="method C: torch device for the acoustic model (default cuda if available)")
+    parser.add_argument("--partial", action="store_true",
+                        help="match a recording fetched in part (fetch --first-file); it is never accepted")
+    parser.add_argument("--first-pass", choices=["A", "B"],
+                        help="method C: the pass it starts from (default B when the recognition has token times)")
+    parser.add_argument("--emissions-cache", nargs="?", type=Path, const=True, default=None, metavar="DIR",
+                        help="method C: keep the acoustic model's output per audio file (default cache/emissions/)")
     args = parser.parse_args(argv)
+    cache = args.emissions_cache
+    if cache is True:
+        from . import forced
+
+        cache = forced.default_cache_dir()
     try:
         out = run(args.librivox_id, args.method, args.recognition, args.edition, args.gutenberg_id, args.out, args.name,
-                  device=args.device)
+                  device=args.device, emissions_cache=cache, first=args.first_pass, partial=args.partial)
     except MatchError as error:
         print(f"match: {error}", file=sys.stderr)
         return 2

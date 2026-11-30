@@ -131,3 +131,56 @@ def test_align_region_does_not_pair_across_a_stretch_of_other_words():
     _, pairs = align_region(rec, text, chain.anchors, 4, 0, len(rec), 0, len(text))
     assert all(r < 300 for r, _ in pairs.values())
     assert min(pairs) == 100 and max(pairs) == 399
+
+
+def test_lines_before_a_region_that_nobody_read_are_not_placed():
+    # survey fault M1: two contents lines, then "CHAPTER I" (heard as "chapter one", the first word
+    # not paired), then the text. Only the sentence holding the first paired word is extended
+    # back to its first word; the contents lines before it are not placed at the announcement.
+    from libretto_tools.heard import HeardWord
+    from libretto_tools.match import Edition, Params, _place_sentences
+
+    norms = ["xxii", "xxiii", "chapter", "one", "it", "was", "a", "dark", "and", "stormy", "night"]
+    spans = [(0, 1), (1, 2), (2, 4), (4, 11)]
+    data = {"words": [{"norm": w, "sentence": next(i for i, (a, b) in enumerate(spans) if a <= t < b)}
+                      for t, w in enumerate(norms)],
+            "sentences": [{"first_word": a, "last_word": b - 1} for a, b in spans], "chapters": []}
+    edition = Edition(data, 4)
+    heard = [HeardWord(w, 20_000 + 400 * i, 20_350 + 400 * i, 0, True) for i, w in enumerate(norms[3:])]
+    pairs = {t: (t - 3, EXACT) for t in range(3, 11)}
+    placed = _place_sentences(pairs, list(range(len(heard))), heard, edition, Params())
+    assert [p.sid for p in placed] == [2, 3]
+    assert placed[0].start == 20_000 - Params().match.word_ms
+    # with nothing of the heading paired, the chapter's own heading is still placed; the contents
+    # lines (an `other` block of the front matter) are not
+    data["blocks"] = [{"kind": "other", "chapter": None}, {"kind": "heading", "chapter": 0},
+                      {"kind": "paragraph", "chapter": 0}]
+    data["chapters"] = [{"title": "CHAPTER I", "start": 10, "end": 100, "level": 1}]
+    for sid, block in enumerate([0, 0, 1, 2]):
+        data["sentences"][sid]["block"] = block
+    edition = Edition(data, 4)
+    heard = heard[1:]
+    pairs = {t: (t - 4, EXACT) for t in range(4, 11)}
+    placed = _place_sentences(pairs, list(range(len(heard))), heard, edition, Params())
+    assert [p.sid for p in placed] == [2, 3]
+
+
+def test_a_long_stretch_of_audio_whose_sentences_were_not_placed_is_found():
+    # sentences 4 and 5 lie between 3 and 6 in the text, and 20 s of audio between them
+    from libretto_tools.match import Placed, unplaced_holes
+
+    placed = [Placed(3, 1000, 1.0, 0, end=5000), Placed(6, 25000, 1.0, 0, end=30000),
+              Placed(7, 30000, 1.0, 0, end=33000), Placed(9, 36000, 1.0, 0, end=40000)]
+    assert unplaced_holes(placed, 10_000) == [(4, 5, 5000, 25000)]
+    assert unplaced_holes(placed, 2_000) == [(4, 5, 5000, 25000), (8, 8, 33000, 36000)]
+
+
+def test_sentences_whose_first_words_the_recogniser_gives_the_same_time_are_both_kept():
+    # "My dear! I will fly at once": the recogniser timed "my", "dear" and "i" at one instant
+    from libretto_tools.match import Placed, _monotone
+
+    kept = _monotone([Placed(1, 1000, 1.0, 1000), Placed(2, 1000, 1.0, 5000), Placed(3, 6000, 1.0, 9000)])
+    assert [(p.sid, p.start) for p in kept] == [(1, 1000), (2, 1001), (3, 6000)]
+    # a sentence that starts before the one before it still gives way to the surer of the two
+    kept = _monotone([Placed(1, 1000, 0.5, 1000), Placed(2, 900, 1.0, 5000)])
+    assert [p.sid for p in kept] == [2]

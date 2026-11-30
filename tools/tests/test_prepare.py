@@ -7,11 +7,12 @@ import time
 
 import pytest
 
-from libretto_tools import fetch, match, prepare, recognise
+from libretto_tools import fetch, forced, match, prepare, recognise
 
 from support_score import write_json
 
 LID, GID, CONFIG = 42, 999, "base-phone"
+FASTER_REVISION = "faster-whisper 9.9, ctranslate2 9.9"
 NAMES = ["a.mp3", "b.mp3"]
 
 
@@ -52,6 +53,7 @@ class Fakes:
 
     def recognise_recording(self, librivox_id, config, only=None, log=lambda s: None):
         self.calls.append(("recognition", tuple(only or ())))
+        faster = recognise.CONFIGS[config].engine == recognise.FASTER
         folder = self.root / f"recordings/{librivox_id}"
         record = json.loads((folder / "recording.json").read_text())
         out = []
@@ -60,17 +62,25 @@ class Fakes:
                 continue
             path = folder / "recognition" / f"{f['name'].rsplit('.', 1)[0]}.{config}.json"
             write_json(path, {"config": config, "audio": {"name": f["name"], "sha1": f["sha1"]},
-                              "engine": {"revision": recognise.PINNED_REVISION}, "segments": []})
+                              "engine": {"name": "faster-whisper" if faster else "whisper.cpp",
+                                         "revision": FASTER_REVISION if faster else recognise.PINNED_REVISION},
+                              "segments": []})
             out.append(path)
         return out
 
-    def match_run(self, librivox_id, method, recognition, edition_path=None, gutenberg_id=None, out=None, name=None):
-        self.calls.append(("timing", method))
+    def match_run(self, librivox_id, method, recognition, edition_path=None, gutenberg_id=None, out=None, name=None,
+                  first=None, emissions_cache=None):
+        self.calls.append(("timing", method) if method != "C" else ("timing", method, first))
         edition = json.loads((self.root / f"texts/{GID}/edition.json").read_text())
-        path = self.root / f"recordings/{librivox_id}/timing/{recognition}-{method}.json"
+        path = out or self.root / f"recordings/{librivox_id}/timing/{name or f'{recognition}-{method}'}.json"
+        config = {"version": match.VERSION, "recognition": recognition, "params": match.Params().as_dict()}
+        if method == "C":
+            tokens = recognise.CONFIGS[recognition].tokens
+            config["aligner"] = {"module": "libretto_tools.forced", "model": {"revision": forced.MODEL["revision"]},
+                                 "first_pass": [first or ("B" if tokens else "A")],
+                                 "params": forced.params_dict(forced.ForcedParams())}
         write_json(path, {"method": method,
-                          "config": {"version": match.VERSION, "recognition": recognition,
-                                     "params": match.Params().as_dict()},
+                          "config": config,
                           "edition": {"text_sha256": edition["text_sha256"], "importer": edition["importer"],
                                       "gutenberg_id": GID},
                           "accepted": True, "reasons": [], "files": []})
@@ -86,11 +96,12 @@ def fakes(tmp_path, monkeypatch):
     monkeypatch.setattr(prepare, "run_importer", f.run_importer)
     monkeypatch.setattr(recognise, "recognise_recording", f.recognise_recording)
     monkeypatch.setattr(match, "run", f.match_run)
+    monkeypatch.setattr(prepare, "faster_revision", lambda: FASTER_REVISION)
     return f
 
 
-def run(*extra):
-    return prepare.main([str(LID), "--config", CONFIG, "--method", "A", *extra])
+def run(*extra, config=CONFIG, method="A"):
+    return prepare.main([str(LID), "--config", config, "--method", method, *extra])
 
 
 def steps(calls):
@@ -192,6 +203,32 @@ def test_a_missing_audio_file_fetches_the_recording_again(fakes):
     assert steps(fakes.calls)[0] == "recording"
 
 
+def test_a_recording_fetched_in_part_is_not_current(fakes):
+    run()
+    path = fakes.root / f"recordings/{LID}/recording.json"
+    record = json.loads(path.read_text())
+    record.update(files=record["files"][:1], partial=True, not_fetched=[{"name": "b.mp3"}])
+    write_json(path, record)
+    assert "fetched in part" in prepare.recording_state(LID)
+    assert prepare.recording_state(LID, partial_ok=True) is None  # the survey wants only the first file
+    fakes.calls.clear()
+    run()
+    assert steps(fakes.calls)[0] == "recording"
+
+
+def test_a_failing_import_keeps_the_importer_s_own_message(tmp_path, monkeypatch):
+    import subprocess
+
+    stderr = "\n".join(["importer: the source is not valid UTF-8 at byte 1234", "", "FAILURE: Build failed with an exception.",
+                        "", "* What went wrong:", "Execution failed for task ':importer:run'.",
+                        "> Process 'command java' finished with non-zero exit value 1", "", "* Try:",
+                        "> Run with --stacktrace option to get the stack trace.", "BUILD FAILED in 2s"])
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", stderr))
+    with pytest.raises(prepare.PrepareError) as error:
+        prepare.run_importer(tmp_path / "source.txt", "https://example.org/1.txt", tmp_path / "edition.json")
+    assert "not valid UTF-8 at byte 1234" in str(error.value)
+
+
 def test_redo_forces_a_step_and_everything_after_it(fakes):
     run()
     fakes.calls.clear()
@@ -216,3 +253,66 @@ def test_gutenberg_id_can_be_given(fakes):
 
 def test_importer_version_is_read_from_the_importer_source():
     assert prepare.importer_version() == "0.2.0"
+
+
+# --- method C and the GPU configurations ------------------------------------------------------
+
+
+def test_method_c_runs_after_the_recognition_with_the_first_pass_the_config_gives(fakes, capsys):
+    assert run(config="base-whole-tokens", method="C") == 0
+    assert fakes.calls[-1] == ("timing", "C", None)
+    out = capsys.readouterr().out
+    assert "first pass B" in out
+    assert (fakes.root / f"recordings/{LID}/timing/base-whole-tokens-C.json").exists()
+    fakes.calls.clear()
+    assert run(config="base-whole-tokens", method="C") == 0
+    assert fakes.calls == []
+
+
+def test_method_c_can_be_given_another_first_pass(fakes, capsys):
+    assert run("--first-pass", "A", config="base-whole-tokens", method="C") == 0
+    assert fakes.calls[-1] == ("timing", "C", "A")
+    assert (fakes.root / f"recordings/{LID}/timing/base-whole-tokens-C-from-A.json").exists()
+    assert "first pass A" in capsys.readouterr().out
+    fakes.calls.clear()
+    run("--first-pass", "A", config="base-whole-tokens", method="C")
+    assert fakes.calls == []
+
+
+def test_a_first_pass_needs_what_it_runs_on(fakes, capsys):
+    assert run("--first-pass", "B", config="tiny-phone", method="C") == 1
+    assert "token times" in capsys.readouterr().err
+    assert run("--first-pass", "A", config="tiny-phone", method="B") == 1
+
+
+def test_a_method_c_timing_made_with_other_aligner_settings_is_redone(fakes):
+    run(config="base-whole-tokens", method="C")
+    fakes.calls.clear()
+    path = fakes.root / f"recordings/{LID}/timing/base-whole-tokens-C.json"
+    timing = json.loads(path.read_text())
+    timing["config"]["aligner"]["params"]["drop_conf"] = 0.9
+    write_json(path, timing)
+    run(config="base-whole-tokens", method="C")
+    assert steps(fakes.calls) == ["timing"]
+    fakes.calls.clear()
+    timing = json.loads(path.read_text())
+    timing["config"]["aligner"]["model"]["revision"] = "0" * 40
+    write_json(path, timing)
+    run(config="base-whole-tokens", method="C")
+    assert steps(fakes.calls) == ["timing"]
+
+
+def test_a_gpu_configuration_is_recognised_once_and_then_current(fakes):
+    assert run(config="medium-gpu", method="C") == 0
+    assert steps(fakes.calls) == ["recording", "text", "edition", "recognition", "timing"]
+    fakes.calls.clear()
+    assert run(config="medium-gpu", method="C") == 0
+    assert fakes.calls == []
+
+
+def test_a_gpu_recognition_by_other_faster_whisper_versions_is_redone(fakes, monkeypatch):
+    run(config="medium-gpu", method="A")
+    fakes.calls.clear()
+    monkeypatch.setattr(prepare, "faster_revision", lambda: "faster-whisper 10.0, ctranslate2 10.0")
+    run(config="medium-gpu", method="A")
+    assert steps(fakes.calls) == ["recognition", "timing"]

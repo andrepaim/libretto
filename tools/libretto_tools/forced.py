@@ -300,6 +300,13 @@ class ForcedParams:
     drop_gain: float = 10.0        # ... the one whose removal raises the path's log-probability most, by more
     drop_gain_per_token: float = 5.0  # than this and than this per model token, was not read and is taken out ...
     drop_rounds: int = 4           # ... at most this many times per stretch
+    read_words: int = 2            # before that, a run of the sentence's words kept from its start or end, ...
+    read_tokens: int = 6           # ... at least this many words and model tokens long, ...
+    read_conf: float = 0.6         # ... that scores at least this ...
+    read_gain_per_token: float = 1.0  # ... and fits the audio better than leaving it out, by this per token,
+                                   # was read: the sentence stays, timed from those words
+    read_apart: bool = True        # a sentence taken out is looked for alone in the audio between its neighbours,
+    apart_search_ms: int = 45_000  # ... or this far beyond the one neighbour it has
     edge_guard_ms: int = 300       # a stretch aligned this close to an edge of its audio ...
     widen_ms: int = 3000           # ... is given this much more audio there, ...
     widen_rounds: int = 2          # ... at most this many times
@@ -514,10 +521,26 @@ class Refined:
     end: int
     conf: float
     aligned: bool
+    read_words: tuple[int, int] | None = None  # a sentence read only in part: the text words read
+
+
+def heard_letters(emissions, start_ms: int, end_ms: int, vocab: dict[str, int], blank: int, delimiter: int,
+                  frame_ms: int) -> str:
+    """What the model heard best in the frames from ``start_ms`` to ``end_ms``: the greedy CTC
+    reading (repeats merged, blanks left out), the delimiter as a space."""
+    names = {i: c for c, i in vocab.items()}
+    out, last = [], None
+    for row in emissions[max(0, start_ms // frame_ms): max(0, end_ms // frame_ms)]:
+        row = list(row)
+        token = max(range(len(row)), key=row.__getitem__)
+        if token != last and token != blank:
+            out.append(" " if token == delimiter else names.get(token, "?"))
+        last = token
+    return " ".join("".join(out).split())
 
 
 def refine_region(placed, pairs, book_idx, heard, segments, edition, spoken: SpokenText, emissions,
-                  vocab, blank, delimiter, frame_ms, duration_ms, params: ForcedParams):
+                  vocab, blank, delimiter, frame_ms, duration_ms, params: ForcedParams, notes: list | None = None):
     """New times for one region's placed sentences (``match.Placed``), the stretch results, and
     the sentences the aligner showed were not read.
 
@@ -528,7 +551,28 @@ def refine_region(placed, pairs, book_idx, heard, segments, edition, spoken: Spo
     kept part, holding no sure point, has a confidence below ``drop_conf``, each such sentence
     below ``suspect_conf`` is tried out of the text; the one whose removal raises the path's
     log-probability most, by more than ``drop_gain`` and ``drop_gain_per_token`` per token, is
-    taken out and the stretch aligned again, at most ``drop_rounds`` times."""
+    taken out and the stretch aligned again, at most ``drop_rounds`` times.
+
+    A reader can also say only part of a sentence ("is poison, is ruin" for "The communal holding
+    of land is poison, is ruin"). So for each doubtful sentence below ``drop_conf``, every run of
+    its words that keeps its first or its last word and leaves the rest out is tried as well. A
+    run counts as read when it is at least ``read_words`` words and ``read_tokens`` model tokens
+    long, scores ``read_conf``, fits the audio better than leaving the whole sentence out by
+    ``read_gain_per_token`` per token of the run, and leaving out the rest gains what the drop
+    rule asks for the tokens left out. Of all the candidates (whole sentences out, runs kept) the
+    one that raises the path's log-probability most is taken. A sentence kept in part stays,
+    timed from the first word of its run; only the rest of its words is out.
+
+    A sentence taken out is then looked for alone (when ``read_apart``), in the audio left between
+    its neighbours' words, with free edges: when at least ``read_tokens`` long it scores
+    ``read_conf`` there, it was read apart from them (a heading said before the LibriVox notice)
+    and stays where it was found.
+
+    ``notes``, when given, receives one entry for each sentence taken out (``"dropped"``), kept
+    in part (``"partly_read"``) or found apart (``"read_apart"``, with ``apart_conf`` and the
+    audio searched, ``apart_ms``): its confidence before, the gain, the tokens, the threshold, and
+    for a dropped one the audio left between its neighbours (``gap_ms``) with what the model
+    heard best there (``heard``)."""
     sentences = edition["sentences"]
     ws = spoken.word_sentence
     sids = sorted(p.sid for p in placed)
@@ -547,13 +591,47 @@ def refine_region(placed, pairs, book_idx, heard, segments, edition, spoken: Spo
     times: dict[int, WordTime] = {}
     results: list[StretchResult] = []
     dropped: set[int] = set()
+    partial: dict[int, tuple[int, int]] = {}  # sentence read in part -> (first, last) text word read
+    unread_words: set[int] = set()            # the other words of those sentences
+    found: dict[int, dict] = {}
+    dropped_in: dict[int, tuple[int, int]] = {}  # the audio of the stretch a sentence was taken out of
+
+    def tokens_of(a: int, b: int) -> int:
+        return sum(len(spoken.tokens(t, vocab)) for t in range(a, b + 1))
+
+    def read_part(sid: int, ids: list[int], stretch: Stretch, full: StretchResult, without: StretchResult):
+        """The best run of the sentence's words, from its first or to its last, that was read and
+        the rest not: (first, last, conf, gain over the whole sentence, needed, gain over none)."""
+        fw, lw = sentences[sid]["first_word"], sentences[sid]["last_word"]
+        whole = tokens_of(fw, lw)
+        runs = [(fw, b) for b in range(fw, lw)] + [(a, lw) for a in range(fw + 1, lw + 1)]
+        best = None
+        for a, b in runs:
+            tokens = tokens_of(a, b)
+            if b - a + 1 < params.read_words or tokens < params.read_tokens:
+                continue
+            trial = [t for t in ids if ws[t] != sid or a <= t <= b]
+            r = align_stretch(stretch, trial, emissions, spoken, vocab, blank, delimiter, frame_ms, params)
+            words = [r.words.get(t) for t in range(a, b + 1)] if r.ok else [None]
+            if not all(words):
+                continue
+            conf = sentence_conf(sentence_score(words, params), params)
+            gain = r.path_score - full.path_score
+            needed = max(params.drop_gain, params.drop_gain_per_token * (whole - tokens))
+            over_none = r.path_score - without.path_score if without.ok else math.inf
+            if conf >= params.read_conf and gain > needed and over_none >= params.read_gain_per_token * tokens \
+                    and (best is None or gain > best[3]):
+                best = (a, b, conf, gain, needed, over_none)
+        return best
+
     for group in groups:
         lo, hi = sentences[group[0]]["first_word"], sentences[group[-1]]["last_word"]
         sure = {t for a, b in sure_runs(pairs, lo, hi, params.sure_words) for t in range(a, b + 1)}
         members = set(group)
         for stretch in cut_stretches(lo, hi, pairs, bounds, duration_ms, params):
             for attempt in range(params.drop_rounds + 1):
-                ids = [t for t in range(stretch.first, stretch.last + 1) if ws[t] not in dropped]
+                ids = [t for t in range(stretch.first, stretch.last + 1)
+                       if ws[t] not in dropped and t not in unread_words]
                 stretch, result = align_widening(stretch, ids, emissions, spoken, vocab, blank, delimiter,
                                                  frame_ms, duration_ms, params)
                 if not result.ok or attempt == params.drop_rounds:
@@ -562,7 +640,8 @@ def refine_region(placed, pairs, book_idx, heard, segments, edition, spoken: Spo
                 for sid in range(ws[stretch.keep_first], ws[stretch.keep_last] + 1):
                     s = sentences[sid]
                     fw, lw = s["first_word"], s["last_word"]
-                    if sid not in members or sid in dropped or fw < stretch.keep_first or lw > stretch.last:
+                    if sid not in members or sid in dropped or sid in partial or fw < stretch.keep_first \
+                            or lw > stretch.last:
                         continue
                     if any(t in sure for t in range(fw, lw + 1)):
                         continue
@@ -579,38 +658,107 @@ def refine_region(placed, pairs, book_idx, heard, segments, edition, spoken: Spo
                 # better than it fits blanks, so taking out a read sentence always costs.
                 # A sentence the model merely hears badly (an interjection, a laugh) gains a little
                 # per token when taken out; text that was not read gains far more.
-                best_gain, best_sid = 0.0, None
-                for _, sid in sorted(doubtful):
+                # A reader can also leave out part of a sentence: then a run of its words, with the
+                # rest taken out, fits better than the whole and better than nothing.
+                best = None
+                for conf, sid in sorted(doubtful):
                     s = sentences[sid]
-                    tokens = sum(len(spoken.tokens(t, vocab)) for t in range(s["first_word"], s["last_word"] + 1))
+                    tokens = tokens_of(s["first_word"], s["last_word"])
                     trial = [t for t in ids if ws[t] != sid]
                     other = align_stretch(stretch, trial, emissions, spoken, vocab, blank, delimiter, frame_ms, params)
                     gain = other.path_score - result.path_score if other.ok else -math.inf
-                    if gain > max(params.drop_gain, params.drop_gain_per_token * tokens) and gain > best_gain:
-                        best_gain, best_sid = gain, sid
-                if best_sid is None:
+                    needed = max(params.drop_gain, params.drop_gain_per_token * tokens)
+                    note = {"sentence": sid, "conf": conf, "tokens": tokens}
+                    if conf < params.drop_conf and (part := read_part(sid, ids, stretch, result, other)):
+                        a, b, read_conf, part_gain, part_needed, over_none = part
+                        if best is None or part_gain > best[0]:
+                            best = (part_gain, sid, {"kind": "partly_read", **note, "gain": round(part_gain, 1),
+                                                     "needed": round(part_needed, 1), "read_words": [a, b],
+                                                     "read_conf": read_conf, "read_gain": round(over_none, 1)})
+                    if gain > needed and (best is None or gain > best[0]):
+                        best = (gain, sid, {"kind": "dropped", **note, "gain": round(gain, 1),
+                                            "needed": round(needed, 1)})
+                if best is None:
                     break
-                dropped.add(best_sid)
+                _, sid, note = best
+                found[sid] = note
+                if note["kind"] == "dropped":
+                    dropped.add(sid)
+                    dropped_in[sid] = (stretch.start_ms, stretch.end_ms)
+                else:
+                    a, b = note["read_words"]
+                    partial[sid] = (a, b)
+                    s = sentences[sid]
+                    unread_words.update(t for t in range(s["first_word"], s["last_word"] + 1) if not a <= t <= b)
             results.append(result)
             if not result.ok:
                 continue
             for t, wt in result.words.items():
                 if stretch.keep_first <= t <= stretch.keep_last:
                     times[t] = wt
+    # A sentence taken out may have been read apart from its neighbours: a heading said before the
+    # LibriVox notice, twenty seconds before the chapter's first words. Squeezed against them it
+    # scores badly; aligned alone, with free edges, in the audio left between them, it is found.
+    for sid in sorted(dropped) if params.read_apart else []:
+        s = sentences[sid]
+        fw, lw = s["first_word"], s["last_word"]
+        if tokens_of(fw, lw) < params.read_tokens:
+            continue
+        timed = sorted(times)
+        q = bisect_right(timed, lw)
+        before = timed[q - 1] if q > 0 and timed[q - 1] < fw else None
+        after = timed[q] if q < len(timed) else None
+        # with no aligned word on one side, look as far as apart_search_ms beyond the other: a
+        # heading said before the notice lies outside the audio its stretch was given
+        lo, hi = dropped_in[sid]
+        b = times[after].start_ms if after is not None else hi
+        a = times[before].end_ms if before is not None else max(0, min(lo, b - params.apart_search_ms))
+        if after is None:
+            b = min(duration_ms, max(hi, a + params.apart_search_ms))
+        if not 0 < b - a <= params.max_stretch_ms:
+            continue
+        alone = align_stretch(Stretch(fw, lw, fw, lw, a, b), list(range(fw, lw + 1)), emissions, spoken, vocab,
+                              blank, delimiter, frame_ms, params)
+        words = [alone.words.get(t) for t in range(fw, lw + 1)] if alone.ok else [None]
+        if not all(words):
+            continue
+        conf = sentence_conf(sentence_score(words, params), params)
+        if conf < params.read_conf:
+            continue
+        dropped.discard(sid)
+        times.update(zip(range(fw, lw + 1), words))
+        found[sid] = {**found[sid], "kind": "read_apart", "apart_conf": conf, "apart_ms": [a, b]}
     out = []
     for sid in sids:
         if sid in dropped:
             continue
         s = sentences[sid]
-        fw, lw = s["first_word"], s["last_word"]
+        fw, lw = partial.get(sid, (s["first_word"], s["last_word"]))
         words = [times.get(t) for t in range(fw, lw + 1)]
         if words[0] is not None and all(w is not None for w in words):
             score = sentence_score(words, params)
             end = words[-1].end_ms
-            out.append(Refined(sid, words[0].start_ms, max(end, words[0].start_ms + 1), sentence_conf(score, params), True))
+            out.append(Refined(sid, words[0].start_ms, max(end, words[0].start_ms + 1), sentence_conf(score, params),
+                               True, partial.get(sid)))
         else:
             p = by_sid[sid]
             out.append(Refined(sid, p.start, p.est_end, round(p.conf * params.fallback_factor, 3), False))
+    if notes is not None:
+        timed = sorted(times)
+        for sid in sorted(found):
+            note = found[sid]
+            if note["kind"] == "dropped":
+                s = sentences[sid]
+                q = bisect_right(timed, s["last_word"])
+                before = timed[q - 1] if q > 0 and timed[q - 1] < s["first_word"] else None
+                after = timed[q] if q < len(timed) else None
+                if before is not None and after is not None:
+                    a, b = times[before].end_ms, times[after].start_ms
+                    note["gap_ms"] = [a, b]
+                    note["heard"] = heard_letters(emissions, a, b, vocab, blank, delimiter, frame_ms)
+                else:
+                    note["gap_ms"], note["heard"] = None, None
+            notes.append(note)
     return out, results, sorted(dropped)
 
 
@@ -631,15 +779,31 @@ def without_sentences(covered: list[tuple[int, int]], gone: set[int], word_sente
     return out
 
 
-class AudioSource:
-    """Emissions of the audio files of one recording, decoded with ``audio.decode``."""
+def default_cache_dir() -> Path:
+    return paths.data_dir() / "cache" / "emissions"
 
-    def __init__(self, audio_dir: Path, emitter: Emitter | None = None):
+
+class AudioSource:
+    """Emissions of the audio files of one recording, decoded with ``audio.decode``.
+
+    With ``cache_dir`` the emissions of each file are kept there (numpy ``.npy``), named by the
+    audio's SHA-1 and a digest of the model's identity (revision, window, device, versions), so
+    a later run on the same audio with the same model reads them instead of computing them."""
+
+    def __init__(self, audio_dir: Path, emitter: Emitter | None = None, cache_dir: Path | None = None):
         self.audio_dir = audio_dir
         self.emitter = emitter or Emitter()
         self.vocab, self.blank, self.delimiter = self.emitter.vocab, self.emitter.blank, self.emitter.delimiter
         self.frame_ms = self.emitter.frame_ms
+        self.cache_dir = Path(cache_dir) if cache_dir else None
         self.seconds = {"decode": 0.0, "emissions": 0.0}
+
+    def _cache_path(self, sha1: str) -> Path:
+        import hashlib
+        import json
+
+        model = hashlib.sha256(json.dumps(self.emitter.identity(), sort_keys=True).encode()).hexdigest()[:16]
+        return self.cache_dir / f"{sha1}.{model}.npy"
 
     def emissions(self, entry: dict):
         import time
@@ -649,14 +813,27 @@ class AudioSource:
         from .fetch import file_digests
 
         path = self.audio_dir / entry["name"]
-        if entry.get("sha1") and file_digests(path)["sha1"] != entry["sha1"]:
+        sha1 = file_digests(path)["sha1"]
+        if entry.get("sha1") and sha1 != entry["sha1"]:
             raise ForcedError(f"{path} is not the audio recording.json describes (sha1 {entry['sha1']})")
+        cached = self._cache_path(sha1) if self.cache_dir else None
+        if cached is not None and cached.exists():
+            import numpy as np
+
+            return np.load(cached)
         t = time.monotonic()
         decoded = audio.decode(path)
         self.seconds["decode"] += time.monotonic() - t
         t = time.monotonic()
         rows = self.emitter.emissions(decoded.pcm)
         self.seconds["emissions"] += time.monotonic() - t
+        if cached is not None:
+            import numpy as np
+
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            partial = cached.with_suffix(".part.npy")
+            np.save(partial, rows)
+            partial.replace(cached)
         return rows
 
     def identity(self) -> dict:
@@ -685,7 +862,9 @@ class Refiner:
 
         regions = [r for r in result.regions if r.accepted and r.placed]
         stats = {"stretches": 0, "failed_stretches": 0, "aligned_sentences": 0, "fallback_sentences": 0,
-                 "dropped_sentences": [], "aligned_ms": 0, "inner_star_ms": 0, "mean_score": None}
+                 "dropped_sentences": [], "partly_read_sentences": [], "read_apart_sentences": [], "checked": [],
+                 "aligned_ms": 0,
+                 "inner_star_ms": 0, "mean_score": None}
         result.forced = stats
         if not regions:
             return
@@ -696,10 +875,16 @@ class Refiner:
         scores = []
         t = time.monotonic()
         for region in regions:
+            notes: list[dict] = []
             refined, stretches, dropped = refine_region(
                 region.placed, region.pairs, result.book_idx, result.heard, segments, edition.data, spoken, rows,
-                self.source.vocab, self.source.blank, self.source.delimiter, frame_ms, result.duration, self.params)
-            region.placed = _monotone([Placed(r.sid, r.start, r.conf, r.end, aligned=r.aligned) for r in refined])
+                self.source.vocab, self.source.blank, self.source.delimiter, frame_ms, result.duration, self.params,
+                notes=notes)
+            stats["checked"].extend(notes)
+            stats["partly_read_sentences"].extend(n["sentence"] for n in notes if n["kind"] == "partly_read")
+            stats["read_apart_sentences"].extend(n["sentence"] for n in notes if n["kind"] == "read_apart")
+            region.placed = _monotone([Placed(r.sid, r.start, r.conf, r.end, aligned=r.aligned, read_words=r.read_words)
+                                       for r in refined])
             if dropped:
                 # not read: their words pair with nothing and do not count as covered
                 gone = set(dropped)

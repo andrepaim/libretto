@@ -1,16 +1,19 @@
 """The three controls of proposal section 11, run on one recording without touching its real files.
 
-    python -m libretto_tools.controls <librivox_id> --recognition <config> --method A|B \\
-        [--other-text <gutenberg_id>]... [--chapter <index>] [--order 3,2,1,0] [--only chapter|order|text]...
+    python -m libretto_tools.controls <librivox_id> --recognition <config> --method A|B|C [--first-pass A|B] \\
+        [--other-text <gutenberg_id>]... [--chapter <index>] [--within-file] [--order 3,2,1,0] \\
+        [--only chapter|order|text]...
 
 Each control builds its altered input, runs the matcher on it and says whether the result is the one
-the proposal requires:
+the proposal requires. Method C runs with the pinned acoustic model, its output kept in
+``cache/emissions/`` so that the runs after the first do not compute it again:
 
 - **chapter removed**: one inner chapter of the stretch the recording reads (by default the middle
   one of the deepest chapters lying wholly inside it, leaving out the first and the last) is cut from
   a copy of ``source.txt``, the copy is imported, and the recording is matched against it. Required:
   the tools report that chapter's audio as having no text, pair nothing across the gap, and the
-  recording is not accepted.
+  recording is not accepted. ``--within-file`` chooses among the chapters that one audio file reads
+  with text of other chapters on both sides, so the gap lies inside the file's stretch of text.
 - **wrong order**: the recording's audio files are listed in another order (reversed by default) in
   a copy of ``recording.json``, under a separate data directory whose recognition files are links to
   the real ones. Required: each file is still paired with its own part of the text, and the validator
@@ -103,11 +106,30 @@ def _placed(timing: dict) -> list[int]:
     return sorted(s["id"] for f in timing.get("files") or [] for s in f.get("sentences") or [])
 
 
-def inner_chapter(edition: dict, reference: dict) -> int:
+def _within_one_file(edition: dict, reference: dict, index: int) -> str | None:
+    """The audio file that reads all of chapter ``index`` and places sentences both before and after
+    it, or None."""
+    c = edition["chapters"][index]
+    sentences = edition["sentences"]
+    for f in reference.get("files") or []:
+        ids = [s["id"] for s in f.get("sentences") or []]
+        inside = [i for i in ids if c["start"] <= sentences[i]["start"] < c["end"]]
+        if not inside:
+            continue
+        everywhere = [i for g in reference["files"] for i in (s["id"] for s in g["sentences"])
+                      if c["start"] <= sentences[i]["start"] < c["end"]]
+        before = any(sentences[i]["end"] <= c["start"] for i in ids)
+        after = any(sentences[i]["start"] >= c["end"] for i in ids)
+        return f["name"] if len(inside) == len(everywhere) and before and after else None
+    return None
+
+
+def inner_chapter(edition: dict, reference: dict, within_file: bool = False) -> int:
     """The chapter the "chapter removed" control takes out: among the chapters lying wholly inside the
     stretch of text the reference timing places, holding neither its first nor its last sentence,
     those of the deepest level; leaving out the first and the last of them when there are three or
-    more; the middle one of the rest (the earlier of two)."""
+    more; the middle one of the rest (the earlier of two). With ``within_file``, only chapters one
+    audio file reads whole, with sentences of its own before and after them, are candidates."""
     placed = _placed(reference)
     if not placed:
         raise ControlError("the reference timing places no sentence, so no chapter can be chosen")
@@ -118,8 +140,11 @@ def inner_chapter(edition: dict, reference: dict) -> int:
         if lo["start"] <= c["start"] and c["end"] <= hi["end"]
         and not c["start"] <= lo["start"] < c["end"] and not c["start"] <= hi["start"] < c["end"]
     ]
+    if within_file:
+        candidates = [i for i in candidates if _within_one_file(edition, reference, i)]
     if not candidates:
-        raise ControlError("no chapter lies wholly inside the text the recording reads; give --chapter")
+        what = "inside one audio file's text" if within_file else "wholly inside the text the recording reads"
+        raise ControlError(f"no chapter lies {what}; give --chapter")
     deepest = max(edition["chapters"][i]["level"] for i in candidates)
     candidates = sorted((i for i in candidates if edition["chapters"][i]["level"] == deepest),
                         key=lambda i: edition["chapters"][i]["start"])
@@ -209,10 +234,17 @@ class Controls:
     """The controls for one recording, one recognition config and one method."""
 
     def __init__(self, librivox_id, recognition: str, method: str, *, gutenberg_id: int | None = None,
-                 out_dir: Path | None = None):
+                 out_dir: Path | None = None, first: str | None = None, source=None):
         self.librivox_id = str(librivox_id)
         self.recognition = recognition
         self.method = method
+        self.first = first
+        self.source = source
+        self.cache = None
+        if method == "C" and source is None:
+            from . import forced
+
+            self.cache = forced.default_cache_dir()
         self.rec_dir = paths.recording_dir(self.librivox_id)
         self.recording = _read(self.rec_dir / "recording.json")
         if gutenberg_id is None:
@@ -222,18 +254,33 @@ class Controls:
         self.gutenberg_id = int(gutenberg_id)
         self.edition_path = paths.text_dir(self.gutenberg_id) / "edition.json"
         self.edition = _read(self.edition_path)
-        self.out_dir = Path(out_dir) if out_dir else (
-            paths.data_dir() / "controls" / self.librivox_id / f"{recognition}-{method}")
+        name = f"{recognition}-{method}" + (f"-from-{first}" if first else "")
+        self.out_dir = Path(out_dir) if out_dir else paths.data_dir() / "controls" / self.librivox_id / name
         self._reference = None
 
     def _match(self, out: Path, edition_path: Path, gutenberg_id: int, data_dir: Path | None = None) -> dict:
+        options = {}
+        if self.method == "C":
+            if self.source is None:
+                # made once, here, so the model and the audio come from the real data directory
+                # also when a control runs the matcher under another one
+                from . import forced
+
+                if not forced.dependencies_available():
+                    raise ControlError("method C needs the optional dependencies: uv pip install -e '.[align]'")
+                try:
+                    self.source = forced.AudioSource(self.rec_dir / "audio", forced.Emitter(), cache_dir=self.cache)
+                except forced.ForcedError as error:
+                    raise ControlError(str(error)) from None
+            options = {"first": self.first, "source": self.source}
         try:
             if data_dir is None:
-                path = match.run(self.librivox_id, self.method, self.recognition, edition_path, gutenberg_id, out)
+                path = match.run(self.librivox_id, self.method, self.recognition, edition_path, gutenberg_id, out,
+                                 **options)
             else:
                 with _data_dir(data_dir):
                     path = match.run(self.librivox_id, self.method, self.recognition, edition_path,
-                                     gutenberg_id, out)
+                                     gutenberg_id, out, **options)
         except match.MatchError as error:
             raise ControlError(f"the matcher failed: {error}") from None
         return _read(path)
@@ -247,12 +294,13 @@ class Controls:
     # chapter removed
 
     def chapter_removed(self, chapter: int | None = None,
-                        make_edition: Callable[..., tuple[Path, dict]] | None = None) -> dict:
+                        make_edition: Callable[..., tuple[Path, dict]] | None = None, within_file: bool = False) -> dict:
         make_edition = make_edition or chapter_edition
         reference = self.reference()
-        index = inner_chapter(self.edition, reference) if chapter is None else chapter
+        index = inner_chapter(self.edition, reference, within_file) if chapter is None else chapter
         title = self.edition["chapters"][index]["title"]
-        folder = self.out_dir / "chapter-removed"
+        within = _within_one_file(self.edition, reference, index)
+        folder = self.out_dir / ("chapter-removed-within-file" if within_file else "chapter-removed")
         edition_path, info = make_edition(self.gutenberg_id, self.edition, index, folder)
         cut = _read(edition_path)
         timing = self._match(folder / "timing.json", edition_path, self.gutenberg_id)
@@ -294,7 +342,10 @@ class Controls:
                    "pack build refuses: " + refusal[0] if refusal else "pack build would build a pack"),
         ]
         change = (f"chapter {index} ({title!r}, level {ch['level']}, sentences {min(removed)}-{max(removed)}, "
-                  f"source lines {info.get('source_lines')}) cut from a copy of source.txt and imported: "
+                  f"source lines {info.get('source_lines')}"
+                  + (f", inside {within} at {gap_start / 1000:.1f}-{gap_end / 1000:.1f} s" if within else
+                     f", {name} at {gap_start / 1000:.1f}-{gap_end / 1000:.1f} s")
+                  + f") cut from a copy of source.txt and imported: "
                   f"{len(cut['sentences'])} sentences instead of {len(self.edition['sentences'])}")
         return self._result("chapter removed", change,
                             "that chapter's audio is reported as having no text, nothing is paired across the "
@@ -316,12 +367,16 @@ class Controls:
         recording = dict(self.recording, files=[files[i] for i in order])
         _write(rec_dir / "recording.json", recording)
         (rec_dir / "recognition").mkdir(parents=True, exist_ok=True)
+        (rec_dir / "audio").mkdir(parents=True, exist_ok=True)
         for f in files:
             name = f"{Path(f['name']).stem}.{self.recognition}.json"
-            link, target = rec_dir / "recognition" / name, (self.rec_dir / "recognition" / name).resolve()
-            if link.is_symlink() or link.exists():
-                link.unlink()
-            link.symlink_to(target)
+            pairs = [(rec_dir / "recognition" / name, self.rec_dir / "recognition" / name)]
+            if (self.rec_dir / "audio" / f["name"]).exists():  # method C reads the audio
+                pairs.append((rec_dir / "audio" / f["name"], self.rec_dir / "audio" / f["name"]))
+            for link, target in pairs:
+                if link.is_symlink() or link.exists():
+                    link.unlink()
+                link.symlink_to(target.resolve())
         timing = self._match(folder / "timing.json", self.edition_path.resolve(), self.gutenberg_id, data)
 
         own, worst = [], 1.0
@@ -405,11 +460,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m libretto_tools.controls", description=__doc__.split("\n")[0])
     parser.add_argument("librivox_id")
     parser.add_argument("--recognition", required=True, help="the recognition <config> the matcher reads")
-    parser.add_argument("--method", required=True, choices=["A", "B"])
+    parser.add_argument("--method", required=True, choices=["A", "B", "C"])
+    parser.add_argument("--first-pass", choices=["A", "B"], help="method C: the pass it starts from")
     parser.add_argument("--gutenberg-id", type=int, help="the recording's own text (default: the one the catalog links)")
     parser.add_argument("--other-text", type=int, action="append", default=[], metavar="GUTENBERG_ID",
                         help="a different text to match against; repeatable")
     parser.add_argument("--chapter", type=int, help="index in the edition's chapters of the chapter to remove")
+    parser.add_argument("--within-file", action="store_true",
+                        help="remove a chapter from inside one audio file's stretch of text")
     parser.add_argument("--order", help="listening order to give the files, as indexes from 0 (default: reversed)")
     parser.add_argument("--only", action="append", choices=["chapter", "order", "text"], help="run only these")
     parser.add_argument("--out-dir", type=Path, help="default: controls/<id>/<recognition>-<method>/")
@@ -419,10 +477,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("the different-text control needs --other-text <gutenberg_id>")
     try:
         c = Controls(args.librivox_id, args.recognition, args.method, gutenberg_id=args.gutenberg_id,
-                     out_dir=args.out_dir)
+                     out_dir=args.out_dir, first=args.first_pass)
         results = []
         if "chapter" in only:
-            results.append(c.chapter_removed(args.chapter))
+            results.append(c.chapter_removed(args.chapter, within_file=args.within_file))
         if "order" in only:
             order = [int(x) for x in args.order.split(",")] if args.order else None
             results.append(c.wrong_order(order))
@@ -433,7 +491,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"controls: {error}", file=sys.stderr)
         return 2
     report = {"format": 1, "librivox_id": c.recording.get("librivox_id"), "gutenberg_id": c.gutenberg_id,
-              "recognition": args.recognition, "method": args.method,
+              "recognition": args.recognition, "method": args.method, "first_pass": args.first_pass,
               "reference": str(c.out_dir / "reference.json"), "controls": results}
     path = _write(c.out_dir / "report.json", report)
     print(summary(results))

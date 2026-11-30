@@ -14,6 +14,7 @@ from support_match import Noise, make_book, sentence_errors, share_within, write
 
 from libretto_tools import ctc, forced, match
 from libretto_tools.align import EXACT, SUBSTITUTED
+from libretto_tools.heard import HeardWord
 from libretto_tools.forced import ForcedParams, Stretch
 
 # --- what the model should hear ---------------------------------------------------------------
@@ -225,6 +226,102 @@ def test_a_sentence_that_was_not_read_is_taken_out_and_its_neighbours_realigned(
     assert by_sid[2].conf > 0.8 and by_sid[2].aligned
 
 
+MIDDLE = ["many", "years", "ago", "in", "a", "far", "green", "kingdom", "lived", "queen", "mab"]
+
+
+def skipped_scenario(said_middle):
+    """Three sentences; the reader says only the words ``said_middle`` of the middle one (a
+    suffix of ``MIDDLE``, or nothing). The recognition pass paired the first and last sentences
+    exactly and placed the middle one by interpolation. The model hears clearly, as the real one
+    does: a letter squeezed into a pause costs about ten."""
+    words = WORDS[:7] + MIDDLE + WORDS[7:]
+    n = len(MIDDLE)
+    edition = toy_edition(words, [7, n, 6])
+    spoken = forced.SpokenText(edition)
+    said_words = WORDS[:7] + said_middle + WORDS[7:]
+    said = timeline(said_words, gaps={7: 600})
+    rows = rows_for(said, 10000, 20, p=0.9995)
+    heard = heard_for([x for i, x in enumerate(said) if i < 7 or i >= 7 + len(said_middle)])
+    text_index = list(range(7)) + list(range(7 + n, 13 + n))
+    pairs = {t: (r, EXACT) for r, t in enumerate(text_index)}
+    sentences = [placed(0, said[0][1]), placed(1, 3500, 0.4), placed(2, said[7 + len(said_middle)][1])]
+    p = ForcedParams(min_words=3, target_words=6)
+    notes: list = []
+    refined, _, dropped = forced.refine_region(
+        sentences, pairs, list(range(len(heard))), heard, [], edition, spoken, rows, VOCAB, 0, 1, 20, 10000, p,
+        notes=notes)
+    return said, refined, dropped, notes
+
+
+def test_a_dropped_sentence_is_reported_with_its_scores_and_the_audio_it_leaves():
+    said, refined, dropped, notes = skipped_scenario([])
+    assert dropped == [1]
+    [note] = [n for n in notes if n["kind"] == "dropped"]
+    assert note["sentence"] == 1
+    assert note["gain"] > note["needed"] > 0 and 0 <= note["conf"] < 0.3 and note["tokens"] > 0
+    # the audio left between the neighbours: the pause, where the model heard nothing
+    gap_start, gap_end = note["gap_ms"]
+    assert abs(gap_start - said[6][2]) <= 120 and abs(gap_end - said[7][1]) <= 60
+    assert note["heard"] == ""
+
+
+def test_a_sentence_read_only_in_part_is_kept_from_the_words_read():
+    # "the communal holding of land is poison, is ruin" said as "is poison, is ruin"
+    said, refined, dropped, notes = skipped_scenario(["lived", "queen", "mab"])
+    assert dropped == []
+    by_sid = {r.sid: r for r in refined}
+    assert set(by_sid) == {0, 1, 2}
+    assert abs(by_sid[1].start - said[7][1]) <= 40  # where "lived" is heard
+    assert by_sid[1].aligned and by_sid[1].read_words == (15, 17)
+    assert abs(by_sid[2].start - said[10][1]) <= 40
+    [note] = [n for n in notes if n["kind"] == "partly_read"]
+    assert note["sentence"] == 1 and note["read_words"] == [15, 17]
+
+
+def test_a_single_short_word_in_a_pause_does_not_save_a_skipped_sentence():
+    # only "queen" is said: too little to call the sentence read
+    said, refined, dropped, notes = skipped_scenario(["queen"])
+    assert dropped == [1]
+    assert [n["kind"] for n in notes] == ["dropped"]
+    assert notes[0]["heard"] == "QUEEN"
+
+
+@pytest.mark.parametrize("heading_paired", [True, False])
+def test_a_heading_read_before_the_notice_is_found_where_it_was_said(heading_paired):
+    # "Chapter 20. [This is a LibriVox recording ...] I sat one evening ...": the heading is said,
+    # then 20 s of notice no text stands for, then the chapter. Squeezed against the chapter's
+    # first words it scores badly and the drop rule takes it out; alone, it is found at 0.7 s.
+    # The recognition pass may have heard it inside the notice and paired nothing of it, so that
+    # its stretch of audio begins only a little before the chapter's first words.
+    text = ["chapter", "20"] + WORDS[:7]
+    edition = toy_edition(text, [2, 7])
+    edition["blocks"] = [{"kind": "heading", "start": 0, "end": 10, "chapter": None},
+                         {"kind": "paragraph", "start": 11, "end": len(edition["text"]), "chapter": None}]
+    edition["sentences"][1]["block"] = 1
+    spoken = forced.SpokenText(edition)
+    notice = [(w, 2000 + 600 * i, 2400 + 600 * i) for i, w in
+              enumerate("this is a librivox recording all librivox recordings are in the public domain for more "
+                        "information or to volunteer please visit librivox org recording by".split())]
+    said = [("chapter", 700, 1100), ("twenty", 1150, 1500)] + notice + timeline(WORDS[:7], start=21000)
+    rows = rows_for(said, 26000, 20, p=0.9995)
+    heard = [HeardWord("chapter", 700, 13000, 0, True)] + heard_for(said[-7:])
+    pairs = {0: (0, EXACT), **{t: (t - 1, EXACT) for t in range(2, 9)}}
+    if not heading_paired:
+        heard = heard[1:]
+        pairs = {t: (t - 2, EXACT) for t in range(2, 9)}
+    sentences = [placed(0, 700 if heading_paired else 20300, 0.7), placed(1, 21000)]
+    notes: list = []
+    refined, _, dropped = forced.refine_region(
+        sentences, pairs, list(range(len(heard))), heard, [], edition, spoken, rows, VOCAB, 0, 1, 20, 26000,
+        ForcedParams(min_words=3, target_words=6), notes=notes)
+    assert dropped == []
+    by_sid = {r.sid: r for r in refined}
+    assert abs(by_sid[0].start - 700) <= 40 and by_sid[0].aligned
+    assert abs(by_sid[1].start - 21000) <= 40
+    [note] = notes
+    assert note["kind"] == "read_apart" and note["sentence"] == 0 and note["apart_conf"] >= 0.6
+
+
 def test_a_read_sentence_with_a_low_score_is_kept():
     # the sentence is read, but the model hears it badly: removing it would cost more
     edition = toy_edition(WORDS, [7, 6])
@@ -335,12 +432,12 @@ def small(tmp_path_factory):
                           plan=small_plan(book))
 
 
-def run_method(scenario, method, source=None):
-    out = scenario.data_dir / f"timing-{method}.json"
+def run_method(scenario, method, source=None, first_pass=None):
+    out = scenario.data_dir / f"timing-{method}{first_pass or ''}.json"
     old = os.environ.get("LIBRETTO_DATA")
     os.environ["LIBRETTO_DATA"] = str(scenario.data_dir)
     try:
-        match.run(str(scenario.librivox_id), method, "test", out=out, source=source)
+        match.run(str(scenario.librivox_id), method, "test", out=out, source=source, first=first_pass)
     finally:
         if old is None:
             del os.environ["LIBRETTO_DATA"]
@@ -392,6 +489,18 @@ def test_method_c_keeps_what_the_recognition_pass_decided(small, small_c):
     assert small_c["unread"] == timing_b["unread"]
 
 
+def test_method_c_can_start_from_phrase_times_when_the_recognition_has_token_times(small, small_c):
+    assert small_c["config"]["aligner"]["first_pass"] == ["B"]
+    timing_a = run_method(small, "A")
+    from_a = run_method(small, "C", SyntheticSource({t.name: t for t in small.files}), first_pass="A")
+    assert from_a["config"]["aligner"]["first_pass"] == ["A"]
+    for fc, fa in zip(from_a["files"], timing_a["files"]):
+        assert fc["state"] == fa["state"]
+        assert {s["id"] for s in fc["sentences"]} <= {s["id"] for s in fa["sentences"]}
+    errors, _ = sentence_errors(small, from_a)
+    assert share_within(errors, 0.2) >= 0.95
+
+
 def test_method_c_without_its_dependencies_says_how_to_install_them(small, monkeypatch):
     monkeypatch.setattr(forced, "dependencies_available", lambda: False)
     with pytest.raises(match.MatchError, match=r"\[align\]"):
@@ -401,3 +510,42 @@ def test_method_c_without_its_dependencies_says_how_to_install_them(small, monke
 def test_method_c_on_the_command_line_needs_an_aligner():
     with pytest.raises(match.MatchError):
         match.match_recording({"files": []}, [], {"words": [], "sentences": [], "chapters": []}, "C")
+
+
+class CountingEmitter:
+    """Stands in for the acoustic model: rows from the PCM's length, and a count of the calls."""
+    vocab, blank, delimiter, frame_ms = VOCAB, 0, 1, 20
+
+    def __init__(self, window_ms=30_000):
+        self.calls = 0
+        self.window_ms = window_ms
+
+    def emissions(self, pcm):
+        import numpy as np
+
+        self.calls += 1
+        return np.full((len(pcm) // 640, len(VOCAB)), -1.0, dtype=np.float32)
+
+    def identity(self):
+        return {"name": "fake", "revision": "f" * 40, "window_ms": self.window_ms, "context_ms": 2000}
+
+
+def test_emissions_are_computed_once_per_audio_and_model_when_a_cache_is_given(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    import hashlib
+
+    from libretto_tools import audio
+
+    body = b"not really mp3"
+    (tmp_path / "a.mp3").write_bytes(body)
+    entry = {"name": "a.mp3", "sha1": hashlib.sha1(body).hexdigest()}
+    monkeypatch.setattr(audio, "decode", lambda path: audio.Decoded(b"\0" * 64000, 16000, 1, 32000))
+    emitter = CountingEmitter()
+    first = forced.AudioSource(tmp_path, emitter, cache_dir=tmp_path / "cache").emissions(entry)
+    again = forced.AudioSource(tmp_path, emitter, cache_dir=tmp_path / "cache").emissions(entry)
+    assert emitter.calls == 1 and first.shape == again.shape == (100, len(VOCAB))
+    # another model setting, or no cache, computes them again
+    other = CountingEmitter(window_ms=10_000)
+    forced.AudioSource(tmp_path, other, cache_dir=tmp_path / "cache").emissions(entry)
+    forced.AudioSource(tmp_path, emitter).emissions(entry)
+    assert emitter.calls == 2 and other.calls == 1
