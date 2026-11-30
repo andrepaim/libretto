@@ -324,6 +324,65 @@ def test_retry_runs_again_only_the_outcomes_named(tmp_path):
     assert json.loads((tmp_path / "results" / "2.json").read_text())["outcome"] == "clear_winner"
 
 
+class OverlapSteps(FakeSteps):
+    """Fails the test if two network steps, or an import, ever run at the same time; recognition is slow."""
+
+    def __init__(self):
+        super().__init__()
+        import threading
+        self.busy = threading.Lock()
+        self.overlaps = 0
+        self.recognising = 0
+        self.most_recognising = 0
+        self.guard = threading.Lock()
+
+    def _exclusive(self, call):
+        import time as _time
+        if not self.busy.acquire(blocking=False):
+            self.overlaps += 1
+            self.busy.acquire()
+        try:
+            _time.sleep(0.01)
+            return call()
+        finally:
+            self.busy.release()
+
+    def text(self, gid):
+        requests = self.requests
+        out = self._exclusive(lambda: FakeSteps.text(self, gid))
+        assert requests is self.requests  # the request log is this recording's own
+        return out
+
+    def edition(self, gid):
+        return self._exclusive(lambda: FakeSteps.edition(self, gid))
+
+    def audio(self, lid):
+        return self._exclusive(lambda: FakeSteps.audio(self, lid))
+
+    def recognise(self, lid):
+        import time as _time
+        with self.guard:
+            self.recognising += 1
+            self.most_recognising = max(self.most_recognising, self.recognising)
+        _time.sleep(0.2)
+        with self.guard:
+            self.recognising -= 1
+        return FakeSteps.recognise(self, lid)
+
+
+def test_workers_overlap_recognition_but_never_two_requests(tmp_path):
+    entries = [entry(n, 10 + n) for n in range(1, 7)]
+    steps = OverlapSteps()
+    records = survey.run_survey(entries, tmp_path, steps, workers=3)
+    assert steps.overlaps == 0
+    assert steps.most_recognising >= 2
+    assert [r["librivox_id"] for r in records] == [1, 2, 3, 4, 5, 6]
+    for n in range(1, 7):
+        rec = json.loads((tmp_path / "results" / f"{n}.json").read_text())
+        assert rec["outcome"] == "clear_winner"
+        assert [r["url"] for r in rec["requests"]] == [f"https://mirror.example/{10 + n}.txt"]
+
+
 def test_only_the_draw_is_ever_surveyed():
     draw = {"size": 2, "draw": [1, 2], "draw_details": [entry(1, 11), entry(2, 12)]}
     assert [e["librivox_id"] for e in survey.entries_of(draw)] == [1, 2]

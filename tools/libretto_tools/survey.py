@@ -35,13 +35,16 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import contextlib
 import datetime as dt
 import json
 import os
 import random
 import re
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote, urlparse
@@ -415,6 +418,7 @@ class LiveSteps:
         self.http = CountingHttp(http or fetch.Http())
         self.log = log
         self.engine = None
+        self._engine_lock = threading.Lock()
 
     def begin(self, requests: list) -> None:
         self.http.log = requests
@@ -450,8 +454,9 @@ class LiveSteps:
 
         stale = prepare.stale_recognitions(lid, CONFIG)
         if stale:
-            if self.engine is None:
-                self.engine = recognise.WhisperCli.for_model(recognise.CONFIGS[CONFIG].model, log=self.log)
+            with self._engine_lock:
+                if self.engine is None:  # one whisper-cli wrapper; each file runs in its own process
+                    self.engine = recognise.WhisperCli.for_model(recognise.CONFIGS[CONFIG].model, log=self.log)
             recognise.recognise_recording(lid, CONFIG, engine=self.engine, log=self.log)
         record = _read(paths.recording_dir(lid) / "recording.json")
         name = Path(record["files"][0]["name"]).stem
@@ -465,7 +470,11 @@ class LiveSteps:
 
 # --- one recording, and the survey ---------------------------------------------------------------------
 
-def survey_one(entry: dict, steps, log: Callable[[str], None] = lambda s: None) -> dict:
+def survey_one(entry: dict, steps, log: Callable[[str], None] = lambda s: None, lock=None) -> dict:
+    """Run the steps for one recording. ``lock`` is held for the steps that send requests (text,
+    audio) and for the import (Gradle builds the importer in one shared folder), so that with several
+    workers there is still one request at a time; recognition and locating run outside it."""
+    lock = lock or contextlib.nullcontext()
     lid, gid = entry["librivox_id"], entry["gutenberg_id"]
     record = {
         "format": 1,
@@ -490,21 +499,23 @@ def survey_one(entry: dict, steps, log: Callable[[str], None] = lambda s: None) 
         "recognition": {},
         "location": None,
     }
-    steps.begin(record["requests"])
     state = {}
 
-    def step(name: str, action: Callable[[], bool]) -> bool:
-        started = time.monotonic()
+    def step(name: str, action: Callable[[], bool], exclusive: bool = False) -> bool:
         item = {"name": name, "status": None, "seconds": None, "error": None}
         record["steps"].append(item)
-        try:
-            cached = action()
-            item["status"] = "cached" if cached else "ran"
-        except Exception as error:  # a failure on one recording must not stop the survey
-            item["status"] = "failed"
-            item["error"] = f"{type(error).__name__}: {error}"
-        item["seconds"] = round(time.monotonic() - started, 2)
-        log(f"  {name}: {item['status']} in {item['seconds']:.1f} s" + (f": {item['error'][:300]}" if item["error"] else ""))
+        with lock if exclusive else contextlib.nullcontext():
+            steps.begin(record["requests"])
+            started = time.monotonic()
+            try:
+                cached = action()
+                item["status"] = "cached" if cached else "ran"
+            except Exception as error:  # a failure on one recording must not stop the survey
+                item["status"] = "failed"
+                item["error"] = f"{type(error).__name__}: {error}"
+            item["seconds"] = round(time.monotonic() - started, 2)
+        log(f"  {lid} {name}: {item['status']} in {item['seconds']:.1f} s"
+            + (f": {item['error'][:300]}" if item["error"] else ""))
         return item["status"] != "failed"
 
     def do_text():
@@ -547,9 +558,9 @@ def survey_one(entry: dict, steps, log: Callable[[str], None] = lambda s: None) 
         record["location"] = summarise_location(timing, state["edition"])
         return False
 
-    ok = step("text", do_text) and step("import", do_import)
+    ok = step("text", do_text, True) and step("import", do_import, True)
     if ok and "source_short" not in record["edition"]["signs"]:
-        ok = step("audio", do_audio) and step("recognise", do_recognise)
+        ok = step("audio", do_audio, True) and step("recognise", do_recognise)
         if ok and record["recognition"]["words"] > 0:
             step("locate", do_locate)
     record["outcome"], record["reason"] = classify(record)
@@ -562,22 +573,29 @@ def survey_one(entry: dict, steps, log: Callable[[str], None] = lambda s: None) 
 
 
 def run_survey(entries: list[dict], root: Path, steps, log: Callable[[str], None] = lambda s: None,
-               retry: set[str] | frozenset[str] = frozenset()) -> list[dict]:
-    results = []
-    for n, entry in enumerate(entries, 1):
+               retry: set[str] | frozenset[str] = frozenset(), workers: int = 1) -> list[dict]:
+    """Survey ``entries`` in order. With ``workers`` > 1 several recordings are in hand at once,
+    started in the draw's order; their requests and imports still go one at a time."""
+    lock = threading.Lock()
+
+    def one(n: int, entry: dict) -> dict:
         lid = entry["librivox_id"]
         path = Path(root) / "results" / f"{lid}.json"
         old = _read(path)
         if old and old.get("done") and old.get("outcome") not in retry:
             log(f"[{n}/{len(entries)}] {lid}: done before ({old.get('outcome')})")
-            results.append(old)
-            continue
+            return old
         log(f"[{n}/{len(entries)}] {lid} {entry.get('title')!r}, Gutenberg {entry['gutenberg_id']}")
-        record = survey_one(entry, steps, log)
+        record = survey_one(entry, steps, log, lock)
         _write(path, record)
-        log(f"  -> {record['outcome']}: {record['reason'][:300]}")
-        results.append(record)
-    return results
+        log(f"  -> {lid} {record['outcome']}: {record['reason'][:300]}")
+        return record
+
+    if workers <= 1:
+        return [one(n, entry) for n, entry in enumerate(entries, 1)]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(one, n, entry) for n, entry in enumerate(entries, 1)]
+        return [future.result() for future in futures]
 
 
 # --- the report ------------------------------------------------------------------------------------------
@@ -694,6 +712,8 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("--only", type=int, action="append", help="only this recording of the draw; repeatable")
     run_p.add_argument("--retry", action="append", default=[], choices=OUTCOMES,
                        help="run again the finished recordings with this outcome; repeatable")
+    run_p.add_argument("--workers", type=int, default=1,
+                       help="recordings in hand at once; requests and imports still go one at a time (default 1)")
     report_p = sub.add_parser("report")
     report_p.add_argument("--date", required=True)
     report_p.add_argument("--markdown", action="store_true", help="print the table of the 60")
@@ -715,7 +735,8 @@ def main(argv: list[str] | None = None) -> int:
             link_shared(root, shared)
             os.environ["LIBRETTO_DATA"] = str(root)
             started = time.monotonic()
-            records = run_survey(entries, root, LiveSteps(log=log), log=log, retry=set(args.retry))
+            records = run_survey(entries, root, LiveSteps(log=log), log=log, retry=set(args.retry),
+                                 workers=args.workers)
             log(f"survey: {len(records)} recordings in {time.monotonic() - started:.0f} s")
             args.command = "report"
             entries = entries_of(draw)
