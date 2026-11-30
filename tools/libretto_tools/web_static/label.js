@@ -62,7 +62,14 @@ function buildLayout() {
   const playerRoot = E("div", { id: "player" });
   const keys = E("ul", { class: "keys", id: "keys" });
   const inexact = App.state.files.filter((f) => f.exact === false);
+  const remap = App.state.remap;
   document.getElementById("app").replaceChildren(...[
+    remap ? E("div", { class: "panel banner" }, E("p", { class: remap.unmapped.length ? "warn" : "" },
+      `These labels were made with importer ${remap.from}; the edition is ${remap.to}. Each label was carried ` +
+      "to the sentence that starts at the same place in the text." + (remap.unmapped.length
+        ? ` ${remap.unmapped.length} label(s) start no sentence any more and are set aside (kept in the file, ` +
+          "not used): " + remap.unmapped.map((u) => `${u.kind} of sentence ${u.sentence}`).join(", ") + "."
+        : ""))) : null,
     inexact.length ? E("div", { class: "panel banner" }, E("p", { class: "warn" },
       "Do not label yet: the audio decoder is missing, so after a jump the browser's position in an MP3 " +
       "file can be off by up to a tenth of a second. Build it with tools/scripts/build_whisper.sh and " +

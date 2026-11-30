@@ -185,6 +185,9 @@ Written by the labelling tool. This is the truth the methods are scored against,
 | Field | Meaning |
 |---|---|
 | `librivox_id`, `text_sha256` | What was labelled |
+| `importer` | The importer version of the edition the sentence identifiers belong to. A file without it was written before it was recorded and is read as made with the edition's importer |
+| `main_order_starts` | The start offset in the edition's `text` of each sentence of `main_order`, in the same order |
+| `remapped` | One entry each time the labels were carried to another importer's identifiers: `{ "from", "to", "unmapped_items", "dropped_from_main_order" }` |
 | `seed` | The seed that picked the sentences and the passage: a number or a string, typed in when labelling starts and never changed |
 | `main_order` | The random ordered list of sentence identifiers the listener goes down for the main score; `null` until that stage begins. It leaves out the first and last sentence of each file |
 | `passage` | `{ "file", "start_ms", "end_ms" }` of the continuous five-minute passage; `null` until that stage begins |
@@ -192,7 +195,7 @@ Written by the labelling tool. This is the truth the methods are scored against,
 | `tool`, `started_at`, `passage_done_at`, `repeats_started_at`, `repeats_early` | Kept by the labelling tool. `repeats_early` is true when the repeats were begun before a week had passed |
 | `items` | Every answer, in the order given (below) |
 
-Each item: `{ "kind", "file", "sentence", "status", "time_ms", "end_ms", "at", "repeat_of" }`. `file` is the audio file name as in the recording (2), here and in `passage`. `end_ms` is set only on `no_highlight` items and is `null` on all others.
+Each item: `{ "kind", "file", "sentence", "status", "time_ms", "end_ms", "at", "repeat_of", "sentence_start" }`. `file` is the audio file name as in the recording (2), here and in `passage`. `end_ms` is set only on `no_highlight` items and is `null` on all others. `sentence_start` is the start offset of `sentence` in the edition's `text`, on every item that names a sentence.
 
 - `kind`: `"file_first"` and `"file_last"` (the first and last sentence of the book in a file), `"file_middle"`, `"main"`, `"passage"`, or `"no_highlight"` (a stretch of the passage where nothing should be highlighted; it has `time_ms` and `end_ms` and no sentence).
 - `status`: `"marked"`, `"not_read_aloud"`, `"cannot_tell"`, `"not_found"`, or `"no_book_text"` for a file that holds only a notice.
@@ -203,6 +206,8 @@ Each item: `{ "kind", "file", "sentence", "status", "time_ms", "end_ms", "at", "
 When a question has several first-time answers (`repeat_of` is `null`), the last one counts. A question is a kind and a file for the three file kinds, and a kind and a sentence for `main` and `passage`. A file that holds only a notice is written as a `file_first` and a `file_last` item, both with status `no_book_text` and no sentence or time. A file boundary can also be `cannot_tell`; such a file gives no sentences to the main list.
 
 The seeded rules that pick the order, the passage, the middle sentence and the repeats are written out in the docstring of `libretto_tools/web_labels.py`, so they can be redone by hand.
+
+**Another importer version.** Identifiers hold for one importer version only, so a label is carried to another by its sentence's start offset (`libretto_tools.label_ids`), wherever labels are read: by the labelling tool when it resumes, and by `score`. The edition's `text_sha256` must be the labels' own; otherwise the labels are refused. When the edition's `importer` differs from the labels', each item's `sentence` becomes the sentence that starts at `sentence_start`, and `main_order` keeps, in its order, the sentences that start at `main_order_starts`. A label whose offset starts no sentence of the edition is not scored or continued against another sentence: its `sentence` becomes `null` and `unmapped` keeps `{ "importer", "sentence", "sentence_start" }` of the old one; `score` lists it in its report (`labels.unmapped`) and leaves it and its repeats out of every measure; the labelling tool keeps it in the file but no longer counts it as an answer, and asks again whatever it answered. One case cannot be continued: a file's first or last sentence that no longer starts a sentence once the main list, which was drawn from it, has been made; the labelling tool then refuses to continue, and the labels can still be scored. The labelling tool writes the file back on the new identifiers, with `importer` and the offsets updated, at the next answer.
 
 The labelling tool must never show a method's answer. Its starting point for a sentence comes only from the text and the listener's own answers: the position of the sentence between the sentences of its file the listener has already marked (in the repeats, only the file boundaries).
 

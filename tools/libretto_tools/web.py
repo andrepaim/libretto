@@ -141,6 +141,7 @@ class App:
 
     def label_state(self, store) -> dict:
         state = web_labels.page_state(store.book, store.load())
+        state["remap"] = store.remap
         lid = str(store.book.librivox_id)
         for f in state["files"]:
             f["url"] = self.play_url(lid, f["name"])
