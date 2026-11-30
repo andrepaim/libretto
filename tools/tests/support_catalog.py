@@ -94,7 +94,8 @@ class CatalogHttp:
             start = int(q["cursor"]) if "cursor" in q else 0
             count = min(int(q.get("count", 100)), self.scrape_count)
             chunk = self.items[start: start + count]
-            body = {"items": chunk, "count": len(chunk), "total": len(self.items)}
+            # like the real service, `total` counts the items from the cursor on, not the collection
+            body = {"items": chunk, "count": len(chunk), "total": len(self.items) - start}
             if start + count < len(self.items):
                 body["cursor"] = str(start + count)
             return FakeResponse(200, json.dumps(body).encode())

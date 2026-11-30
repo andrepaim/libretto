@@ -100,7 +100,7 @@ def _kept(folder: Path, entry: dict) -> bool:
     return path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == entry["sha256"]
 
 
-def _ask(http, url: str, part: dict, retries: int, backoff_s: float, log) -> tuple[dict, bytes]:
+def _ask(http, url: str, part: dict, retries: int, backoff_s: float, log, sleep) -> tuple[dict, bytes]:
     """One request, retried on an answer other than 200 or 404. Returns the manifest entry and body."""
     for attempt in range(retries + 1):
         requested = _now()
@@ -115,17 +115,20 @@ def _ask(http, url: str, part: dict, retries: int, backoff_s: float, log) -> tup
         part.setdefault("errors", []).append(entry)
         log(f"HTTP {response.status} for {url} (attempt {attempt + 1} of {retries + 1})")
         if attempt < retries:
-            time.sleep(backoff_s * 2 ** attempt)
+            sleep(backoff_s * 2 ** attempt)
     raise CatalogError(f"HTTP {response.status} for {url} after {retries + 1} attempts")
 
 
 # --- the LibriVox catalog -----------------------------------------------------------------------
 
 def copy_librivox(date: str, http=None, page_size: int = PAGE_SIZE, pause_s: float = PAUSE_S,
-                  retries: int = 3, backoff_s: float = 30.0, log: Callable[[str], None] = lambda s: None) -> Path:
-    """Page through the catalog service into catalog/<date>/librivox/, resuming what is there."""
+                  retries: int = 3, backoff_s: float = 30.0, log: Callable[[str], None] = lambda s: None,
+                  sleep: Callable[[float], None] | None = None) -> Path:
+    """Page through the catalog service into catalog/<date>/librivox/, resuming what is there.
+    `pause_s` is waited after each whole answer has been read, before the next request."""
     if not 1 <= page_size <= MAX_PAGE:
         raise CatalogError(f"the catalog service allows at most {MAX_PAGE} recordings a request")
+    sleep = sleep or time.sleep
     folder = catalog_dir(date)
     manifest = _read_manifest(folder, date)
     part = manifest.setdefault("librivox", {"page_size": page_size, "complete": False, "records": 0, "pages": []})
@@ -141,12 +144,18 @@ def copy_librivox(date: str, http=None, page_size: int = PAGE_SIZE, pause_s: flo
             break
         good.append(entry)
     part["pages"], part["complete"] = good, False
-    http = http or fetch.Http(pause_s=pause_s, timeout_s=300.0)
+    # The pause is kept here, after the body is read: fetch.Http counts its pause from the headers,
+    # and a large catalog answer streams for several seconds after them.
+    http = http or fetch.Http(pause_s=0, timeout_s=300.0)
     offset = len(good) * page_size
+    first = True
     try:
         while True:
             url = librivox_page_url(offset, page_size)
-            entry, body = _ask(http, url, part, retries, backoff_s, log)
+            if not first:
+                sleep(pause_s)
+            first = False
+            entry, body = _ask(http, url, part, retries, backoff_s, log, sleep)
             if entry["status"] == 200:
                 try:
                     books = json.loads(body)["books"]
@@ -173,9 +182,11 @@ def copy_librivox(date: str, http=None, page_size: int = PAGE_SIZE, pause_s: flo
 # --- Internet Archive download counts -----------------------------------------------------------
 
 def copy_downloads(date: str, http=None, count: int = SCRAPE_COUNT, pause_s: float = PAUSE_S, retries: int = 3,
-                   backoff_s: float = 30.0, log: Callable[[str], None] = lambda s: None) -> Path:
+                   backoff_s: float = 30.0, log: Callable[[str], None] = lambda s: None,
+                   sleep: Callable[[float], None] | None = None) -> Path:
     """Read the download count of every item in the Archive's LibriVox collection, by its scrape
     service (a cursor over the whole collection, `count` items a request)."""
+    sleep = sleep or time.sleep
     folder = catalog_dir(date)
     manifest = _read_manifest(folder, date)
     part = manifest.get("archive")
@@ -185,12 +196,14 @@ def copy_downloads(date: str, http=None, count: int = SCRAPE_COUNT, pause_s: flo
     # A cursor is only good for a short while, so an unfinished read starts again from the beginning.
     part = manifest["archive"] = {"collection": ARCHIVE_COLLECTION, "fields": ARCHIVE_FIELDS, "count": count,
                                   "complete": False, "items": 0, "total": None, "read_at": None, "pages": []}
-    http = http or fetch.Http(pause_s=pause_s, timeout_s=300.0)
+    http = http or fetch.Http(pause_s=0, timeout_s=300.0)
     cursor = None
     try:
         while True:
             url = scrape_url(count, cursor)
-            entry, body = _ask(http, url, part, retries, backoff_s, log)
+            if cursor:
+                sleep(pause_s)
+            entry, body = _ask(http, url, part, retries, backoff_s, log, sleep)
             if entry["status"] != 200:
                 raise CatalogError(f"HTTP {entry['status']} for {url}")
             try:
@@ -205,7 +218,9 @@ def copy_downloads(date: str, http=None, count: int = SCRAPE_COUNT, pause_s: flo
             part["pages"].append(entry)
             part["read_at"] = part["read_at"] or entry["requested_at"]
             part["items"] = sum(p["items"] for p in part["pages"])
-            part["total"] = answer.get("total")
+            # The service's `total` counts the items from the cursor on, so the first answer's is the collection's.
+            if part["total"] is None:
+                part["total"] = answer.get("total")
             log(f"scrape {len(part['pages'])}: {len(got)} items, {entry['size']} bytes")
             cursor = answer.get("cursor")
             if not cursor or not got:

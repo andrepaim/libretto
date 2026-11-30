@@ -11,6 +11,7 @@ from support_catalog import CatalogHttp, book, person_id, section
 @pytest.fixture
 def data(tmp_path, monkeypatch):
     monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    monkeypatch.setattr(catalog.time, "sleep", lambda s: None)  # the pauses are tested on their own
     return tmp_path
 
 
@@ -171,6 +172,23 @@ def test_normalise_takes_the_archive_identifier_from_the_files_when_the_link_is_
     assert catalog.normalise(raw)["ia_identifier"] == "x_librivox"
     raw["sections"] = []
     assert catalog.normalise(raw)["ia_identifier"] is None
+
+
+def test_the_pause_falls_after_each_whole_answer_and_before_the_next_request(data):
+    events = []
+
+    class Logged(CatalogHttp):
+        def open(self, url, headers=None):
+            events.append("request")
+            return super().open(url, headers)
+
+    sleep = lambda s: events.append(("pause", s))
+    http = Logged([book(i) for i in range(1, 8)], items=items(5), scrape_count=2)
+    catalog.copy_librivox("2026-11-30", http=http, page_size=3, pause_s=4.0, sleep=sleep)
+    assert events == ["request", ("pause", 4.0), "request", ("pause", 4.0), "request"]
+    events.clear()
+    catalog.copy_downloads("2026-11-30", http=http, count=2, pause_s=2.0, sleep=sleep)
+    assert events == ["request", ("pause", 2.0), "request", ("pause", 2.0), "request"]
 
 
 def test_the_two_parts_can_be_copied_at_the_same_time_without_losing_each_other(data):
