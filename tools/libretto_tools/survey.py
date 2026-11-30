@@ -15,7 +15,7 @@ For each recording, in order, each step skipped when its output is already there
 1. text       the Gutenberg text the catalog links, from the mirrors (``fetch.fetch_text``), never
               gutenberg.org. When no mirror has a plain-text file, the book's folder on the mirrors
               is listed once, to tell a book that is not there from one with no plain text.
-2. import     the importer of this source tree through Gradle (``prepare.run_importer``), then the
+2. import     the importer of this source tree through Gradle (``run_importer``), then the
               measures of ``edition_measures`` and the signs of ``edition_signs``.
 3. audio      the first audio file in listening order only (``fetch.fetch_recording(first_only=True)``).
 4. recognise  that file with the ``base-whole-tokens`` configuration, whisper.cpp on the processor.
@@ -378,6 +378,35 @@ def classify(record: dict) -> tuple[str, str]:
 
 # --- the steps, for real -----------------------------------------------------------------------------
 
+class ImportFailed(Exception):
+    pass
+
+
+def run_importer(source: Path, url: str, out: Path, log: Callable[[str], None] = lambda s: None) -> None:
+    """The importer through Gradle, as ``prepare.run_importer`` runs it, but a failure keeps the
+    importer's own message (its lines that start with ``importer:``) instead of Gradle's last lines."""
+    import shlex
+    import subprocess
+
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    partial = out.with_name(out.stem + ".part.json")
+    arguments = " ".join(shlex.quote(str(a)) for a in (Path(source).resolve(), "--source-url", url,
+                                                       "--out", partial.resolve()))
+    command = [str(paths.REPO_ROOT / "gradlew"), "-q", "--console=plain", ":importer:run", f"--args={arguments}"]
+    result = subprocess.run(command, cwd=paths.REPO_ROOT, capture_output=True, text=True)
+    if result.returncode != 0 or not partial.exists():
+        partial.unlink(missing_ok=True)
+        lines = (result.stderr or "").splitlines() + (result.stdout or "").splitlines()
+        own = [line.strip() for line in lines if line.startswith("importer")]
+        detail = own or [line.strip() for line in lines if line.strip()][-5:]
+        hint = "" if os.environ.get("JAVA_HOME") else " (JAVA_HOME is not set; the importer needs JDK 17)"
+        raise ImportFailed("; ".join(detail) + hint)
+    os.replace(partial, out)
+    for line in (result.stdout or "").strip().splitlines():
+        log(f"  {line}")
+
+
 class LiveSteps:
     """The real actions. Each returns (cached, result). Library tools read the data root from
     LIBRETTO_DATA, which ``main`` sets to the survey's root."""
@@ -405,8 +434,7 @@ class LiveSteps:
         cached = prepare.edition_state(gid) is None
         if not cached:
             meta = _read(folder / "source.json") or {}
-            prepare.run_importer(folder / "source.txt", meta.get("url") or f"gutenberg:{gid}",
-                                 folder / "edition.json", log=self.log)
+            run_importer(folder / "source.txt", meta.get("url") or f"gutenberg:{gid}", folder / "edition.json", log=self.log)
         return cached, _read(folder / "edition.json"), (folder / "source.txt").read_bytes()
 
     def audio(self, lid: int):

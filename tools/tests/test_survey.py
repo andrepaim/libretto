@@ -187,6 +187,24 @@ def test_an_empty_listing_means_the_book_is_not_there():
     assert survey.classify(rec)[0] == "text_unavailable"
 
 
+def test_an_import_failure_keeps_the_importers_own_message(tmp_path, monkeypatch):
+    import subprocess
+
+    class Done:
+        returncode = 1
+        stdout = ""
+        stderr = ("importer: /x/source.txt: the source is not valid UTF-8\n\nFAILURE: Build failed with an exception.\n"
+                  "* What went wrong:\n> Process 'java' finished with non-zero exit value 1\n\n* Try:\n> Run with --scan\n"
+                  "BUILD FAILED in 803ms\n")
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: Done())
+    out = tmp_path / "edition.json"
+    with pytest.raises(survey.ImportFailed, match="the source is not valid UTF-8") as caught:
+        survey.run_importer(tmp_path / "source.txt", "https://mirror.example/1.txt", out)
+    assert "BUILD FAILED" not in str(caught.value)
+    assert not out.exists()
+
+
 # --- the mirror's folder listing ------------------------------------------------------------------
 
 def test_parse_listing_keeps_the_files_and_folders_of_the_book():
