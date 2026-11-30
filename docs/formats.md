@@ -87,6 +87,9 @@ Written by the fetch tool. It records exactly what was downloaded, so that every
 | `files` | In listening order: `{ "index", "name", "url", "section_number", "section_title", "readers", "size", "sha1", "md5", "etag", "last_modified", "duration_ms", "ia_source", "ia_length", "librivox_playtime_s" }` |
 | `sources` | The addresses the catalog and file information were read from |
 | `librivox_num_sections` | The number of sections LibriVox states. It is not reliable (recording 16158 states 6 and has 4), so the files actually listed are what counts |
+| `files_listed` | How many audio files LibriVox lists |
+| `partial` | `true` when not every listed file was fetched (`fetch recording --first-file`). `files` then holds only what was fetched, and the recording must not be matched or packed as a whole |
+| `not_fetched` | The listed files that were not downloaded, in listening order: `{ "index", "name", "url", "section_number", "section_title", "readers", "librivox_playtime_s" }`, as LibriVox gives them. Empty for a whole fetch |
 
 `url` is the address LibriVox gives, before any redirect. `size`, `sha1` and `md5` are computed from the downloaded bytes and must equal what the Internet Archive's metadata service states; a difference is an error. `etag` and `last_modified` are the response headers of the download. `duration_ms` is measured from the samples the tools' own decoder produces, which can differ by a few milliseconds from what a phone's decoder reports. `ia_source` is the Archive's `"original"` or `"derivative"`.
 
@@ -303,7 +306,7 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 
 | Command | Reads | Writes |
 |---|---|---|
-| `python -m libretto_tools.fetch recording <librivox_id>` | LibriVox, Internet Archive | (2) and the audio |
+| `python -m libretto_tools.fetch recording <librivox_id> [--first-file]` | LibriVox, Internet Archive | (2) and the audio; with `--first-file` only the first audio file in listening order, and (2) says which were left out |
 | `python -m libretto_tools.fetch text <gutenberg_id>` | Project Gutenberg mirrors, in the order of `fetch.MIRRORS`, never gutenberg.org itself | `source.txt`, `source.json`; `source.json` names the `mirror` that served the file and lists every address `tried` with its status, error and time. A mirror that fails or does not deliver the whole file within 60 seconds is passed over |
 | `python -m libretto_tools.fetch model <tiny\|base>` | The model's public address | the model, checked |
 | `tools/scripts/build_whisper.sh` | `third_party/whisper.cpp` | the recogniser and decoder under `build/` |

@@ -1,6 +1,7 @@
 """Fetch a LibriVox recording, a Project Gutenberg text, or a speech model, recording every input.
 
-    python -m libretto_tools.fetch recording <librivox_id>   -> recordings/<id>/recording.json and audio/
+    python -m libretto_tools.fetch recording <librivox_id> [--first-file]
+                                                             -> recordings/<id>/recording.json and audio/
     python -m libretto_tools.fetch text <gutenberg_id>       -> texts/<id>/source.txt and source.json
                                                                 (from the first of MIRRORS that serves it in time)
     python -m libretto_tools.fetch model <tiny|base>         -> models/ggml-<id>.bin
@@ -293,8 +294,12 @@ def download(http, url: str, dest: Path, expected: dict, fields=("size", "sha1",
 # --- commands -----------------------------------------------------------------------------------
 
 def fetch_recording(librivox_id: int, http=None, measure: Callable[[Path], int] | None = None,
-                    log: Callable[[str], None] = lambda s: None) -> Path:
-    """Write recordings/<id>/recording.json and download the audio files it lists."""
+                    log: Callable[[str], None] = lambda s: None, first_only: bool = False) -> Path:
+    """Write recordings/<id>/recording.json and download the audio files it lists.
+
+    With ``first_only`` only the first file in listening order is downloaded. ``files`` then holds
+    that one file, ``partial`` is true, and ``not_fetched`` lists every other file the catalog lists,
+    as LibriVox gives it (nothing about them was downloaded or measured)."""
     http = http or Http()
     if measure is None:
         from .audio import duration_ms as measure
@@ -308,7 +313,17 @@ def fetch_recording(librivox_id: int, http=None, measure: Callable[[Path], int] 
     out_dir = paths.recording_dir(librivox_id)
     audio_dir = out_dir / "audio"
     files = []
-    for f in book["files"]:
+    wanted = book["files"][:1] if first_only else book["files"]
+    left_out = [{
+        "index": f["index"],
+        "name": f["name"],
+        "url": f["url"],
+        "section_number": f["section_number"],
+        "section_title": f["section_title"],
+        "readers": f["readers"],
+        "librivox_playtime_s": f["playtime_s"],
+    } for f in book["files"][len(wanted):]]
+    for f in wanted:
         expected = archive.get(f["name"])
         if expected is None:
             raise FetchError(f"{f['name']} is not in the Archive metadata of {book['ia_identifier']}")
@@ -340,11 +355,15 @@ def fetch_recording(librivox_id: int, http=None, measure: Callable[[Path], int] 
         "fetched_at": _now(),
         "sources": {"librivox": api_url, "archive_metadata": meta_url},
         "librivox_num_sections": book["librivox_num_sections"],
+        "files_listed": len(book["files"]),
+        "partial": bool(left_out),
         "files": files,
+        "not_fetched": left_out,
     }
-    if book["librivox_num_sections"] not in (None, len(files)):
-        print(f"note: LibriVox states {book['librivox_num_sections']} sections but lists {len(files)}; "
-              f"fetched the {len(files)} listed", file=sys.stderr)
+    listed = len(book["files"])
+    if book["librivox_num_sections"] not in (None, listed):
+        print(f"note: LibriVox states {book['librivox_num_sections']} sections but lists {listed}; "
+              f"fetched {len(files)} of the {listed} listed", file=sys.stderr)
     path = out_dir / "recording.json"
     _write_json(path, record)
     return path
@@ -443,14 +462,17 @@ def fetch_model(model_id: str, http=None, models: dict = MODELS, log: Callable[[
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m libretto_tools.fetch", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="what", required=True)
-    sub.add_parser("recording").add_argument("librivox_id", type=int)
+    recording = sub.add_parser("recording")
+    recording.add_argument("librivox_id", type=int)
+    recording.add_argument("--first-file", action="store_true",
+                           help="download only the first audio file in listening order (recording.json says so)")
     sub.add_parser("text").add_argument("gutenberg_id", type=int)
     sub.add_parser("model").add_argument("model_id", choices=sorted(MODELS))
     args = parser.parse_args(argv)
     log = lambda s: print(s, file=sys.stderr)
     try:
         if args.what == "recording":
-            print(fetch_recording(args.librivox_id, log=log))
+            print(fetch_recording(args.librivox_id, log=log, first_only=args.first_file))
         elif args.what == "text":
             print(fetch_text(args.gutenberg_id, log=log))
         else:
