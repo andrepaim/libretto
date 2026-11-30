@@ -214,4 +214,5 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.web` | (1), (2), (5), audio | (6); serves the labelling tool and the preview |
 | `python -m libretto_tools.score <librivox_id> --timing <config>` | (1), (4), (6) | a report |
 | `python -m libretto_tools.score <librivox_id> --pack` | (1), (5), (6) | a report |
+| `python -m libretto_tools.score <librivox_id> --timing <config> --recognition <config>` with no labels | (1), (3), (4) | a report with only the transcript difference, over the stretch of text the timing gives each audio file |
 | `python -m libretto_tools.score decide <batch.json>` | the reports of a batch | the outcome of the rule |
