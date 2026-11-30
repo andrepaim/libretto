@@ -1,0 +1,165 @@
+# Phase 0 file formats
+
+These are the files the Phase 0 tools pass to each other. The plan they serve is in [proposal.md](proposal.md), sections 7 and 11. A tool may add fields; it must not change the meaning of the ones listed here without changing this document in the same commit.
+
+## Conventions
+
+- JSON, UTF-8, with a top-level `"format": 1`.
+- **Text offsets** count UTF-16 code units into the edition's `text`, as Kotlin and JavaScript string indexes do. Python tools convert with `libretto_tools.text16`.
+- **Times** are whole milliseconds from the start of one audio file.
+- **Checksums** are lower-case hex.
+- **Identifiers** of blocks, sentences and words are their index in their array. They are stable for one source file and one importer version, and for nothing else.
+- An **audio file** is one file of a recording. It is not a chapter: the two LibriVox recordings of *The Crocodile* have 4 and 6 files for the same text, and their text (Project Gutenberg 40745) is a collection of several stories.
+
+## Where files live
+
+Everything below sits under the data directory (`$LIBRETTO_DATA`, by default `data/` in the repository), which is never committed.
+
+```
+data/
+  texts/<gutenberg_id>/source.txt          the file as fetched from a mirror
+  texts/<gutenberg_id>/edition.json        importer output (1)
+  recordings/<librivox_id>/recording.json  what was fetched, and from where (2)
+  recordings/<librivox_id>/audio/<name>    the audio files
+  recordings/<librivox_id>/recognition/<stem>.<config>.json   (3)
+  recordings/<librivox_id>/timing/<config>.json               (4)
+  recordings/<librivox_id>/pack/<librivox_id>.edition-pack.json  (5)
+  labels/<librivox_id>.json                (6)
+  models/                                  speech models
+```
+
+`<stem>` is the audio file name without its extension. `<config>` is a short name for a set of settings, for example `base-phone` or `base-whole-tokens`.
+
+## Word normalisation (rule N1)
+
+Book text and recognised speech are compared word by word, so both sides use one rule. The Python implementation is `libretto_tools.norm`; the importer has its own in Kotlin. Both are tested against `testdata/normalization.tsv`.
+
+1. A **word character** is a Unicode letter (general category `L*`) or a decimal digit (`Nd`).
+2. A **word** is a maximal run of word characters. An apostrophe (`'`, `’`, `‘`, `ʼ`) belongs to the word only when it has a word character directly before it in the same word and a word character directly after it. Hyphens, dashes, underscores and everything else separate words.
+3. The **normalised form** of a word is its NFKD decomposition with everything that is not a word character removed (this drops accents and apostrophes), in lower case.
+4. A word whose normalised form is empty is not a word.
+
+## 1. Edition: `edition.json`
+
+Written by the importer from one source file.
+
+| Field | Meaning |
+|---|---|
+| `importer` | Importer version, for example `"0.1.0"`. Any change that can move an offset or a sentence boundary changes it |
+| `source` | `{ "url", "sha256", "kind" }`. `kind` is `"gutenberg-txt"` for now |
+| `text` | The cleaned text as displayed: no Project Gutenberg header, footer or licence; paragraphs unwrapped to single lines; blocks separated by one blank line |
+| `text_sha256` | Checksum of `text` encoded as UTF-8 |
+| `notices` | Text the importer removed but that must stay on record (source and licence lines), as an array of strings |
+| `blocks` | In order: `{ "kind", "start", "end", "chapter" }`. `kind` is `"heading"`, `"paragraph"`, `"verse"` or `"other"`. `chapter` is an index into `chapters`, or `null` for front matter |
+| `chapters` | In order: `{ "title", "start", "end", "level" }`. A chapter is whatever the source marks as a division: a story in a collection (`level` 1), a chapter inside it (`level` 2) |
+| `sentences` | In order: `{ "start", "end", "block", "first_word", "last_word" }` |
+| `words` | In order: `{ "start", "end", "norm", "sentence" }`, by rule N1 |
+
+Rules:
+
+- Blocks do not overlap and are in text order. Every sentence lies inside one block. Every word lies inside one sentence.
+- Sentences of a block, in order, cover all of its words. A heading is one sentence.
+- The same source bytes and the same importer version always give the same file, on a desktop JVM and on Android.
+
+## 2. Recording: `recording.json`
+
+Written by the fetch tool. It records exactly what was downloaded, so that every later result can name its inputs.
+
+| Field | Meaning |
+|---|---|
+| `librivox_id`, `title`, `language`, `url_text_source`, `ia_identifier` | From the LibriVox catalog service |
+| `fetched_at` | ISO 8601 date and time |
+| `files` | In listening order: `{ "index", "name", "url", "section_title", "readers", "size", "sha1", "md5", "etag", "last_modified", "duration_ms", "ia_source" }` |
+
+`size`, `sha1` and `md5` are computed from the downloaded bytes and must equal what the Internet Archive's metadata service states; a difference is an error. `etag` and `last_modified` are the response headers of the download. `duration_ms` is measured by decoding the file. `ia_source` is the Archive's `"original"` or `"derivative"`.
+
+## 3. Recognition: `recognition/<stem>.<config>.json`
+
+Written by the recognition tool for one audio file.
+
+| Field | Meaning |
+|---|---|
+| `audio` | `{ "name", "sha1", "duration_ms" }` |
+| `engine` | `{ "name", "revision", "model", "model_sha256", "language", "mode", "window_ms", "lead_in_ms", "params" }`. `mode` is `"phone"` (the audio is cut into windows as DistillPod's app does: 120-second windows, each decoded with 2 seconds of lead-in) or `"whole"` (the file in one run) |
+| `segments` | In time order: `{ "start_ms", "end_ms", "text", "tokens" }` |
+
+`tokens` is present only when token times were asked for: `{ "text", "start_ms", "end_ms", "p" }` in order, with the recogniser's special tokens left out. Token text keeps its leading space when it starts a word, as the recogniser gives it.
+
+## 4. Timing: `timing/<config>.json`
+
+Written by the matching tool for one recording and one edition. Nothing in it has been checked by a person.
+
+| Field | Meaning |
+|---|---|
+| `method` | `"A"`, `"B"` or `"C"` (proposal, section 7) |
+| `config` | Every setting and tool version that can change the result, including the recognition `<config>` used |
+| `edition` | `{ "text_sha256", "importer", "gutenberg_id" }` |
+| `recording` | `{ "librivox_id" }` |
+| `files` | One entry per audio file, in order (below) |
+| `unread` | Stretches of the edition no audio file was paired with, as `[first_sentence, last_sentence]` pairs |
+| `accepted` | Whether the tool's own threshold accepts the recording, and `reasons` when it does not |
+
+Each entry of `files`:
+
+| Field | Meaning |
+|---|---|
+| `name`, `sha1` | The audio file |
+| `state` | `"matched"`, `"partly_matched"`, `"not_matched"` or `"no_book_text"` (a file that holds only a notice) |
+| `span` | `{ "first_sentence", "last_sentence" }`, or `null` |
+| `runner_up` | How the best place in the text compares with the second best, as the tool measures it |
+| `sentences` | In time order: `{ "id", "start_ms", "end_ms", "conf" }`. `conf` is between 0 and 1. A sentence the tool could not place is left out |
+| `audio_without_text` | `{ "start_ms", "end_ms", "kind", "conf" }`. `kind` is `"notice"`, `"closing"` or `"other"` |
+| `proposed_skips` | `{ "start_ms", "end_ms", "kind" }`. Only audio positively identified as a LibriVox notice. Audio that merely failed to match is never proposed |
+
+Rules: within a file, sentence times do not overlap and are in order. A sentence appears in at most one file.
+
+## 5. Prepared edition: `pack/<librivox_id>.edition-pack.json`
+
+One file per recording-and-edition pair, built from a timing file after it has been checked. This is what a phone will install. It is never changed after it is published; a correction is a new `version`.
+
+| Field | Meaning |
+|---|---|
+| `version` | Starts at 1 |
+| `tool` | Name and version of the tool that built it |
+| `recording` | `{ "librivox_id", "ia_identifier", "files": [{ "name", "size", "sha1", "duration_ms", "etag" }] }` |
+| `text` | `{ "source_url", "source_sha256", "importer", "text_sha256", "included" }`. When `included` is true it also holds `text`, `blocks`, `chapters`, `sentences` and `notices` exactly as in the edition. Words are not included |
+| `timing` | `{ "method", "files": [{ "name", "sentences": [{ "id", "start_ms", "end_ms" }], "skips": [{ "start_ms", "end_ms", "kind" }] }] }`. `skips` holds only ranges a person has listened to |
+| `review` | `{ "checklist", "reviewed_at", "minutes" }` |
+
+A validator must refuse a pack when: the format is unknown; a checksum is missing or malformed; a time lies outside its audio file; sentence times overlap or are out of order within a file; a sentence identifier does not exist in the text; a sentence appears in two files; a skip overlaps a sentence; `text_sha256` does not match an included `text`.
+
+## 6. Labels: `labels/<librivox_id>.json`
+
+Written by the labelling tool. This is the truth the methods are scored against, made by a person listening.
+
+| Field | Meaning |
+|---|---|
+| `librivox_id`, `text_sha256` | What was labelled |
+| `seed` | The seed that picked the sentences and the passage |
+| `main_order` | The random ordered list of sentence identifiers the listener goes down for the main score |
+| `passage` | `{ "file", "start_ms", "end_ms" }` of the continuous five-minute passage |
+| `items` | Every answer, in the order given (below) |
+
+Each item: `{ "kind", "file", "sentence", "status", "time_ms", "end_ms", "at", "repeat_of" }`.
+
+- `kind`: `"file_first"` and `"file_last"` (the first and last sentence of the book in a file), `"file_middle"`, `"main"`, `"passage"`, or `"no_highlight"` (a stretch of the passage where nothing should be highlighted; it has `time_ms` and `end_ms` and no sentence).
+- `status`: `"marked"`, `"not_read_aloud"`, `"cannot_tell"`, `"not_found"`, or `"no_book_text"` for a file that holds only a notice.
+- `time_ms`: where the first word of the sentence is heard, for `"marked"` items.
+- `repeat_of`: the index of the earlier item this one repeats, for the repeats made a week later; otherwise `null`.
+
+The labelling tool must never show a method's answer. Its starting point for a sentence comes only from the text: the position of the sentence between the labelled file boundaries.
+
+## Commands
+
+Each tool is one module, run from `tools/` with the project's virtual environment.
+
+| Command | Reads | Writes |
+|---|---|---|
+| `python -m libretto_tools.fetch recording <librivox_id>` | LibriVox, Internet Archive | (2) and the audio |
+| `python -m libretto_tools.fetch text <gutenberg_id>` | A Project Gutenberg mirror | `source.txt` |
+| `./gradlew :importer:run --args="<source.txt> --source-url <url> --out <edition.json>"` | `source.txt` | (1) |
+| `python -m libretto_tools.recognise <librivox_id> --config <name>` | audio | (3) |
+| `python -m libretto_tools.match <librivox_id> --method A --recognition <config>` | (1), (3) | (4) |
+| `python -m libretto_tools.pack build <librivox_id> --timing <config>` and `pack validate <file>` | (1), (2), (4) | (5) |
+| `python -m libretto_tools.web` | (1), (2), (5), audio | (6); serves the labelling tool and the preview |
+| `python -m libretto_tools.score <librivox_id> --timing <config>` | (1), (4), (6) | a report |

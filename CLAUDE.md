@@ -1,0 +1,33 @@
+# Libretto
+
+Read-along audiobooks for Android: free LibriVox recordings with the book's text following the voice, and an AI companion. The plan and the decisions made so far are in `docs/proposal.md`. The project is in Phase 0 (feasibility): desktop tools only, no Android app yet.
+
+## Layout
+
+- `docs/proposal.md`: the plan. Section 7 describes how matching works, section 11 the Phase 0 test.
+- `docs/formats.md`: the files the tools pass to each other. This is the contract between tools. Do not change the meaning of a field without changing the document in the same commit.
+- `importer/`: the text importer, Kotlin on the JVM with no Android dependencies. It later ships inside the app, so the same bytes must always give the same output on a desktop and on Android.
+- `tools/`: Python package `libretto_tools`, the desktop preparation tools. One module per command.
+- `testdata/`: small fixtures shared by the Kotlin and Python tests.
+- `third_party/`: pinned upstream sources as Git submodules.
+- `data/`: ignored. Audio, book texts, models, recognition output and labels live here and nowhere else.
+
+## Commands
+
+```sh
+# Python tools
+cd tools && uv venv .venv && uv pip install -e '.[dev]'
+.venv/bin/python -m pytest -q
+
+# Importer (JDK 17; on this machine: export JAVA_HOME=$HOME/.local/share/distillpod-tools/jdk-17.0.21+9)
+./gradlew :importer:test
+```
+
+## Rules
+
+- Never commit audio, book texts, models, recognition output, labels or anything else from `data/`. Tests use small fixtures written for the purpose; a few sentences of a public-domain book are fine, a whole book is not.
+- Write the test first for behaviour that can be tested, see it fail, then make it pass. Run the tests before saying something works, and report what you ran.
+- Python: standard library first. A new dependency goes into `tools/pyproject.toml` with a reason in the commit message.
+- Be polite to upstream services: identify the tool in the User-Agent without any personal detail, pause between requests, never fetch from `gutenberg.org` itself (use a mirror such as `aleph.pglaf.org`), and cache what you download.
+- Code copied from DistillPod is GPL-3.0-only; record the DistillPod commit it came from next to it.
+- Commit on the branch you were given. Do not push, tag or open pull requests unless asked.

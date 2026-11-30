@@ -1,0 +1,20 @@
+[project]
+name = "libretto-tools"
+version = "0.1.0"
+description = "Phase 0 preparation tools for Libretto: fetch, recognise, match, pack, label, score."
+requires-python = ">=3.11"
+# Standard library first. Add a dependency only when it earns its place, and say so in the change.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["libretto_tools*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

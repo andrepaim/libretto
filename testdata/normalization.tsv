@@ -1,0 +1,17 @@
+# Word normalisation vectors (rule N1 in docs/formats.md).
+# One case per line: input, a tab, the expected normalised words separated by single spaces.
+# Lines starting with # and empty lines are ignored. An empty expectation means "no words".
+The Crocodile	the crocodile
+Don't stop.	dont stop
+’Tis the season, 'tis.	tis the season tis
+a well-known man	a well known man
+Élise naïvely ate the crème brûlée	elise naively ate the creme brulee
+In 1865, at half-past twelve	in 1865 at half past twelve
+_Italics_ and CAPITALS	italics and capitals
+Mr. Ivan Matveitch—my friend	mr ivan matveitch my friend
+o'clock; the dog's bone; dogs' bones	oclock the dogs bone dogs bones
+"Ach, mein Gott!" cried the German.	ach mein gott cried the german
+rock 'n' roll	rock n roll
+ﬁre and Æsop	fire and æsop
+½ a loaf, 3rd time, No. 7	a loaf 3rd time no 7
+--- *** ...	
