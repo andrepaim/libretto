@@ -11,7 +11,9 @@ package libretto.importer
  * to the next sentence (`ladder?—Why, I`). The exceptions:
  * - a quotation followed by a reporting clause: a speaker of up to four capitalised words
  *   (titles and initials with their periods), then a reporting verb, possibly after one word in
- *   `-ly` (`"Oh!" Mrs. Bennet cried.`, `“In dancing.” Alice said;`, `"Hush!" I put in`);
+ *   `-ly` (`"Oh!" Mrs. Bennet cried.`, `“In dancing.” Alice said;`, `"Hush!" I put in`); a
+ *   speaker never opens with a conjunction such as `But`, `And` or `As` (`“...thing.” But Louise
+ *   laughed` is two sentences);
  * - a period after a title (`Mr.`, `MR.`, `St.`), a single capital other than `I` (an initial), a
  *   Latin abbreviation (`e.g.`) or `P.S.`; after `No.` or a month (`Dec.`) when a number follows;
  * - the period of an item's number that opens a block (`4. Scots, Scotch-Irish, and Welsh.`,
@@ -233,6 +235,9 @@ object Sentences {
     /** He, She...: as the whole speaker, a capitalised pronoun starts a sentence of its own. */
     private val pronouns = setOf("He", "She", "It", "They", "We", "You")
 
+    /** A word that opens a new sentence rather than a speaker: `“...thing.” But Louise laughed` (Gutenberg 35859). */
+    private val conjunctions = setOf("But", "And", "Then", "So", "Yet", "Or", "Now", "When", "While", "As", "Still", "Meanwhile")
+
     /**
      * `"Oh!" Mrs. Bennet cried`: after the quotation, a speaker of one to four capitalised words
      * (a title or an initial keeps its period), then a reporting verb, possibly after one `-ly` word.
@@ -258,7 +263,7 @@ object Sentences {
             speaker++
             p = e + 1
         }
-        if (speaker == 0 || (speaker == 1 && first in pronouns)) return false
+        if (speaker == 0 || (speaker == 1 && first in pronouns) || first in conjunctions) return false
         var end = reportingVerbEnd(text, p, to)
         if (end < 0) {
             val (w, q) = wordAt(text, p, to)
