@@ -34,6 +34,7 @@ data/
   testset/<date>/survey.json               the screening-survey population and draw (9)
   validators/<date>/<librivox_id>.<HHMMSS>Z.json  the Archive's validators for a recording's files (10)
   validators/<date>/derivatives.<HHMMSS>Z.json    when the 64 kbit/s files were made, for a sample (10)
+  survey/<date>/                           the screening survey's own data root (11)
   models/                                  speech models, checked against known checksums
   build/whisper.cpp/                       the recogniser and the audio decoder, built by tools/scripts/build_whisper.sh
 ```
@@ -300,6 +301,29 @@ Written by `libretto_tools.archive_check`, with header requests only (HEAD, or a
 
 `derivatives.<HHMMSS>Z.json`: a seeded sample of recordings from a catalog copy, and for each 64 kbit/s MP3 its `mtime`, its original's `mtime` and `seconds_after_original`, with the raw metadata answers in `derivatives/`.
 
+## 11. Screening survey: `survey/<date>/`
+
+Written by `libretto_tools.survey` for the draw of `testset/<date>/survey.json` (9), and by the tools it calls. It is a data root of its own, laid out as the data directory (`texts/<gutenberg_id>/`, `recordings/<librivox_id>/` with `recording.json` (2) of the first file only, its `recognition/` (3) and `timing/` (4)), so nothing the survey makes mixes with the tuning recordings. `models` and `build` are links to the shared ones.
+
+`results/<librivox_id>.json`, one per recording, written when the recording is finished:
+
+| Field | Meaning |
+|---|---|
+| `librivox_id`, `title`, `authors`, `reader`, `gutenberg_id`, `url_text_source`, `ia_identifier`, `catalog_seconds`, `catalog_sections` | From the draw |
+| `config` | `{ "recognition", "method" }` used |
+| `started_at`, `finished_at`, `done`, `seconds` | When; `done` is true once the record is complete; `seconds` is the sum of the steps' times |
+| `steps` | In order, the steps run: `{ "name", "status", "seconds", "error" }`. `name` is `text`, `import`, `audio`, `recognise` or `locate`; `status` is `ran`, `cached` (its output was already there and current) or `failed`, with `error` the exception's type and message. The steps after a failed one are not run |
+| `requests` | Every request made for this recording: `{ "url", "host", "at", "status", "error" }` |
+| `text` | From `source.json`: `url`, `mirror`, `variant`, `size`, `sha256`, `tried`; when no plain-text file was found, `listing`: `{ "url", "files" }` of the book's folder on the first mirror that has it, or `null` |
+| `edition` | The measures: `importer`, `words`, `sentences`, `blocks`, `chapters`, `top_chapters`, `other_share`, `longest_sentence_words`, `longest_sentence` (its id), `source_words` (rule N1 words of the whole source file); and `signs`, the automatic signs that apply |
+| `audio` | The first file: `name`, `size`, `duration_ms`, `section_title`, `ia_source`; and `files_listed`, `partial`, `not_fetched` (how many were left out) |
+| `recognition` | `segments`, `words` (rule N1), `duration_ms`, `elapsed_ms`, `cpu_ms` |
+| `location` | From the timing file's one entry: `state`, `detail`, `runner_up`, `regions`, `accepted_regions`, `stats`, `span`, `placed_sentences`, and `main`, the main region: `accepted`, `score`, `runner_up`, `ratio`, `match_rate`, `anchor_rate`, `first_sentence`, `last_sentence`, and where it lies: `place`, `depth`, `chapter`, `top_chapter`, `top_index`, `top_count`, `last_place` |
+| `outcome`, `reason` | The classification of [phase0-survey.md](phase0-survey.md) and a one-line reason |
+| `location_outcome` | `clear_winner`, `no_clear_winner` or `not_located` whenever the locate step ran, also under another outcome |
+
+`summary.json`: the counts of each outcome, the time of each step summed, the requests to each host, the sample of clear winners checked by hand, and each recording's outcome.
+
 ## Commands
 
 Each tool is one module, run from `tools/` with the project's virtual environment.
@@ -331,5 +355,8 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.testset select --catalog <date>` | (8) | `testset.json` (9) |
 | `python -m libretto_tools.testset survey --catalog <date> [--seed S]` | (8) | `survey.json` (9) |
 | `python -m libretto_tools.testset markdown --catalog <date>` | (8) | prints the tables of `docs/phase0-test-set.md` |
+| `python -m libretto_tools.survey run --date <date> [--only <id>] [--retry <outcome>]` | (9), mirrors, LibriVox, the Internet Archive, the importer, the recogniser, the matcher | (11), resuming what is finished; only the recordings of the draw |
+| `python -m libretto_tools.survey report --date <date> [--markdown]` | (11) | `summary.json` (11); prints the counts and the table of `docs/phase0-survey.md` |
+| `python -m libretto_tools.survey show <librivox_id> --date <date>` | (11) | prints the recognised words against the text at the place found |
 | `python -m libretto_tools.archive_check servers <librivox_id> ...` | (2), the Archive's metadata and storage servers | (10) |
 | `python -m libretto_tools.archive_check derivatives --catalog <date> --exclude <testset.json>` | (8), the Archive's metadata | (10) |
