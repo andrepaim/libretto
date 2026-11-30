@@ -158,9 +158,11 @@ Written by the labelling tool. This is the truth the methods are scored against,
 | Field | Meaning |
 |---|---|
 | `librivox_id`, `text_sha256` | What was labelled |
-| `seed` | The seed that picked the sentences and the passage |
-| `main_order` | The random ordered list of sentence identifiers the listener goes down for the main score |
-| `passage` | `{ "file", "start_ms", "end_ms" }` of the continuous five-minute passage |
+| `seed` | The seed that picked the sentences and the passage: a number or a string, typed in when labelling starts and never changed |
+| `main_order` | The random ordered list of sentence identifiers the listener goes down for the main score; `null` until that stage begins. It leaves out the first and last sentence of each file |
+| `passage` | `{ "file", "start_ms", "end_ms" }` of the continuous five-minute passage; `null` until that stage begins |
+| `repeat_order` | The indexes of the items asked again a week later, fixed when the repeats begin |
+| `tool`, `started_at`, `passage_done_at`, `repeats_started_at`, `repeats_early` | Kept by the labelling tool. `repeats_early` is true when the repeats were begun before a week had passed |
 | `items` | Every answer, in the order given (below) |
 
 Each item: `{ "kind", "file", "sentence", "status", "time_ms", "end_ms", "at", "repeat_of" }`. `file` is the audio file name as in the recording (2), here and in `passage`. `end_ms` is set only on `no_highlight` items and is `null` on all others.
@@ -169,6 +171,11 @@ Each item: `{ "kind", "file", "sentence", "status", "time_ms", "end_ms", "at", "
 - `status`: `"marked"`, `"not_read_aloud"`, `"cannot_tell"`, `"not_found"`, or `"no_book_text"` for a file that holds only a notice.
 - `time_ms`: where the first word of the sentence is heard, for `"marked"` items.
 - `repeat_of`: the index of the earlier item this one repeats, for the repeats made a week later; otherwise `null`.
+- `spent_ms`: the time from showing the question to the answer, used to budget the listening.
+
+When a question has several first-time answers (`repeat_of` is `null`), the last one counts. A question is a kind and a file for the three file kinds, and a kind and a sentence for `main` and `passage`. A file that holds only a notice is written as a `file_first` and a `file_last` item, both with status `no_book_text` and no sentence or time. A file boundary can also be `cannot_tell`; such a file gives no sentences to the main list.
+
+The seeded rules that pick the order, the passage, the middle sentence and the repeats are written out in the docstring of `libretto_tools/web_labels.py`, so they can be redone by hand.
 
 The labelling tool must never show a method's answer. Its starting point for a sentence comes only from the text: the position of the sentence between the labelled file boundaries.
 
