@@ -28,8 +28,8 @@ places book text, show where book text was read.
 (``forced.checked`` in the timing file), with the evidence for and against its having been read:
 the aligner's numbers, what each witness heard around it, and how much of the audio left there
 is voiced. ``read_unhighlighted_ms`` estimates the read book text that would have no highlight
-there: the voiced audio of the stretch between the neighbouring sentences, counted only when a
-witness heard at least one word of the sentence in it.
+there, for a sentence taken out: the voiced audio, between the neighbouring sentences, of the
+words of that sentence any witness heard there.
 
 Audio is decoded with the tools' own decoder; numpy is used when installed (the ``align`` group).
 """
@@ -426,7 +426,7 @@ def checked(rec: Recording, timing: Timing, witnesses: list, edition: dict, use_
             if note["kind"] == "dropped" and note.get("gap_ms"):
                 a, b = note["gap_ms"]  # the aligner's own: from its neighbours' words, not their sentences
             words = {w["norm"] for w in edition["words"][s["first_word"] : s["last_word"] + 1]}
-            heard, matched = {}, False
+            heard, matched, spans = {}, False, []
             for w in witnesses:
                 config = w if isinstance(w, str) else w.recognition
                 got = rec.words(name, config)
@@ -434,7 +434,10 @@ def checked(rec: Recording, timing: Timing, witnesses: list, edition: dict, use_
                     continue
                 near = [h for h in got if h.end_ms > a - WITNESS_MARGIN_MS and h.start_ms < b + WITNESS_MARGIN_MS]
                 heard[config] = " ".join(h.norm for h in near)
-                matched |= any(h.norm in words and h.end_ms > a and h.start_ms < b for h in near)
+                own = [(max(a, h.start_ms), min(b, h.end_ms)) for h in near
+                       if h.norm in words and h.end_ms > a and h.start_ms < b and h.end_ms - h.start_ms <= MAX_WORD_MS]
+                matched |= bool(own)
+                spans += own
             entry = {**note, "file": name, "text": slice16(text, s["start"], s["end"]),
                      "between_ms": [a, b], "witnesses": heard, "witness_heard_its_words": matched}
             if use_audio:
@@ -442,7 +445,9 @@ def checked(rec: Recording, timing: Timing, witnesses: list, edition: dict, use_
                 frames = v[a // FRAME_MS : b // FRAME_MS]
                 entry["voiced_ms"] = sum(frames) * FRAME_MS
                 entry["voiced_share"] = round(sum(frames) / len(frames), 3) if frames else 0.0
-                entry["read_unhighlighted_ms"] = entry["voiced_ms"] if matched and note["kind"] == "dropped" else 0
+                read = sum(sum(v[f] for f in range(x // FRAME_MS, min(len(v), y // FRAME_MS)))
+                           for x, y in merge(spans)) * FRAME_MS
+                entry["read_unhighlighted_ms"] = read if note["kind"] == "dropped" else 0
             out.append(entry)
     return out
 
@@ -493,8 +498,11 @@ def main(argv: list[str] | None = None) -> int:
             for t in timings:
                 gid = t.data["edition"]["gutenberg_id"]
                 edition = json.loads((paths.text_dir(gid) / "edition.json").read_text(encoding="utf-8"))
-                if edition.get("text_sha256") != t.data["edition"]["text_sha256"]:
-                    raise EvidenceError(f"{t.name} was made from another edition of Gutenberg {gid}")
+                made = t.data["edition"]
+                if (edition.get("text_sha256"), edition.get("importer")) != (made["text_sha256"], made.get("importer")):
+                    # the same text cut into other sentences by another importer has other identifiers
+                    raise EvidenceError(f"{t.name} was made from another edition of Gutenberg {gid} "
+                                        f"(importer {made.get('importer')}, the edition is {edition.get('importer')})")
                 for row in checked(rec, t, witnesses, edition, not args.no_audio):
                     rows.append({"timing": t.name, **row})
             print(checked_table(rows))

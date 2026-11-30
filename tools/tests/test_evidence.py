@@ -103,7 +103,8 @@ def test_a_dropped_sentence_is_shown_with_what_the_witnesses_heard_and_the_voice
     assert row["between_ms"] == [3000, 6000]
     assert row["witnesses"] == {"base": "his point", "large": "his poison is ruin"}
     assert row["witness_heard_its_words"] is True
-    assert row["voiced_ms"] == 1500 and row["read_unhighlighted_ms"] == 1500
+    assert row["voiced_ms"] == 1500
+    assert row["read_unhighlighted_ms"] == 1200  # "poison is ruin", as the witnesses heard it
 
 
 def test_a_skipped_sentence_with_nothing_heard_costs_no_highlight():
