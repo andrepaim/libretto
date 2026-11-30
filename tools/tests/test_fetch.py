@@ -56,6 +56,15 @@ def test_parse_librivox_refuses_empty_or_inconsistent_responses():
         fetch.parse_librivox(broken)
 
 
+def test_parse_librivox_says_so_when_a_section_has_no_audio_yet():
+    # Recording 22985 (2026-11-30): a project still in progress lists its sections with listen_url null
+    pending = librivox_response()
+    for section in pending["books"][0]["sections"]:
+        section["listen_url"] = None
+    with pytest.raises(fetch.FetchError, match="no audio address"):
+        fetch.parse_librivox(pending)
+
+
 def test_listen_url_names_item_and_file():
     assert fetch.split_listen_url(A1) == ("crocodile_1607_librivox", "croc_01_64kb.mp3")
     with pytest.raises(fetch.FetchError):

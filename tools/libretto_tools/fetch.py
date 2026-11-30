@@ -173,6 +173,10 @@ def parse_librivox(response: dict) -> dict:
     stated = int(stated) if str(stated or "").isdigit() else None
     files, identifiers = [], set()
     for index, section in enumerate(sections):
+        if not section.get("listen_url"):
+            # a project still in progress lists its sections before their audio exists (22985)
+            raise FetchError(f"section {section['section_number']} has no audio address (listen_url is "
+                             f"{section.get('listen_url')!r}): the recording is not published yet")
         identifier, name = split_listen_url(section["listen_url"])
         identifiers.add(identifier)
         files.append({
