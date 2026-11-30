@@ -115,18 +115,32 @@ Rules: within a file, sentence times do not overlap and are in order. A sentence
 
 ## 5. Prepared edition: `pack/<librivox_id>.edition-pack.json`
 
-One file per recording-and-edition pair, built from a timing file after it has been checked. This is what a phone will install. It is never changed after it is published; a correction is a new `version`.
+One file per recording-and-edition pair, built by `pack build` from a timing file after it has been checked. This is what a phone will install. It is never changed after it is published; a correction is a new `version`.
 
 | Field | Meaning |
 |---|---|
-| `version` | Starts at 1 |
-| `tool` | Name and version of the tool that built it |
-| `recording` | `{ "librivox_id", "ia_identifier", "files": [{ "name", "size", "sha1", "duration_ms", "etag" }] }` |
-| `text` | `{ "source_url", "source_sha256", "importer", "text_sha256", "included" }`. When `included` is true it also holds `text`, `blocks`, `chapters`, `sentences` and `notices` exactly as in the edition. Words are not included |
-| `timing` | `{ "method", "files": [{ "name", "sentences": [{ "id", "start_ms", "end_ms" }], "skips": [{ "start_ms", "end_ms", "kind" }] }] }`. `skips` holds only ranges a person has listened to |
-| `review` | `{ "checklist", "reviewed_at", "minutes" }` |
+| `format` | `1` |
+| `version` | A whole number, starting at 1 |
+| `tool` | `{ "name", "version" }` of the tool that built it |
+| `recording` | `{ "librivox_id", "ia_identifier", "files": [{ "name", "size", "sha1", "duration_ms", "etag" }] }`, in listening order, copied from the recording (2). `etag` is the ETag the server sent with the bytes the timings were made from if it was a strong one, otherwise `null` |
+| `text` | `{ "source_url", "source_sha256", "importer", "text_sha256", "gutenberg_id", "sentence_count", "included" }`. `sentence_count` is the length of the edition's `sentences`, so that sentence identifiers can be checked when the text is not included. When `included` is true it also holds `text`, `blocks`, `chapters`, `sentences` and `notices` exactly as in the edition. Words are not included |
+| `timing` | `{ "method", "config", "files", "unread" }`. `config` and `unread` are copied from the timing file (4). `files` has one entry per audio file of the timing, in order: `{ "name", "state", "sentences": [{ "id", "start_ms", "end_ms" }], "skips": [{ "start_ms", "end_ms", "kind" }] }`. `state` is copied from the timing file. `skips` holds only proposed skips a person has listened to and confirmed |
+| `review` | `{ "reviewed", "checklist", "reviewed_at", "minutes", "problems" }`. `checklist` names the version of the checklist used, `minutes` is the human checking time for this recording. `reviewed` is `false` for a pack built anyway for inspection from a timing the checks refused; `problems` then says why, and is empty otherwise |
 
-A validator must refuse a pack when: the format is unknown; a checksum is missing or malformed; a time lies outside its audio file; sentence times overlap or are out of order within a file; a sentence identifier does not exist in the text; a sentence appears in two files; a skip overlaps a sentence; `text_sha256` does not match an included `text`.
+Checksums: `sha1` is 40 lower-case hex digits; `source_sha256` and `text_sha256` are 64.
+
+A validator must refuse a pack when:
+
+- the format is unknown, or a field listed above is missing or of the wrong kind;
+- a checksum is missing or malformed, or an `etag` is a weak one;
+- the timing names an audio file the recording does not list, or names one twice;
+- a time lies outside its audio file (below 0 or above `duration_ms`), or a sentence or skip ends before it starts;
+- sentence times overlap or are out of order within a file;
+- a sentence identifier does not exist in the text;
+- a sentence appears in two files, or twice in one;
+- a skip overlaps a sentence of the same file (sharing an end point is not an overlap);
+- `text_sha256` does not match an included `text`, or `sentence_count` does not match the included `sentences`;
+- `review.reviewed` is not true, unless the caller asked to accept a pack built for inspection.
 
 ## 6. Labels: `labels/<librivox_id>.json`
 
