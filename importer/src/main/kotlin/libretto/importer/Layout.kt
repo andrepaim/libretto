@@ -5,20 +5,7 @@ internal class LBlock(val kind: String, val text: String, val emphasis: List<Spa
 
 internal class LChapter(val title: String, val level: Int, val firstBlock: Int, val lastBlock: Int)
 
-/**
- * The layout of a book. [contentsBlocks] are the blocks of its tables of contents and
- * [contentsEntries] how many entries they list, [matchedEntries] how many of those were found
- * again as headings in the body; [backMatter] the first block of the publisher's matter at the
- * end, or -1. These are for [Checks].
- */
-internal class Layout(
-    val blocks: List<LBlock>,
-    val chapters: List<LChapter>,
-    val contentsBlocks: Int = 0,
-    val contentsEntries: Int = 0,
-    val matchedEntries: Int = 0,
-    val backMatter: Int = -1,
-)
+internal class Layout(val blocks: List<LBlock>, val chapters: List<LChapter>)
 
 /**
  * Blocks and chapters of a Project Gutenberg plain text.
@@ -590,6 +577,15 @@ internal object Structure {
         return line.substring(0, Chars.leadingSpaces(line)) + inner
     }
 
+    /** HTML emphasis tags left in a plain text (`<i>did</i>`, Gutenberg 311) become the plain text's own markers, `_` and `=`. */
+    private fun htmlEmphasis(line: String): String {
+        if (line.indexOf('<') < 0) return line
+        var s = line
+        for (tag in listOf("<i>", "</i>", "<I>", "</I>", "<em>", "</em>")) s = s.replace(tag, "_")
+        for (tag in listOf("<b>", "</b>", "<B>", "</B>", "<strong>", "</strong>")) s = s.replace(tag, "=")
+        return s
+    }
+
     /** The frame line of a box drawn in ASCII: `+-----+`. */
     private fun isFrame(t: String): Boolean =
         t.length >= 5 && t[0] == '+' && t[t.length - 1] == '+' && (1 until t.length - 1).all { t[it] == '-' }
@@ -628,7 +624,7 @@ internal object Structure {
     }
 
     private fun rawBlocks(source: List<String>): List<Raw> {
-        val lines = unbox(source.map { undecorate(unmark(it)) })
+        val lines = unbox(source.map { undecorate(unmark(htmlEmphasis(it))) })
         val blocks = ArrayList<Raw>()
         var gap = 0
         var current = ArrayList<String>()
@@ -1035,7 +1031,6 @@ internal object Structure {
         // Mixed-case titles: when the book lists its contents, only the entries; with two
         // blank lines, only the entries.
         val entries = contentsEntries(raws)
-        var matched = 0
         val listed = BooleanArray(raws.size)
         var nextEntry = 0
         for (k in frontEnd + 1 until raws.size) {
@@ -1046,7 +1041,6 @@ internal object Structure {
             for (e in nextEntry until entries.size) {
                 if (sameTitle(words, entries[e])) {
                     listed[k] = true
-                    matched++
                     nextEntry = e + 1
                     break
                 }
@@ -1216,8 +1210,7 @@ internal object Structure {
             val (text, emphasis) = if (stripped.first.isEmpty()) joined to emptyList() else stripped
             out.add(LBlock(kind, text, emphasis, chapterOf[b]))
         }
-        val back = raws.indices.firstOrNull { b -> raws[b].cls == Cls.BACK && (b + 1 until raws.size).none { raws[it].cls == Cls.TEXT } } ?: -1
-        return Layout(out, chapters, raws.count { it.inContents }, entries.size, matched, back)
+        return Layout(out, chapters)
     }
 
     /** The header's title as rule N1 words: whole, and before its first `;` or `:` ("Astoria; Or, ..."). */

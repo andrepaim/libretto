@@ -1275,6 +1275,23 @@ class SurveyFaultsTest {
     }
 
     @Test
+    fun htmlEmphasisTagsAreEmphasis() {
+        // Gutenberg 311.
+        val e = import(
+            """
+            I
+
+            She wondered how she could have been foolish enough to suppose that, even
+            if Mr. Ramy <i>did</i> go to that particular market, he would hit on the same
+            day and hour.
+            """.trimIndent(),
+        )
+        assertFalse(e.text, e.text.contains("<i>") || e.text.contains("</i>"))
+        val d = e.text.indexOf("did go")
+        assertTrue(Span(d, d + 3) in e.emphasis)
+    }
+
+    @Test
     fun asterisksAroundATitleAreRemoved() {
         // Gutenberg 2760.
         val e = import(

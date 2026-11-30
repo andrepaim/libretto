@@ -11,7 +11,7 @@ import java.security.MessageDigest
  */
 object Importer {
     /** Any change that can move an offset or a sentence boundary changes this. */
-    const val VERSION = "0.2.0"
+    const val VERSION = "0.3.0"
     const val KIND = "gutenberg-txt"
 
     fun import(bytes: ByteArray, sourceUrl: String): Edition {
@@ -73,7 +73,7 @@ object Importer {
             words = words,
             emphasis = emphasis,
         )
-        return edition.copy(checks = Checks.of(edition, decoded.charset))
+        return edition.copy(checks = Checks.of(edition, decoded.charset, body.lines, body.title))
     }
 
     fun sha256Hex(bytes: ByteArray): String {
