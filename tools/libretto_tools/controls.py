@@ -261,7 +261,18 @@ class Controls:
     def _match(self, out: Path, edition_path: Path, gutenberg_id: int, data_dir: Path | None = None) -> dict:
         options = {}
         if self.method == "C":
-            options = {"first": self.first, "source": self.source, "emissions_cache": self.cache}
+            if self.source is None:
+                # made once, here, so the model and the audio come from the real data directory
+                # also when a control runs the matcher under another one
+                from . import forced
+
+                if not forced.dependencies_available():
+                    raise ControlError("method C needs the optional dependencies: uv pip install -e '.[align]'")
+                try:
+                    self.source = forced.AudioSource(self.rec_dir / "audio", forced.Emitter(), cache_dir=self.cache)
+                except forced.ForcedError as error:
+                    raise ControlError(str(error)) from None
+            options = {"first": self.first, "source": self.source}
         try:
             if data_dir is None:
                 path = match.run(self.librivox_id, self.method, self.recognition, edition_path, gutenberg_id, out,

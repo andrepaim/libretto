@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -222,6 +223,28 @@ def test_the_controls_run_with_method_c(scenario, tmp_path):
                    c.wrong_order(),
                    c.different_text(123, make_edition=fake_text_edition(scenario))):
         assert result["passed"], result
+
+
+def test_method_c_reads_the_model_and_the_audio_from_the_real_data_directory(scenario, tmp_path, monkeypatch):
+    # the wrong-order control runs the matcher under another data directory, which has no model
+    pytest.importorskip("numpy")
+    from libretto_tools import forced
+    from support_forced import SyntheticSource
+
+    made = []
+
+    class Source(SyntheticSource):
+        def __init__(self, audio_dir, emitter, cache_dir=None):
+            made.append((audio_dir, os.environ["LIBRETTO_DATA"]))
+            super().__init__({t.name: t for t in scenario.files}, as_array=True)
+
+    monkeypatch.setattr(forced, "AudioSource", Source)
+    monkeypatch.setattr(forced, "Emitter", lambda **kw: None)
+    monkeypatch.setattr(forced, "dependencies_available", lambda: True)
+    c = controls.Controls(scenario.librivox_id, RECOGNITION, "C", gutenberg_id=scenario.gutenberg_id,
+                          out_dir=tmp_path / "out-c")
+    assert c.wrong_order()["passed"]
+    assert made == [(paths.recording_dir(scenario.librivox_id) / "audio", str(scenario.data_dir))]
 
 
 def test_wrong_order_gives_method_c_the_audio_files(scenario, tmp_path):
