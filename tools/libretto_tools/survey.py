@@ -1,6 +1,6 @@
 """The screening survey of proposal section 11: the tools on 60 recordings nobody chose.
 
-    python -m libretto_tools.survey run --date <date> [--only <librivox_id> ...] [--retry <outcome> ...]
+    python -m libretto_tools.survey run --date <date> [--only <librivox_id> ...] [--retry <outcome> ...] [--workers N]
     python -m libretto_tools.survey report --date <date> [--markdown]
     python -m libretto_tools.survey show <librivox_id> --date <date>
 

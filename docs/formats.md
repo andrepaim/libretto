@@ -355,7 +355,7 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.testset select --catalog <date>` | (8) | `testset.json` (9) |
 | `python -m libretto_tools.testset survey --catalog <date> [--seed S]` | (8) | `survey.json` (9) |
 | `python -m libretto_tools.testset markdown --catalog <date>` | (8) | prints the tables of `docs/phase0-test-set.md` |
-| `python -m libretto_tools.survey run --date <date> [--only <id>] [--retry <outcome>]` | (9), mirrors, LibriVox, the Internet Archive, the importer, the recogniser, the matcher | (11), resuming what is finished; only the recordings of the draw |
+| `python -m libretto_tools.survey run --date <date> [--only <id>] [--retry <outcome>] [--workers N]` | (9), mirrors, LibriVox, the Internet Archive, the importer, the recogniser, the matcher | (11), resuming what is finished; only the recordings of the draw. With `--workers` several recognitions run at once; requests and imports still go one at a time |
 | `python -m libretto_tools.survey report --date <date> [--markdown]` | (11) | `summary.json` (11); prints the counts and the table of `docs/phase0-survey.md` |
 | `python -m libretto_tools.survey show <librivox_id> --date <date>` | (11) | prints the recognised words against the text at the place found |
 | `python -m libretto_tools.archive_check servers <librivox_id> ...` | (2), the Archive's metadata and storage servers | (10) |
