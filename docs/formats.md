@@ -97,13 +97,14 @@ Written by the matching tool for one recording and one edition. Nothing in it ha
 | `recording` | `{ "librivox_id" }` |
 | `files` | One entry per audio file, in order (below) |
 | `unread` | Stretches of the edition no audio file was paired with, as `[first_sentence, last_sentence]` pairs |
-| `accepted` | Whether the tool's own threshold accepts the recording, and `reasons` when it does not |
+| `accepted` | `true` or `false`: whether the tool's own threshold accepts the recording |
+| `reasons` | Always present: an array of strings saying why the recording was not accepted, empty when it was. Audio files given out of order are reported here too |
 
 Each entry of `files`:
 
 | Field | Meaning |
 |---|---|
-| `name`, `sha1` | The audio file |
+| `name`, `sha1` | The audio file; `name` is the file name as in the recording (2) |
 | `state` | `"matched"`, `"partly_matched"`, `"not_matched"` or `"no_book_text"` (a file that holds only a notice) |
 | `span` | `{ "first_sentence", "last_sentence" }`, or `null` |
 | `runner_up` | How the best place in the text compares with the second best, as the tool measures it |
@@ -154,7 +155,7 @@ Written by the labelling tool. This is the truth the methods are scored against,
 | `passage` | `{ "file", "start_ms", "end_ms" }` of the continuous five-minute passage |
 | `items` | Every answer, in the order given (below) |
 
-Each item: `{ "kind", "file", "sentence", "status", "time_ms", "end_ms", "at", "repeat_of" }`.
+Each item: `{ "kind", "file", "sentence", "status", "time_ms", "end_ms", "at", "repeat_of" }`. `file` is the audio file name as in the recording (2), here and in `passage`. `end_ms` is set only on `no_highlight` items and is `null` on all others.
 
 - `kind`: `"file_first"` and `"file_last"` (the first and last sentence of the book in a file), `"file_middle"`, `"main"`, `"passage"`, or `"no_highlight"` (a stretch of the passage where nothing should be highlighted; it has `time_ms` and `end_ms` and no sentence).
 - `status`: `"marked"`, `"not_read_aloud"`, `"cannot_tell"`, `"not_found"`, or `"no_book_text"` for a file that holds only a notice.
