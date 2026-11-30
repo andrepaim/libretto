@@ -126,6 +126,13 @@ Each entry of `files`:
 
 Rules: within a file, sentence times do not overlap and are in order. A sentence appears in at most one file. A sentence's `end_ms` reaches the next sentence's start when the pause between them is short. A proposed skip stops short of book text by a margin.
 
+Method C (forced alignment, `libretto_tools.forced`) adds:
+
+- `config.aligner`: `{ "module", "model", "first_pass", "params" }`. `model` pins the acoustic model: `name`, `repo`, `revision` (a Hugging Face commit), `model_sha256` and `files_sha256`, `frame_ms`, the window used to compute it, `device`, and the `torch` and `transformers` versions. `first_pass` is the recognition-based method (`"A"` or `"B"`) whose pass located the files and chose the sentences read.
+- On each sentence, `aligned`: `true` when its times come from the alignment, `false` when no stretch could be aligned and it keeps the first pass's times (its `conf` is then halved). `conf` of an aligned sentence is `exp` of the mean, over its model tokens, of how far each token's best log-probability falls below the best the model gave any token in that frame; wrong text scores near 0.
+- On each file, `forced`: what the alignment did there, including `dropped_sentences`, sentences the first pass placed but the aligner showed were not read. They are left out of `sentences` and listed in `unread`.
+- `run`: wall-clock seconds, for the record. It is not a setting.
+
 The default file name is `timing/<recognition config>-<method>.json`. The matcher takes `--edition`, `--gutenberg-id`, `--out` and `--name`, so a control can be run against an altered edition without overwriting anything.
 
 ## 5. Prepared edition: `pack/<librivox_id>.edition-pack.json`
@@ -211,6 +218,8 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `./gradlew :importer:run --args="<source.txt> --source-url <url> --out <edition.json>"` | `source.txt` | (1) |
 | `python -m libretto_tools.recognise <librivox_id> --config <name>` | audio | (3) |
 | `python -m libretto_tools.match <librivox_id> --method A --recognition <config>` | (1), (3) | (4) |
+| `python -m libretto_tools.forced fetch` | Hugging Face, the pinned revision | the acoustic model of method C, checked |
+| `python -m libretto_tools.match <librivox_id> --method C --recognition <config>` | (1), (2), (3), audio, the model | (4) |
 | `python -m libretto_tools.pack build <librivox_id> --timing <config> --reviewed --checklist <version> --minutes <minutes>` (or `--force` for a pack for inspection) and `pack validate <file>` | (1), (2), (4) | (5) |
 | `python -m libretto_tools.web` | (1), (2), (5), audio | (6); serves the labelling tool and the preview |
 | `python -m libretto_tools.score <librivox_id> --timing <config>` | (1), (4), (6) | a report |
