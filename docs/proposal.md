@@ -1,6 +1,6 @@
 # Libretto: proposal and plan
 
-Status: proposal, revision 3, 30 November 2026. Nothing is built yet.
+Status: proposal, revision 3, 30 November 2026. Phase 0 is under way on the branch `phase-0`; no app code exists yet.
 
 This revision follows three rounds of review against the DistillPod code (commit `8b204f7`, version 0.39.0-alpha.1) and the speech library it pins (whisper.cpp `482279b`). What changed is listed in [appendix B](#appendix-b-what-changed-since-the-first-version). The owner's first decisions, made the same day, are recorded in [section 12](#12-decisions-for-the-owner).
 
@@ -498,6 +498,20 @@ The cost limit is tight on purpose. For a book of 4.8 hours in 19 audio files it
 
 "Stop" ends the work on matching the real text. It does not end the project. The owner decided that the product then uses transcripts made from the audio, as DistillPod does: the text on screen is what was recognised, phrase by phrase, so it is always in step with the voice, and the AI companion works from it. What that product looks like is in section 7.
 
+**How the tools read the rule.** Building the scoring tools showed places where the wording above can be read two ways. The tools (`libretto_tools.score`) take the readings below. They are confirmed by the owner together with the numbers, before the test set is opened.
+
+- *Main score.* The first 30 marked sentences count, in the order of the list. "Within one second" includes exactly 1.000 seconds. Repeated labels are used only for the repeat agreement.
+- *The error that 95% stay under.* Taken over all 30 sentences, with a sentence that was not placed, or placed in another file, counted as an error without limit. If such a sentence falls at the 95% mark, the figure is reported as "more than 5% not placed".
+- *Wrong screen in the passage.* Measured from the first marked sentence start in the passage to the end of the passage, because what is being read before the first mark is not known. A sentence highlighted during a stretch marked "nothing should be highlighted" counts as wrong. A run of exactly 10 seconds passes.
+- *Sampled placement.* A file's first and last sentence are the first and last, in time order, that the edition places in that file. The middle sentence is right if it is the one on screen at the marked time, within one sentence. A file marked as holding only a notice is right only if nothing is placed in it. A boundary the listener marked "cannot tell" or "not found" is counted as not checked, not as wrong.
+- *Repeat agreement.* The 90% is taken over all repeated labels of the batch together, not work by work. A batch with no repeats is not valid.
+- *Step 1.* Applied to every test work, accepted or not. A work with no five-minute passage or no file-boundary labels makes the measurement not valid.
+- *Step 2.* A control with no result counts as failed. A checking cost of exactly 3.0 minutes per hour passes.
+- *Step 3.* "A perfect score on the four reserve works" means all four accepted with 30 of 30. When the reserve is run, step 1 is applied to the reserve works and step 2 to all ten.
+- *Step 4.* The phone route has no skip and no cost condition, because nobody checks it. Its controls are run with its own configuration; the prepared route's control results do not count for it.
+- *Coarse placement.* The place is estimated by word count, in a straight line between the marked starts of the first and last sentence of the file. A positive error means the estimate is ahead of the listener, which is the direction that can give the story away.
+- *Labelling.* A title spoken only inside the LibriVox announcement is not the book's first sentence in that file. The first sentence is where the reading itself begins.
+
 **Also in this phase.**
 
 - *Screening survey*, with no listening. Take 60 recordings at random from a stated group: English, with a Project Gutenberg link, one reader according to the catalog. Report how many texts import and how many first audio files find a place with a clear winner. This screens the tools on books nobody chose. It is not a measure of how much of the catalog can have read-along: a clear winner can be wrong, and only the first file is tried.
@@ -722,6 +736,11 @@ After the owner's second set of decisions:
 
 - The AI companion is built right after the one-book app and before the catalog. The phases were renumbered: AI companion is Phase 3, catalog and player Phase 4, reading and the prepared set Phase 5, the phone route Phase 6.
 - A "stop" in Phase 0 no longer ends the project. The product then uses transcripts made from the audio.
+
+During Phase 0:
+
+- The rule's readings that the scoring tools had to choose are written out in section 11, for the owner to confirm with the numbers.
+- Appendix A notes that LibriVox's own section count is not reliable.
 
 After the owner's first decisions:
 
