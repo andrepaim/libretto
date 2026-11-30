@@ -68,3 +68,11 @@ def test_c_decoder_fails_on_garbage(tmp_path):
     bad.write_bytes(b"not audio at all" * 10)
     with pytest.raises((audio.AudioError, subprocess.CalledProcessError)):
         audio.decode(bad)
+
+
+def test_pcm_to_float32_scales_by_32768():
+    pcm = struct.pack("<4h", -32768, -16384, 0, 32767)
+    samples = audio.pcm_to_float32(pcm)
+    assert list(samples) == [-1.0, -0.5, 0.0, 32767 / 32768]
+    assert samples.itemsize == 4
+    assert len(audio.pcm_to_float32(b"")) == 0

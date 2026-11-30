@@ -214,8 +214,10 @@ def test_parse_cli_json_without_tokens():
     assert segments == [{"start_ms": 0, "end_ms": 2500, "text": " It was a crocodile."}]
 
 
-def test_configs_are_the_five_named_ones():
-    assert set(recognise.CONFIGS) == {"tiny-phone", "base-phone", "base-phone-tokens", "base-whole", "base-whole-tokens"}
+def test_configs_are_the_named_ones():
+    assert set(recognise.CONFIGS) == {"tiny-phone", "base-phone", "base-phone-tokens", "base-whole", "base-whole-tokens",
+                                      "small-gpu", "medium-gpu", "large-v3-turbo-gpu", "large-v3-gpu",
+                                      "large-v3-turbo-gpu-noprev", "large-v3-gpu-noprev"}
     c = recognise.CONFIGS["base-whole-tokens"]
     assert (c.model, c.mode, c.tokens) == ("base", "whole", True)
     assert recognise.CONFIGS["tiny-phone"].model == "tiny"
@@ -290,3 +292,113 @@ def test_language_names_map_to_codes():
     assert recognise.language_code("Portuguese") == "pt"
     with pytest.raises(recognise.RecognitionError):
         recognise.language_code("Klingon")
+
+
+# --- faster-whisper on the GPU, with a fake model ---
+
+class FakeSegment:
+    def __init__(self, start, end, text):
+        self.start, self.end, self.text = start, end, text
+
+
+class FakeFasterModel:
+    def __init__(self, segments):
+        self.segments = segments
+        self.calls = []
+
+    def transcribe(self, samples, **options):
+        self.calls.append((samples, options))
+        return iter(self.segments), object()
+
+
+def test_gpu_configs_use_faster_whisper_on_whole_files():
+    for name, model in [("small-gpu", "small"), ("medium-gpu", "medium"),
+                        ("large-v3-turbo-gpu", "large-v3-turbo"), ("large-v3-gpu", "large-v3")]:
+        c = recognise.CONFIGS[name]
+        assert (c.model, c.mode, c.tokens, c.engine) == (model, "whole", False, "faster-whisper")
+    assert recognise.CONFIGS["base-phone"].engine == "whisper.cpp"
+    assert recognise.CONFIGS["large-v3-gpu"].previous_text is True
+    assert recognise.CONFIGS["large-v3-turbo-gpu-noprev"].previous_text is False
+
+
+def test_noprev_config_turns_off_conditioning_on_previous_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    rec_dir = tmp_path / "recordings" / "8"
+    (rec_dir / "audio").mkdir(parents=True)
+    (rec_dir / "audio" / "a.mp3").write_bytes(b"x")
+    (rec_dir / "recording.json").write_text(json.dumps({
+        "format": 1, "librivox_id": 8, "language": "English",
+        "files": [{"index": 0, "name": "a.mp3", "sha1": hashlib.sha1(b"x").hexdigest(), "duration_ms": 1000}]}))
+    model = FakeFasterModel([])
+    seen = {}
+
+    def for_model(model_id, log=None, options=None):
+        seen["model"], seen["options"] = model_id, options
+        return recognise.FasterWhisper(model, model_id, "repo", None, options=options)
+
+    monkeypatch.setattr(recognise.FasterWhisper, "for_model", staticmethod(for_model))
+    [path] = recognise.recognise_recording(8, "large-v3-turbo-gpu-noprev",
+                                           decode=lambda p: recognise.audio.Decoded(b"\0\0" * 16_000, 16000, 1, 16_000))
+    assert seen["model"] == "large-v3-turbo"
+    assert model.calls[0][1]["condition_on_previous_text"] is False
+    assert json.loads(path.read_text())["engine"]["params"]["condition_on_previous_text"] is False
+
+
+def test_faster_segments_convert_seconds_to_milliseconds():
+    segments = recognise.faster_segments([FakeSegment(0.0, 4.32, " One."), FakeSegment(4.32, 9.9996, " Two")])
+    assert segments == [{"start_ms": 0, "end_ms": 4320, "text": " One."},
+                        {"start_ms": 4320, "end_ms": 10000, "text": " Two"}]
+
+
+def test_faster_engine_passes_samples_language_and_recorded_options():
+    model = FakeFasterModel([FakeSegment(0.5, 1.25, " Hello.")])
+    engine = recognise.FasterWhisper(model, "small", "Systran/faster-whisper-small", None)
+    pcm = b"\x00\x80" + b"\xff\x7f" + b"\x00\x00"
+    assert engine.transcribe(pcm, "en", False) == [{"start_ms": 500, "end_ms": 1250, "text": " Hello."}]
+    samples, options = model.calls[0]
+    assert list(samples) == [-1.0, 32767 / 32768, 0.0]
+    assert options["language"] == "en" and options["task"] == "transcribe"
+    assert options["beam_size"] == 5 and options["word_timestamps"] is False
+    described = engine.describe()
+    assert described["name"] == "faster-whisper" and described["model"] == "Systran/faster-whisper-small"
+    for key, value in recognise.FASTER_OPTIONS.items():
+        assert described["params"][key] == value
+    assert described["params"]["device"] == "cuda" and described["params"]["compute_type"] == "float16"
+    with pytest.raises(recognise.RecognitionError, match="token"):
+        engine.transcribe(pcm, "en", True)
+
+
+def test_gpu_memory_is_the_peak_above_the_baseline():
+    readings = iter([2000, 2100, 5200, 4000])
+    memory = recognise.GpuMemory(read=lambda: next(readings))
+    for _ in range(3):
+        memory.sample()
+    assert memory.baseline == 2000 and memory.used_mib() == 3200
+    assert recognise.GpuMemory(read=lambda: None).used_mib() is None
+
+
+def test_gpu_recognition_file_records_engine_and_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    rec_dir = tmp_path / "recordings" / "7"
+    (rec_dir / "audio").mkdir(parents=True)
+    (rec_dir / "audio" / "a.mp3").write_bytes(b"x")
+    (rec_dir / "recording.json").write_text(json.dumps({
+        "format": 1, "librivox_id": 7, "language": "English",
+        "files": [{"index": 0, "name": "a.mp3", "sha1": hashlib.sha1(b"x").hexdigest(), "duration_ms": 10_000}]}))
+    model = FakeFasterModel([FakeSegment(0.0, 6.0, " One two."), FakeSegment(6.0, 12.0, " Three.")])
+    readings = iter([1000, 4000])
+    engine = recognise.FasterWhisper(model, "large-v3", "Systran/faster-whisper-large-v3", None,
+                                     memory=recognise.GpuMemory(read=lambda: next(readings, 4000), every_s=60),
+                                     load_ms=1234)
+    [path] = recognise.recognise_recording(7, "large-v3-gpu", engine=engine,
+                                           decode=lambda p: recognise.audio.Decoded(b"\0\0" * 160_000, 16000, 1, 160_000))
+    doc = json.loads(path.read_text())
+    assert path.name == "a.large-v3-gpu.json"
+    assert doc["engine"]["name"] == "faster-whisper" and doc["engine"]["mode"] == "whole"
+    assert doc["engine"]["window_ms"] is None and doc["engine"]["lead_in_ms"] is None
+    assert doc["engine"]["language"] == "en"
+    assert doc["segments"] == [{"start_ms": 0, "end_ms": 6000, "text": "One two."},
+                               {"start_ms": 6000, "end_ms": 10_000, "text": "Three."}]
+    run = doc["run"]
+    assert run["gpu_memory_mib"] == 3000 and run["gpu_memory_baseline_mib"] == 1000 and run["model_load_ms"] == 1234
+    assert run["cpu_ms"] >= 0 and run["elapsed_ms"] >= 0

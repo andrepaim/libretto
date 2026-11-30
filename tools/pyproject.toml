@@ -12,6 +12,9 @@ dev = ["pytest>=8"]
 # is one. The PyPI torch wheels for Linux bring their own CUDA libraries. The versions used are
 # written into each timing file.
 align = ["torch>=2.4", "transformers>=4.40", "safetensors>=0.4", "numpy>=1.26"]
+# Larger Whisper models on an NVIDIA GPU (libretto_tools.recognise, faster-* configurations).
+# The CUDA 12 and cuDNN 9 libraries come as wheels; no system CUDA toolkit is needed.
+transcribe = ["faster-whisper>=1.1,<2", "nvidia-cublas-cu12>=12.4,<13", "nvidia-cudnn-cu12>=9.1,<10"]
 
 [build-system]
 requires = ["setuptools>=68"]
