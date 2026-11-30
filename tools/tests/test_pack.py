@@ -311,7 +311,7 @@ def test_pack_of_one_story_is_much_smaller_than_the_collection():
 
 
 def test_a_pack_is_not_reviewed_unless_a_person_says_so(inputs):
-    with pytest.raises(PackError, match="--reviewed"):
+    with pytest.raises(PackError, match="--review"):
         build(inputs, reviewed=False)
 
 
@@ -504,15 +504,26 @@ def data(tmp_path, monkeypatch, inputs):
     return tmp_path
 
 
+def write_record(data, **fields):
+    """A review record (formats.md section 7) for the timing file as it is on disk now."""
+    timing_bytes = (data / "recordings/42/timing/c-test.json").read_bytes()
+    record = {"format": 1, "checklist": "1", "items": [], "verdict": "accepted", "minutes": 3,
+              "finished_at": "2026-12-01T10:00:00+00:00", "reasons": [], "confirmed_skips": [],
+              "refused_skips": [], "restored": [],
+              "timing": {"config": "c-test", "sha256": hashlib.sha256(timing_bytes).hexdigest()}}
+    record.update(fields)
+    return write_json(data / "recordings/42/review/c-test.json", record)
+
+
 def test_cli_build_writes_the_pack_and_validate_accepts_it(data, capsys):
-    code = pack.main(
-        ["build", "42", "--timing", "c-test", "--reviewed", "--checklist", "1", "--minutes", "3",
-         "--confirm-skip", "a.mp3:0", "--confirm-skip", "b.mp3:0-1500"]
-    )
+    write_record(data, confirmed_skips=[{"file": "a.mp3", "start_ms": 0, "end_ms": 4_000, "kind": "notice"},
+                                        {"file": "b.mp3", "start_ms": 0, "end_ms": 1_500, "kind": "notice"}])
+    code = pack.main(["build", "42", "--timing", "c-test", "--review"])
     assert code == 0, capsys.readouterr()
     out = data / "recordings/42/pack/42.edition-pack.json"
     written = json.loads(out.read_text())
     assert [len(f["skips"]) for f in written["timing"]["files"]] == [1, 1, 0]
+    assert written["review"]["minutes"] == 3 and written["review"]["checklist"] == "1"
     assert pack.main(["validate", str(out)]) == 0
 
 
@@ -521,24 +532,26 @@ def test_cli_build_refuses_with_a_message_and_nonzero_exit(data, capsys):
     timing = json.loads(timing_path.read_text())
     timing["accepted"] = {"accepted": False, "reasons": ["file b.mp3 has no clear winner"]}
     write_json(timing_path, timing)
-    code = pack.main(["build", "42", "--timing", "c-test", "--reviewed", "--checklist", "1", "--minutes", "3"])
+    write_record(data)
+    code = pack.main(["build", "42", "--timing", "c-test", "--review"])
     assert code != 0
     err = capsys.readouterr().err
     assert "no clear winner" in err and "--force" in err
     assert not (data / "recordings/42/pack/42.edition-pack.json").exists()
 
 
-def test_cli_build_without_reviewed_is_refused(data, capsys):
-    code = pack.main(["build", "42", "--timing", "c-test", "--checklist", "1", "--minutes", "3"])
+def test_cli_build_without_a_review_is_refused(data, capsys):
+    code = pack.main(["build", "42", "--timing", "c-test"])
     assert code != 0
-    assert "--reviewed" in capsys.readouterr().err
+    assert "--review" in capsys.readouterr().err
     assert not (data / "recordings/42/pack/42.edition-pack.json").exists()
 
 
-def test_cli_reviewed_without_minutes_is_refused(data, capsys):
-    code = pack.main(["build", "42", "--timing", "c-test", "--reviewed", "--checklist", "1"])
+def test_cli_a_record_without_minutes_is_refused(data, capsys):
+    write_record(data, minutes=None)
+    code = pack.main(["build", "42", "--timing", "c-test", "--review"])
     assert code != 0
-    assert "--minutes" in capsys.readouterr().err
+    assert "minutes" in capsys.readouterr().err
 
 
 def test_cli_force_builds_for_inspection_without_a_review(data, capsys):

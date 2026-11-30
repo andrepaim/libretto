@@ -25,6 +25,7 @@ data/
   recordings/<librivox_id>/recognition/<stem>.<config>.json   (3)
   recordings/<librivox_id>/timing/<config>.json               (4)
   recordings/<librivox_id>/pack/<librivox_id>.edition-pack.json  (5)
+  recordings/<librivox_id>/review/<config>.json                   (7)
   labels/<librivox_id>.json                (6)
   models/                                  speech models, checked against known checksums
   build/whisper.cpp/                       the recogniser and the audio decoder, built by tools/scripts/build_whisper.sh
@@ -137,7 +138,7 @@ The default file name is `timing/<recognition config>-<method>.json`. The matche
 
 ## 5. Prepared edition: `pack/<librivox_id>.edition-pack.json`
 
-One file per recording-and-edition pair, built by `pack build` from a timing file after it has been checked. This is what a phone will install. It is never changed after it is published; a correction is a new `version`.
+One file per recording-and-edition pair, built by `pack build` from a timing file and the review record (7) of its check. This is what a phone will install. It is never changed after it is published; a correction is a new `version`.
 
 | Field | Meaning |
 |---|---|
@@ -146,8 +147,8 @@ One file per recording-and-edition pair, built by `pack build` from a timing fil
 | `tool` | `{ "name", "version" }` of the tool that built it |
 | `recording` | `{ "librivox_id", "ia_identifier", "files": [{ "name", "size", "sha1", "duration_ms", "etag" }] }`, in listening order, copied from the recording (2). `etag` is the ETag the server sent with the bytes the timings were made from if it was a strong one, otherwise `null` |
 | `text` | `{ "source_url", "source_sha256", "importer", "text_sha256", "gutenberg_id", "sentence_count", "included" }`. These name the whole edition: `text_sha256` is the checksum of the edition's whole `text`, and `sentence_count` the length of its `sentences`, so that sentence identifiers can be checked when the text is not included. When `included` is true the pack also carries the part of the text the recording covers, described below, as `start`, `end`, `included_sha256`, `text`, `blocks`, `chapters`, `sentences` and `notices`. Words are not included |
-| `timing` | `{ "method", "config", "files", "unread" }`. `config` and `unread` are copied from the timing file (4). `files` has one entry per audio file of the timing, in order: `{ "name", "state", "sentences": [{ "id", "start_ms", "end_ms" }], "skips": [{ "start_ms", "end_ms", "kind" }] }`. `state` is copied from the timing file. `skips` holds only proposed skips a person has listened to and confirmed |
-| `review` | `{ "reviewed", "checklist", "reviewed_at", "minutes", "problems" }`. `reviewed` is `true` only when the person who did the checklist said so (`pack build --reviewed`), and then `checklist` names the version of the checklist used, `reviewed_at` the time of the check and `minutes` the human checking time for this recording. `reviewed` is `false` for a pack built anyway for inspection (`--force`), from a timing the checks refused or with no one's word that it was checked; `problems` then says why, and is empty otherwise. In such a pack `checklist`, `reviewed_at` and `minutes` may be `null` |
+| `timing` | `{ "method", "config", "files", "unread" }`. `config` is copied from the timing file (4), and so is `unread`, less the sentences the check restored. `files` has one entry per audio file of the timing, in order: `{ "name", "state", "sentences": [{ "id", "start_ms", "end_ms" }], "skips": [{ "start_ms", "end_ms", "kind" }] }`. `state` is copied from the timing file. `sentences` are the timing's, with the sentences the check restored (`review.restored`) put in their place in time. `skips` holds only proposed skips a person has listened to and confirmed (`confirmed_skips` of the review record) |
+| `review` | `{ "reviewed", "checklist", "reviewed_at", "minutes", "problems", "verdict", "record_sha256", "refused_skips", "restored" }`, from the review record (7). `reviewed` is `true` only when the record's `verdict` is `"accepted"`: the person's answers on the check page are their word. Then `checklist` is the record's checklist version, `reviewed_at` its `finished_at` and `minutes` the human checking time for this recording. `verdict` is the record's verdict (or `null` with no record), `record_sha256` the checksum of the record as canonical JSON (sorted keys, no spaces, UTF-8), `refused_skips` the proposed skips the person refused (left out of `skips`) and `restored` the sentences the checklist restored, `{ "file", "id", "start_ms", "end_ms" }`. `reviewed` is `false` for a pack built anyway for inspection (`--force`): from a check that rejected the recording or is not finished, with no check at all, or from a timing the tools refused; `problems` then says why, and is empty otherwise. In such a pack `checklist`, `reviewed_at` and `minutes` may be `null`. A record made on another timing file (its `timing.sha256` is not the checksum of the timing file's bytes) builds nothing, even with `--force` |
 
 **The included text.** A recording often covers only part of its edition (one story of a collection), so the pack carries only the smallest run of whole parts of the text that holds every sentence placed in `timing`. The parts are the top-level chapters, each with every chapter inside it (a chapter is top-level when no chapter of a lower `level` contains it), and each stretch of blocks that lies outside every chapter (front matter, for example). When the edition has no chapters, or nothing is placed, the whole text is included.
 
@@ -205,6 +206,37 @@ The seeded rules that pick the order, the passage, the middle sentence and the r
 
 The labelling tool must never show a method's answer. Its starting point for a sentence comes only from the text and the listener's own answers: the position of the sentence between the sentences of its file the listener has already marked (in the repeats, only the file boundaries).
 
+## 7. Review record: `recordings/<librivox_id>/review/<config>.json`
+
+Written by the check page (`/check/` of `python -m libretto_tools.web`) while a person follows the checklist ([checklist.md](checklist.md)) for one recording and one timing file `timing/<config>.json`. `pack build --review` reads it. It is never written by hand, and it never refers to a label.
+
+| Field | Meaning |
+|---|---|
+| `format`, `checklist`, `tool` | `1`; the checklist version (`"1"`); the tool that wrote it |
+| `librivox_id` | The recording |
+| `timing` | `{ "config", "sha256", "method" }`: the timing file, and the SHA-256 of its bytes when the check began. The record cannot be continued, and builds no pack, once the file has other bytes |
+| `edition` | The timing's `edition` (4) |
+| `started_at`, `updated_at`, `finished_at` | ISO 8601. `finished_at` is when the verdict was reached, `null` while there is none |
+| `audio_ms`, `spots_wanted`, `play_ms` | The audio with book text the check covers, the number of spot checks the rule asks for it, and the audio the items play |
+| `report` | The automatic report of step 1: `{ "method", "accepted", "reasons", "warnings", "files", "refusals", "refuses" }` |
+| `items` | Every item of the checklist, in order (below) |
+| `sessions` | One per opening of the page: `{ "id", "started_at", "events" }`. `events` are `[t_ms, type]` or `[t_ms, "show", item index]`, `t_ms` counted from the page's opening, of the types `begin`, `show`, `play`, `stop`, `input`, `answer`, `hidden`, `visible`, `blur`, `focus`, `pause`, `resume`; the time is worked out from them |
+| `counted_ms`, `minutes`, `away_ms`, `idle_ms` | The human time by the rule of the checklist (counted), the same in minutes rounded to 0.01, and the time left out because the page was hidden or paused (away) or nothing happened for longer than the idle limit (idle) |
+| `verdict` | `"accepted"`, `"rejected"` or `null` (not decided yet), from the answers in force by the rules of the checklist |
+| `reasons` | Why it is rejected; empty otherwise |
+| `faults`, `faults_allowed` | Answers that count against the recording, and how many the checklist allows |
+| `answered`, `total` | Items answered and items in all |
+| `confirmed_skips`, `refused_skips` | `{ "file", "start_ms", "end_ms", "kind" }` of each proposed skip, by the person's answer |
+| `restored` | `{ "file", "id", "start_ms", "end_ms" }` of each sentence restored by the checklist's one repair |
+
+Each item: `{ "index", "kind", "file", "file_index", "segments", "sentences", "sentence_starts", "why", "answers", "answer", "answered_at", "ms", "history" }`, plus `signal` and `pick` on spot checks, `skip` on skips, and `gap`, `neighbours`, `restore` and `restore_rule` on removed sentences.
+
+- `kind`: `"report"`, `"skip"`, `"file_start"`, `"file_end"`, `"removed"`, `"spot"` or `"no_text_file"`.
+- `segments`: `[start_ms, end_ms]` of the audio the item plays, in order. `sentences`: the edition identifiers the item is about, and `sentence_starts` their start offsets.
+- `answers`: what the item may be answered; `answer`: the answer in force (the last one given), `null` until then; `history`: every answer given, `{ "answer", "at", "session" }`.
+- `ms`: the counted time while the item was shown.
+- `restore`: the times a removed sentence would get if the person hears it in its gap, worked out by the checklist's rule when the check began, or `null` when the rule allows no repair there (`restore_rule` says why).
+
 ## Commands
 
 Each tool is one module, run from `tools/` with the project's virtual environment.
@@ -220,8 +252,9 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.match <librivox_id> --method A --recognition <config>` | (1), (3) | (4) |
 | `python -m libretto_tools.forced fetch` | Hugging Face, the pinned revision | the acoustic model of method C, checked |
 | `python -m libretto_tools.match <librivox_id> --method C --recognition <config>` | (1), (2), (3), audio, the model | (4) |
-| `python -m libretto_tools.pack build <librivox_id> --timing <config> --reviewed --checklist <version> --minutes <minutes>` (or `--force` for a pack for inspection) and `pack validate <file>` | (1), (2), (4) | (5) |
-| `python -m libretto_tools.web` | (1), (2), (5), audio | (6); serves the labelling tool and the preview |
+| `python -m libretto_tools.pack build <librivox_id> --timing <config> --review [<record>]` (add `--force` for a pack for inspection) and `pack validate <file>` | (1), (2), (4), (7) | (5) |
+| `python -m libretto_tools.web` | (1), (2), (4), (5), audio | (6) and (7); serves the labelling tool, the preview and the check page |
+| `python -m libretto_tools.check <librivox_id> --timing <config>` | (1), (2), (4) | prints the checklist's items for that timing file and the audio they play |
 | `python -m libretto_tools.score <librivox_id> --timing <config>` | (1), (4), (6) | a report |
 | `python -m libretto_tools.score <librivox_id> --pack` | (1), (5), (6) | a report |
 | `python -m libretto_tools.score <librivox_id> --timing <config> --recognition <config>` with no labels | (1), (3), (4) | a report with only the transcript difference, over the stretch of text the timing gives each audio file |

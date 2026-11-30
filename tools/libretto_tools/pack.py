@@ -1,14 +1,16 @@
 """Build and validate prepared editions, docs/formats.md section 5.
 
-    python -m libretto_tools.pack build <librivox_id> --timing <config> --reviewed --checklist <version> \
-        --minutes <minutes> [--confirm-skip <file>:<index> | <file>:<start_ms>-<end_ms>]...
-    python -m libretto_tools.pack build <librivox_id> --timing <config> --force   (for inspection)
+    python -m libretto_tools.pack build <librivox_id> --timing <config> --review [<record.json>]
+    python -m libretto_tools.pack build <librivox_id> --timing <config> [--review] --force   (for inspection)
     python -m libretto_tools.pack validate <file> [--allow-unreviewed]
 
 A pack is built only from a timing file whose recording the matcher accepted and in which every audio
-file that contains book text is matched, and only when the person who did the checklist says so with
-``--reviewed``, naming the checklist version and the minutes spent. ``--force`` builds one anyway for
-inspection; it is then marked as not reviewed and the validator refuses it unless asked to accept one.
+file that contains book text is matched, and only from the review record the check page wrote for that
+very timing file (docs/formats.md section 7) with the verdict "accepted": the person's answers are their
+word. The record gives the checklist version, the minutes, the time of the check, the skips the person
+confirmed and the sentences the checklist restored. ``--force`` builds one anyway for inspection (a
+rejected or unfinished check, or none); it is then marked as not reviewed and the validator refuses it
+unless asked to accept one.
 
 The pack carries only the part of the text the recording covers: the smallest run of whole top-level
 chapters that holds every placed sentence (docs/formats.md section 5).
@@ -26,7 +28,8 @@ from . import paths
 from .pack_validate import FORMAT, validate_pack
 from .text16 import length16, slice16
 
-__all__ = ["PackError", "build_pack", "included_text", "validate_pack", "timing_acceptance", "main"]
+__all__ = ["PackError", "build_pack", "build_from_review", "record_checksum", "included_text", "validate_pack",
+           "timing_acceptance", "main"]
 
 TOOL_NAME = "libretto_tools.pack"
 
@@ -146,6 +149,9 @@ def build_pack(
     version: int = 1,
     include_text: bool = True,
     force: bool = False,
+    restored=(),
+    review_extra: dict | None = None,
+    not_reviewed_because: list[str] | None = None,
 ) -> dict:
     """The prepared edition for ``timing``, or ``PackError``.
 
@@ -155,6 +161,11 @@ def build_pack(
     and confirmed; only those go into the pack. ``force`` builds despite a refused recording or an
     unmatched file and marks the pack as not reviewed. Inputs that belong to another edition or other
     audio are refused even with ``force``, and so is a pack the validator would refuse.
+
+    ``restored`` are ``{"file", "id", "start_ms", "end_ms"}`` of sentences the timing left out and the
+    checklist restored (docs/checklist.md); they are placed in the pack and taken out of ``unread``.
+    ``review_extra`` is merged into the ``review`` section, and ``not_reviewed_because`` replaces the
+    generic reason a pack is not reviewed.
     """
     fatal: list[str] = []
     review_problems: list[str] = []
@@ -164,10 +175,10 @@ def build_pack(
         if minutes is None:
             fatal.append("A reviewed pack must give the minutes spent checking (--minutes).")
     else:
-        review_problems.append(
-            "No person has said this recording was checked: after doing the checklist, build with "
-            "--reviewed, --checklist <version> and --minutes <minutes>."
-        )
+        review_problems.extend(not_reviewed_because or [
+            "No person has said this recording was checked: do the check (python -m libretto_tools.web, "
+            "page /check/) and build with --review."
+        ])
 
     expected = timing.get("edition") or {}
     if expected.get("text_sha256") != edition.get("text_sha256"):
@@ -228,6 +239,18 @@ def build_pack(
             continue
         confirmed.setdefault(name, []).append({"start_ms": start, "end_ms": end, "kind": skip.get("kind")})
 
+    placed_ids = {s["id"] for entry in timing.get("files") or [] for s in entry.get("sentences") or []}
+    extra: dict[str, list[dict]] = {}
+    for row in restored:
+        name, sid = row.get("file"), row.get("id")
+        if name not in {entry.get("name") for entry in timing.get("files") or []}:
+            fatal.append(f"A restored sentence names audio file '{name}', which the timing does not have.")
+        elif sid in placed_ids:
+            fatal.append(f"Sentence {sid} is to be restored, but the timing already places it.")
+        else:
+            extra.setdefault(name, []).append({"id": sid, "start_ms": row["start_ms"], "end_ms": row["end_ms"]})
+            placed_ids.add(sid)
+
     if fatal:
         raise PackError(fatal)
     if review_problems and not force:
@@ -246,8 +269,7 @@ def build_pack(
         "included": bool(include_text),
     }
     if include_text:
-        placed = [s["id"] for entry in timing.get("files") or [] for s in entry.get("sentences") or []]
-        text.update(included_text(edition, placed))
+        text.update(included_text(edition, sorted(placed_ids)))
 
     files = []
     for entry in timing.get("files") or []:
@@ -256,10 +278,11 @@ def build_pack(
             {
                 "name": name,
                 "state": entry.get("state"),
-                "sentences": [
-                    {"id": s["id"], "start_ms": s["start_ms"], "end_ms": s["end_ms"]}
-                    for s in entry.get("sentences") or []
-                ],
+                "sentences": sorted(
+                    [{"id": s["id"], "start_ms": s["start_ms"], "end_ms": s["end_ms"]}
+                     for s in entry.get("sentences") or []] + extra.get(name, []),
+                    key=lambda s: (s["start_ms"], s["end_ms"]),
+                ),
                 "skips": sorted(confirmed.get(name, []), key=lambda s: s["start_ms"]),
             }
         )
@@ -287,7 +310,7 @@ def build_pack(
             "method": timing.get("method"),
             "config": timing.get("config"),
             "files": files,
-            "unread": timing.get("unread") or [],
+            "unread": _without(timing.get("unread") or [], {row["id"] for rows in extra.values() for row in rows}),
         },
         "review": {
             "reviewed": reviewed and not review_problems,
@@ -299,12 +322,84 @@ def build_pack(
             ),
             "minutes": minutes,
             "problems": review_problems,
+            **(review_extra or {}),
         },
     }
     problems = validate_pack(result, allow_unreviewed=True)
     if problems:
         raise PackError(problems + ["The pack was not written."])
     return result
+
+
+def _without(unread, ids) -> list:
+    """``unread`` stretches ``[first, last]`` with the sentences ``ids`` taken out."""
+    out = []
+    for first, last in unread:
+        run = None
+        for sid in range(first, last + 1):
+            if sid in ids:
+                if run:
+                    out.append(run)
+                run = None
+            elif run is None:
+                run = [sid, sid]
+            else:
+                run[1] = sid
+        if run:
+            out.append(run)
+    return out
+
+
+def record_checksum(record: dict) -> str:
+    """SHA-256 of the review record as canonical JSON (sorted keys, no spaces), so that it does not
+    depend on how the file was laid out."""
+    canonical = json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def build_from_review(edition: dict, recording: dict, timing: dict, record: dict | None, *,
+                      timing_sha256: str, force: bool = False, **options) -> dict:
+    """The pack for ``timing`` as the review record ``record`` (docs/formats.md section 7) decides.
+
+    The record must have been made on exactly this timing file (``timing_sha256``), even with
+    ``force``. With the verdict "accepted" the pack is reviewed, with the record's checklist version,
+    minutes, time of finishing, confirmed skips and restored sentences. Otherwise nothing is built
+    unless ``force``; then the pack is marked not reviewed and says why.
+    """
+    if record is None:
+        if not force:
+            raise PackError(["There is no review record for this timing file: do the check first "
+                             "(python -m libretto_tools.web, page /check/)."])
+        return build_pack(edition, recording, timing, force=True, not_reviewed_because=[
+            "No check was done: there is no review record for this timing file."], **options)
+    if record.get("format") != 1 or not isinstance(record.get("items"), list):
+        raise PackError(["The review record is not one this tool understands."])
+    made_on = (record.get("timing") or {}).get("sha256")
+    if made_on != timing_sha256:
+        raise PackError([f"The review record was made on timing {made_on}, but the timing file is now "
+                         f"{timing_sha256}: check this timing file again."])
+    verdict = record.get("verdict")
+    extra = {
+        "verdict": verdict,
+        "record_sha256": record_checksum(record),
+        "refused_skips": record.get("refused_skips") or [],
+        "restored": record.get("restored") or [],
+    }
+    confirmed = [(s["file"], s["start_ms"], s["end_ms"]) for s in record.get("confirmed_skips") or []]
+    if verdict == "accepted":
+        return build_pack(edition, recording, timing, reviewed=True, checklist=record.get("checklist"),
+                          minutes=record.get("minutes"), reviewed_at=record.get("finished_at"),
+                          confirmed_skips=confirmed, restored=record.get("restored") or [],
+                          review_extra=extra, force=force, **options)
+    if verdict == "rejected":
+        why = ["The check rejected this recording: " + "; ".join(record.get("reasons") or ["no reason given"])]
+    else:
+        why = [f"The check is not finished: {record.get('answered')} of {record.get('total')} items answered."]
+    if not force:
+        raise PackError(why + ["A pack is built only from an accepted check; --force builds one for inspection."])
+    return build_pack(edition, recording, timing, force=True, checklist=record.get("checklist"),
+                      minutes=record.get("minutes"), reviewed_at=record.get("finished_at"),
+                      not_reviewed_because=why, review_extra=extra, **options)
 
 
 # --- command line --------------------------------------------------------------------------
@@ -319,29 +414,14 @@ def _read_json(path: Path, what: str):
         raise PackError([f"The {what} file {path} is not valid JSON: {error}."]) from None
 
 
-def _parse_skip(value: str, timing: dict) -> tuple[str, int, int]:
-    name, sep, where = value.rpartition(":")
-    if not sep or not name:
-        raise PackError([f"--confirm-skip {value!r}: write <file>:<index> or <file>:<start_ms>-<end_ms>."])
-    entry = next((f for f in timing.get("files") or [] if f.get("name") == name), None)
-    if entry is None:
-        raise PackError([f"--confirm-skip {value!r}: the timing has no audio file '{name}'."])
-    skips = entry.get("proposed_skips") or []
-    try:
-        if "-" in where:
-            start, end = (int(part) for part in where.split("-", 1))
-            return name, start, end
-        index = int(where)
-    except ValueError:
-        raise PackError([f"--confirm-skip {value!r}: write <file>:<index> or <file>:<start_ms>-<end_ms>."]) from None
-    if not 0 <= index < len(skips):
-        raise PackError([f"--confirm-skip {value!r}: '{name}' has {len(skips)} proposed skips (index from 0)."])
-    return name, skips[index]["start_ms"], skips[index]["end_ms"]
-
-
 def _build(args) -> int:
     folder = paths.recording_dir(args.librivox_id)
-    timing = _read_json(Path(args.timing_file) if args.timing_file else folder / "timing" / f"{args.timing}.json", "timing")
+    timing_path = Path(args.timing_file) if args.timing_file else folder / "timing" / f"{args.timing}.json"
+    try:
+        timing_bytes = timing_path.read_bytes()
+    except FileNotFoundError:
+        raise PackError([f"The timing file {timing_path} does not exist."]) from None
+    timing = _read_json(timing_path, "timing")
     recording = _read_json(folder / "recording.json", "recording")
     if args.edition:
         edition_path = Path(args.edition)
@@ -351,19 +431,25 @@ def _build(args) -> int:
             raise PackError(["The timing does not name its Gutenberg id; pass --edition <edition.json>."])
         edition_path = paths.text_dir(gutenberg_id) / "edition.json"
     edition = _read_json(edition_path, "edition")
-    skips = [_parse_skip(value, timing) for value in args.confirm_skip]
-    result = build_pack(
+    record = None
+    if args.review is not None:
+        record_path = Path(args.review) if args.review else folder / "review" / f"{timing_path.stem}.json"
+        if not record_path.exists():
+            raise PackError([f"There is no review record {record_path}: do the check first "
+                             "(python -m libretto_tools.web, page /check/)."])
+        record = _read_json(record_path, "review record")
+    elif not args.force:
+        raise PackError(["A reviewed pack is built from the check's review record: give --review "
+                         "(or --force for a pack for inspection)."])
+    result = build_from_review(
         edition,
         recording,
         timing,
-        reviewed=args.reviewed,
-        checklist=args.checklist,
-        minutes=args.minutes,
-        confirmed_skips=skips,
-        reviewed_at=args.reviewed_at,
+        record,
+        timing_sha256=hashlib.sha256(timing_bytes).hexdigest(),
+        force=args.force,
         version=args.version,
         include_text=not args.no_text,
-        force=args.force,
     )
     out = Path(args.out) if args.out else folder / "pack" / f"{args.librivox_id}.edition-pack.json"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -408,20 +494,13 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--timing", help="timing config name: recordings/<id>/timing/<config>.json")
     source.add_argument("--timing-file", help="path of a timing file, instead of --timing")
     build.add_argument(
-        "--reviewed",
-        action="store_true",
-        help="a person did the checklist and accepts this recording; needs --checklist and --minutes",
+        "--review",
+        nargs="?",
+        const="",
+        metavar="RECORD",
+        help="the check's review record (default: recordings/<id>/review/<timing config>.json); its "
+        "verdict decides whether the pack is reviewed",
     )
-    build.add_argument("--checklist", help="version of the checking checklist used")
-    build.add_argument("--minutes", type=float, help="human minutes spent checking")
-    build.add_argument(
-        "--confirm-skip",
-        action="append",
-        default=[],
-        metavar="FILE:INDEX|FILE:START-END",
-        help="a proposed skip confirmed by listening; repeat for each. Unconfirmed skips are left out",
-    )
-    build.add_argument("--reviewed-at", help="ISO 8601 time of the check (default: now)")
     build.add_argument("--version", type=int, default=1, help="pack version (default 1)")
     build.add_argument("--edition", help="edition.json (default: from the timing's gutenberg_id)")
     build.add_argument("--out", help="output path (default: recordings/<id>/pack/<id>.edition-pack.json)")
