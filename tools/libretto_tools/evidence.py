@@ -17,7 +17,8 @@ places book text, show where book text was read.
   pause, so a method that places starts well puts many at onsets; it says nothing about which
   sentence starts there;
 - the *longest unplaced reading*, per file: the longest stretch with no sentence placed in which a
-  witness heard book text, in voiced audio (the time from the first to the last such moment, gaps
+  witness heard book text (a word timed by tokens or in a phrase of at most ``MAX_SPREAD_MS``,
+  inside a sentence the witness's own timing places), in voiced audio (the time from the first to the last such moment, gaps
   included, within one stretch between placed sentences);
 - agreement with every other timing given: over the sentences both place in the same file, the
   median difference of their starts and the share within 1 s and within 0.2 s; and the sentences
@@ -53,6 +54,7 @@ ONSET_PAUSE_MS = 150       # an onset follows at least this much unvoiced audio 
 ONSET_VOICE_MS = 50        # ... and starts at least this much voiced audio
 ONSET_TOLERANCE_MS = 200
 WITNESS_MARGIN_MS = 1000   # what a witness heard this close to a checked stretch is shown
+MAX_SPREAD_MS = 10_000     # a word spread over a longer phrase does not say where it was heard
 
 
 class EvidenceError(Exception):
@@ -202,6 +204,15 @@ def start_agreement(a: dict, b: dict) -> dict:
     }
 
 
+def precise_words(segments: list[dict], max_spread_ms: int = MAX_SPREAD_MS):
+    """The recognised words whose time says where they were heard: timed by tokens, or spread
+    over a phrase no longer than ``max_spread_ms`` (a whole-file model can return one phrase of
+    30 seconds that covers a notice it did not write down)."""
+    method = "B" if has_tokens(segments) else "A"
+    return [w for w in heard_words(segments, method)
+            if w.from_tokens or segments[w.segment]["end_ms"] - segments[w.segment]["start_ms"] <= max_spread_ms]
+
+
 # --- the inputs -------------------------------------------------------------------------------
 
 
@@ -241,6 +252,7 @@ class Recording:
         self.decode = decode
         self._db: dict[str, list[float]] = {}
         self._words: dict[tuple[str, str], list] = {}
+        self._precise: dict[tuple[str, str], list] = {}
 
     def duration(self, name: str) -> int:
         entry = next(f for f in self.record["files"] if f["name"] == name)
@@ -261,14 +273,19 @@ class Recording:
             else:
                 segments = json.loads(path.read_text(encoding="utf-8")).get("segments") or []
                 self._words[key] = heard_words(segments, "B" if has_tokens(segments) else "A")
+                self._precise[key] = precise_words(segments)
         return self._words[key]
+
+    def precise(self, name: str, config: str):
+        """``words``, leaving out those spread over a long phrase (``precise_words``)."""
+        return self._precise.get((name, config)) if self.words(name, config) is not None else None
 
 
 def book_reading(rec: Recording, witness: Timing, name: str) -> list[tuple[int, int]]:
-    """Where in a file the witness heard book text: its recognised words whose middle lies in a
-    sentence its own timing places there."""
+    """Where in a file the witness heard book text: its recognised words (``precise_words``) whose
+    middle lies in a sentence its own timing places there."""
     entry = next((f for f in witness.data["files"] if f["name"] == name), None)
-    words = rec.words(name, witness.recognition)
+    words = rec.precise(name, witness.recognition)
     if entry is None or not words:
         return []
     spans = sorted((s["start_ms"], s["end_ms"]) for s in entry["sentences"])

@@ -131,3 +131,14 @@ def test_align_region_does_not_pair_across_a_stretch_of_other_words():
     _, pairs = align_region(rec, text, chain.anchors, 4, 0, len(rec), 0, len(text))
     assert all(r < 300 for r, _ in pairs.values())
     assert min(pairs) == 100 and max(pairs) == 399
+
+
+def test_sentences_whose_first_words_the_recogniser_gives_the_same_time_are_both_kept():
+    # "My dear! I will fly at once": the recogniser timed "my", "dear" and "i" at one instant
+    from libretto_tools.match import Placed, _monotone
+
+    kept = _monotone([Placed(1, 1000, 1.0, 1000), Placed(2, 1000, 1.0, 5000), Placed(3, 6000, 1.0, 9000)])
+    assert [(p.sid, p.start) for p in kept] == [(1, 1000), (2, 1001), (3, 6000)]
+    # a sentence that starts before the one before it still gives way to the surer of the two
+    kept = _monotone([Placed(1, 1000, 0.5, 1000), Placed(2, 900, 1.0, 5000)])
+    assert [p.sid for p in kept] == [2]

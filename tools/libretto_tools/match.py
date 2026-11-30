@@ -38,7 +38,7 @@ from .locate import Chain, LocateParams, Region, TextIndex, locate
 from .notices import Found, NoticeParams, closing_at, find_closings, find_notices
 from .norm import words as norm_words
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 STOP_WORDS = frozenset("the a an of and in on at by to for with from".split())
 # Words of the announcement after a notice ("Recording by Jane Doe. The Crocodile, by ...").
@@ -345,9 +345,15 @@ def _start_of(t, times, paired, mp: MatchParams):
 
 
 def _monotone(placed: list[Placed]) -> list[Placed]:
-    """Sentences in text order must start in time order: where two disagree, keep the surer."""
+    """Sentences in text order must start in time order: where two disagree, keep the surer. Two
+    that start at the same instant do not disagree: the recogniser often gives several words one
+    time ("My dear! I will fly ..."), and the later sentence is kept a millisecond after."""
     kept: list[Placed] = []
     for p in sorted(placed, key=lambda p: p.sid):
+        if kept and p.start == kept[-1].start:
+            p.start += 1
+            if p.est_end < p.start:
+                p.est_end = p.start
         while kept and p.start <= kept[-1].start and p.conf > kept[-1].conf:
             kept.pop()
         if kept and p.start <= kept[-1].start:

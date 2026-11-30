@@ -115,3 +115,12 @@ def test_a_skipped_sentence_with_nothing_heard_costs_no_highlight():
     [row] = evidence.checked(FakeRecording({"base": []}, [0.0] * 2000), timing, [timing], edition())
     assert row["between_ms"] == [3200, 3900]  # the aligner's gap between words, not between sentences
     assert row["witness_heard_its_words"] is False and row["read_unhighlighted_ms"] == 0
+
+
+def test_words_spread_over_a_long_phrase_are_not_evidence_of_where_reading_was():
+    segments = [{"start_ms": 0, "end_ms": 30_000, "text": " the notice and then the book"},
+                {"start_ms": 30_000, "end_ms": 33_000, "text": " three more words"},
+                {"start_ms": 33_000, "end_ms": 60_000, "text": " long",
+                 "tokens": [{"text": " long", "start_ms": 33_100, "end_ms": 33_400}]}]
+    words = evidence.precise_words(segments)
+    assert [w.norm for w in words] == ["three", "more", "words", "long"]
