@@ -256,7 +256,7 @@ class DecodedAudio:
     ``audio.AudioError`` when the decoder is missing or cannot read the file.
     """
 
-    def __init__(self, keep: int = 3, decode=None):
+    def __init__(self, keep: int = 4, decode=None):
         self.keep = keep
         self._decode = decode  # None: audio.decode, looked up when used
         self._files: OrderedDict = OrderedDict()  # path -> (stat key, wav bytes)

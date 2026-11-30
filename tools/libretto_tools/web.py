@@ -116,9 +116,17 @@ class App:
     def for_playing(self, view: dict) -> dict:
         """A preview with its audio played as the labelling tool plays it."""
         lid = str(view["librivox_id"])
+        titles = {}
+        try:
+            recording = json.loads((self.data_dir / "recordings" / lid / "recording.json")
+                                   .read_text(encoding="utf-8"))
+            titles = {f["name"]: f.get("section_title", "") for f in recording.get("files", [])}
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
         for f in view["files"]:
             f["url"] = self.play_url(lid, f["name"])
             f["exact"] = self.exact(f["name"], lid)
+            f.setdefault("section_title", titles.get(f["name"], ""))
         return view
 
     # books ---------------------------------------------------------------------------------
