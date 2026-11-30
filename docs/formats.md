@@ -338,7 +338,7 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `tools/scripts/build_whisper.sh` | `third_party/whisper.cpp` | the recogniser and decoder under `build/` |
 | `./gradlew :importer:run --args="<source.txt> --source-url <url> --out <edition.json>"` | `source.txt` | (1) |
 | `python -m libretto_tools.recognise <librivox_id> --config <name>` | audio | (3) |
-| `python -m libretto_tools.match <librivox_id> --method A --recognition <config>` | (1), (3) | (4) |
+| `python -m libretto_tools.match <librivox_id> --method A --recognition <config>` | (1), (2), (3) | (4). A recording fetched in part (`partial` in (2)) is refused unless `--partial` is given; that timing is never accepted |
 | `python -m libretto_tools.forced fetch` | Hugging Face, the pinned revision | the acoustic model of method C, checked |
 | `python -m libretto_tools.match <librivox_id> --method C --recognition <config> [--first-pass A\|B] [--emissions-cache]` | (1), (2), (3), audio, the model | (4) |
 | `python -m libretto_tools.pack build <librivox_id> --timing <config> --review [<record>]` (add `--force` for a pack for inspection) and `pack validate <file>` | (1), (2), (4), (7) | (5) |
