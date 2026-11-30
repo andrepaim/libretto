@@ -366,6 +366,10 @@ def test_passage_answers_and_no_highlight(book):
     state = wl.page_state(book, labels, T0)["passage"]
     shown = state["sentences"]
     assert shown == sorted(shown) and shown == list(range(shown[0], shown[-1] + 1))
+    first = state["start_sentence"]
+    assert first in shown and shown[0] < first
+    assert wl.estimate_start(book, labels, first, 1) <= passage["start_ms"]
+    assert wl.estimate_start(book, labels, first + 1, 1) > passage["start_ms"]
     answer(book, labels, kind="passage", file="b.mp3", sentence=shown[2],
            time_ms=passage["start_ms"] + 1_500)
     answer(book, labels, kind="no_highlight", file="b.mp3", status="marked",

@@ -458,6 +458,22 @@ def passage_sentences(book: Book, labels: dict, margin_ms: int = 30_000) -> list
     return list(range(lo, hi + 1))
 
 
+def passage_start_sentence(book: Book, labels: dict) -> int | None:
+    """The sentence estimated to be in progress when the passage begins (from the text only)."""
+    passage = labels["passage"]
+    file_index = book.file_index(passage["file"])
+    best = None
+    for f, lo, hi, _, _ in _ranges(book, labels):
+        if f != file_index:
+            continue
+        for s in range(lo, hi + 1):
+            if estimate_start(book, labels, s, file_index) <= passage["start_ms"]:
+                best = s
+        if best is None:
+            best = lo
+    return best
+
+
 # --- repeats --------------------------------------------------------------------------------
 
 
@@ -653,7 +669,8 @@ def page_state(book: Book, labels: dict | None, now=None) -> dict:
     passage = labels["passage"]
     if passage is not None:
         p = dict(passage, done=bool(labels.get("passage_done_at")),
-                 sentences=passage_sentences(book, labels))
+                 sentences=passage_sentences(book, labels),
+                 start_sentence=passage_start_sentence(book, labels))
         if not repeating:
             force = answers_in_force(labels)
             p["answers"] = {str(s): _brief(labels["items"][i]) for (k, s), i in force.items()
