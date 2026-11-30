@@ -1,0 +1,292 @@
+import hashlib
+import json
+
+import pytest
+
+from libretto_tools import recognise
+from libretto_tools.recognise import Window, plan_windows, trim_repeated_overlap
+
+
+# --- window plan (DistillPod TranscriptionRepository: CHUNK_MS = 120 s, decode from start - 2 s) ---
+
+def test_window_plan_with_lead_in_and_short_last_window():
+    assert plan_windows(250_000) == [
+        Window(start=0, end=120_000, decode_start=0, decode_end=120_000),
+        Window(start=120_000, end=240_000, decode_start=118_000, decode_end=240_000),
+        Window(start=240_000, end=250_000, decode_start=238_000, decode_end=250_000),
+    ]
+
+
+def test_window_plan_exact_multiple_and_tiny_files():
+    assert [w.start for w in plan_windows(240_000)] == [0, 120_000]
+    assert plan_windows(500) == [Window(0, 500, 0, 500)]
+    assert plan_windows(0) == []
+
+
+# --- trimRepeatedOverlap, the cases of DistillPod's ChunkJoinTest ---
+
+def test_repeated_overlap_is_removed_including_portuguese():
+    assert trim_repeated_overlap("Praticar todos os dias desenvolve", "DIAS desenvolve novas habilidades.") == "novas habilidades."
+    assert trim_repeated_overlap("small daily routines help", "routines help build lasting skills.") == "build lasting skills."
+
+
+def test_single_repeated_words_are_retained():
+    assert trim_repeated_overlap("that is very", "very useful") == "very useful"
+    assert trim_repeated_overlap("some prior content", "different content") == "different content"
+
+
+def test_overlap_trim_edge_cases():
+    assert trim_repeated_overlap("", "a b c") == "a b c"
+    assert trim_repeated_overlap("x y", "  x   y  ") == ""
+    # punctuation-only words normalise to empty and never count as agreement on their own
+    assert trim_repeated_overlap("well - -", "- - then") == "- - then"
+    # the longest agreeing run wins; the rest of the text is re-joined with single spaces
+    assert trim_repeated_overlap("a b a b", "a b a b  c\td") == "c d"
+    assert recognise.overlap_word_count("one two three", "two three four") == 2
+
+
+# --- joining one window's raw segments, as TranscriptionRepository does ---
+
+def seg(a, b, text, tokens=None):
+    s = {"start_ms": a, "end_ms": b, "text": text}
+    if tokens is not None:
+        s["tokens"] = tokens
+    return s
+
+
+def test_join_offsets_clips_and_drops_segments():
+    w = Window(start=120_000, end=240_000, decode_start=118_000, decode_end=240_000)
+    raw = [
+        seg(0, 1_500, " entirely in the lead-in."),      # 118.0-119.5 s: before start, dropped
+        seg(1_500, 4_000, " crosses the start"),           # 119.5-122.0 s: kept, clipped to 120.0
+        seg(4_000, 9_000, "  middle  "),                   # text trimmed
+        seg(9_000, 9_500, "   "),                          # blank, dropped
+        seg(119_000, 125_000, " runs past the end"),       # 237-243 s: clipped to 240
+        seg(122_000, 123_000, " after the end"),           # starts at 240 s = end: dropped
+    ]
+    out = recognise.join_window(raw, w, previous=[])
+    assert [(s["start_ms"], s["end_ms"], s["text"]) for s in out] == [
+        (120_000, 122_000, "crosses the start"),
+        (122_000, 127_000, "middle"),
+        (237_000, 240_000, "runs past the end"),
+    ]
+
+
+def test_join_trims_overlap_against_the_previous_six_seconds():
+    w = Window(start=120_000, end=240_000, decode_start=118_000, decode_end=240_000)
+    previous = [
+        seg(100_000, 113_000, "far too early to count."),   # ends before start - 6 s: not used
+        seg(113_000, 118_500, "and the crocodile"),
+        seg(118_500, 120_000, "swallowed him whole"),
+    ]
+    raw = [seg(800, 3_000, " swallowed him whole, and then"), seg(3_000, 5_000, " swallowed him whole")]
+    out = recognise.join_window(raw, w, previous)
+    assert [s["text"] for s in out] == ["and then", "swallowed him whole"]
+    assert out[0]["start_ms"] == 120_000
+
+
+def test_join_trims_only_the_first_kept_segment_and_only_when_it_starts_early():
+    w = Window(start=120_000, end=240_000, decode_start=118_000, decode_end=240_000)
+    previous = [seg(115_000, 120_000, "swallowed him whole")]
+    # first kept segment starts at the window start: no trimming
+    out = recognise.join_window([seg(2_000, 3_000, " swallowed him whole")], w, previous)
+    assert out[0]["text"] == "swallowed him whole"
+    # a dropped first segment does not consume the "first" flag...
+    out = recognise.join_window([seg(0, 1_000, " x"), seg(1_000, 3_000, " swallowed him whole again")], w, previous)
+    assert out[0]["text"] == "again"
+    # ...but a kept one that becomes blank does
+    out = recognise.join_window(
+        [seg(1_000, 2_500, " swallowed him whole"), seg(1_500, 3_000, " swallowed him whole")], w, previous)
+    assert [s["text"] for s in out] == ["swallowed him whole"]
+
+
+def test_join_first_window_has_no_lead_in():
+    w = plan_windows(250_000)[0]
+    out = recognise.join_window([seg(0, 2_000, " It was"), seg(2_000, 4_000, " a crocodile.")], w, [])
+    assert [(s["start_ms"], s["text"]) for s in out] == [(0, "It was"), (2_000, "a crocodile.")]
+
+
+def tok(text, a, b, p=0.9, dtw=None):
+    t = {"text": text, "start_ms": a, "end_ms": b, "p": p}
+    if dtw is not None:
+        t["dtw_ms"] = dtw
+    return t
+
+
+def test_join_moves_token_times_and_drops_the_tokens_of_trimmed_words():
+    w = Window(start=120_000, end=240_000, decode_start=118_000, decode_end=240_000)
+    previous = [seg(115_000, 120_000, "the crocodile swallowed")]
+    raw = [seg(1_000, 4_000, " crocodile swallowed, him", tokens=[
+        tok(" crocodile", 1_000, 1_600, dtw=1_100),
+        tok(" swallowed", 1_600, 2_200, dtw=1_700),
+        tok(",", 2_200, 2_300, dtw=2_200),
+        tok(" him", 2_300, 4_000, dtw=2_400),
+    ])]
+    out = recognise.join_window(raw, w, previous)
+    assert out[0]["text"] == "him"
+    assert out[0]["tokens"] == [tok(" him", 120_300, 122_000, dtw=120_400)]
+
+
+def test_join_clamps_token_times_into_the_kept_segment():
+    w = Window(start=120_000, end=240_000, decode_start=118_000, decode_end=240_000)
+    raw = [seg(1_000, 3_000, " new words", tokens=[tok(" new", 1_000, 2_500, dtw=1_200), tok(" words", 2_500, 3_000, dtw=2_600)])]
+    out = recognise.join_window(raw, w, [])
+    assert out[0]["start_ms"] == 120_000
+    assert out[0]["tokens"][0] == tok(" new", 120_000, 120_500, dtw=120_000)
+    assert out[0]["tokens"][1] == tok(" words", 120_500, 121_000, dtw=120_600)
+
+
+# --- a fake engine through the whole phone path ---
+
+class FakeEngine:
+    """Returns scripted segments for each clip, keyed by the clip's length; records the clips it saw."""
+
+    name = "fake"
+
+    def __init__(self, script):
+        self.script = script
+        self.clips = []
+
+    def transcribe(self, pcm, language, tokens):
+        self.clips.append((len(pcm) // 32, language, tokens))
+        return self.script[len(self.clips) - 1]
+
+
+def test_phone_mode_cuts_windows_and_reports_file_times():
+    pcm = b"\0\0" * 16 * 250_000  # 250 s of silence
+    engine = FakeEngine([
+        [seg(0, 60_000, " One."), seg(60_000, 119_000, " Two, three four")],
+        [seg(500, 3_000, " three four five"), seg(3_000, 100_000, " Six.")],
+        [seg(1_000, 12_000, " Seven.")],
+    ])
+    out = recognise.run_phone(engine, pcm, 250_000, "en", tokens=False)
+    assert engine.clips == [(120_000, "en", False), (122_000, "en", False), (12_000, "en", False)]
+    assert [(s["start_ms"], s["end_ms"], s["text"]) for s in out] == [
+        (0, 60_000, "One."),
+        (60_000, 119_000, "Two, three four"),
+        (120_000, 121_000, "five"),
+        (121_000, 218_000, "Six."),
+        (240_000, 250_000, "Seven."),  # nothing to trim against, but still clipped to the window start
+    ]
+
+
+def test_whole_mode_runs_once_and_clips_to_the_file():
+    pcm = b"\0\0" * 16 * 10_000
+    engine = FakeEngine([[seg(0, 4_000, " Hello."), seg(4_000, 10_500, " World."), seg(10_000, 11_000, " ")]])
+    out = recognise.run_whole(engine, pcm, 10_000, "en", tokens=False)
+    assert engine.clips == [(10_000, "en", False)]
+    assert out == [seg(0, 4_000, "Hello."), seg(4_000, 10_000, "World.")]
+
+
+# --- reading whisper-cli's JSON ---
+
+CLI_JSON = {
+    "model": {"multilingual": True, "vocab": 51865},
+    "transcription": [
+        {
+            "offsets": {"from": 0, "to": 2500},
+            "text": " It was a crocodile.",
+            "tokens": [
+                {"text": "[_BEG_]", "offsets": {"from": 0, "to": 0}, "id": 50364, "p": 0.98, "t_dtw": -1},
+                {"text": " It", "offsets": {"from": 0, "to": 300}, "id": 467, "p": 0.91, "t_dtw": 12},
+                {"text": " was", "offsets": {"from": 300, "to": 600}, "id": 390, "p": 0.95, "t_dtw": 40},
+                {"text": " a", "offsets": {"from": 600, "to": 700}, "id": 257, "p": 0.97, "t_dtw": 62},
+                {"text": " crocodile", "offsets": {"from": 700, "to": 1900}, "id": 41544, "p": 0.6, "t_dtw": 80},
+                {"text": ".", "offsets": {"from": 1900, "to": 2000}, "id": 13, "p": 0.99, "t_dtw": 190},
+                {"text": "[_TT_125]", "offsets": {"from": 2500, "to": 2500}, "id": 50489, "p": 0.3, "t_dtw": -1},
+            ],
+        }
+    ],
+}
+
+
+def test_parse_cli_json_drops_special_tokens_and_converts_dtw_to_ms():
+    segments = recognise.parse_cli_json(CLI_JSON, tokens=True, dtw=True)
+    assert segments[0]["start_ms"] == 0 and segments[0]["end_ms"] == 2500
+    assert segments[0]["text"] == " It was a crocodile."
+    toks = segments[0]["tokens"]
+    assert [t["text"] for t in toks] == [" It", " was", " a", " crocodile", "."]
+    assert toks[3] == {"text": " crocodile", "start_ms": 700, "end_ms": 1900, "p": 0.6, "dtw_ms": 800}
+
+
+def test_parse_cli_json_without_tokens():
+    segments = recognise.parse_cli_json(CLI_JSON, tokens=False, dtw=False)
+    assert segments == [{"start_ms": 0, "end_ms": 2500, "text": " It was a crocodile."}]
+
+
+def test_configs_are_the_five_named_ones():
+    assert set(recognise.CONFIGS) == {"tiny-phone", "base-phone", "base-phone-tokens", "base-whole", "base-whole-tokens"}
+    c = recognise.CONFIGS["base-whole-tokens"]
+    assert (c.model, c.mode, c.tokens) == ("base", "whole", True)
+    assert recognise.CONFIGS["tiny-phone"].model == "tiny"
+
+
+def test_cli_arguments_reproduce_the_phone_settings(tmp_path):
+    cli = recognise.WhisperCli(binary=tmp_path / "whisper-cli", model=tmp_path / "ggml-base.bin", model_id="base", threads=4)
+    args = cli.arguments(tmp_path / "clip.wav", tmp_path / "out", "en", tokens=False)
+    joined = " ".join(map(str, args))
+    for flag in ["-l en", "-t 4", "-bs 1", "-bo 5", "-ng", "-oj", "-np"]:
+        assert flag in joined
+    assert "-ojf" not in joined and "-dtw" not in joined and "-nfa" not in joined
+    targs = " ".join(map(str, cli.arguments(tmp_path / "clip.wav", tmp_path / "out", "en", tokens=True)))
+    for flag in ["-ojf", "-dtw base", "-nfa"]:
+        assert flag in targs
+
+
+# --- the recognition file ---
+
+def test_recognition_file_shape(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    rec_dir = tmp_path / "recordings" / "11117"
+    (rec_dir / "audio").mkdir(parents=True)
+    audio_bytes = b"fake mp3"
+    (rec_dir / "audio" / "croc_01_64kb.mp3").write_bytes(audio_bytes)
+    (rec_dir / "recording.json").write_text(json.dumps({
+        "format": 1, "librivox_id": 11117, "language": "English",
+        "files": [{"index": 0, "name": "croc_01_64kb.mp3", "sha1": hashlib.sha1(audio_bytes).hexdigest(),
+                   "duration_ms": 250_000}],
+    }))
+    pcm = b"\0\0" * 16 * 250_000
+    engine = FakeEngine([
+        [seg(0, 60_000, " One.", tokens=[tok(" One", 0, 50_000), tok(".", 50_000, 60_000)])],
+        [seg(3_000, 4_000, " Two.", tokens=[tok(" Two", 3_000, 3_500), tok(".", 3_500, 4_000)])],
+        [],
+    ])
+    engine.describe = lambda tokens=False: {"name": "whisper.cpp", "revision": "482279b8a18855ba741d7b88c30fcb3874691f59",
+                               "model": "ggml-base.bin", "model_sha256": "ab" * 32, "params": {"threads": 4}}
+    paths = recognise.recognise_recording(11117, "base-phone-tokens", engine=engine,
+                                          decode=lambda path: recognise.audio.Decoded(pcm, 44100, 1, 44100 * 250))
+    assert paths == [rec_dir / "recognition" / "croc_01_64kb.base-phone-tokens.json"]
+    doc = json.loads(paths[0].read_text())
+    assert doc["format"] == 1
+    assert doc["config"] == "base-phone-tokens"
+    assert doc["audio"] == {"name": "croc_01_64kb.mp3", "sha1": hashlib.sha1(audio_bytes).hexdigest(), "duration_ms": 250_000}
+    e = doc["engine"]
+    assert e["name"] == "whisper.cpp" and e["revision"] == "482279b8a18855ba741d7b88c30fcb3874691f59"
+    assert e["model"] == "ggml-base.bin" and e["model_sha256"] == "ab" * 32
+    assert e["language"] == "en" and e["mode"] == "phone"
+    assert e["window_ms"] == 120_000 and e["lead_in_ms"] == 2_000
+    assert e["params"]["threads"] == 4
+    assert e["params"]["token_times"]
+    assert [(s["start_ms"], s["end_ms"], s["text"]) for s in doc["segments"]] == [(0, 60_000, "One."), (121_000, 122_000, "Two.")]
+    assert doc["segments"][1]["tokens"][0] == {"text": " Two", "start_ms": 121_000, "end_ms": 121_500, "p": 0.9}
+
+
+def test_recognition_refuses_audio_whose_checksum_changed(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    rec_dir = tmp_path / "recordings" / "1"
+    (rec_dir / "audio").mkdir(parents=True)
+    (rec_dir / "audio" / "a.mp3").write_bytes(b"changed")
+    (rec_dir / "recording.json").write_text(json.dumps({
+        "format": 1, "librivox_id": 1, "language": "English",
+        "files": [{"index": 0, "name": "a.mp3", "sha1": "0" * 40, "duration_ms": 1000}]}))
+    with pytest.raises(recognise.RecognitionError, match="sha1"):
+        recognise.recognise_recording(1, "base-whole", engine=FakeEngine([[]]),
+                                      decode=lambda p: recognise.audio.Decoded(b"", 16000, 1, 0))
+
+
+def test_language_names_map_to_codes():
+    assert recognise.language_code("English") == "en"
+    assert recognise.language_code("Portuguese") == "pt"
+    with pytest.raises(recognise.RecognitionError):
+        recognise.language_code("Klingon")
