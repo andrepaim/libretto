@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import re
 
+from .text16 import length16
+
 FORMAT = 1
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -44,8 +46,8 @@ def validate_pack(pack, *, allow_unreviewed: bool = False) -> list[str]:
         problems.append(f"`tool` must hold the `name` and `version` of the tool that built the pack. {_REBUILD}")
 
     durations = _check_recording(pack.get("recording"), problems)
-    sentence_count = _check_text(pack.get("text"), problems)
-    _check_timing(pack.get("timing"), durations, sentence_count, problems)
+    sentence_count, included = _check_text(pack.get("text"), problems)
+    _check_timing(pack.get("timing"), durations, sentence_count, included, problems)
     _check_review(pack.get("review"), allow_unreviewed, problems)
     return problems
 
@@ -100,10 +102,12 @@ def _check_recording(recording, problems: list[str]) -> dict[str, int | None]:
     return durations
 
 
-def _check_text(text, problems: list[str]) -> int | None:
+def _check_text(text, problems: list[str]) -> tuple[int | None, set[int] | None]:
+    """The edition's sentence count, and the identifiers of the included sentences (None when the
+    text is not included or could not be read)."""
     if not isinstance(text, dict):
         problems.append(f"The `text` section is missing. {_REBUILD}")
-        return None
+        return None, None
     for field in ("source_url", "importer"):
         if not isinstance(text.get(field), str) or not text.get(field):
             problems.append(f"`text.{field}` is missing. {_REBUILD}")
@@ -122,26 +126,83 @@ def _check_text(text, problems: list[str]) -> int | None:
     included = text.get("included")
     if not isinstance(included, bool):
         problems.append(f"`text.included` must be true or false. {_REBUILD}")
-    elif included:
-        body = text.get("text")
-        for field in ("blocks", "chapters", "sentences", "notices"):
-            if not isinstance(text.get(field), list):
-                problems.append(f"The text is marked as included but `text.{field}` is missing. {_REBUILD}")
-        if not isinstance(body, str):
-            problems.append(f"The text is marked as included but `text.text` is missing. {_REBUILD}")
-        elif isinstance(text.get("text_sha256"), str):
-            actual = hashlib.sha256(body.encode("utf-8")).hexdigest()
-            if actual != text["text_sha256"]:
-                problems.append(
-                    f"`text.text_sha256` is {text['text_sha256']} but the included text has checksum {actual}: "
-                    f"the text was changed after the pack was built. {_REBUILD}"
-                )
-        sentences = text.get("sentences")
-        if isinstance(sentences, list) and count is not None and len(sentences) != count:
+        return count, None
+    if not included:
+        return count, None
+    return count, _check_included(text, count, problems)
+
+
+def _check_included(text: dict, count: int | None, problems: list[str]) -> set[int] | None:
+    body = text.get("text")
+    missing = [f for f in ("blocks", "chapters", "sentences", "notices") if not isinstance(text.get(f), list)]
+    for field in missing:
+        problems.append(f"The text is marked as included but `text.{field}` is missing. {_REBUILD}")
+    if not isinstance(body, str):
+        problems.append(f"The text is marked as included but `text.text` is missing. {_REBUILD}")
+        return None
+    length = length16(body)
+    digest = text.get("included_sha256")
+    if not isinstance(digest, str) or not _HEX64.match(digest):
+        problems.append(
+            f"`text.included_sha256` is {digest!r}; it must be the 64-digit checksum of the included text. {_REBUILD}"
+        )
+    else:
+        actual = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        if actual != digest:
             problems.append(
-                f"`text.sentence_count` is {count} but the included text has {len(sentences)} sentences. {_REBUILD}"
+                f"`text.included_sha256` is {digest} but the included text has checksum {actual}: "
+                f"the text was changed after the pack was built. {_REBUILD}"
             )
-    return count
+    start, end = text.get("start"), text.get("end")
+    if not _is_int(start) or start < 0:
+        problems.append(f"`text.start` is {start!r}; it must be the edition offset of the included text. {_REBUILD}")
+    elif not _is_int(end) or end - start != length:
+        problems.append(
+            f"`text.end` is {end!r}, but the included text starts at {start} and is {length} code units long, "
+            f"so it must be {start + length}. {_REBUILD}"
+        )
+    if missing:
+        return None
+
+    def rows(field: str, what: str) -> dict[int, dict]:
+        found: dict[int, dict] = {}
+        previous = None
+        for row in text[field]:
+            rid = row.get("id") if isinstance(row, dict) else None
+            if not _is_int(rid) or rid < 0:
+                problems.append(f"A row of `text.{field}` has no whole-number `id`. {_REBUILD}")
+                continue
+            if previous is not None and rid <= previous:
+                problems.append(
+                    f"`text.{field}` identifiers must increase in text order; {what} {rid} follows {previous}. {_REBUILD}"
+                )
+            previous = rid
+            a, b = row.get("start"), row.get("end")
+            if not _is_int(a) or not _is_int(b) or not 0 <= a <= b <= length:
+                problems.append(
+                    f"{what.capitalize()} {rid} runs from {a!r} to {b!r}, outside the included text (0 to {length}). "
+                    f"{_REBUILD}"
+                )
+            found[rid] = row
+        return found
+
+    blocks = rows("blocks", "block")
+    chapters = rows("chapters", "chapter")
+    sentences = rows("sentences", "sentence")
+    for bid, block in blocks.items():
+        chapter = block.get("chapter")
+        if chapter is not None and chapter not in chapters:
+            problems.append(f"Block {bid} belongs to chapter {chapter!r}, which is not included. {_REBUILD}")
+    for sid, sentence in sentences.items():
+        block = sentence.get("block")
+        if block not in blocks:
+            problems.append(f"Sentence {sid} lies in block {block!r}, which is not included. {_REBUILD}")
+        if count is not None and sid >= count:
+            problems.append(
+                f"Sentence {sid} is included, but `text.sentence_count` is {count}: the count must be the "
+                f"edition's number of sentences. {_REBUILD}"
+            )
+    return set(sentences)
 
 
 def _interval_problem(where: str, row, duration: int | None) -> tuple[str | None, int | None, int | None]:
@@ -163,7 +224,7 @@ def _interval_problem(where: str, row, duration: int | None) -> tuple[str | None
     return None, start, end
 
 
-def _check_timing(timing, durations, sentence_count, problems: list[str]) -> None:
+def _check_timing(timing, durations, sentence_count, included, problems: list[str]) -> None:
     if not isinstance(timing, dict):
         problems.append(f"The `timing` section is missing. {_REBUILD}")
         return
@@ -175,6 +236,7 @@ def _check_timing(timing, durations, sentence_count, problems: list[str]) -> Non
         return
     seen_files: set[str] = set()
     owner: dict[int, str] = {}
+    first_of_file: list[tuple[str, int]] = []
     for index, entry in enumerate(files):
         if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
             problems.append(f"Timing file {index} has no `name`. {_REBUILD}")
@@ -207,6 +269,11 @@ def _check_timing(timing, durations, sentence_count, problems: list[str]) -> Non
                     f"{where} does not exist in the text, which has {sentence_count} sentences "
                     f"(0 to {sentence_count - 1}). The timing was made for another edition or importer version."
                 )
+            elif included is not None and sid not in included:
+                problems.append(
+                    f"{where} is not in the included text, which holds sentences {min(included, default=None)} "
+                    f"to {max(included, default=None)}. {_REBUILD}"
+                )
             if sid in owner:
                 if owner[sid] == name:
                     problems.append(f"{where} appears twice in this file. Fix the timing and rebuild.")
@@ -235,6 +302,8 @@ def _check_timing(timing, durations, sentence_count, problems: list[str]) -> Non
                     )
             previous = (sid, start, end)
             placed.append((sid, start, end))
+        if placed:
+            first_of_file.append((name, min(row[0] for row in placed)))
         for number, row in enumerate(skips):
             where = f"In '{name}', skip {number}"
             problem, start, end = _interval_problem(where, row, duration)
@@ -247,20 +316,33 @@ def _check_timing(timing, durations, sentence_count, problems: list[str]) -> Non
                         f"{where} ({start} ms to {end} ms) overlaps sentence {sid} ({s_start} ms to {s_end} ms): "
                         "a listener would miss book text. Do not confirm this skip, or fix the timing."
                     )
+    for (before, first_before), (after, first_after) in zip(first_of_file, first_of_file[1:]):
+        if first_after < first_before:
+            problems.append(
+                f"The audio files are not in text order: '{after}' comes after '{before}' but its text "
+                f"(from sentence {first_after}) comes before (from sentence {first_before}). Put the files in "
+                "listening order as the recording lists them, or reject the recording."
+            )
 
 
 def _check_review(review, allow_unreviewed: bool, problems: list[str]) -> None:
     if not isinstance(review, dict):
         problems.append(f"The `review` section is missing. {_REBUILD}")
         return
-    if not isinstance(review.get("checklist"), str) or not review.get("checklist"):
+    reviewed = review.get("reviewed")
+    if not isinstance(reviewed, bool):
+        problems.append(f"`review.reviewed` is {reviewed!r}; it must be true or false. {_REBUILD}")
+    # A pack built for inspection was not checked, so it may have no checklist, time or minutes.
+    checked = reviewed is True
+    checklist = review.get("checklist")
+    if (checked or checklist is not None) and (not isinstance(checklist, str) or not checklist):
         problems.append("`review.checklist` must name the checklist version used.")
-    if not isinstance(review.get("reviewed_at"), str):
+    reviewed_at = review.get("reviewed_at")
+    if (checked or reviewed_at is not None) and not isinstance(reviewed_at, str):
         problems.append("`review.reviewed_at` must be the date and time of the check.")
     minutes = review.get("minutes")
-    if not _is_number(minutes) or minutes < 0:
+    if (checked or minutes is not None) and (not _is_number(minutes) or minutes < 0):
         problems.append(f"`review.minutes` is {minutes!r}; it must be the minutes spent checking.")
-    reviewed = review.get("reviewed")
     if reviewed is not True and not allow_unreviewed:
         why = "; ".join(str(p) for p in review.get("problems") or []) or "no reason recorded"
         problems.append(

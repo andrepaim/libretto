@@ -75,7 +75,7 @@ def test_cli_scores_a_timing_and_writes_a_report(world, capsys):
 
 def test_cli_scores_a_pack(world, capsys):
     root, edition, recording, timing, _ = world
-    built = build_pack(edition, recording, timing, checklist="1", minutes=2)
+    built = build_pack(edition, recording, timing, reviewed=True, checklist="1", minutes=2)
     write_json(root / "recordings/42/pack/42.edition-pack.json", built)
     assert score.main(["42", "--pack", "--out", str(root / "p.json")]) == 0
     report = json.loads((root / "p.json").read_text())
