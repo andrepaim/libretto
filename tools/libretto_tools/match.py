@@ -308,7 +308,27 @@ def _place_sentences(pairs, book_idx, heard, edition: Edition, params: Params) -
         a, b = max(a, lo), min(b, hi)
         return exact_prefix[b - lo] - exact_prefix[a - lo] if b > a else 0
 
-    first_sid = edition.word_sentence[max(0, lo - mp.extrapolate_max_words)]
+    # Before the first paired word, a sentence is placed only when it is the one holding that word,
+    # or a heading of its chapter or of one holding it ("CHAPTER III" misheard): short lines there
+    # (a contents line, a caption, a date, the book's title) would otherwise be placed at the
+    # announcement although nobody reads them (survey fault M1).
+    first_sid = edition.word_sentence[lo]
+    blocks = edition.data.get("blocks") or []
+    chapters = edition.data.get("chapters") or []
+
+    def heading_of(sid, chapter):
+        block = edition.sentences[sid].get("block")
+        b = blocks[block] if block is not None and block < len(blocks) else None
+        if b is None or b["kind"] != "heading" or chapter is None or b.get("chapter") is None:
+            return False
+        outer, inner = chapters[b["chapter"]], chapters[chapter]
+        return outer["start"] <= inner["start"] and inner["end"] <= outer["end"]
+
+    own = edition.sentences[first_sid].get("block")
+    chapter = blocks[own].get("chapter") if own is not None and own < len(blocks) else None
+    while first_sid > 0 and lo - edition.sentences[first_sid - 1]["first_word"] <= mp.extrapolate_max_words \
+            and heading_of(first_sid - 1, chapter):
+        first_sid -= 1
     last_sid = edition.word_sentence[hi - 1]
     out = []
     for sid in range(first_sid, last_sid + 1):
