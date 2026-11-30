@@ -6,31 +6,56 @@ package libretto.importer
  * JVM and Android. The only Unicode lookups are the case and letter tests in [Chars].
  *
  * A sentence ends after a run of `.`, `!`, `?` or `…`, plus any closing quotes and brackets,
- * when white space follows and the next word starts with a capital letter or a digit (after
- * any opening quotes and brackets). The exceptions:
- * - a period after a title (`Mr.`, `St.`), a single capital other than `I` (an initial), or a
- *   Latin abbreviation (`e.g.`); after `No.` or a month (`Dec.`) when a number follows;
- * - an ellipsis that stands free between spaces (`her ... I`) is a pause;
- * - `!` or `?` closing a quotation followed by a name and a speech verb (`"Help!" Ivan cried.`).
+ * when white space or a dash (`—`, `--`) follows and the next word starts with a capital letter
+ * or a digit (after any opening quotes, brackets and dashes). A dash that follows at once belongs
+ * to the next sentence (`ladder?—Why, I`). The exceptions:
+ * - a quotation followed by a reporting clause: a speaker of up to four capitalised words
+ *   (titles and initials with their periods), then a reporting verb, possibly after one word in
+ *   `-ly` (`"Oh!" Mrs. Bennet cried.`, `“In dancing.” Alice said;`, `"Hush!" I put in`);
+ * - a period after a title (`Mr.`, `MR.`, `St.`), a single capital other than `I` (an initial), a
+ *   Latin abbreviation (`e.g.`) or `P.S.`; after `No.` or a month (`Dec.`) when a number follows;
+ * - an ellipsis that stands free between spaces (`her ... I`) is a pause, unless a closing
+ *   quotation mark follows it (`plantations ..." I made`).
+ * A period after `p.m.` or another abbreviation not listed here ends the sentence when a capital
+ * follows: that is the usual case, and a missed boundary joins two sentences into one highlight.
  * A stretch with no word in it (by rule N1) joins the sentence before it.
  */
 object Sentences {
+    /** Titles before a name, compared in ASCII capitals so that `MR.` counts too. */
     private val titles = setOf(
-        "Mr", "Mrs", "Ms", "Messrs", "Mmes", "Mme", "Mlle", "Dr", "St", "Ste", "Prof", "Rev", "Revd",
-        "Capt", "Col", "Gen", "Lieut", "Lt", "Sgt", "Gov", "Hon", "Sen", "Mt", "Fr", "Bros",
+        "MR", "MRS", "MS", "MESSRS", "MMES", "MME", "MLLE", "DR", "ST", "STE", "PROF", "REV", "REVD",
+        "CAPT", "COL", "GEN", "LIEUT", "LT", "SGT", "GOV", "HON", "SEN", "MT", "FR", "BROS",
     )
-    private val latin = setOf("e.g", "i.e", "viz", "cf", "vs", "c.f", "E.g", "I.e", "Viz", "Cf")
+    private val abbreviations = setOf("e.g", "i.e", "viz", "cf", "vs", "c.f", "E.g", "I.e", "Viz", "Cf", "P.S", "P.P.S", "N.B")
     private val beforeNumber = setOf(
         "No", "Nos", "Vol", "Ch", "Chap", "p", "pp", "Fig", "Art", "Sect",
         "Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug", "Sep", "Sept", "Oct", "Nov", "Dec",
     )
-    private val speechVerbs = setOf(
-        "said", "cried", "asked", "replied", "answered", "exclaimed", "shouted", "whispered", "muttered",
-        "added", "observed", "continued", "called", "repeated", "returned", "remarked", "inquired",
-        "enquired", "screamed", "roared", "thought", "says", "cries", "asks", "interrupted", "protested",
-        "sighed", "groaned", "murmured", "declared", "rejoined", "retorted", "responded", "explained", "insisted",
-        "urged", "pleaded", "laughed", "yelled", "shrieked", "faltered", "stammered", "ejaculated", "resumed",
-        "gasped", "panted", "moaned", "wailed", "sobbed", "growled", "snapped",
+
+    /** Verbs that report speech or thought, in the forms that follow a speaker. */
+    private val reportingVerbs = setOf(
+        "said", "says", "cried", "cries", "asked", "asks", "replied", "replies", "answered", "answers",
+        "exclaimed", "exclaims", "shouted", "shouts", "whispered", "whispers", "muttered", "mutters", "added", "adds",
+        "observed", "observes", "continued", "continues", "called", "repeated", "repeats", "returned", "remarked",
+        "inquired", "enquired", "screamed", "roared", "thought", "interrupted", "protested", "sighed", "groaned",
+        "murmured", "declared", "rejoined", "retorted", "responded", "explained", "insisted", "urged", "pleaded",
+        "laughed", "yelled", "shrieked", "faltered", "stammered", "stuttered", "ejaculated", "resumed", "gasped",
+        "panted", "moaned", "wailed", "sobbed", "growled", "snapped", "began", "begins", "wondered", "echoed",
+        "reflected", "exhorted", "squealed", "announced", "decided", "hastened", "concluded", "mused",
+        "pronounced", "besought", "thundered", "ventured", "articulated", "uttered", "admitted", "agreed",
+        "assented", "demanded", "objected", "persisted", "pursued", "suggested", "corrected", "warned",
+        "implored", "entreated", "begged", "bawled", "bellowed", "croaked", "drawled", "grumbled", "hissed",
+        "howled", "lisped", "mumbled", "piped", "sneered", "squeaked", "twittered", "screeched", "commanded",
+        "prompted", "queried", "quoth", "reasoned", "sang", "babbled", "blurted", "boomed", "grunted", "jeered",
+        "whimpered", "vociferated", "rapped", "ordered", "proceeded", "recollected", "reminded", "remonstrated",
+        "expostulated",
+    )
+
+    /** Reporting verbs of two words: the first word and the words that can follow it. */
+    private val reportingPhrases = mapOf(
+        "put" to setOf("in"), "went" to setOf("on"), "goes" to setOf("on"), "broke" to setOf("in", "out", "off"),
+        "struck" to setOf("in"), "chimed" to setOf("in"), "cut" to setOf("in"), "brought" to setOf("out"),
+        "burst" to setOf("out"), "made" to setOf("haste"),
     )
 
     private fun isTerminator(c: Char) = c == '.' || c == '!' || c == '?' || c == '…'
@@ -38,6 +63,18 @@ object Sentences {
     private fun isOpener(c: Char) = c == '"' || c == '\'' || c == '“' || c == '‘' || c == '(' || c == '[' || c == '«'
     private fun isQuote(c: Char) = c == '"' || c == '\'' || c == '”' || c == '’' || c == '»'
     private fun isWhite(c: Char) = c == ' ' || c == '\n' || c == '\t'
+
+    /** The end of a dash at [p] (`—` or two or more `-`), or [p] when there is none. */
+    private fun dashEnd(text: String, p: Int, to: Int): Int {
+        if (p < to && text[p] == '—') {
+            var q = p
+            while (q < to && text[q] == '—') q++
+            return q
+        }
+        var q = p
+        while (q < to && text[q] == '-') q++
+        return if (q - p >= 2) q else p
+    }
 
     /** The sentences of `text[from, to)`, as offsets into [text], without surrounding white space. */
     fun split(text: String, from: Int, to: Int): List<Span> {
@@ -53,6 +90,16 @@ object Sentences {
             while (j < to && isTerminator(text[j])) j++
             var k = j
             while (k < to && isCloser(text[k])) k++
+            val d = dashEnd(text, k, to)
+            if (d > k) {
+                // A dash straight after the end: it opens the next sentence.
+                if (breaksHere(text, from, i, j, k, d, to)) {
+                    raw.add(Span(segStart, k))
+                    segStart = k
+                }
+                i = d
+                continue
+            }
             if (k >= to || !isWhite(text[k])) {
                 i = maxOf(j, i + 1)
                 continue
@@ -121,39 +168,104 @@ object Sentences {
         return text.substring(a, end)
     }
 
-    private fun startsUpperOrDigit(text: String, m: Int, to: Int): Boolean {
+    private fun isTitle(word: String) = Chars.asciiUpper(word) in titles
+
+    private fun isInitial(word: String) = word.length == 1 && word != "I" && Chars.isUpper(word[0].code)
+
+    /** The first character of the next word, after any opening quotes, brackets and dashes. */
+    private fun wordStart(text: String, m: Int, to: Int): Int {
         var p = m
-        while (p < to && isOpener(text[p])) p++
+        while (p < to) {
+            val d = dashEnd(text, p, to)
+            p = when {
+                d > p -> d
+                isOpener(text[p]) -> p + 1
+                else -> return p
+            }
+        }
+        return p
+    }
+
+    private fun startsUpperOrDigit(text: String, m: Int, to: Int): Boolean {
+        val p = wordStart(text, m, to)
         if (p >= to) return false
-        val c = text.codePointAt(p)
+        val c = Chars.codeAt(text, p)
         return Chars.isUpper(c) || Chars.isDigit(c)
     }
 
     private fun nextIsDigit(text: String, m: Int, to: Int): Boolean {
-        var p = m
-        while (p < to && isOpener(text[p])) p++
+        val p = wordStart(text, m, to)
         return p < to && Chars.isAsciiDigit(text[p])
     }
 
-    /** The word starting at [p] (letters only), and where it ends. */
+    /** The word starting at [p] (letters, with inner hyphens and apostrophes), and where it ends. */
     private fun wordAt(text: String, p: Int, to: Int): Pair<String, Int> {
         var q = p
-        while (q < to && Chars.isLetter(text[q].code)) q++
+        while (q < to) {
+            val c = text[q]
+            if (Chars.isLetter(c.code)) {
+                q++
+            } else if ((c == '-' || c == '\'' || c == '’') && q > p && q + 1 < to && Chars.isLetter(text[q + 1].code)) {
+                q++
+            } else {
+                break
+            }
+        }
         return text.substring(p, q) to q
     }
 
-    /** `"Help!" Ivan cried.`: a speech verb as the second or third word after the quotation. */
-    private fun speechVerbFollows(text: String, m: Int, to: Int): Boolean {
+    /** The end of the reporting verb at [p], one word or two (`put in`), or -1 when there is none. */
+    private fun reportingVerbEnd(text: String, p: Int, to: Int): Int {
+        val (w, q) = wordAt(text, p, to)
+        if (w in reportingVerbs) return q
+        val second = reportingPhrases[w] ?: return -1
+        if (q >= to || text[q] != ' ') return -1
+        val (w2, q2) = wordAt(text, q + 1, to)
+        return if (w2 in second) q2 else -1
+    }
+
+    /** He, She...: as the whole speaker, a capitalised pronoun starts a sentence of its own. */
+    private val pronouns = setOf("He", "She", "It", "They", "We", "You")
+
+    /**
+     * `"Oh!" Mrs. Bennet cried`: after the quotation, a speaker of one to four capitalised words
+     * (a title or an initial keeps its period), then a reporting verb, possibly after one `-ly` word.
+     * Not when the speaker is only `He`, `She`... (`“Very much.” He said it with a shudder.`), when
+     * the verb is followed by `that` (indirect speech), or when a quotation that ended with a plain
+     * period is followed by a clause that opens a quotation of its own with a capital
+     * (`“Certainly.” Madame retorted, “I tell you`): that clause belongs to the next quotation.
+     */
+    private fun reportingClauseFollows(text: String, m: Int, to: Int, afterPeriod: Boolean): Boolean {
         var p = m
-        for (n in 0 until 3) {
+        var speaker = 0
+        var first = ""
+        while (speaker < 4) {
             val (w, q) = wordAt(text, p, to)
-            if (w.isEmpty()) return false
-            if (n > 0 && w in speechVerbs) return true
-            p = q
-            if (p >= to || text[p] != ' ') return false
-            p++
+            if (w.isEmpty() || !Chars.isUpper(Chars.codeAt(w, 0))) break
+            var e = q
+            if (e < to && text[e] == '.') {
+                if (!(isTitle(w) || isInitial(w))) return false
+                e++
+            }
+            if (e >= to || text[e] != ' ') return false
+            if (speaker == 0) first = w
+            speaker++
+            p = e + 1
         }
-        return false
+        if (speaker == 0 || (speaker == 1 && first in pronouns)) return false
+        var end = reportingVerbEnd(text, p, to)
+        if (end < 0) {
+            val (w, q) = wordAt(text, p, to)
+            if (w.length > 2 && w.endsWith("ly") && q < to && text[q] == ' ') end = reportingVerbEnd(text, q + 1, to)
+        }
+        if (end < 0) return false
+        if (end < to && text[end] == ' ' && wordAt(text, end + 1, to).first == "that") return false
+        if (afterPeriod && end + 2 < to && text[end] == ',' && text[end + 1] == ' ' && isOpener(text[end + 2])) {
+            var o = end + 2
+            while (o < to && isOpener(text[o])) o++
+            if (o < to && Chars.isUpper(Chars.codeAt(text, o))) return false
+        }
+        return true
     }
 
     private fun breaksHere(text: String, from: Int, i: Int, j: Int, k: Int, m: Int, to: Int): Boolean {
@@ -167,15 +279,16 @@ object Sentences {
         }
         var quoted = false
         for (p in j until k) if (isQuote(text[p])) quoted = true
-        if (hasBang) return !(quoted && speechVerbFollows(text, m, to))
+        if (quoted && reportingClauseFollows(text, m, to, afterPeriod = !hasBang && dots == 1)) return false
+        if (hasBang) return true
         if (dots >= 2) {
-            // An ellipsis standing free between spaces is a pause, not an end.
-            return !(i > from && isWhite(text[i - 1]))
+            // An ellipsis standing free between spaces is a pause, not an end, unless it closes a quotation.
+            return quoted || !(i > from && isWhite(text[i - 1]))
         }
         val word = wordBefore(text, from, i)
-        if (word in titles || word in latin) return false
+        if (isTitle(word) || word in abbreviations) return false
         if (word in beforeNumber && nextIsDigit(text, m, to)) return false
-        if (word.length == 1 && word != "I" && Chars.isUpper(word[0].code)) return false
+        if (isInitial(word)) return false
         return true
     }
 }

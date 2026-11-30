@@ -17,7 +17,7 @@ class EditionJsonTest {
         val e = Fixtures.edition("collection.txt")
         val json = String(EditionJson.write(e), Charsets.UTF_8)
         val keys = listOf(
-            "\"format\": 1", "\"importer\": \"0.1.0\"", "\"source\"", "\"url\"", "\"sha256\"", "\"kind\": \"gutenberg-txt\"",
+            "\"format\": 1", "\"importer\": \"0.2.0\"", "\"source\"", "\"url\"", "\"sha256\"", "\"kind\": \"gutenberg-txt\"",
             "\"text\"", "\"text_sha256\"", "\"notices\"", "\"blocks\"", "\"chapters\"", "\"sentences\"", "\"words\"", "\"emphasis\"",
         )
         var at = -1
