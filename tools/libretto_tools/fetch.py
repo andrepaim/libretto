@@ -62,24 +62,38 @@ class ChecksumMismatch(FetchError):
 # --- HTTP ---------------------------------------------------------------------------------------
 
 class _Response:
-    def __init__(self, status: int, headers: dict[str, str], raw):
+    def __init__(self, status: int, headers: dict[str, str], raw, done=None):
         self.status = status
         self.headers = headers
         self._raw = raw
+        self._done = done
+
+    def _finished(self) -> None:
+        if self._done:
+            self._done()
 
     @property
     def body(self) -> bytes:
-        return self._raw.read() if self._raw else b""
+        data = self._raw.read() if self._raw else b""
+        self._finished()
+        return data
 
     def iter_chunks(self, size: int = 1 << 16) -> Iterator[bytes]:
         if not self._raw:
             return
-        while chunk := self._raw.read(size):
-            yield chunk
+        try:
+            while chunk := self._raw.read(size):
+                yield chunk
+        finally:
+            self._finished()
 
 
 class Http:
-    """A polite client: fixed User-Agent, a pause between requests, redirects followed."""
+    """A polite client: fixed User-Agent, a pause between requests, redirects followed.
+
+    The pause is counted from the end of the previous answer: from its last byte when the body was
+    read, otherwise from its headers. A large answer can stream for many seconds after its headers,
+    and counting from them would send the next request with no gap at all."""
 
     def __init__(self, pause_s: float = PAUSE_S, timeout_s: float = 60.0):
         self.pause_s = pause_s
@@ -98,7 +112,10 @@ class Http:
             raw, status = error, error.code
         finally:
             self._last = time.monotonic()
-        return _Response(status, dict(raw.headers.items()), raw)
+        return _Response(status, dict(raw.headers.items()), raw, done=self._mark)
+
+    def _mark(self) -> None:
+        self._last = time.monotonic()
 
 
 def _header(response, name: str) -> str | None:

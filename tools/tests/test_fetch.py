@@ -295,3 +295,33 @@ def test_parse_librivox_keeps_a_wrong_stated_section_count_on_record():
     book = fetch.parse_librivox(response)
     assert len(book["files"]) == 2
     assert book["librivox_num_sections"] == 6
+
+
+def test_the_pause_is_counted_from_the_end_of_the_answer_not_from_its_headers(monkeypatch):
+    """A large answer streams for seconds after its headers; the next request waits a full pause after it."""
+    now = {"t": 100.0}
+    slept = []
+
+    class Raw:
+        status = 200
+        headers = {}
+
+        def __init__(self):
+            self.left = [b"x" * 10, b""]
+
+        def read(self, size=-1):
+            now["t"] += 8.0  # the body takes 8 s to arrive
+            return self.left.pop(0) if self.left else b""
+
+    def sleep(seconds):
+        slept.append(seconds)
+        now["t"] += seconds
+
+    monkeypatch.setattr(fetch.time, "monotonic", lambda: now["t"])
+    monkeypatch.setattr(fetch.time, "sleep", sleep)
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda request, timeout=None: Raw())
+
+    http = fetch.Http(pause_s=5.0)
+    assert list(http.open("https://one.example/a").iter_chunks()) == [b"x" * 10]
+    http.open("https://one.example/b")
+    assert slept == [5.0]

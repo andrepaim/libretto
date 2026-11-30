@@ -144,8 +144,7 @@ def copy_librivox(date: str, http=None, page_size: int = PAGE_SIZE, pause_s: flo
             break
         good.append(entry)
     part["pages"], part["complete"] = good, False
-    # The pause is kept here, after the body is read: fetch.Http counts its pause from the headers,
-    # and a large catalog answer streams for several seconds after them.
+    # The pause is kept here, after the whole answer has been read and stored.
     http = http or fetch.Http(pause_s=0, timeout_s=300.0)
     offset = len(good) * page_size
     first = True
