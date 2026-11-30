@@ -65,6 +65,7 @@ class MatchParams:
     closing_tail_words: int = 20        # words after "End of ..." that belong to the closing
     other_min_words: int = 5            # shorter unexplained runs are recognition noise
     unread_hole_words: int = 20         # unpaired text inside a region at least this long is unread
+    hole_warn_ms: int = 10_000          # warn of this much audio between two placed sentences when the text between is unplaced
     # file state (step 6)
     skip_margin_ms: int = 1500          # proposed skips stop this far short of book text
     min_skip_ms: int = 1000             # a shorter proposed skip is dropped (it stays in audio_without_text)
@@ -593,6 +594,12 @@ def match_recording(recording: dict, recognitions: list[dict], edition_data: dic
         if inside:
             warnings.append(f"text inside the recording's span was never read: {inside[:10]}")
 
+    unread_ids = {sid for a, b in unread for sid in range(a, b + 1)}
+    for result in results:
+        for a, b, start, end in unplaced_holes(result.placed, params.match.hole_warn_ms, unread_ids):
+            warnings.append(f"{result.name}: sentences {a}-{b} are not placed, in {(end - start) / 1000:.1f} s "
+                            f"of audio at {start / 1000:.1f} s")
+
     order = _order(results)
     for result in results:
         starts = [min(r.pairs) for r in result.regions if r.accepted and r.pairs]
@@ -620,6 +627,19 @@ def match_recording(recording: dict, recognitions: list[dict], edition_data: dic
         "warnings": warnings,
         "order": order,
     }
+
+
+def unplaced_holes(placed: list[Placed], max_ms: int, unread: set[int] = frozenset()) -> list[tuple[int, int, int, int]]:
+    """(first, last sentence, start, end ms) of each stretch of more than ``max_ms`` between two
+    sentences placed one after the other in time whose text has unplaced sentences between them
+    that were not found unread: read text nothing would highlight for that long."""
+    out = []
+    ordered = sorted(placed, key=lambda p: p.start)
+    for p, q in zip(ordered, ordered[1:]):
+        between = range(p.sid + 1, q.sid)
+        if between and any(sid not in unread for sid in between) and q.start - p.end > max_ms:
+            out.append((p.sid + 1, q.sid - 1, p.end, q.start))
+    return out
 
 
 def _unread(results: list[FileResult], edition: Edition) -> list[list[int]]:

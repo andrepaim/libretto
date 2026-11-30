@@ -430,7 +430,7 @@ def checked(rec: Recording, timing: Timing, witnesses: list, edition: dict, use_
 def checked_table(rows: list[dict]) -> str:
     lines = []
     for r in rows:
-        lines.append(f"{r['kind']:11} {r['file']} sentence {r['sentence']}: {r['text'][:100]!r}")
+        lines.append(f"{r.get('timing', '')} {r['kind']:11} {r['file']} sentence {r['sentence']}: {r['text'][:100]!r}")
         lines.append(f"    aligner: conf {r['conf']} gain {r['gain']} needed {r['needed']} tokens {r['tokens']}"
                      + (f"; read words {r['read_words']} conf {r['read_conf']} gain over none {r['read_gain']}"
                         if r["kind"] == "partly_read" else f"; model heard in the gap: {r.get('heard')!r}"))

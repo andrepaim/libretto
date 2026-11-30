@@ -133,6 +133,16 @@ def test_align_region_does_not_pair_across_a_stretch_of_other_words():
     assert min(pairs) == 100 and max(pairs) == 399
 
 
+def test_a_long_stretch_of_audio_whose_sentences_were_not_placed_is_found():
+    # sentences 4 and 5 lie between 3 and 6 in the text, and 20 s of audio between them
+    from libretto_tools.match import Placed, unplaced_holes
+
+    placed = [Placed(3, 1000, 1.0, 0, end=5000), Placed(6, 25000, 1.0, 0, end=30000),
+              Placed(7, 30000, 1.0, 0, end=33000), Placed(9, 36000, 1.0, 0, end=40000)]
+    assert unplaced_holes(placed, 10_000) == [(4, 5, 5000, 25000)]
+    assert unplaced_holes(placed, 2_000) == [(4, 5, 5000, 25000), (8, 8, 33000, 36000)]
+
+
 def test_sentences_whose_first_words_the_recogniser_gives_the_same_time_are_both_kept():
     # "My dear! I will fly at once": the recogniser timed "my", "dear" and "i" at one instant
     from libretto_tools.match import Placed, _monotone
