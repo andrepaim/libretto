@@ -100,13 +100,15 @@ Written by the matching tool for one recording and one edition. Nothing in it ha
 | Field | Meaning |
 |---|---|
 | `method` | `"A"`, `"B"` or `"C"` (proposal, section 7) |
-| `config` | Every setting and tool version that can change the result, including the recognition `<config>` used |
+| `config` | Every setting and tool version that can change the result: the recognition `<config>` used, its `engines`, and every threshold in `params` |
 | `edition` | `{ "text_sha256", "importer", "gutenberg_id" }` |
 | `recording` | `{ "librivox_id" }` |
 | `files` | One entry per audio file, in order (below) |
 | `unread` | Stretches of the edition no audio file was paired with, as `[first_sentence, last_sentence]` pairs |
 | `accepted` | `true` or `false`: whether the tool's own threshold accepts the recording |
 | `reasons` | Always present: an array of strings saying why the recording was not accepted, empty when it was. Audio files given out of order are reported here too |
+| `warnings` | Things worth a look that do not stop acceptance |
+| `order` | `{ "in_text_order", "text_order", "problems" }`: whether the audio files follow the order of the text |
 
 Each entry of `files`:
 
@@ -114,13 +116,16 @@ Each entry of `files`:
 |---|---|
 | `name`, `sha1` | The audio file; `name` is the file name as in the recording (2) |
 | `state` | `"matched"`, `"partly_matched"`, `"not_matched"` or `"no_book_text"` (a file that holds only a notice) |
-| `span` | `{ "first_sentence", "last_sentence" }`, or `null` |
-| `runner_up` | How the best place in the text compares with the second best, as the tool measures it |
+| `span` | `{ "first_sentence", "last_sentence" }`, the lowest and highest sentence placed in the file, or `null`. A file read out of book order is described by `regions` |
+| `regions` | One entry per stretch of text found in the file, with its score, match rate and whether it was accepted |
+| `runner_up` | `{ "score", "second", "ratio", "second_sentence" }`: how the best place in the text compares with the second best for the same audio. A small `ratio` means a clear winner |
 | `sentences` | In time order: `{ "id", "start_ms", "end_ms", "conf" }`. `conf` is between 0 and 1. A sentence the tool could not place is left out |
 | `audio_without_text` | `{ "start_ms", "end_ms", "kind", "conf" }`. `kind` is `"notice"`, `"closing"` or `"other"` |
 | `proposed_skips` | `{ "start_ms", "end_ms", "kind" }`. Only audio positively identified as a LibriVox notice. Audio that merely failed to match is never proposed |
 
-Rules: within a file, sentence times do not overlap and are in order. A sentence appears in at most one file.
+Rules: within a file, sentence times do not overlap and are in order. A sentence appears in at most one file. A sentence's `end_ms` reaches the next sentence's start when the pause between them is short. A proposed skip stops short of book text by a margin.
+
+The default file name is `timing/<recognition config>-<method>.json`. The matcher takes `--edition`, `--gutenberg-id`, `--out` and `--name`, so a control can be run against an altered edition without overwriting anything.
 
 ## 5. Prepared edition: `pack/<librivox_id>.edition-pack.json`
 
