@@ -78,6 +78,71 @@ def test_missing_audio(port):
     assert status == 404
 
 
+# --- playing decoded audio ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def decoder(tmp_path, monkeypatch):
+    """A stand-in for decode16k: 3 s of a ramp, 16 kHz mono."""
+    import struct
+
+    from libretto_tools import audio
+
+    binary = tmp_path / "decode16k"
+    binary.write_text("")
+    monkeypatch.setenv("LIBRETTO_DECODE16K", str(binary))
+    pcm = b"".join(struct.pack("<h", k % 20000) for k in range(48_000))
+    calls = []
+
+    def fake(path):
+        calls.append(path.name)
+        return audio.Decoded(pcm, 22_050, 1, 66_150)
+
+    monkeypatch.setattr(audio, "decode", fake)
+    return pcm, calls
+
+
+def test_an_mp3_is_played_as_the_decoded_wav(data, decoder):
+    import io
+    import wave
+
+    pcm, calls = decoder
+    with running_server(data) as port:
+        status, headers, body = request(port, "GET", "/play/4242/a.mp3")
+        assert status == 200 and headers["content-type"] == "audio/wav"
+        with wave.open(io.BytesIO(body)) as w:
+            assert w.getframerate() == 16_000 and w.readframes(w.getnframes()) == pcm
+        status, headers, part = request(port, "GET", "/play/4242/a.mp3", {"Range": "bytes=44-53"})
+        assert status == 206 and part == pcm[:10]
+        assert headers["content-range"] == f"bytes 44-53/{len(body)}"
+        status, headers, chunk = request(port, "GET", "/chunk/4242/a.mp3?start_ms=1000&end_ms=2000")
+        assert status == 200 and headers["x-start-ms"] == "1000"
+        with wave.open(io.BytesIO(chunk)) as w:
+            assert w.readframes(w.getnframes()) == pcm[32_000:64_000]
+        state = json.loads(request(port, "GET", "/api/label/4242")[2])
+        assert state["files"][0]["url"] == "/play/4242/a.mp3" and state["files"][0]["exact"] is True
+    assert calls == ["a.mp3"]  # decoded once, then kept
+
+
+def test_without_the_decoder_the_file_is_played_as_it_is(data, tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRETTO_DECODE16K", str(tmp_path / "not-built"))
+    with running_server(data) as port:
+        status, headers, body = request(port, "GET", "/play/4242/a.mp3")
+        assert status == 200 and body == AUDIO and headers["content-type"] == "audio/mpeg"
+        state = json.loads(request(port, "GET", "/api/label/4242")[2])
+        assert state["files"][0]["exact"] is False
+
+
+def test_a_wav_is_played_as_it_is(data, decoder):
+    _, calls = decoder
+    wav_path = data / "recordings" / "4242" / "audio" / "c.wav"
+    wav_path.write_bytes(b"RIFF....WAVE")
+    with running_server(data) as port:
+        status, _, body = request(port, "GET", "/play/4242/c.wav")
+        assert status == 200 and body == b"RIFF....WAVE"
+    assert calls == []
+
+
 # --- what may be served -----------------------------------------------------------------------
 
 EVIL = [

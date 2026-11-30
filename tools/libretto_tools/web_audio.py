@@ -1,18 +1,35 @@
-"""Audio helpers for the local server: byte ranges, and short excerpts for the waveform.
+"""Audio helpers for the local server: byte ranges, decoded audio to play, and short excerpts
+for the waveform.
+
+The label is the play position of the audio element, so the browser must play each moment at
+the time the tools give it. For WAV it does. For MP3 it does not after a jump: Chromium (and so
+Chrome and Edge) places a seek in an MP3 by estimate, and on the Crocodile recording the audio
+heard after a jump was 0 to 96 ms away from the position the element reported, different at
+every place. So the server plays an MP3 (or any format the project's decoder reads) as the WAV
+that decode16k makes of it, 16 kHz mono: the same samples, on the same time line, as the
+recognition and the timing files use. ``DecodedAudio`` keeps the last few of these in memory.
 
 The labelling page draws a waveform of the few seconds around the play position. A browser
 can decode a short piece of audio itself, but only if the piece is cut cleanly: for WAV a new
 header in front of the right samples, for MP3 whole frames. The server cuts the piece and says
 at what time in the file it starts, so the drawing lines up with what the audio element plays.
+When the decoded WAV exists the piece is cut from it; the MP3 cut is kept for when the decoder
+has not been built.
 """
 from __future__ import annotations
 
 import io
 import re
+import threading
 import wave
+from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+
+from . import audio as _audio
+
+AudioError = _audio.AudioError
 
 _RANGE = re.compile(r"^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$", re.IGNORECASE)
 
@@ -76,8 +93,15 @@ def excerpt(path: Path, start_ms: int, end_ms: int) -> tuple[bytes, float, str]:
     raise NoExcerpt(suffix)
 
 
-def _wav_excerpt(path: Path, start_ms: int, end_ms: int) -> tuple[bytes, float, str]:
-    with wave.open(str(path), "rb") as source:
+def wav_excerpt(wav: bytes, start_ms: int, end_ms: int) -> tuple[bytes, float, str]:
+    """``excerpt`` for a WAV file held in memory."""
+    start_ms = max(0, int(start_ms))
+    end_ms = max(start_ms + 1, min(int(end_ms), start_ms + EXCERPT_MAX_MS))
+    return _wav_excerpt(io.BytesIO(wav), start_ms, end_ms)
+
+
+def _wav_excerpt(path, start_ms: int, end_ms: int) -> tuple[bytes, float, str]:
+    with wave.open(path if isinstance(path, io.IOBase) else str(path), "rb") as source:
         rate = source.getframerate()
         total = source.getnframes()
         first = min(total, start_ms * rate // 1000)
@@ -208,3 +232,64 @@ def _mp3_excerpt(path: Path, start_ms: int, end_ms: int) -> tuple[bytes, float, 
         handle.seek(begin)
         data = handle.read(finish - begin)
     return data, index.frame_time_ms(first), "audio/mpeg"
+
+
+# --- decoded audio to play ------------------------------------------------------------------
+
+
+def wav_bytes(pcm: bytes, rate: int = _audio.RATE) -> bytes:
+    """A whole WAV file (mono, 16-bit) holding ``pcm``."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as target:
+        target.setnchannels(1)
+        target.setsampwidth(2)
+        target.setframerate(rate)
+        target.writeframes(pcm)
+    return out.getvalue()
+
+
+class DecodedAudio:
+    """The audio files of the recordings as 16 kHz WAV made by decode16k, the last few in memory.
+
+    A file of 40 minutes takes about 77 MB and a second or two to decode. ``wav`` returns None
+    when the file is a WAV already (the browser seeks in it exactly), and raises
+    ``audio.AudioError`` when the decoder is missing or cannot read the file.
+    """
+
+    def __init__(self, keep: int = 3, decode=None):
+        self.keep = keep
+        self._decode = decode  # None: audio.decode, looked up when used
+        self._files: OrderedDict = OrderedDict()  # path -> (stat key, wav bytes)
+        self._lock = threading.Lock()
+        self._busy: dict[str, threading.Lock] = {}
+
+    @staticmethod
+    def needed(path: Path) -> bool:
+        return Path(path).suffix.lower() != ".wav"
+
+    @staticmethod
+    def available() -> bool:
+        return _audio.decoder_path().is_file()
+
+    def wav(self, path: Path) -> bytes | None:
+        path = Path(path)
+        if not self.needed(path):
+            return None
+        stat = path.stat()
+        key = (stat.st_size, stat.st_mtime_ns)
+        name = str(path)
+        with self._lock:
+            busy = self._busy.setdefault(name, threading.Lock())
+        with busy:  # one decoding of a file at a time; the others wait for it
+            with self._lock:
+                cached = self._files.get(name)
+                if cached and cached[0] == key:
+                    self._files.move_to_end(name)
+                    return cached[1]
+            data = wav_bytes((self._decode or _audio.decode)(path).pcm)
+            with self._lock:
+                self._files[name] = (key, data)
+                self._files.move_to_end(name)
+                while len(self._files) > self.keep:
+                    self._files.popitem(last=False)
+            return data
