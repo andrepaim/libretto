@@ -66,6 +66,8 @@ This is from store listings and web pages on 30 November 2026, not from using th
 | Storyteller (self-hosted) | Matches the user's own e-book and audiobook | Needs a server and the user's own files |
 | Lectern (Android) | Reads e-books aloud with sentence highlighting | Synthetic voice, not human narration |
 
+The Phase 0 desk check ([phase0-desk-checks.md](phase0-desk-checks.md), section 4) found this table incomplete. Mimesa, on Android, lists LibriVox recordings with "synced text highlighting", and HushBook can now follow a real e-book the user adds. Whether either shows the real text for the free catalog with no setup is not known from their listings. The hands-on look settles it.
+
 Read-along is therefore **not new**. What appears to be open on Android is the combination: the free catalog, the real text, no setup, no ads, open source, and an AI companion that runs on the user's own ChatGPT account. If the hands-on look in Phase 0 finds an Android app that already does all of that well, the proposal should be reconsidered.
 
 ## 4. Where the books come from
@@ -409,7 +411,7 @@ Three points are open and belong to the owner:
 | The field is not empty | Others do read-along | Hands-on comparison in Phase 0; compete on real text, free catalog and polish |
 | Two apps for one maintainer | Each fix twice | Record where copied code came from; shared-modules decision at Phase 6 |
 | GPL obligations are missed | Copied code carries them from the first shared build | Publish matching source with every build given to others |
-| The name | "Libretto" is a common word | Web search found no current app in this category; trademark registers not checked yet |
+| The name | "Libretto" is a common word, and the name is taken in this category: Google Play lists a reading and study app called "Libretto" under Books & Reference, and the App Store an e-book reader called "Libretto: Read & Study" (found on 30 November 2026, see [phase0-desk-checks.md](phase0-desk-checks.md), section 3) | The owner decides on the name before anything is published. The trademark registers still have to be searched by hand |
 
 ## 11. Plan
 
