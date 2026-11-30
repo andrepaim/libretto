@@ -9,7 +9,7 @@ These are the files the Phase 0 tools pass to each other. The plan they serve is
 - **Times** are whole milliseconds from the start of one audio file.
 - **Checksums** are lower-case hex.
 - **Identifiers** of blocks, sentences and words are their index in their array. They are stable for one source file and one importer version, and for nothing else.
-- An **audio file** is one file of a recording. It is not a chapter: the two LibriVox recordings of *The Crocodile* have 4 and 6 files for the same text, and their text (Project Gutenberg 40745) is a collection of several stories.
+- An **audio file** is one file of a recording. It is not a chapter: a file can hold part of a chapter or several, and the text of a recording can be one story inside a larger book, as *The Crocodile* is inside Project Gutenberg 40745, a collection of nine stories.
 
 ## Where files live
 
@@ -76,6 +76,7 @@ Written by the fetch tool. It records exactly what was downloaded, so that every
 | `fetched_at` | ISO 8601 date and time |
 | `files` | In listening order: `{ "index", "name", "url", "section_number", "section_title", "readers", "size", "sha1", "md5", "etag", "last_modified", "duration_ms", "ia_source", "ia_length", "librivox_playtime_s" }` |
 | `sources` | The addresses the catalog and file information were read from |
+| `librivox_num_sections` | The number of sections LibriVox states. It is not reliable (recording 16158 states 6 and has 4), so the files actually listed are what counts |
 
 `url` is the address LibriVox gives, before any redirect. `size`, `sha1` and `md5` are computed from the downloaded bytes and must equal what the Internet Archive's metadata service states; a difference is an error. `etag` and `last_modified` are the response headers of the download. `duration_ms` is measured from the samples the tools' own decoder produces, which can differ by a few milliseconds from what a phone's decoder reports. `ia_source` is the Archive's `"original"` or `"derivative"`.
 

@@ -136,8 +136,11 @@ def parse_librivox(response: dict) -> dict:
     sections = sorted(book.get("sections") or [], key=lambda s: int(s["section_number"]))
     if not sections:
         raise FetchError("the LibriVox record lists no sections")
-    if book.get("num_sections") not in (None, "") and int(book["num_sections"]) != len(sections):
-        raise FetchError(f"num_sections is {book['num_sections']} but {len(sections)} sections are listed")
+    # LibriVox's own count is not reliable: recording 16158 states 6 sections and lists 4, and the
+    # Internet Archive has 4 files. The listed sections are what gets fetched; the stated count is
+    # kept on record so a difference can be seen.
+    stated = book.get("num_sections")
+    stated = int(stated) if str(stated or "").isdigit() else None
     files, identifiers = [], set()
     for index, section in enumerate(sections):
         identifier, name = split_listen_url(section["listen_url"])
@@ -160,6 +163,7 @@ def parse_librivox(response: dict) -> dict:
         "url_text_source": book.get("url_text_source", ""),
         "url_iarchive": book.get("url_iarchive", ""),
         "ia_identifier": identifiers.pop(),
+        "librivox_num_sections": stated,
         "files": files,
     }
 
@@ -306,8 +310,12 @@ def fetch_recording(librivox_id: int, http=None, measure: Callable[[Path], int] 
         "ia_identifier": book["ia_identifier"],
         "fetched_at": _now(),
         "sources": {"librivox": api_url, "archive_metadata": meta_url},
+        "librivox_num_sections": book["librivox_num_sections"],
         "files": files,
     }
+    if book["librivox_num_sections"] not in (None, len(files)):
+        print(f"note: LibriVox states {book['librivox_num_sections']} sections but lists {len(files)}; "
+              f"fetched the {len(files)} listed", file=sys.stderr)
     path = out_dir / "recording.json"
     _write_json(path, record)
     return path

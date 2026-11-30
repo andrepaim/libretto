@@ -205,3 +205,12 @@ def test_known_models_are_the_multilingual_ones():
         "size": 77_691_713, "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"}
     assert fetch.MODELS["base"] == {
         "size": 147_951_465, "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"}
+
+
+def test_parse_librivox_keeps_a_wrong_stated_section_count_on_record():
+    # Recording 16158 states num_sections 6, lists 4 sections, and has 4 files at the Archive.
+    response = librivox_response()
+    response["books"][0]["num_sections"] = "6"
+    book = fetch.parse_librivox(response)
+    assert len(book["files"]) == 2
+    assert book["librivox_num_sections"] == 6
