@@ -196,6 +196,7 @@ def test_estimate_with_only_the_first_sentence_starts_there(book):
 def test_estimate_interpolates_by_word_count(book):
     labels = wl.new_labels(book, seed=1)
     label_boundaries(book, labels)
+    labels["items"] = [i for i in labels["items"] if i["kind"] != "file_middle"]
     b = ids_of_file(book, 1)
     sentences = book.edition["sentences"]
     w0, w1 = sentences[b[0]]["first_word"], sentences[b[-1]]["first_word"]
@@ -207,6 +208,54 @@ def test_estimate_interpolates_by_word_count(book):
     assert wl.estimate_start(book, labels, ids_of_file(book, 0)[3], 1) == 0
     assert wl.default_file(book, labels, b[7]) == 1
     assert wl.default_file(book, labels, ids_of_file(book, 2)[3]) is None
+
+
+def _line(book, sentence, a, b):
+    """The time of ``sentence`` on the line through the marked sentences a and b: (id, ms)."""
+    s = book.edition["sentences"]
+    w, wa, wb = (s[x]["first_word"] for x in (sentence, a[0], b[0]))
+    return round(a[1] + (w - wa) / (wb - wa) * (b[1] - a[1]))
+
+
+def _put_main(labels, sentence, time_ms):
+    """A main-list answer out of the list's order (the order rule is tested elsewhere)."""
+    labels["items"].append({"kind": "main", "file": "b.mp3", "sentence": sentence,
+                            "status": "marked", "time_ms": time_ms, "end_ms": None,
+                            "at": T0.isoformat(), "repeat_of": None})
+
+
+def test_estimate_goes_between_the_nearest_marked_sentences(book):
+    labels = wl.new_labels(book, seed=1)
+    label_boundaries(book, labels)
+    b = ids_of_file(book, 1)
+    middle = wl.boundaries(book, labels)[1]["middle_sentence"]
+    first, mid, last = (b[0], 2_000), (middle, 600_000), (b[-1], 1_190_000)
+    assert wl.estimate_start(book, labels, b[7], 1) == _line(book, b[7], first, mid)
+    assert wl.estimate_start(book, labels, b[-5], 1) == _line(book, b[-5], mid, last)
+    # a main-list answer becomes one more point; it is left out when its own sentence is asked
+    wl.begin_main(book, labels)
+    target = next(s for s in labels["main_order"] if b[0] + 5 < s < middle - 2)
+    _put_main(labels, target, 300_000)
+    marked = (target, 300_000)
+    assert wl.estimate_start(book, labels, target - 1, 1) == _line(book, target - 1, first, marked)
+    assert wl.estimate_start(book, labels, target + 1, 1) == _line(book, target + 1, marked, mid)
+    assert wl.estimate_start(book, labels, target, 1) == _line(book, target, first, mid)
+    # without the listener's own answers (the repeats): only the first and last
+    assert wl.estimate_start(book, labels, target + 1, 1, own_answers=False) == _line(
+        book, target + 1, first, last)
+
+
+def test_an_answer_out_of_order_is_not_used_for_the_estimate(book):
+    labels = wl.new_labels(book, seed=1)
+    label_boundaries(book, labels)
+    b = ids_of_file(book, 1)
+    middle = wl.boundaries(book, labels)[1]["middle_sentence"]
+    wl.begin_main(book, labels)
+    target = next(s for s in labels["main_order"] if b[0] + 5 < s < middle - 2)
+    # later in the text than the first, but marked after the middle: a slip, or a repeat read
+    _put_main(labels, target, 900_000)
+    assert wl.estimate_start(book, labels, target + 1, 1) == _line(
+        book, target + 1, (b[0], 2_000), (middle, 600_000))
 
 
 def test_estimate_uses_only_text_and_boundaries(book, tmp_path):
