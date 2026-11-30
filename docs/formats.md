@@ -177,3 +177,5 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.pack build <librivox_id> --timing <config>` and `pack validate <file>` | (1), (2), (4) | (5) |
 | `python -m libretto_tools.web` | (1), (2), (5), audio | (6); serves the labelling tool and the preview |
 | `python -m libretto_tools.score <librivox_id> --timing <config>` | (1), (4), (6) | a report |
+| `python -m libretto_tools.score <librivox_id> --pack` | (1), (5), (6) | a report |
+| `python -m libretto_tools.score decide <batch.json>` | the reports of a batch | the outcome of the rule |
