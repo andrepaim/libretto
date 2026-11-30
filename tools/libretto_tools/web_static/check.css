@@ -1,0 +1,32 @@
+.clock { margin-left: auto; font-size: 1rem; }
+.clock.paused { color: var(--warn); font-weight: 600; }
+.check { display: grid; grid-template-columns: minmax(0, 26em) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 900px) { .check { grid-template-columns: minmax(0, 1fr); } }
+.answers { list-style: none; padding: 0; margin: 8px 0; }
+.answers li { margin: 4px 0; }
+.answers button { width: 100%; text-align: left; display: flex; gap: 8px; align-items: baseline; }
+.answers button kbd { flex: none; }
+.answers button.given { outline: 2px solid var(--accent); }
+.question { font-weight: 600; }
+.progress { height: 6px; background: var(--wave-bg); border-radius: 3px; overflow: hidden; margin: 6px 0; }
+.progress div { height: 100%; background: var(--accent); width: 0; }
+.where { font: 0.9rem ui-monospace, Consolas, monospace; }
+.inskip { color: var(--warn); font-weight: 600; }
+.phone { max-width: 34em; margin: 0 auto; font-size: 1.1rem; line-height: 1.65; }
+.phone p { margin: 0 0 0.8em; }
+.phone h2 { font-size: 1.2rem; margin: 0.8em 0 0.5em; }
+.s { border-radius: 3px; transition: background-color 0.12s; }
+.s.now { background: var(--now); }
+.s.untimed { color: var(--muted); }
+.s.removed { outline: 2px dashed var(--mark); outline-offset: 1px; }
+.s.focus { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.status-list { font-size: 0.8rem; display: flex; flex-wrap: wrap; gap: 3px; margin: 8px 0; }
+.status-list span { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.status-list span.done { background: var(--wave-bg); }
+.status-list span.bad { border-color: var(--bad); color: var(--bad); }
+.status-list span.current { outline: 2px solid var(--accent); }
+.verdict-accepted { color: var(--ok); }
+.verdict-rejected { color: var(--bad); }
+.overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; z-index: 5; }
+.overlay .panel { max-width: 30em; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }

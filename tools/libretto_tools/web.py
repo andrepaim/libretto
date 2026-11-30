@@ -8,6 +8,9 @@ It listens on 127.0.0.1 only. Pages:
 - /label/    the labelling tool (formats.md section 6). It reads the edition, recording.json
              and the audio, and nothing a matching method wrote.
 - /preview/  plays a prepared edition, or a timing file with its edition, with the text.
+- /check/    the checklist (docs/checklist.md) for one recording and one timing file; it writes
+             the review record (formats.md section 7). Like the labelling tool, it never reads
+             a labels file.
 
 What it serves, and nothing else: the files in web_static/, the audio files of a recording
 (with byte ranges, so the browser can seek), the same files decoded to WAV for playing (see
@@ -32,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import paths, web_audio, web_labels, web_preview
+from . import paths, web_audio, web_check, web_labels, web_preview
 from .web_labels import LabelError, valid_id
 
 STATIC_DIR = Path(__file__).resolve().parent / "web_static"
@@ -43,7 +46,7 @@ CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json",
 }
-PAGES = {"label": "label.html", "preview": "preview.html"}
+PAGES = {"label": "label.html", "preview": "preview.html", "check": "check.html"}
 CHUNK = 64 * 1024
 
 
@@ -58,6 +61,7 @@ class App:
         self.editions = dict(editions or {})
         self.decoded = web_audio.DecodedAudio()
         self._books: dict = {}
+        self._checks: dict = {}
         self._lock = threading.Lock()
         self._decode_failed: set[str] = set()
 
@@ -105,8 +109,39 @@ class App:
     def play_url(self, librivox_id: str, name: str) -> str:
         return f"/play/{quote(str(librivox_id), safe='')}/{quote(name, safe='')}"
 
+    def check_store(self, librivox_id: str, config: str) -> web_check.CheckStore:
+        if not valid_id(librivox_id) or not valid_id(config):
+            raise NotFound
+        timing = self.data_dir / "recordings" / librivox_id / "timing" / f"{config}.json"
+        recording = self.data_dir / "recordings" / librivox_id / "recording.json"
+        if not timing.is_file() or not recording.is_file():
+            raise NotFound
+        # Reading the edition is slow; keep the store while its inputs are unchanged.
+        key = (timing.stat().st_mtime_ns, timing.stat().st_size, recording.stat().st_mtime_ns)
+        with self._lock:
+            cached = self._checks.get((librivox_id, config))
+        if cached and cached[0] == key:
+            store = cached[1]
+            edition = self.data_dir / "texts" / str((store.timing.get("edition") or {}).get("gutenberg_id")) / "edition.json"
+            if edition.is_file() and edition.stat().st_mtime_ns == cached[2]:
+                return store
+        store = web_check.CheckStore(self.data_dir, librivox_id, config)
+        edition = self.data_dir / "texts" / str((store.timing.get("edition") or {}).get("gutenberg_id")) / "edition.json"
+        with self._lock:
+            self._checks[(librivox_id, config)] = (key, store, edition.stat().st_mtime_ns)
+        return store
+
+    def check_state(self, store) -> dict:
+        state = store.state()
+        lid = str(store.librivox_id)
+        for f in state["files"]:
+            f["url"] = self.play_url(lid, f["name"])
+            f["exact"] = self.exact(f["name"], lid)
+        return state
+
     def label_state(self, store) -> dict:
         state = web_labels.page_state(store.book, store.load())
+        state["remap"] = store.remap
         lid = str(store.book.librivox_id)
         for f in state["files"]:
             f["url"] = self.play_url(lid, f["name"])
@@ -381,6 +416,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"start_ms": web_labels.estimate_start(
                     store.book, labels, sentence, file_index)}, head=head)
             raise NotFound
+        if parts == ["check"]:
+            return self._json({"checks": web_check.list_checks(app.data_dir)}, head=head)
+        if len(parts) in (3, 4) and parts[0] == "check":
+            store = app.check_store(parts[1], parts[2])
+            if len(parts) == 3:
+                return self._json(app.check_state(store), head=head)
+            if parts[3] == "text":
+                return self._json(store.text(), head=head)
+            raise NotFound
         if parts == ["preview"]:
             return self._json({"previews": web_preview.list_previews(app.data_dir)}, head=head)
         if len(parts) == 3 and parts[0] == "preview" and parts[2] == "pack":
@@ -397,14 +441,16 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length) if 0 < length <= 1_000_000 else b""
         if content_type != "application/json":
             return self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "send JSON")
-        if len(parts) != 4 or parts[:1] != ["api"] or parts[1] != "label":
-            raise NotFound
         try:
             payload = json.loads(body or b"{}")
         except ValueError:
             raise LabelError("the request is not valid JSON")
         if not isinstance(payload, dict):
             raise LabelError("the request is not a JSON object")
+        if len(parts) == 5 and parts[:2] == ["api", "check"]:
+            return self._post_check(parts[2], parts[3], parts[4], payload)
+        if len(parts) != 4 or parts[:1] != ["api"] or parts[1] != "label":
+            raise NotFound
         store = self.app.store(parts[2])
         action = parts[3]
         if action == "start":
@@ -427,6 +473,20 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(self.app.label_state(store))
 
 
+    def _post_check(self, librivox_id, config, action, payload):
+        store = self.app.check_store(librivox_id, config)
+        if action == "start":
+            store.start()
+        elif action == "answer":
+            store.answer(payload.get("index"), payload.get("answer"), payload.get("session"),
+                         payload.get("events") or [])
+        elif action == "events":
+            store.events(payload.get("session"), payload.get("events") or [])
+        else:
+            raise NotFound
+        return self._json(self.app.check_state(store))
+
+
 def _int_arg(query, name) -> int:
     try:
         return int(query[name][0])
@@ -447,7 +507,7 @@ def make_server(data_dir: Path, port: int = 8765, static_dir: Path = STATIC_DIR,
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m libretto_tools.web",
-        description="Serve the labelling tool and the preview on this computer only.")
+        description="Serve the labelling tool, the preview and the check page on this computer only.")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data", type=Path, help="the data directory (default: $LIBRETTO_DATA "
                                                    "or data/ in the repository)")
@@ -485,6 +545,7 @@ def main(argv=None) -> int:
               "to a tenth of a second after a jump. Do not label like this.")
     print(f"Labelling tool: http://localhost:{port}/label/")
     print(f"Preview:        http://localhost:{port}/preview/")
+    print(f"Check:          http://localhost:{port}/check/")
     print("Stop with Ctrl+C.", flush=True)
     try:
         server.serve_forever()

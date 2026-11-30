@@ -36,6 +36,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .label_ids import LabelMapError, map_labels, stamp
+
 FORMAT = 1
 TOOL = "libretto_tools.web 0.1.0"
 MAIN_NEEDED = 30
@@ -136,6 +138,7 @@ def new_labels(book: Book, seed) -> dict:
         "tool": TOOL,
         "librivox_id": book.librivox_id,
         "text_sha256": book.edition["text_sha256"],
+        "importer": book.edition.get("importer"),
         "seed": seed,
         "main_order": None,
         "passage": None,
@@ -179,8 +182,11 @@ class LabelStore:
         self.book = book
         self.path = Path(data_dir) / "labels" / f"{book.librivox_id}.json"
         self.lock = LabelStore._locks.setdefault(str(self.path), threading.Lock())
+        self.remap = None  # what carrying the labels to this edition's importer did, if anything
 
     def load(self) -> dict | None:
+        """The labels, on this edition's sentence identifiers (label_ids): labels made with another
+        importer version are carried over by their sentences' start offsets."""
         labels = load_labels(self.path)
         if labels is None:
             return None
@@ -189,7 +195,25 @@ class LabelStore:
         if labels.get("text_sha256") != self.book.edition["text_sha256"]:
             raise LabelError(f"{self.path.name} was made for a different version of the text; "
                              "it cannot be continued with this edition")
+        try:
+            labels, report = map_labels(labels, self.book.edition)
+        except LabelMapError as error:
+            raise LabelError(str(error)) from None
+        if report["remapped"]:
+            self.remap = report
+            if labels.get("main_order") is not None:
+                force = answers_in_force(labels)
+                for lost in report["unmapped"]:
+                    if lost["kind"] in BOUNDARY_KINDS and (lost["kind"], lost["file"]) not in force:
+                        which = "first" if lost["kind"] == "file_first" else "last"
+                        raise LabelError(
+                            f"The {which} sentence labelled in {lost['file']} starts no sentence with importer "
+                            f"{report['to']}, and the main list was drawn from it, so these labels cannot be "
+                            "continued. They can still be scored; to go on labelling, start a new labels file.")
         return labels
+
+    def save(self, labels: dict) -> None:
+        save_labels(self.path, stamp(labels, self.book.edition))
 
     def _change(self, action):
         with self.lock:
@@ -197,7 +221,7 @@ class LabelStore:
             if labels is None:
                 raise LabelError("labelling has not been started for this recording")
             result = action(labels)
-            save_labels(self.path, labels)
+            self.save(labels)
             return labels, result
 
     def start(self, seed, now=None) -> dict:
@@ -209,7 +233,7 @@ class LabelStore:
                 return labels
             labels = new_labels(self.book, seed)
             labels["started_at"] = _iso(now or _now())
-            save_labels(self.path, labels)
+            self.save(labels)
             return labels
 
     def answer(self, answer: dict, now=None) -> dict:
@@ -245,8 +269,8 @@ def answers_in_force(labels: dict) -> dict:
     """{question: item index} of the last first-time answer to each question."""
     result = {}
     for index, item in enumerate(labels["items"]):
-        if item.get("repeat_of") is not None:
-            continue
+        if item.get("repeat_of") is not None or item.get("unmapped"):
+            continue  # an unmapped label answers nothing on this edition (label_ids)
         key = _question(item)
         if key is not None:
             result[key] = index
@@ -558,7 +582,7 @@ def _repeat_progress(labels: dict):
     if order is None:
         return None, 0
     answered = {i["repeat_of"] for i in labels["items"] if i.get("repeat_of") is not None}
-    remaining = [i for i in order if i not in answered]
+    remaining = [i for i in order if i not in answered and not labels["items"][i].get("unmapped")]
     return (remaining[0] if remaining else None), len(order) - len(remaining)
 
 
@@ -658,6 +682,8 @@ def _check_repeat(labels, kind, file, sentence, repeat_of):
     if order is None or repeat_of not in order:
         raise LabelError("that is not one of the repeats")
     original = labels["items"][repeat_of]
+    if original.get("unmapped"):
+        raise LabelError("that label starts no sentence of this edition, so it cannot be repeated")
     if kind != original["kind"] or file != original["file"]:
         raise LabelError("a repeat answers the same question as the original")
     if kind not in BOUNDARY_KINDS and sentence != original["sentence"]:

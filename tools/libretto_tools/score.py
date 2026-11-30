@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from . import paths
+from .label_ids import LabelMapError, for_scoring, map_labels
 from .pack import tool_version
 from .score_measures import (
     Placement,
@@ -76,11 +77,13 @@ def score_work(
             "transcript": transcript_difference(edition, recognitions, dict(placement.spans)),
             "repeats": None,
         }
-    if labels.get("text_sha256") != edition.get("text_sha256"):
-        raise ScoreError(
-            f"The labels were made on text {labels.get('text_sha256')}, the edition is "
-            f"{edition.get('text_sha256')}: they do not belong together."
-        )
+    # Labels name sentences of the importer they were made with; carry them to this edition's
+    # identifiers by their start offsets, and leave out those that start no sentence any more.
+    try:
+        mapped, remap = map_labels(labels, edition)
+    except LabelMapError as error:
+        raise ScoreError(str(error)) from None
+    labels = for_scoring(mapped)
     report = {
         "format": 1,
         "tool": {"name": "libretto_tools.score", "version": tool_version()},
@@ -88,7 +91,8 @@ def score_work(
         "librivox_id": labels.get("librivox_id"),
         "text_sha256": edition.get("text_sha256"),
         "source": source or {"kind": placement.source if placement else "labels only"},
-        "labels": {"items": len(labels.get("items") or [])},
+        "labels": {"items": len(labels.get("items") or []), "importer": remap["from"],
+                   "remapped": remap["remapped"], "unmapped": remap["unmapped"]},
         "main": None,
         "passage": None,
         "placement": None,
@@ -193,6 +197,16 @@ def summary(report: dict) -> str:
     if report.get("labels", True) is None:
         lines.append("No labels: only the transcript difference was measured.")
         return "\n".join(lines)
+    remap = report.get("labels") or {}
+    if remap.get("remapped"):
+        lines.append(
+            f"The labels were made with importer {remap.get('importer')} and were carried to this edition's "
+            "sentences by their start offsets"
+            + (f"; {len(remap['unmapped'])} label(s) no longer start a sentence and are not scored: "
+               + ", ".join(f"item {u['item']} ({u['kind']}, sentence {u['sentence']})" for u in remap["unmapped"])
+               if remap.get("unmapped") else "")
+            + "."
+        )
     repeats = report["repeats"]
     if repeats["repeats"]:
         lines.append(
