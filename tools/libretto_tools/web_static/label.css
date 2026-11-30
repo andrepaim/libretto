@@ -1,0 +1,34 @@
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.player-panel { position: sticky; top: 8px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0; }
+.row .gap { flex: 1; }
+.time { font-size: 1.1rem; margin-left: auto; }
+canvas.wave { width: 100%; height: 120px; display: block; border-radius: var(--radius); cursor: crosshair; margin: 6px 0; }
+.stages { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.stages button { text-align: left; padding: 6px 10px; }
+.stages button .n { font-weight: 700; margin-right: 4px; }
+.stages button .s { display: block; font-size: 0.8rem; color: var(--muted); }
+.stages button.here { border-color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
+.context { border-left: 3px solid var(--line); padding-left: 10px; margin: 8px 0; }
+.context .sent { padding: 2px 4px; border-radius: 4px; color: var(--muted); cursor: default; }
+.context .sent.target { color: var(--ink); background: var(--now); font-weight: 600; }
+.context .sent .id, .list .id { font: 0.75rem ui-monospace, Consolas, monospace; color: var(--muted); margin-right: 6px; }
+.chapter { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.results { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); margin: 6px 0; }
+.results div { padding: 4px 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.results div:hover, .results div.chosen { background: var(--was); }
+.results mark { background: var(--now); color: inherit; }
+.list { max-height: 420px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.list .item { display: grid; grid-template-columns: 7.5em 1fr; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.list .item.chosen { background: var(--now); }
+.list .item .when { font: 0.85rem ui-monospace, Consolas, monospace; }
+.answers button { margin-right: 6px; }
+.keys { columns: 2; column-gap: 18px; font-size: 0.85rem; padding: 0; margin: 6px 0 0; list-style: none; }
+.keys li { break-inside: avoid; margin: 2px 0; }
+@media (max-width: 600px) { .keys { columns: 1; } }
+.progress { font-size: 1.05rem; }
+.progress b { font-size: 1.2rem; }
+.files td.done { color: var(--ok); }
+details.about { margin-bottom: 12px; }
+details.about summary { cursor: pointer; color: var(--accent); }
