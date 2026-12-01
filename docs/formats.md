@@ -327,6 +327,29 @@ Written by `libretto_tools.survey` for the draw of `testset/<date>/survey.json` 
 
 `summary.json`: the counts of each outcome, the time of each step summed, the requests to each host, the sample of clear winners checked by hand, and each recording's outcome.
 
+## 12. Exploration set: `exploration/<date>/`
+
+Written by `libretto_tools.exploration` from catalog copy `<date>` (8) and, for the scan kind, the Internet Archive's metadata answers. The rule is written out in the module's docstring and repeated in `rule.text`; the report is [phase0-exploration.md](phase0-exploration.md). The recordings and Gutenberg texts themselves go to the usual `recordings/<librivox_id>/` and `texts/<gutenberg_id>/`, by the usual tools.
+
+`exploration.json`:
+
+| Field | Meaning |
+|---|---|
+| `rule` | `{ "version", "text", "max_seconds", "max_scan_lookups", "kinds", "test_librivox", "test_gutenberg", "test_titles", "next_librivox", "next_gutenberg", "play_genres", "poetry_collection_genres" }` |
+| `catalog` | `{ "date", "manifest_sha256", "records", "downloads_read_at" }` |
+| `steps` | `{ "name", "left" }` after each common condition |
+| `reasons` | Recording id (a string) -> the first common condition it fails |
+| `kinds` | One per kind, in the order of `rule.kinds`: `{ "kind", "steps", "count", "candidates", "chosen" }`, and for `archive_scan` also `lookups`. `steps` count what is left after each of the kind's conditions; `candidates` are the first ten left, in rank order, as in `chosen`; `chosen` is the LibriVox id taken, or `null`. `lookups`: `{ "librivox_id", "identifier", "ocr", "why" }` for each Archive item asked about, in order: the OCR file found, or why there is none |
+| `kind_reasons` | Kind -> recording id -> the first condition of that kind it fails |
+| `chosen` | The recordings taken, in kind order: `{ "kind", "librivox_id", "title", "language", "authors", "translators", "readers", "seconds", "sections", "downloads", "gutenberg_id", "url_text_source", "ia_identifier", "url_librivox", "genres" }`; the scan also has `scan_identifier`, `ocr_file` and `ocr_url` |
+
+Beside it:
+
+- `archive/<identifier>.metadata.json`: the Archive's metadata answer for each item looked up, byte for byte. An answer on disk is never asked for again, so the choice can be redone offline.
+- `scan/<identifier>/source.txt` and `source.json` (`url`, `identifier`, `size`, `sha256`, `etag`, `last_modified`, `fetched_at`): the scan's OCR text as fetched; `edition.json` if the importer accepted it; `import.json`: `{ "source", "importer", "imported", "error" }`, and `edition` (counts) and `checks` when it imported.
+- `logs/<librivox_id>.<NN>.<module>.log`: the output of each command `exploration run` ran, in order, with its exit status.
+- `evidence/<librivox_id>.summary.json` and `<librivox_id>.checked.json`: what `evidence summary` and `evidence checked` wrote (`--json`).
+
 ## Commands
 
 Each tool is one module, run from `tools/` with the project's virtual environment.
@@ -363,5 +386,9 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.survey run --date <date> [--only <id>] [--retry <outcome>] [--workers N]` | (9), mirrors, LibriVox, the Internet Archive, the importer, the recogniser, the matcher | (11), resuming what is finished; only the recordings of the draw. With `--workers` several recognitions run at once; requests and imports still go one at a time |
 | `python -m libretto_tools.survey report --date <date> [--markdown]` | (11) | `summary.json` (11); prints the counts and the table of `docs/phase0-survey.md` |
 | `python -m libretto_tools.survey show <librivox_id> --date <date>` | (11) | prints the recognised words against the text at the place found |
+| `python -m libretto_tools.exploration select --catalog <date>` | (8), the Archive's metadata for the scan kind's candidates (kept) | `exploration.json` (12) |
+| `python -m libretto_tools.exploration markdown\|commands --catalog <date>` | (12) | prints the tables of `docs/phase0-exploration.md`, or the commands run on each recording |
+| `python -m libretto_tools.exploration run <kind> --catalog <date>` | (12) and what the commands read | runs `prepare`, `check` and `evidence` on the kind's recording, logs in (12) |
+| `python -m libretto_tools.exploration scan-text --catalog <date>` | (12), the Archive | the scan's OCR text and what the importer did with it (12) |
 | `python -m libretto_tools.archive_check servers <librivox_id> ...` | (2), the Archive's metadata and storage servers | (10) |
 | `python -m libretto_tools.archive_check derivatives --catalog <date> --exclude <testset.json>` | (8), the Archive's metadata | (10) |
