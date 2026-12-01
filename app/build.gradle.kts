@@ -1,0 +1,96 @@
+// The Android app. Build setup adapted from DistillPod's app/build.gradle.kts at commit
+// 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only): the same plugins, SDK levels, Java 17
+// and library versions, without anything Libretto does not use yet.
+import libretto.gradle.BundleFilesTask
+import libretto.gradle.BundlePackTask
+
+plugins {
+    id("com.android.application")
+    kotlin("android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    // bundlePack: copies the prepared edition named by -PlibrettoPack or LIBRETTO_PACK into the assets.
+    id("libretto.bundled-pack")
+}
+
+// The repository's licence and notices ship inside the app, copied from the one copy at the root.
+val bundleLicences = tasks.register<BundleFilesTask>("bundleLicences") {
+    files.from(rootProject.file("LICENSE"), rootProject.file("THIRD_PARTY_NOTICES.md"))
+    folder.set("licenses")
+    outputDir.set(layout.buildDirectory.dir("generated/libretto/licence-assets"))
+}
+
+android {
+    namespace = "io.github.andrepaim.libretto"
+    compileSdk = 36
+
+    defaultConfig {
+        // proposal.md section 12: the recommended ID; it becomes permanent only on Google Play.
+        applicationId = "io.github.andrepaim.libretto"
+        minSdk = 29
+        targetSdk = 35
+        versionCode = providers.gradleProperty("librettoVersionCode").get().toInt()
+        versionName = providers.gradleProperty("librettoVersionName").get()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildTypes {
+        getByName("release") {
+            isDebuggable = false
+            isMinifyEnabled = false
+        }
+    }
+
+    // The tiny pack written for the tests is also an asset of the instrumented tests' own APK.
+    sourceSets.getByName("androidTest").assets.srcDir("src/test/resources")
+
+    buildFeatures { compose = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    testOptions { unitTests.isReturnDefaultValues = false }
+    packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(tasks.named<BundlePackTask>("bundlePack"), BundlePackTask::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(bundleLicences, BundleFilesTask::outputDir)
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    // The theme test reads design/mockups/assets/tokens.css in place.
+    systemProperty("libretto.repoRoot", rootProject.projectDir.absolutePath)
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
+dependencies {
+    implementation(project(":importer"))
+    implementation(project(":core"))
+
+    implementation(platform("androidx.compose:compose-bom:2026.06.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    // org.json is part of Android; the JVM tests need the real classes, not the SDK's stubs.
+    testImplementation("org.json:json:20240303")
+
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.06.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}

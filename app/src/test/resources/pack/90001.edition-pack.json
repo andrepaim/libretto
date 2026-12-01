@@ -1,0 +1,276 @@
+{
+ "format": 1,
+ "version": 1,
+ "tool": {
+  "name": "libretto_tools.pack",
+  "version": "0.1.0"
+ },
+ "recording": {
+  "librivox_id": 90001,
+  "ia_identifier": "lantern_example_librivox",
+  "files": [
+   {
+    "name": "lantern_01_example_64kb.mp3",
+    "size": 1200000,
+    "sha1": "fe05bcdcdc4928012781a5f1a2a77cbb5398e106",
+    "duration_ms": 150000,
+    "etag": "\"5797-1\""
+   },
+   {
+    "name": "lantern_02_example_64kb.mp3",
+    "size": 800000,
+    "sha1": "ad782ecdac770fc6eb9a62e44f90873fb97fb26b",
+    "duration_ms": 95000,
+    "etag": null
+   }
+  ]
+ },
+ "text": {
+  "source_url": "https://aleph.pglaf.org/example/lantern.txt",
+  "source_sha256": "cf866abcd35db5958f2f4ad1ccdddaa678878a9ad403fdf194b914b052580011",
+  "importer": "0.3.0",
+  "text_sha256": "126ee8e273d5f1a1fbd8d4417a5caaa338ba8c9a78c68b986cc609ac70c5f91b",
+  "gutenberg_id": 90001,
+  "sentence_count": 9,
+  "included": true,
+  "start": 0,
+  "end": 267,
+  "included_sha256": "126ee8e273d5f1a1fbd8d4417a5caaa338ba8c9a78c68b986cc609ac70c5f91b",
+  "text": "THE LANTERN\n\nI\n\nThe lantern hung by the door. Nobody in the village could say who had lit it first.\n\nEach evening it burned a little brighter. The children said it was listening.\n\nII\n\nIn the spring a traveller came up the road. She stopped, read the sign, and smiled.",
+  "blocks": [
+   {
+    "id": 0,
+    "kind": "heading",
+    "start": 0,
+    "end": 11,
+    "chapter": 0
+   },
+   {
+    "id": 1,
+    "kind": "heading",
+    "start": 13,
+    "end": 14,
+    "chapter": 1
+   },
+   {
+    "id": 2,
+    "kind": "paragraph",
+    "start": 16,
+    "end": 99,
+    "chapter": 1
+   },
+   {
+    "id": 3,
+    "kind": "paragraph",
+    "start": 101,
+    "end": 178,
+    "chapter": 1
+   },
+   {
+    "id": 4,
+    "kind": "heading",
+    "start": 180,
+    "end": 182,
+    "chapter": 2
+   },
+   {
+    "id": 5,
+    "kind": "paragraph",
+    "start": 184,
+    "end": 267,
+    "chapter": 2
+   }
+  ],
+  "chapters": [
+   {
+    "id": 0,
+    "title": "THE LANTERN",
+    "start": 0,
+    "end": 267,
+    "level": 1
+   },
+   {
+    "id": 1,
+    "title": "I",
+    "start": 13,
+    "end": 178,
+    "level": 2
+   },
+   {
+    "id": 2,
+    "title": "II",
+    "start": 180,
+    "end": 267,
+    "level": 2
+   }
+  ],
+  "sentences": [
+   {
+    "id": 0,
+    "start": 0,
+    "end": 11,
+    "block": 0,
+    "first_word": 0,
+    "last_word": 1
+   },
+   {
+    "id": 1,
+    "start": 13,
+    "end": 14,
+    "block": 1,
+    "first_word": 2,
+    "last_word": 2
+   },
+   {
+    "id": 2,
+    "start": 16,
+    "end": 45,
+    "block": 2,
+    "first_word": 3,
+    "last_word": 8
+   },
+   {
+    "id": 3,
+    "start": 46,
+    "end": 99,
+    "block": 2,
+    "first_word": 9,
+    "last_word": 19
+   },
+   {
+    "id": 4,
+    "start": 101,
+    "end": 142,
+    "block": 3,
+    "first_word": 20,
+    "last_word": 26
+   },
+   {
+    "id": 5,
+    "start": 143,
+    "end": 178,
+    "block": 3,
+    "first_word": 27,
+    "last_word": 32
+   },
+   {
+    "id": 6,
+    "start": 180,
+    "end": 182,
+    "block": 4,
+    "first_word": 33,
+    "last_word": 33
+   },
+   {
+    "id": 7,
+    "start": 184,
+    "end": 227,
+    "block": 5,
+    "first_word": 34,
+    "last_word": 42
+   },
+   {
+    "id": 8,
+    "start": 228,
+    "end": 267,
+    "block": 5,
+    "first_word": 43,
+    "last_word": 49
+   }
+  ],
+  "notices": [
+   "*** START OF THE PROJECT GUTENBERG EBOOK 90001 ***",
+   "End of the Project Gutenberg EBook of The Lantern, by Ada Example",
+   "*** END OF THE PROJECT GUTENBERG EBOOK 90001 ***"
+  ]
+ },
+ "timing": {
+  "method": "C",
+  "config": "tiny-phone",
+  "files": [
+   {
+    "name": "lantern_01_example_64kb.mp3",
+    "state": "matched",
+    "sentences": [
+     {
+      "id": 0,
+      "start_ms": 20000,
+      "end_ms": 25000
+     },
+     {
+      "id": 1,
+      "start_ms": 26000,
+      "end_ms": 31000
+     },
+     {
+      "id": 2,
+      "start_ms": 32000,
+      "end_ms": 37000
+     },
+     {
+      "id": 3,
+      "start_ms": 38000,
+      "end_ms": 43000
+     },
+     {
+      "id": 4,
+      "start_ms": 44000,
+      "end_ms": 49000
+     },
+     {
+      "id": 5,
+      "start_ms": 50000,
+      "end_ms": 55000
+     }
+    ],
+    "skips": [
+     {
+      "start_ms": 0,
+      "end_ms": 18000,
+      "kind": "notice"
+     }
+    ]
+   },
+   {
+    "name": "lantern_02_example_64kb.mp3",
+    "state": "matched",
+    "sentences": [
+     {
+      "id": 6,
+      "start_ms": 15000,
+      "end_ms": 20000
+     },
+     {
+      "id": 7,
+      "start_ms": 21000,
+      "end_ms": 26000
+     },
+     {
+      "id": 8,
+      "start_ms": 27000,
+      "end_ms": 32000
+     }
+    ],
+    "skips": [
+     {
+      "start_ms": 0,
+      "end_ms": 12000,
+      "kind": "notice"
+     }
+    ]
+   }
+  ],
+  "unread": []
+ },
+ "review": {
+  "reviewed": true,
+  "checklist": "2",
+  "reviewed_at": "2026-12-01T12:00:00+00:00",
+  "minutes": 3.5,
+  "problems": [],
+  "verdict": "accepted",
+  "record_sha256": "713622c69c5bac90e0ac26804b9a13c66b7377fc02dc16c314deb5059fb4a120",
+  "refused_skips": [],
+  "restored": []
+ }
+}

@@ -20,3 +20,9 @@ local.properties
 
 # Agent worktrees
 /.claude/worktrees/
+
+# A prepared edition is copied into the app's build at build time (app/README.md), never into the
+# source tree; this catches one copied by hand.
+/app/src/main/assets/pack/
+*.edition-pack.json
+!/app/src/test/resources/pack/*.edition-pack.json

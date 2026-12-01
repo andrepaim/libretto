@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark of design/icon.svg: an open book in lapis with its lines cut out and the spoken line
+     lit. The group is the SVG's translate(54 55) scale(1.08) translate(-54 -55). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:pivotX="54" android:pivotY="55" android:scaleX="1.08" android:scaleY="1.08">
+        <path android:fillType="evenOdd"
+            android:pathData="M52.5 40.5C46 35.5 38 34.4 32 35.2Q28 35.8 28 39.8V67.8Q28 71.8 32 71.3C38 70.6 46 71.6 52.5 75Z M55.5 40.5C62 35.5 70 34.4 76 35.2Q80 35.8 80 39.8V67.8Q80 71.8 76 71.3C70 70.6 62 71.6 55.5 75Z M33.5 45h14a1.5 1.5 0 0 1 0 3h-14a1.5 1.5 0 0 1 0-3Z M33.5 52h14a1.5 1.5 0 0 1 0 3h-14a1.5 1.5 0 0 1 0-3Z M33.5 59h10a1.5 1.5 0 0 1 0 3h-10a1.5 1.5 0 0 1 0-3Z M61 45h14a1.5 1.5 0 0 1 0 3h-14a1.5 1.5 0 0 1 0-3Z M63.5 50.5h9a3.5 3.5 0 0 1 0 7h-9a3.5 3.5 0 0 1 0-7Z M61 61h10a1.5 1.5 0 0 1 0 3h-10a1.5 1.5 0 0 1 0-3Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear"
+                    android:startX="32" android:startY="32"
+                    android:endX="76" android:endY="78">
+                    <item android:offset="0" android:color="#FFCBD9FA" />
+                    <item android:offset="0.55" android:color="#FF8EADF0" />
+                    <item android:offset="1" android:color="#FF4B70C6" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#FFF6EFE2"
+            android:pathData="M63.5,51.5h9a2.5,2.5 0 0 1 0,5h-9a2.5,2.5 0 0 1 0,-5Z" />
+    </group>
+</vector>
