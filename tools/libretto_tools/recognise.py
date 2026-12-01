@@ -7,11 +7,17 @@ Writes recordings/<id>/recognition/<stem>.<config>.json (docs/formats.md, sectio
 Configurations:
   tiny-phone, base-phone   DistillPod's path: 120-second windows, each decoded from 2 seconds before its
                            start; segments moved to file time, clipped to the window, and the first one
-                           trimmed of words repeated from the previous 6 seconds. Greedy decoding, no
-                           context, at most 4 threads, the language given, CPU only.
+                           trimmed of words repeated from the previous 6 seconds. Greedy decoding, at
+                           most 4 threads, the language given, CPU only. Like the phone, nothing is
+                           carried from one window to the next (no_context), but inside a window each
+                           30-second piece is decoded with the text of the pieces before it as prompt
+                           (whisper.cpp's n_max_text_ctx, left at its default as the phone leaves it).
   base-phone-tokens        as base-phone, with per-token times.
   base-whole               the file in one run with the same decoding settings.
   base-whole-tokens        as base-whole, with per-token times.
+  ...-noprev               as the configuration without the suffix, without the previous text as
+                           prompt inside a run: whisper-cli -mc 0 (n_max_text_ctx 0), faster-whisper
+                           condition_on_previous_text False. Not what the phone does today.
   small-gpu, medium-gpu,   larger Whisper models for transcripts made ahead of time on a desktop:
   large-v3-turbo-gpu,      faster-whisper (CTranslate2) on an NVIDIA GPU in float16, the file in one
   large-v3-gpu             run, beam search of 5 with faster-whisper's usual fallback settings. Needs
@@ -67,7 +73,9 @@ class Config:
     mode: str  # "phone" or "whole"
     tokens: bool
     engine: str = ENGINE_NAME
-    previous_text: bool = True  # faster-whisper: condition each window on the text before it
+    # Decode each 30-second piece with the text decoded before it in the same run as prompt:
+    # faster-whisper's condition_on_previous_text; for whisper.cpp, False passes -mc 0.
+    previous_text: bool = True
 
 
 FASTER = "faster-whisper"
@@ -86,6 +94,12 @@ CONFIGS = {
     # punctuation for whole files (seen on recording 11117).
     "large-v3-turbo-gpu-noprev": Config("large-v3-turbo", "whole", False, FASTER, previous_text=False),
     "large-v3-gpu-noprev": Config("large-v3", "whole", False, FASTER, previous_text=False),
+    # Without the previous text inside a run, against repetition loops that carry on from one piece
+    # to the next and segment times that settle on whole seconds.
+    "tiny-phone-noprev": Config("tiny", "phone", False, previous_text=False),
+    "base-phone-tokens-noprev": Config("base", "phone", True, previous_text=False),
+    "base-whole-tokens-noprev": Config("base", "whole", True, previous_text=False),
+    "medium-gpu-noprev": Config("medium", "whole", False, FASTER, previous_text=False),
 }
 
 # LibriVox language names -> whisper language codes. Extend as needed.
@@ -295,29 +309,34 @@ def built_revision() -> str:
 class WhisperCli:
     """Runs whisper-cli on one clip at a time, with the settings of DistillPod's WhisperBridge.cpp:
     whisper_full_default_params(GREEDY) (best_of 5, temperature 0 with fallback step 0.2,
-    no_context), translate off, language given, at most 4 threads, CPU."""
+    no_context, n_max_text_ctx 16384), translate off, language given, at most 4 threads, CPU.
+    previous_text False adds -mc 0 (n_max_text_ctx 0), which the phone does not do."""
 
-    def __init__(self, binary: Path, model: Path, model_id: str, threads: int | None = None):
+    def __init__(self, binary: Path, model: Path, model_id: str, threads: int | None = None,
+                 previous_text: bool = True):
         self.binary = Path(binary)
         self.model = Path(model)
         self.model_id = model_id
         self.threads = threads or min(4, max(1, os.cpu_count() or 1))
+        self.previous_text = previous_text
         self._sha256: str | None = None
         self.last_args: list[str] = []
 
     @classmethod
-    def for_model(cls, model_id: str, log: Callable[[str], None] = lambda s: None) -> "WhisperCli":
+    def for_model(cls, model_id: str, log: Callable[[str], None] = lambda s: None,
+                  previous_text: bool = True) -> "WhisperCli":
         binary = audio.build_dir() / "bin" / "whisper-cli"
         if not binary.exists():
             raise RecognitionError(f"{binary} is missing; run tools/scripts/build_whisper.sh")
-        return cls(binary, fetch.fetch_model(model_id, log=log), model_id)
+        return cls(binary, fetch.fetch_model(model_id, log=log), model_id, previous_text=previous_text)
+
+    def _extra_flags(self, tokens: bool) -> list[str]:
+        return (["-ojf", "-dtw", self.model_id, "-nfa"] if tokens else []) + ([] if self.previous_text else ["-mc", "0"])
 
     def arguments(self, wav: Path, out_prefix: Path, language: str, tokens: bool) -> list[str]:
         args = [str(self.binary), "-m", str(self.model), "-f", str(wav), "-of", str(out_prefix),
                 "-l", language, "-t", str(self.threads), "-bs", "1", "-bo", "5", "-ng", "-np", "-oj"]
-        if tokens:
-            args += ["-ojf", "-dtw", self.model_id, "-nfa"]
-        return args
+        return args + self._extra_flags(tokens)
 
     def transcribe(self, pcm: bytes, language: str, tokens: bool) -> list[dict]:
         with tempfile.TemporaryDirectory(prefix="libretto-whisper-") as tmp:
@@ -351,7 +370,7 @@ class WhisperCli:
                 "logprob_thold": -1.0,
                 "no_speech_thold": 0.6,
                 "no_context": True,
-                "n_max_text_ctx": 16384,
+                "n_max_text_ctx": 16384 if self.previous_text else 0,
                 "suppress_blank": True,
                 "suppress_nst": False,
                 "translate": False,
@@ -361,7 +380,7 @@ class WhisperCli:
                 "token_timestamps": tokens,
                 "dtw": self.model_id if tokens else None,
                 "cli_flags": ["-l", "<language>", "-t", str(self.threads), "-bs", "1", "-bo", "5", "-ng", "-np", "-oj"]
-                + (["-ojf", "-dtw", self.model_id, "-nfa"] if tokens else []),
+                + self._extra_flags(tokens),
                 "audio_decoder": "decode16k: miniaudio (whisper.cpp examples/miniaudio.h) at the file's rate, "
                                  "channel mean, area-average resampling to 16 kHz as DistillPod's PcmWaveWriter",
             },
@@ -604,7 +623,10 @@ def recognise_recording(librivox_id: int, config_name: str, engine=None, decode=
             engine = FasterWhisper.for_model(
                 config.model, log=log, options=dict(FASTER_OPTIONS, condition_on_previous_text=config.previous_text))
         else:
-            engine = WhisperCli.for_model(config.model, log=log)
+            engine = WhisperCli.for_model(config.model, log=log, previous_text=config.previous_text)
+    elif getattr(engine, "previous_text", config.previous_text) != config.previous_text:
+        raise RecognitionError(f"the engine given {'uses' if engine.previous_text else 'does not use'} the previous "
+                               f"text as prompt, configuration {config_name} {'does' if config.previous_text else 'does not'}")
     written = []
     for f in files:
         path = rec_dir / "audio" / f["name"]
