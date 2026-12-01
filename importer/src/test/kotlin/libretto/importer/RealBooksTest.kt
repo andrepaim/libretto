@@ -6,18 +6,24 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * The structural rules and determinism on whatever real books have been downloaded into
- * `data/texts/<id>/source.txt` and `data/survey/<date>/texts/<id>/source.txt` (never committed).
- * Skipped when there are none.
+ * The structural rules and determinism on the real books the importer was built on: the seven
+ * tuning texts in `data/texts/<id>/source.txt` and the screening survey's texts in
+ * `data/survey/<date>/texts/<id>/source.txt` (never committed). Skipped when there are none.
+ *
+ * The list is explicit on purpose. `data/texts` also receives texts this test must not read:
+ * the Phase 0 test works, which nobody opens before the owner releases them, and texts the
+ * importer is known to refuse (the exploration set's).
  */
 class RealBooksTest {
+    private val tuningTexts = listOf("40745", "36034", "11", "84", "98", "1342", "1661")
+
     private val sources: List<File>
         get() {
             val root = System.getProperty("libretto.repoRoot") ?: return emptyList()
             val data = System.getenv("LIBRETTO_DATA")?.let { File(it) } ?: File(root, "data")
-            // The tuning texts, and the screening survey's texts (data/survey/<date>/texts/<id>/).
-            val dirs = listOf(File(data, "texts")) + (File(data, "survey").listFiles()?.map { File(it, "texts") } ?: emptyList())
-            return dirs.flatMap { d -> d.listFiles()?.map { File(it, "source.txt") }?.filter { it.isFile } ?: emptyList() }.sortedBy { it.path }
+            val tuning = tuningTexts.map { File(File(data, "texts"), it) }
+            val survey = File(data, "survey").listFiles()?.flatMap { File(it, "texts").listFiles()?.toList() ?: emptyList() } ?: emptyList()
+            return (tuning + survey).map { File(it, "source.txt") }.filter { it.isFile }.sortedBy { it.path }
         }
 
     @Test
