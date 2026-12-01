@@ -3,34 +3,49 @@
 # without labels on them (docs/formats.md, Commands). Nothing is recognised here: run
 # libretto_tools.recognise (or prepare) for each configuration first.
 #
-#   tools/scripts/tuning.sh <librivox_id> [config ...]
+#   tools/scripts/tuning.sh <librivox_id> [config ...] [--with config ...]
 #
 # Writes timing/tuning/<config>-<method>.json for methods A, B (configurations with token times)
 # and C, then timing/tuning/evidence-summary.json and evidence-checked.json. Method C keeps the
 # acoustic model's output in cache/emissions/, so a second run costs only the alignment.
-# Run from the repository root with LIBRETTO_DATA set, the venv in tools/.venv.
+# The configurations after --with are not matched again: their timings already in timing/tuning/
+# are put into the evidence with the new ones, before them.
+# Run from the repository root with LIBRETTO_DATA set, the venv in tools/.venv (or the
+# interpreter named by LIBRETTO_PYTHON).
 set -euo pipefail
 id=$1; shift
-configs=("$@")
+configs=(); with=()
+while [ $# -gt 0 ]; do
+  if [ "$1" = --with ]; then shift; with+=("$@"); break; fi
+  configs+=("$1"); shift
+done
 [ ${#configs[@]} -eq 0 ] && configs=(tiny-phone base-phone-tokens base-whole-tokens medium-gpu)
 cd "$(dirname "$0")/.."
+python=${LIBRETTO_PYTHON:-.venv/bin/python}
 data=${LIBRETTO_DATA:-../data}
 out="$data/recordings/$id/timing/tuning"
 mkdir -p "$out"
+methods_of() {  # fails for an unknown configuration
+  "$python" -c "from libretto_tools import recognise; print('A B C' if recognise.CONFIGS['$1'].tokens else 'A C')"
+}
 timings=()
+for config in "${with[@]}"; do
+  methods=$(methods_of "$config")
+  for method in $methods; do
+    [ -f "$out/$config-$method.json" ] || { echo "error: --with $config: $out/$config-$method.json is missing" >&2; exit 1; }
+    timings+=(--timing "$out/$config-$method.json")
+  done
+done
 for config in "${configs[@]}"; do
-  methods=(A C)
-  if .venv/bin/python -c "import sys; from libretto_tools import recognise; sys.exit(0 if recognise.CONFIGS['$config'].tokens else 1)"; then
-    methods=(A B C)
-  fi
-  for method in "${methods[@]}"; do
-    .venv/bin/python -m libretto_tools.match "$id" --method "$method" --recognition "$config" \
+  methods=$(methods_of "$config")
+  for method in $methods; do
+    "$python" -m libretto_tools.match "$id" --method "$method" --recognition "$config" \
       --out "$out/$config-$method.json" --emissions-cache
     timings+=(--timing "$out/$config-$method.json")
   done
 done
-.venv/bin/python -m libretto_tools.evidence summary "$id" "${timings[@]}" --json "$out/evidence-summary.json"
+"$python" -m libretto_tools.evidence summary "$id" "${timings[@]}" --json "$out/evidence-summary.json"
 checked=()
-for config in "${configs[@]}"; do checked+=(--timing "$out/$config-C.json"); done
-.venv/bin/python -m libretto_tools.evidence checked "$id" "${checked[@]}" "${timings[@]/--timing/--witness}" \
+for config in "${with[@]}" "${configs[@]}"; do checked+=(--timing "$out/$config-C.json"); done
+"$python" -m libretto_tools.evidence checked "$id" "${checked[@]}" "${timings[@]/--timing/--witness}" \
   --json "$out/evidence-checked.json"

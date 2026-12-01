@@ -386,6 +386,67 @@ def test_recognition_refuses_audio_whose_checksum_changed(tmp_path, monkeypatch)
                                       decode=lambda p: recognise.audio.Decoded(b"", 16000, 1, 0))
 
 
+# --- tools/scripts/tuning.sh, with a stand-in interpreter that logs what it is asked to run ---
+
+TUNING = recognise.paths.REPO_ROOT / "tools" / "scripts" / "tuning.sh"
+
+
+def run_tuning(tmp_path, *args):
+    import subprocess
+    import sys
+    log = tmp_path / "calls.txt"
+    stub = tmp_path / "python"
+    stub.write_text(f'#!/bin/bash\nif [ "$1" = -c ]; then exec {sys.executable} "$@"; fi\necho "$@" >> {log}\n')
+    stub.chmod(0o755)
+    out = tmp_path / "data" / "recordings" / "7" / "timing" / "tuning"
+    out.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(["bash", str(TUNING), "7", *args], capture_output=True, text=True,
+                            env={"PATH": "/usr/bin:/bin", "LIBRETTO_DATA": str(tmp_path / "data"),
+                                 "LIBRETTO_PYTHON": str(stub)})
+    calls = log.read_text().splitlines() if log.exists() else []
+    return result, calls, out
+
+
+def test_tuning_matches_the_configs_given_and_adds_existing_timings_with_with(tmp_path):
+    out = tmp_path / "data" / "recordings" / "7" / "timing" / "tuning"
+    out.mkdir(parents=True)
+    for name in ["tiny-phone-A", "tiny-phone-C", "base-whole-tokens-A", "base-whole-tokens-B", "base-whole-tokens-C"]:
+        (out / f"{name}.json").write_text("{}")
+    result, calls, out = run_tuning(tmp_path, "tiny-phone-noprev", "--with", "tiny-phone", "base-whole-tokens")
+    assert result.returncode == 0, result.stderr
+    matched = [c for c in calls if c.startswith("-m libretto_tools.match")]
+    assert matched == [f"-m libretto_tools.match 7 --method {m} --recognition tiny-phone-noprev "
+                       f"--out {out}/tiny-phone-noprev-{m}.json --emissions-cache" for m in "AC"]
+    [summary] = [c for c in calls if c.startswith("-m libretto_tools.evidence summary")]
+    timings = [f"{out}/{n}.json" for n in ["tiny-phone-A", "tiny-phone-C", "base-whole-tokens-A", "base-whole-tokens-B",
+                                           "base-whole-tokens-C", "tiny-phone-noprev-A", "tiny-phone-noprev-C"]]
+    assert summary == ("-m libretto_tools.evidence summary 7 " + " ".join(f"--timing {t}" for t in timings)
+                       + f" --json {out}/evidence-summary.json")
+    [checked] = [c for c in calls if c.startswith("-m libretto_tools.evidence checked")]
+    cs = [f"{out}/{n}-C.json" for n in ["tiny-phone", "base-whole-tokens", "tiny-phone-noprev"]]
+    assert checked == ("-m libretto_tools.evidence checked 7 " + " ".join(f"--timing {t}" for t in cs) + " "
+                       + " ".join(f"--witness {t}" for t in timings) + f" --json {out}/evidence-checked.json")
+
+
+def test_tuning_refuses_a_with_config_without_its_timings(tmp_path):
+    result, calls, _ = run_tuning(tmp_path, "tiny-phone-noprev", "--with", "tiny-phone")
+    assert result.returncode != 0 and "tiny-phone-A.json" in result.stderr
+    assert calls == []
+
+
+def test_tuning_refuses_an_unknown_config(tmp_path):
+    result, calls, _ = run_tuning(tmp_path, "no-such-config")
+    assert result.returncode != 0 and "no-such-config" in result.stderr
+    assert calls == []
+
+
+def test_tuning_without_configs_matches_the_usual_four(tmp_path):
+    result, calls, out = run_tuning(tmp_path)
+    assert result.returncode == 0, result.stderr
+    matched = [c.split()[6] for c in calls if c.startswith("-m libretto_tools.match")]
+    assert matched == ["tiny-phone"] * 2 + ["base-phone-tokens"] * 3 + ["base-whole-tokens"] * 3 + ["medium-gpu"] * 2
+
+
 def test_language_names_map_to_codes():
     assert recognise.language_code("English") == "en"
     assert recognise.language_code("Portuguese") == "pt"
