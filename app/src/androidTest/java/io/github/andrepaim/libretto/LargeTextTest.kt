@@ -1,0 +1,172 @@
+package io.github.andrepaim.libretto
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.data.ReadAlong
+import io.github.andrepaim.libretto.ui.MiniPlayer
+import io.github.andrepaim.libretto.ui.Resume
+import io.github.andrepaim.libretto.ui.book.BookScreen
+import io.github.andrepaim.libretto.ui.book.BookUiState
+import io.github.andrepaim.libretto.ui.book.PrimaryAction
+import io.github.andrepaim.libretto.ui.home.BookCard
+import io.github.andrepaim.libretto.ui.home.HomeScreen
+import io.github.andrepaim.libretto.ui.home.HomeUiState
+import io.github.andrepaim.libretto.ui.player.PlayerScreen
+import io.github.andrepaim.libretto.ui.player.PlayerUiState
+import io.github.andrepaim.libretto.ui.reader.ReaderScreen
+import io.github.andrepaim.libretto.ui.reader.ReaderUiState
+import io.github.andrepaim.libretto.ui.theme.LibrettoTheme
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Every screen in dark theme at twice the font size (more than Android 14's 200%, which grows
+ * large text less): every control fits the screen's width, keeps a 48 dp target, and no word of
+ * its label is cut or ellipsised.
+ */
+@RunWith(AndroidJUnit4::class)
+class LargeTextTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val card = BookCard(11117, "The Crocodile", "Fiodor Dostoievski", readAlongReady = true)
+    private val resume = Resume(1, 101_000, "“A capital idea!” he said…")
+
+    private fun show(content: @Composable () -> Unit) {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                LibrettoTheme(dark = true) { content() }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun checkControls(screen: String) {
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val minTarget = with(compose.density) { 47.5f * density }
+        val problems = mutableListOf<String>()
+        for (node in compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
+            val b = node.boundsInRoot
+            val name = describe(node)
+            if (b.left < root.left - 0.5f || b.right > root.right + 0.5f) problems += "$name sticks out of the screen: $b"
+            val target = node.touchBoundsInRoot
+            if (target.height < minTarget || target.width < minTarget) problems += "$name is smaller than 48 dp: $target"
+        }
+        val labels = SemanticsMatcher.keyIsDefined(SemanticsProperties.Text) and hasAnyAncestor(hasClickAction())
+        for (node in compose.onAllNodes(labels, useUnmergedTree = true).fetchSemanticsNodes()) {
+            val layout = layoutOf(node) ?: continue
+            val name = describe(node)
+            // didOverflowWidth compares with the width the paragraph was offered, not the width of
+            // its lines, so it flags text that fits; measure the lines instead.
+            val tooWide = (0 until layout.lineCount).any { layout.getLineRight(it) - layout.getLineLeft(it) > layout.size.width + 0.5f }
+            if (tooWide || layout.didOverflowHeight) problems += "$name does not fit its box (${layout.size}, ${layout.lineCount} lines)"
+            if ((0 until layout.lineCount).any { layout.isLineEllipsized(it) }) problems += "$name is ellipsised"
+            if (!node.boundsInRoot.isInside(root)) problems += "$name is outside the screen: ${node.boundsInRoot}"
+        }
+        assertTrue("$screen:\n" + problems.joinToString("\n"), problems.isEmpty())
+    }
+
+    private fun Rect.isInside(outer: Rect) = left >= outer.left - 0.5f && right <= outer.right + 0.5f
+
+    private fun layoutOf(node: SemanticsNode): TextLayoutResult? {
+        val action = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: return null
+        val results = mutableListOf<TextLayoutResult>()
+        action(results)
+        return results.firstOrNull()
+    }
+
+    private fun describe(node: SemanticsNode): String {
+        val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+        val description = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+        return "‘" + (text ?: description ?: "node ${node.id}") + "’"
+    }
+
+    @Test fun theCheckCatchesALabelThatIsCut() {
+        show {
+            androidx.compose.material3.Button(onClick = {}, modifier = androidx.compose.ui.Modifier.width(120.dp)) {
+                androidx.compose.material3.Text("Continue listening", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        val failure = runCatching { checkControls("A cut label") }.exceptionOrNull()
+        assertTrue("the check must fail on an ellipsised label", failure is AssertionError && failure.message!!.contains("ellipsised"))
+    }
+
+    @Test fun home() {
+        show {
+            HomeScreen(
+                HomeUiState.Ready(card, "Read by Reader A", resume, MiniPlayer(1, false, 0.1f)),
+                onOpenBook = {}, onResume = {}, onRead = {}, onOpenPlayer = {}, onTogglePlay = {},
+            )
+        }
+        checkControls("Home")
+    }
+
+    @Test fun homeWithoutABook() {
+        show { HomeScreen(HomeUiState.NoBook, {}, {}, {}, {}, {}) }
+        checkControls("Home without a book")
+    }
+
+    @Test fun bookPageInEachDownloadState() {
+        var download by mutableStateOf<DownloadState>(DownloadState.NotDownloaded)
+        show {
+            val state = BookUiState.Ready(
+                book = card, readers = listOf("Reader A"), readBy = "Read by Reader A", durationMs = 5_460_000, partCount = 4,
+                sizeBytes = 61_000_000, readAlong = ReadAlong.READY, download = download, resume = resume,
+                primary = if (download == DownloadState.NotDownloaded) PrimaryAction.DOWNLOAD else PrimaryAction.RESUME,
+            )
+            BookScreen(state, onBack = {}, onPrimary = {}, onRead = {})
+        }
+        for (each in listOf(DownloadState.NotDownloaded, DownloadState.Downloading(1, 4, 20_000_000, 61_000_000), DownloadState.Downloaded)) {
+            download = each
+            compose.waitForIdle()
+            checkControls("Book page, $each")
+        }
+    }
+
+    @Test fun player() {
+        show {
+            PlayerScreen(
+                PlayerUiState.Ready(
+                    book = card, readBy = "Read by Reader A", readAlong = ReadAlong.READY, partTitle = "Chapter One",
+                    partNumber = 1, partCount = 4, positionMs = 101_000, partDurationMs = 1_947_000, bookPositionMs = 101_000,
+                    bookDurationMs = 5_460_000, isPlaying = true, speed = 1f, download = DownloadState.Downloaded,
+                ),
+                onBack = {}, onTogglePlay = {}, onBack15 = {}, onForward30 = {}, onSeek = {}, onReadAlong = {},
+            )
+        }
+        checkControls("Player")
+    }
+
+    @Test fun reader() {
+        show {
+            ReaderScreen(
+                ReaderUiState.Ready("The Crocodile", "I", "THE CROCODILE", 1, 4, 101_000, 1_947_000, isPlaying = false),
+                onBack = {}, onTogglePlay = {}, onBack15 = {}, onForward30 = {}, onPreviousPart = {}, onNextPart = {},
+            )
+        }
+        checkControls("Reader")
+    }
+}

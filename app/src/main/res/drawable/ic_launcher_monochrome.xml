@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- design/icon-monochrome.svg: the same geometry in one colour, for Android 13 themed icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:pivotX="54" android:pivotY="55" android:scaleX="1.08" android:scaleY="1.08">
+        <path android:fillType="evenOdd" android:fillColor="#FFFFFFFF"
+            android:pathData="M52.5 40.5C46 35.5 38 34.4 32 35.2Q28 35.8 28 39.8V67.8Q28 71.8 32 71.3C38 70.6 46 71.6 52.5 75Z M55.5 40.5C62 35.5 70 34.4 76 35.2Q80 35.8 80 39.8V67.8Q80 71.8 76 71.3C70 70.6 62 71.6 55.5 75Z M33.5 45h14a1.5 1.5 0 0 1 0 3h-14a1.5 1.5 0 0 1 0-3Z M33.5 52h14a1.5 1.5 0 0 1 0 3h-14a1.5 1.5 0 0 1 0-3Z M33.5 59h10a1.5 1.5 0 0 1 0 3h-10a1.5 1.5 0 0 1 0-3Z M61 45h14a1.5 1.5 0 0 1 0 3h-14a1.5 1.5 0 0 1 0-3Z M63.5 50.5h9a3.5 3.5 0 0 1 0 7h-9a3.5 3.5 0 0 1 0-7Z M61 61h10a1.5 1.5 0 0 1 0 3h-10a1.5 1.5 0 0 1 0-3Z" />
+    </group>
+</vector>

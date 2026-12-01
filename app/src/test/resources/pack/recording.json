@@ -1,0 +1,54 @@
+{
+ "format": 1,
+ "librivox_id": 90001,
+ "title": "Lantern",
+ "language": "English",
+ "url_text_source": "https://www.gutenberg.org/ebooks/90001",
+ "ia_identifier": "lantern_example_librivox",
+ "fetched_at": "2026-12-01T10:00:00Z",
+ "files": [
+  {
+   "index": 0,
+   "name": "lantern_01_example_64kb.mp3",
+   "url": "https://www.archive.org/download/lantern_example_librivox/lantern_01_example_64kb.mp3",
+   "section_number": 1,
+   "section_title": "Chapter One",
+   "readers": [
+    "Reader A"
+   ],
+   "size": 1200000,
+   "sha1": "fe05bcdcdc4928012781a5f1a2a77cbb5398e106",
+   "md5": "ff1a088407dc12ef268e354d18689c5e",
+   "etag": "\"5797-1\"",
+   "last_modified": "Tue, 26 Jul 2016 15:45:28 GMT",
+   "duration_ms": 150000,
+   "ia_source": "derivative",
+   "ia_length": "2:30",
+   "librivox_playtime_s": 150
+  },
+  {
+   "index": 1,
+   "name": "lantern_02_example_64kb.mp3",
+   "url": "https://www.archive.org/download/lantern_example_librivox/lantern_02_example_64kb.mp3",
+   "section_number": 2,
+   "section_title": "Chapter Two",
+   "readers": [
+    "Reader A"
+   ],
+   "size": 800000,
+   "sha1": "ad782ecdac770fc6eb9a62e44f90873fb97fb26b",
+   "md5": "3011664e8e7702673040abf88cd8afc1",
+   "etag": null,
+   "last_modified": "Tue, 26 Jul 2016 15:45:28 GMT",
+   "duration_ms": 95000,
+   "ia_source": "derivative",
+   "ia_length": "2:30",
+   "librivox_playtime_s": 95
+  }
+ ],
+ "sources": [],
+ "librivox_num_sections": 2,
+ "files_listed": 2,
+ "partial": false,
+ "not_fetched": []
+}
