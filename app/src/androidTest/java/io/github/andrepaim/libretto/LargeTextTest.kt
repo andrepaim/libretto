@@ -17,6 +17,9 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.andrepaim.libretto.data.DownloadState
@@ -76,7 +79,10 @@ class LargeTextTest {
         for (node in compose.onAllNodes(labels, useUnmergedTree = true).fetchSemanticsNodes()) {
             val layout = layoutOf(node) ?: continue
             val name = describe(node)
-            if (layout.hasVisualOverflow) problems += "$name overflows its box"
+            // didOverflowWidth compares with the width the paragraph was offered, not the width of
+            // its lines, so it flags text that fits; measure the lines instead.
+            val tooWide = (0 until layout.lineCount).any { layout.getLineRight(it) - layout.getLineLeft(it) > layout.size.width + 0.5f }
+            if (tooWide || layout.didOverflowHeight) problems += "$name does not fit its box (${layout.size}, ${layout.lineCount} lines)"
             if ((0 until layout.lineCount).any { layout.isLineEllipsized(it) }) problems += "$name is ellipsised"
             if (!node.boundsInRoot.isInside(root)) problems += "$name is outside the screen: ${node.boundsInRoot}"
         }
@@ -96,6 +102,16 @@ class LargeTextTest {
         val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
         val description = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
         return "‘" + (text ?: description ?: "node ${node.id}") + "’"
+    }
+
+    @Test fun theCheckCatchesALabelThatIsCut() {
+        show {
+            androidx.compose.material3.Button(onClick = {}, modifier = androidx.compose.ui.Modifier.width(120.dp)) {
+                androidx.compose.material3.Text("Continue listening", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        val failure = runCatching { checkControls("A cut label") }.exceptionOrNull()
+        assertTrue("the check must fail on an ellipsised label", failure is AssertionError && failure.message!!.contains("ellipsised"))
     }
 
     @Test fun home() {

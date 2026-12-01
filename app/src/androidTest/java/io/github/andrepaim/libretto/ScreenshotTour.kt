@@ -41,38 +41,41 @@ class ScreenshotTour {
 
     private val pack get() = if (TestContainers.bundledPack.list().any { it.endsWith(".edition-pack.json") }) TestContainers.bundledPack else TestContainers.tinyPack
 
+    /** Generous: on an emulator without hardware acceleration the real pack takes half a minute to read. */
+    private val WAIT = 180_000L
+
     @Test fun tour() {
         assumeTrue("pass -e screenshots <name> to take screenshots", name != null)
 
         TestContainers.install(TestContainers.noPack)
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.waitUntilAtLeastOneExists(hasText("No book is installed"), 20_000)
+            compose.waitUntilAtLeastOneExists(hasText("No book is installed"), WAIT)
             shoot("home-nobook")
         }
 
         TestContainers.install(pack)
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.waitUntilAtLeastOneExists(hasTestTag("shelf-book"), 20_000)
+            compose.waitUntilAtLeastOneExists(hasTestTag("shelf-book"), WAIT)
             shoot("home-first")
         }
 
         TestContainers.install(pack, TestContainers.place(), downloadStepMs = 1_500)
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.waitUntilAtLeastOneExists(hasTestTag("mini-player"), 20_000)
+            compose.waitUntilAtLeastOneExists(hasTestTag("mini-player"), WAIT)
             shoot("home")
             compose.onNodeWithTag("shelf-book").performClick()
-            compose.waitUntilAtLeastOneExists(hasTestTag("recording"), 10_000)
+            compose.waitUntilAtLeastOneExists(hasTestTag("recording"), WAIT)
             shoot("book")
             compose.onNodeWithText("Download").performClick()
-            compose.waitUntilAtLeastOneExists(hasText("Downloading part 2", substring = true), 30_000)
+            compose.waitUntilAtLeastOneExists(hasText("Downloading part 2", substring = true), WAIT)
             shoot("book-downloading")
-            compose.waitUntilAtLeastOneExists(hasText("On this phone", substring = true), 60_000)
+            compose.waitUntilAtLeastOneExists(hasText("On this phone", substring = true), WAIT)
             shoot("book-downloaded")
             compose.onNodeWithText("Resume").performClick()
-            compose.waitUntilAtLeastOneExists(hasTestTag("player"), 10_000)
+            compose.waitUntilAtLeastOneExists(hasTestTag("player"), WAIT)
             shoot("player")
             compose.onNodeWithText("Read along").performClick()
-            compose.waitUntilAtLeastOneExists(hasTestTag("reader"), 10_000)
+            compose.waitUntilAtLeastOneExists(hasTestTag("reader"), WAIT)
             shoot("reader")
         }
     }
