@@ -1,0 +1,35 @@
+# Third-party notices
+
+Libretto's own code (the app in `app/`, the shared modules `importer/` and `core/`, the build logic in `gradle/build-logic/`, and the tools in `tools/`) is licensed under the **GNU General Public License, version 3 only** (GPL-3.0-only). The full text is in [LICENSE](LICENSE). Third-party components keep their own licences, listed below; their original copyright and licence notices remain authoritative.
+
+The Android app ships this file and `LICENSE` in its assets (`assets/licenses/`), copied from the repository root when it is built, so whoever receives the app also receives the notices.
+
+## Code and assets copied from DistillPod
+
+[DistillPod](https://github.com/andrepaim/distillpod) is Libretto's sibling app, by the same owner. Its app code, core and build scripts are GPL-3.0-only, and what is copied from it keeps those terms. Each copied or adapted part names its DistillPod commit in a header comment as well as here.
+
+| Part in Libretto | From DistillPod | Commit | How |
+|---|---|---|---|
+| `app/build.gradle.kts`, root `build.gradle.kts` | `app/build.gradle.kts`, `build.gradle.kts` | `8b204f715d3d175b49089420c0f31e17b79effee` (0.39.0-alpha.1) | Adapted: the same plugins, SDK levels, Java 17 and library versions, without the parts Libretto does not use |
+| `app/src/main/java/io/github/andrepaim/libretto/ui/theme/LibrettoTheme.kt` | `app/src/main/java/dev/distillpod/android/ui/theme/DistillTheme.kt`, `DistillColors.kt`, `DistillType.kt` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: every Material 3 role set explicitly, the shape scale, the type pair; Libretto's palette, light mode and reading type are new |
+| `app/src/main/res/drawable/ic_launcher_background.xml` | `app/src/main/res/drawable/ic_launcher_background.xml` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: the same radial ink plate, with the stops of `design/icon.svg` |
+| `app/src/main/res/font/*.ttf` | `app/src/main/res/font/*.ttf` | `8b204f715d3d175b49089420c0f31e17b79effee` | Copied unchanged. The fonts themselves are under the SIL Open Font License, below |
+| `.github/workflows/ci.yml` | `.github/workflows/ci.yml` | `8b204f715d3d175b49089420c0f31e17b79effee` | Rebuilt small: the same pinned actions and the JDK and SDK set-up |
+
+## Fonts
+
+- **Inter** and **Newsreader**: the interface and reading typefaces, bundled in `app/src/main/res/font/` under the SIL Open Font License 1.1. They are DistillPod's static instances (Inter 400/500/600/700, Newsreader 400/500/400 italic) subset to Latin, cut from the variable fonts in https://github.com/google/fonts (`ofl/inter`, `ofl/newsreader`). The licences ship in the app as `assets/licenses/Inter-OFL.txt` and `assets/licenses/Newsreader-OFL.txt`.
+
+## Libraries
+
+- **AndroidX and Jetpack Compose** (Activity, Lifecycle, Compose UI, Foundation and Material 3): Apache License 2.0, from their upstream Maven publications.
+- **Kotlin standard library and Kotlin coroutines**: Apache License 2.0, upstream JetBrains distributions.
+- **JUnit 4** (tests only): Eclipse Public License 1.0. **org.json** (JVM tests only; Android provides it at run time): the JSON License as published by JSON-java. Neither ships in the app.
+
+## Design
+
+The icon (`design/icon.svg`, `design/icon-monochrome.svg`), the palette and the mockups in `design/` were made for Libretto and are part of the project under the same licence. The mockups quote a few sentences of public-domain books.
+
+## Books and recordings
+
+No book text, audio, recognition output or prepared edition is part of the source distribution. A build may carry one prepared edition, copied from the builder's own `data/` folder at build time (see `app/README.md`); its text comes from Project Gutenberg and its timings from a LibriVox recording, both in the public domain in the USA.

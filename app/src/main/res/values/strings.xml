@@ -1,4 +1,68 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Libretto</string>
+
+    <!-- Controls -->
+    <string name="back">Back</string>
+    <string name="close_player">Close the player</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="resume">Resume</string>
+    <string name="read">Read</string>
+    <string name="download">Download</string>
+    <string name="read_along">Read along</string>
+    <string name="back_15">Back 15 seconds</string>
+    <string name="forward_30">Forward 30 seconds</string>
+    <string name="previous_part">Previous part</string>
+    <string name="next_part">Next part</string>
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="speed">Playback speed, %1$s</string>
+    <string name="contents">Contents</string>
+    <string name="text_size">Text size and theme</string>
+    <string name="more">More options</string>
+
+    <!-- Labels -->
+    <string name="label_read_along_ready">Read-along ready</string>
+    <string name="label_not_checked">Not checked</string>
+
+    <!-- Home -->
+    <string name="shelf_read_along_ready">Read-along ready</string>
+    <string name="shelf_your_book">Your book</string>
+    <string name="no_book_title">No book is installed</string>
+    <string name="no_book_body">This build was made without a prepared edition, so there is nothing to play or read. Build it again with LIBRETTO_PACK naming one; app/README.md says how.</string>
+    <string name="unreadable_title">The book that came with this build cannot be read</string>
+    <string name="mini_paused">Part %1$d · paused</string>
+    <string name="mini_playing">Part %1$d · playing</string>
+
+    <!-- Places -->
+    <string name="part_at">Part %1$d · %2$s</string>
+    <string name="your_place">Your place:</string>
+
+    <!-- Book page -->
+    <string name="recordings_count">Recordings · %1$d</string>
+    <string name="librivox_recording">LibriVox recording</string>
+    <string name="one_reader">one reader</string>
+    <string name="readers_count">%1$d readers</string>
+    <string name="parts_count">%1$d parts</string>
+    <string name="one_part">1 part</string>
+    <string name="not_downloaded">Not downloaded · %1$s</string>
+    <string name="downloading">Downloading part %1$d of %2$d</string>
+    <string name="downloading_checked">Downloading part %1$d of %2$d · %3$s checked</string>
+    <string name="parts_checked_one">part 1</string>
+    <string name="parts_checked_many">parts 1 to %1$d</string>
+    <string name="on_this_phone_size">On this phone · %1$s</string>
+    <string name="download_failed">Download failed: %1$s</string>
+
+    <!-- Player -->
+    <string name="now_playing">Now playing</string>
+    <string name="by_read_by">%1$s · read by %2$s</string>
+    <string name="read_by_lower">read by %1$s</string>
+    <string name="whole_book">Whole book · %1$d%% · %2$s left</string>
+    <string name="on_this_phone">On this phone</string>
+    <string name="status_not_downloaded">Not downloaded yet</string>
+    <string name="status_downloading">Downloading · %1$s of %2$s</string>
+
+    <!-- Reader -->
+    <string name="reader_text_pending">The text of the book appears here in the next build, with the sentence being read lit.</string>
+    <string name="part_of">%1$s · %2$s of %3$s</string>
 </resources>

@@ -1,0 +1,181 @@
+package io.github.andrepaim.libretto.ui.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.andrepaim.libretto.R
+import io.github.andrepaim.libretto.ui.Format
+import io.github.andrepaim.libretto.ui.MiniPlayer
+import io.github.andrepaim.libretto.ui.Resume
+import io.github.andrepaim.libretto.ui.components.ActionButton
+import io.github.andrepaim.libretto.ui.components.ActionKind
+import io.github.andrepaim.libretto.ui.components.ActionRow
+import io.github.andrepaim.libretto.ui.components.Cover
+import io.github.andrepaim.libretto.ui.components.CoverSize
+import io.github.andrepaim.libretto.ui.components.IconBtn
+import io.github.andrepaim.libretto.ui.components.NoticeCard
+import io.github.andrepaim.libretto.ui.components.SectionHeading
+import io.github.andrepaim.libretto.ui.components.TopBar
+import io.github.andrepaim.libretto.ui.theme.Libretto
+import io.github.andrepaim.libretto.ui.theme.ReadingType
+
+/**
+ * Home (design/mockups/screens/home.html, "Home, with a book in progress"): the Continue card when
+ * there is a place to resume, the one book on a shelf, and the mini player. No navigation bar:
+ * this build has no search and no library of books.
+ */
+@Composable
+fun HomeScreen(
+    state: HomeUiState,
+    onOpenBook: () -> Unit,
+    onResume: () -> Unit,
+    onRead: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onTogglePlay: () -> Unit,
+) {
+    val c = Libretto.colors
+    Column(Modifier.fillMaxSize().background(c.bg).testTag("home")) {
+        TopBar(title = null, navigation = {
+            Text(stringResource(R.string.app_name), style = ReadingType.wordmark, modifier = Modifier.padding(start = 12.dp))
+        })
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            when (state) {
+                HomeUiState.Loading -> Unit
+                HomeUiState.NoBook -> item {
+                    NoticeCard(stringResource(R.string.no_book_title), stringResource(R.string.no_book_body), Modifier.padding(16.dp, 4.dp))
+                }
+                is HomeUiState.Unreadable -> item {
+                    NoticeCard(stringResource(R.string.unreadable_title), state.reason, Modifier.padding(16.dp, 4.dp))
+                }
+                is HomeUiState.Ready -> {
+                    if (state.resume != null) {
+                        item { ContinueCard(state.book, state.readBy, state.resume, onOpenBook, onResume, onRead) }
+                    }
+                    item { Shelf(state.book, onOpenBook) }
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+        val mini = (state as? HomeUiState.Ready)?.mini
+        if (mini != null) MiniPlayerBar((state as HomeUiState.Ready).book, mini, onOpenPlayer, onTogglePlay)
+        else Spacer(Modifier.navigationBarsPadding())
+    }
+}
+
+@Composable
+private fun ContinueCard(book: BookCard, readBy: String?, resume: Resume, onOpenBook: () -> Unit, onResume: () -> Unit, onRead: () -> Unit) {
+    val c = Libretto.colors
+    Column(
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.s1).padding(14.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenBook),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (!Libretto.largeText) Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Medium)
+            Column(Modifier.weight(1f)) {
+                Text(book.title, style = MaterialTheme.typography.titleMedium)
+                if (readBy != null) Text(readBy, style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(top = 3.dp))
+                Text(
+                    stringResource(R.string.part_at, resume.partNumber, Format.clock(resume.positionMs)),
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+                if (resume.quote != null) Text(resume.quote, style = ReadingType.quote, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+        ActionRow(Modifier.padding(top = 12.dp)) { m ->
+            ActionButton(stringResource(R.string.resume), R.drawable.ic_play, ActionKind.Filled, onResume, m)
+            ActionButton(stringResource(R.string.read), R.drawable.ic_book, ActionKind.Neutral, onRead, m)
+        }
+    }
+}
+
+@Composable
+private fun Shelf(book: BookCard, onOpenBook: () -> Unit) {
+    val c = Libretto.colors
+    Column {
+        Text(
+            stringResource(if (book.readAlongReady) R.string.shelf_read_along_ready else R.string.shelf_your_book),
+            style = SectionHeading,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp).padding(vertical = 13.dp),
+        )
+        if (Libretto.largeText) {
+            // At the largest text a 104 dp tile cannot hold a word of the title; the book becomes a row.
+            Row(
+                Modifier.padding(horizontal = 16.dp).fillMaxWidth().clickable(role = Role.Button, onClick = onOpenBook).testTag("shelf-book"),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Small)
+                Column(Modifier.weight(1f)) {
+                    Text(book.title, style = MaterialTheme.typography.labelLarge)
+                    if (book.author != null) Text(book.author, style = MaterialTheme.typography.bodySmall, color = c.muted)
+                }
+            }
+            return@Column
+        }
+        Column(
+            Modifier.padding(horizontal = 16.dp).width(CoverSize.Shelf.width).clickable(role = Role.Button, onClick = onOpenBook).testTag("shelf-book"),
+        ) {
+            Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Shelf, ready = book.readAlongReady)
+            Text(book.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            if (book.author != null) {
+                Text(book.author, style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayerBar(book: BookCard, mini: MiniPlayer, onOpenPlayer: () -> Unit, onTogglePlay: () -> Unit) {
+    val c = Libretto.colors
+    Box(
+        Modifier.navigationBarsPadding().padding(start = 8.dp, end = 8.dp, bottom = 8.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp)).background(c.s3).testTag("mini-player"),
+    ) {
+        Box(Modifier.fillMaxWidth(mini.progress.coerceIn(0f, 1f)).height(2.dp).background(c.accent))
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenPlayer).padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Small)
+            Column(Modifier.weight(1f)) {
+                Text(book.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    stringResource(if (mini.isPlaying) R.string.mini_playing else R.string.mini_paused, mini.partNumber),
+                    style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconBtn(
+                if (mini.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                stringResource(if (mini.isPlaying) R.string.pause else R.string.play),
+                onTogglePlay,
+            )
+        }
+    }
+}

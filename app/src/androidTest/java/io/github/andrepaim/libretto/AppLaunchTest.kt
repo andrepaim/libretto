@@ -1,0 +1,77 @@
+package io.github.andrepaim.libretto
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** The app starts, finds the book that came with it, and Home shows it; the way to its page and back. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class AppLaunchTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun homeShowsTheBook() {
+        TestContainers.install(TestContainers.tinyPack)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntilAtLeastOneExists(hasText("The Lantern"), 10_000)
+            compose.onNodeWithTag("home").assertIsDisplayed()
+            compose.onNodeWithTag("shelf-book").assertIsDisplayed()
+            compose.onNodeWithText("Read-along ready").assertIsDisplayed()
+        }
+    }
+
+    @Test fun withAPlaceHomeShowsTheContinueCardAndTheMiniPlayer() {
+        TestContainers.install(TestContainers.tinyPack, TestContainers.place())
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntilAtLeastOneExists(hasText("Part 1 · 1:41"), 10_000)
+            compose.onNodeWithText("Resume").assertIsDisplayed()
+            compose.onNodeWithTag("mini-player").assertIsDisplayed()
+        }
+    }
+
+    @Test fun withoutAPackHomeSaysSoPlainly() {
+        TestContainers.install(TestContainers.noPack)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntilAtLeastOneExists(hasText("No book is installed"), 10_000)
+        }
+    }
+
+    @Test fun theBookPagePlayerAndReaderAndBackAgain() {
+        TestContainers.install(TestContainers.tinyPack)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            // Back as the system sends it: through the activity's dispatcher, as a gesture would.
+            fun pressBack() = scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntilAtLeastOneExists(hasTestTag("shelf-book"), 10_000)
+            compose.onNodeWithTag("shelf-book").performClick()
+            compose.waitUntilAtLeastOneExists(hasText("Recordings · 1"), 5_000)
+            compose.onNodeWithText("Not downloaded · 2.0 MB").assertIsDisplayed()
+            compose.onNodeWithText("Download").performClick()
+            compose.waitUntilAtLeastOneExists(hasText("On this phone · 2.0 MB"), 10_000)
+            compose.onNodeWithText("Play").performClick()
+            compose.waitUntilAtLeastOneExists(hasTestTag("player"), 5_000)
+            compose.onNodeWithText("Read along").performClick()
+            compose.waitUntilAtLeastOneExists(hasTestTag("reader"), 5_000)
+            compose.onAllNodesWithText("I").onFirst().assertIsDisplayed()
+            pressBack()
+            compose.waitUntilAtLeastOneExists(hasTestTag("player"), 5_000)
+            pressBack()
+            compose.waitUntilAtLeastOneExists(hasTestTag("book"), 5_000)
+            pressBack()
+            compose.waitUntilAtLeastOneExists(hasTestTag("home"), 5_000)
+            // The player was started from the book page, so Home now has its mini player.
+            compose.onNodeWithTag("mini-player").assertIsDisplayed()
+        }
+    }
+}
