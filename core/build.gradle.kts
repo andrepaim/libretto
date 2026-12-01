@@ -11,6 +11,9 @@ version = "0.1.0"
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    // Rule N1's words, with the importer's own Unicode tables, for the quote kept with a text
+    // place (position-rules.md, confirm 1): the same words on a desktop and on every Android.
+    implementation(project(":importer"))
     testImplementation("junit:junit:4.13.2")
 }
 
