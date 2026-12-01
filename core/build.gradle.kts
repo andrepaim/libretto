@@ -1,0 +1,24 @@
+// The app's logic that needs no Android: reading and validating a prepared edition, and the
+// position rules of docs/position-rules.md. Plain Kotlin on the JVM, so it is tested on a desktop
+// and ships inside the app unchanged.
+plugins {
+    kotlin("jvm")
+}
+
+group = "libretto"
+version = "0.1.0"
+
+kotlin { jvmToolchain(17) }
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.test {
+    // Shared fixtures in testdata/ are read in place, never copied.
+    systemProperty("libretto.repoRoot", rootProject.projectDir.absolutePath)
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}

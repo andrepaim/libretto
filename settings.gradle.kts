@@ -5,3 +5,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Libretto"
 include(":importer")
+include(":core")
