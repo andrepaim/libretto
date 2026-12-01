@@ -538,3 +538,19 @@ def test_repeat_answers(book):
     assert [i["repeat_of"] for i in repeats] == order
     # a repeat is not itself an answer that the main list counts
     assert wl.page_state(book, labels, later)["main"]["marked"] == 30
+
+
+@pytest.mark.parametrize("link, number", [
+    ("https://www.gutenberg.org/ebooks/40745", 40745),
+    ("http://www.gutenberg.org/etext/11", 11),
+    ("https://www.gutenberg.org/files/84/84-h/84-h.htm", 84),
+    ("http://www.gutenberg.org/cache/epub/1661/pg1661.txt", 1661),
+    ("http://www.gutenberg.net/etext/98", 98),
+    ("https://example.org/ebooks/11", None),
+    ("", None),
+    (None, None),
+])
+def test_the_text_of_a_recording_is_read_from_its_link_as_the_test_set_rule_reads_it(link, number):
+    # One reading of a catalog link for the whole of Phase 0: the labelling tool must find the
+    # text of every recording the test-set rule (testset.gutenberg_number) lets in.
+    assert wl.edition_id_of({"url_text_source": link}) == number

@@ -37,6 +37,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .label_ids import LabelMapError, map_labels, stamp
+from .testset import gutenberg_number
 
 FORMAT = 1
 TOOL = "libretto_tools.web 0.1.0"
@@ -58,7 +59,6 @@ STATUSES_BY_KIND = {
     "no_highlight": ("marked",),
 }
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_GUTENBERG = re.compile(r"gutenberg\.org/(?:ebooks|files|cache/epub)/(\d+)", re.IGNORECASE)
 
 
 class LabelError(ValueError):
@@ -123,8 +123,7 @@ class Book:
 
 def edition_id_of(recording: dict):
     """The Project Gutenberg number in recording.json's url_text_source, or None."""
-    match = _GUTENBERG.search(recording.get("url_text_source") or "")
-    return int(match.group(1)) if match else None
+    return gutenberg_number(recording.get("url_text_source") or "")
 
 
 # --- the labels file ------------------------------------------------------------------------
