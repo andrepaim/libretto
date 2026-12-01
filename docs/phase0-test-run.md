@@ -16,7 +16,7 @@ The owner confirms, on one date:
 
 and the pilot (one tuning work labelled by the owner) has given the two labelling limits the proposal leaves to it: how long to search for one sentence, and how many sentences of the main list may be passed over.
 
-Everything must be committed: `fix` refuses a tree with any uncommitted change, and records the commit and the Git trees of `tools/`, `importer/`, `third_party/` and `docs/checklist.md`. Every later step refuses tools whose trees differ or have uncommitted changes. A commit that changes only documents (this file, the written result) does not change the tools.
+Everything must be committed: `fix` refuses a tree with any uncommitted change, and records the commit and the Git trees of `tools/`, `importer/`, `third_party/`, `docs/checklist.md` and `docs/checklist-2.md`. Every later step refuses tools whose trees differ or have uncommitted changes. A commit that changes only documents (this file, the written result) does not change the tools.
 
 ## The commands, in order
 
@@ -75,7 +75,7 @@ A run that has to be left (a rehearsal, or a run fixed by mistake) is abandoned 
 
 The proposal leaves these open; each is how the tools now read it, for the owner to confirm with the rule.
 
-1. **The fixed tools are Git trees.** "Tool versions" are fixed as the commit at `fix` and the Git trees of `tools/`, `importer/`, `third_party/` (the pinned whisper.cpp) and `docs/checklist.md`. Later commits that change only documents are allowed; any change to those paths stops the run.
+1. **The fixed tools are Git trees.** "Tool versions" are fixed as the commit at `fix` and the Git trees of `tools/`, `importer/`, `third_party/` (the pinned whisper.cpp), `docs/checklist.md` and `docs/checklist-2.md` (the checklist version is chosen at `fix` with `--checklist 1|2`, version 1 unless said). Later commits that change only documents are allowed; any change to those paths stops the run.
 2. **A tool failure.** "A tool that fails on a valid book counts as a rejected work": any error of fetching, importing, recognising or matching on the prepared route rejects the work; its checking time is 0. On the phone route it means "not accepted" by the phone route. If no edition was imported, the work cannot be labelled: it counts as rejected and is left out of step 1 (it cannot make the measurement "not valid", which is about labels; `WorkResult.labellable`). Otherwise it is labelled and scored with nothing placed (every sentence a miss). The controls of a route that failed on a work are not run and not counted: the work is already rejected on that route. A retry is allowed only before any check of the batch and is recorded.
 3. **The checking cost** is the review records' counted time (`counted_ms`, not the rounded `minutes`) of every work of the batch, rejected ones included, over the whole length of the audio files of the accepted recordings (`duration_ms` summed). The check page's own budget uses the audio that holds book text, a few seconds shorter per file; the report's figure uses the whole length, as "hours of audio accepted" reads.
 4. **What is scored.** Prepared route: an accepted work as its sealed pack (as it stood after the check), a rejected work as its timing as produced, a work whose tools failed as nothing placed. Phone route: its timing as produced, on the six test works only, accepted by the matcher's own `accepted`.
