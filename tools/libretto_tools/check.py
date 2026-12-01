@@ -1,6 +1,12 @@
 """The checklist a person follows to accept or reject a prepared edition (docs/checklist.md).
 
-    python -m libretto_tools.check <librivox_id> --timing <config>     the items, and what they cost
+    python -m libretto_tools.check <librivox_id> --timing <config> [--checklist 1|2]
+                                                                       the items, and what they cost
+
+Two versions: 1 (docs/checklist.md), the default, and 2 (docs/checklist-2.md), a candidate with
+less listening for books of many short files. ``make_plan(..., checklist=...)`` chooses; version 1's
+items do not depend on version 2's rules. The spot-check rule below is version 1's; version 2 uses
+the same lists and picking with its own excerpt lengths and ``libretto-check/2/...`` as the seed.
 
 This module holds the rules, so that they can be tested and redone by hand: which items the
 checklist asks for one timing file (``make_plan``), what the answers decide (``outcome``) and how
@@ -40,7 +46,8 @@ import statistics
 import sys
 from pathlib import Path
 
-CHECKLIST_VERSION = "1"
+CHECKLIST_VERSION = "1"   # the default, until the owner chooses
+CHECKLISTS = ("1", "2")   # 2 is a candidate (docs/checklist-2.md)
 SPOTS_PER_HOUR = 4
 SPOT_SPACING = 30_000
 IDLE_CAP_MS = 20_000
@@ -60,6 +67,19 @@ NO_TEXT_PART = 8_000
 RESTORE_MIN_PER_SENTENCE, RESTORE_BASE, RESTORE_PER_WORD = 300, 2_000, 500
 MIN_SEGMENT = 200
 
+# checklist 2 (docs/checklist-2.md): the excerpts that differ from version 1, in milliseconds
+V2_SPOT_BEFORE, V2_SPOT_AFTER = 2_000, 3_000
+V2_START_LEAD, V2_START_AFTER = 2_000, 3_000          # lead when the text runs on from the file before
+V2_END_LAST_PART, V2_END_AFTER = 6_000, 3_000         # tail when the text runs on into the next file
+V2_SKIP_INSIDE = 3_000
+V2_JOIN = 3_000              # a skip this close to a file's start or end is heard with it; excerpts this close are joined
+V2_REMOVED_AROUND, V2_REMOVED_EDGE = 3_000, 3_000
+V2_GAP_AROUND = 2_000
+# a run removed by the aligner that is not listened to: what the aligner must have found
+V2_UNHEARD_MAX_GAP = 2_500   # audio left between the neighbours' words, at most
+V2_UNHEARD_GAIN = 2.0        # gain at least this many times what the drop rule needed
+V2_UNHEARD_NEIGHBOUR_CONF = 0.5
+
 ANSWERS = {
     "report": ("read",),
     "skip": ("confirm", "refuse", "cannot_tell"),
@@ -69,6 +89,9 @@ ANSWERS = {
     "removed": ("not_read", "read_in_gap", "read_otherwise", "cannot_tell"),
     "no_text_file": ("right", "wrong", "cannot_tell"),
 }
+# checklist 2: a start or end heard with a skip, and a removed run that cannot be restored
+ANSWERS_WITH_SKIP = ("right", "off", "wrong", "skip_text", "cannot_tell")
+ANSWERS_REMOVED_NO_RESTORE = ("not_read", "read_otherwise", "cannot_tell")
 FAULT_KINDS = ("file_start", "file_end", "spot", "removed", "no_text_file")
 SIGNALS = ("not_aligned", "low_conf", "gap", "length", "random")
 EVENT_TYPES = {"begin", "show", "play", "stop", "input", "answer", "hidden", "visible", "blur",
@@ -179,18 +202,18 @@ def _end_anchor(skips, after_ms, duration) -> int:
     return min(starts) if starts else duration
 
 
-def _skip_item(name, skip, duration):
+def _skip_item(name, skip, duration, inside=SKIP_INSIDE):
     a, b = skip["start_ms"], skip["end_ms"]
     if b - a <= SKIP_WHOLE_MAX:
         segments = [[a - SKIP_AROUND, b + SKIP_AROUND]]
     else:
         segments = []
         if a > 0:
-            segments.append([a - SKIP_AROUND, a + SKIP_INSIDE])
+            segments.append([a - SKIP_AROUND, a + inside])
         if b < duration:
-            segments.append([b - SKIP_INSIDE, b + SKIP_AROUND])
+            segments.append([b - inside, b + SKIP_AROUND])
         if not segments:
-            segments = [[0, SKIP_INSIDE + SKIP_AROUND], [duration - SKIP_INSIDE - SKIP_AROUND, duration]]
+            segments = [[0, inside + SKIP_AROUND], [duration - inside - SKIP_AROUND, duration]]
     return {"kind": "skip", "file": name, "segments": _clip(segments, duration),
             "skip": {"start_ms": a, "end_ms": b, "kind": skip.get("kind")}, "sentences": [],
             "why": f"proposed skip ({skip.get('kind')}), {(b - a) / 1000:.1f} s"}
@@ -210,21 +233,33 @@ def _removed_runs(entry, placed) -> list[list[int]]:
     return runs
 
 
-def _removed_item(name, run, placed, skips, duration, edition):
+def _neighbours(run, placed):
     before = [s for s in placed if s["id"] < run[0]]
     after = [s for s in placed if s["id"] > run[-1]]
     prev = max(before, key=lambda s: s["id"]) if before else None
     nxt = min(after, key=lambda s: s["id"]) if after else None
+    return prev, nxt
+
+
+def _removed_item(name, run, placed, skips, duration, edition, before_ms=REMOVED_BEFORE,
+                  after_ms=REMOVED_AFTER, edge=REMOVED_EDGE, heard_gap=None):
+    """The item of one run of sentences not placed. ``heard_gap`` (checklist 2) widens the excerpt
+    to cover the audio the aligner left between the neighbours' words; the gap the repair fills is
+    always the one between the neighbours' times."""
+    prev, nxt = _neighbours(run, placed)
     gap_a = prev["end_ms"] if prev else _start_anchor(skips, nxt["start_ms"] if nxt else duration)
     gap_b = nxt["start_ms"] if nxt else _end_anchor(skips, gap_a, duration)
     gap_b = max(gap_a, gap_b)
-    a = max(prev["start_ms"] if prev else gap_a, gap_a - REMOVED_BEFORE)
-    b = gap_b + REMOVED_AFTER
+    lo, hi = gap_a, gap_b
+    if heard_gap:
+        lo, hi = min(lo, heard_gap[0]), max(hi, heard_gap[1])
+    a = max(prev["start_ms"] if prev else lo, lo - before_ms)
+    b = hi + after_ms
     whole = b - a <= REMOVED_WHOLE_MAX
     if whole:
         segments = [[a, b]]
     else:
-        segments = [[a, gap_a + REMOVED_EDGE], [gap_b - REMOVED_EDGE, b]]
+        segments = [[a, lo + edge], [hi - edge, b]]
     words = sum(_words(edition, sid) for sid in run)
     limit = RESTORE_BASE + RESTORE_PER_WORD * words
     least = RESTORE_MIN_PER_SENTENCE * len(run)
@@ -246,8 +281,121 @@ def _removed_item(name, run, placed, skips, duration, edition):
             "restore": restore, "restore_rule": rule}
 
 
-def make_plan(timing: dict, edition: dict, recording: dict, *, timing_sha256: str) -> dict:
-    """Every item of the checklist for one timing file, in the order the person does them."""
+def _spot_candidates(candidates, all_placed, name, placed, skips, duration, removed_pairs, *, version,
+                     timing_sha256, before, after, around):
+    """Add one file's spot-check candidates of the lists not_aligned, low_conf, random and gap."""
+    for k, s in enumerate(placed):
+        seg = _clip([[s["start_ms"] - before, s["start_ms"] + after]], duration)
+        tie = _digest(version, timing_sha256, name, s["id"])
+        base = {"kind": "spot", "file": name, "sentences": [s["id"]], "segments": seg, "tie": tie}
+        all_placed.append((s, base))
+        if s.get("aligned") is False:
+            candidates["not_aligned"].append(((s.get("conf") or 0.0, tie), dict(
+                base, signal="not_aligned", why=f"not aligned (confidence {s.get('conf')})")))
+        if s.get("conf") is not None:
+            window = [p.get("conf") for p in placed[max(0, k - 1):k + 2] if p.get("conf") is not None]
+            mean = sum(window) / len(window)
+            if mean < LOW_CONF_BELOW:
+                candidates["low_conf"].append(((mean, tie), dict(
+                    base, signal="low_conf",
+                    why=f"low-confidence stretch (mean {mean:.3f} over {len(window)} sentences)")))
+        candidates["random"].append(((tie,), dict(base, signal="random", why="seeded draw")))
+    for prev, nxt in zip(placed, placed[1:]):
+        gap = nxt["start_ms"] - prev["end_ms"]
+        if gap < GAP_MIN_MS or (name, prev["id"], nxt["id"]) in removed_pairs:
+            continue
+        if any(prev["end_ms"] <= sk["start_ms"] and sk["end_ms"] <= nxt["start_ms"] for sk in skips):
+            continue
+        if gap <= GAP_WHOLE_MAX:
+            seg = [[prev["end_ms"] - around, nxt["start_ms"] + around]]
+        else:
+            seg = [[prev["end_ms"] - around, prev["end_ms"] + around],
+                   [nxt["start_ms"] - around, nxt["start_ms"] + around]]
+        tie = _digest(version, timing_sha256, name, "gap", prev["id"])
+        candidates["gap"].append(((-gap, tie), {
+            "kind": "spot", "signal": "gap", "file": name, "sentences": [prev["id"], nxt["id"]],
+            "segments": _clip(seg, duration), "gap": [prev["end_ms"], nxt["start_ms"]], "tie": tie,
+            "why": f"{gap / 1000:.1f} s with no sentence placed"}))
+
+
+def _length_candidates(candidates, all_placed, edition):
+    ratios = []
+    for s, base in all_placed:
+        words = _words(edition, s["id"])
+        if words >= 3 and s["end_ms"] > s["start_ms"]:
+            ratios.append((s, base, (s["end_ms"] - s["start_ms"]) / words))
+    if ratios:
+        median = statistics.median(r for _, _, r in ratios)
+        for s, base, r in ratios:
+            score = abs(math.log(r / median))
+            if score < math.log(LENGTH_FACTOR):
+                continue
+            candidates["length"].append(((-score, base["tie"]), dict(
+                base, signal="length", why=f"{r:.0f} ms a word, the median is {median:.0f}")))
+
+
+def _pick_spots(candidates, fixed, wanted) -> list[dict]:
+    queues = {signal: [c for _, c in sorted(candidates[signal], key=lambda pair: pair[0])] for signal in SIGNALS}
+    taken: dict[str, list] = {}
+    for item in fixed:
+        taken.setdefault(item["file"], []).extend(item["segments"])
+    spots: list[dict] = []
+    while len(spots) < wanted and any(queues.values()):
+        for signal in SIGNALS:
+            if len(spots) >= wanted:
+                break
+            queue = queues[signal]
+            while queue:
+                candidate = queue.pop(0)
+                mine = taken.setdefault(candidate["file"], [])
+                if candidate["segments"] and not _overlaps(candidate["segments"], mine, SPOT_SPACING):
+                    candidate = dict(candidate, pick=len(spots))
+                    spots.append(candidate)
+                    mine.extend(candidate["segments"])
+                    break
+    return spots
+
+
+def _no_text_item(name, duration):
+    middle = duration // 2
+    return {"kind": "no_text_file", "file": name, "sentences": [],
+            "segments": _clip([[0, NO_TEXT_PART], [middle - NO_TEXT_PART // 2, middle + NO_TEXT_PART // 2]], duration),
+            "why": "the tools found no book text in this file"}
+
+
+def _finish(version, timing, edition, recording, timing_sha256, fixed, spots, audio_ms, wanted):
+    file_order = {entry["name"]: i for i, entry in enumerate(timing.get("files") or [])}
+    body = sorted(fixed + spots, key=lambda item: (file_order[item["file"]],
+                                                    item["segments"][0][0] if item["segments"] else 0))
+    report = automatic_report(timing, edition, recording)
+    items = [{"kind": "report", "file": None, "segments": [], "sentences": [],
+              "why": "the automatic report"}] + body
+    for index, item in enumerate(items):
+        item.pop("tie", None)
+        item["index"] = index
+        item["answers"] = list(item.pop("offer", None) or ANSWERS[item["kind"]])
+        item["file_index"] = file_order.get(item["file"])
+        if item["sentences"]:
+            item["sentence_starts"] = [edition["sentences"][sid]["start"] for sid in item["sentences"]]
+    return {
+        "checklist": version,
+        "timing_sha256": timing_sha256,
+        "audio_ms": audio_ms,
+        "spots_wanted": wanted,
+        "play_ms": sum(b - a for item in items for a, b in item["segments"]),
+        "report": report,
+        "items": items,
+    }
+
+
+def make_plan(timing: dict, edition: dict, recording: dict, *, timing_sha256: str,
+              checklist: str = CHECKLIST_VERSION) -> dict:
+    """Every item of the checklist for one timing file, in the order the person does them.
+    ``checklist`` is the version: "1" (docs/checklist.md, the default) or "2" (docs/checklist-2.md)."""
+    if checklist not in CHECKLISTS:
+        raise CheckError(f"There is no checklist {checklist!r}; the versions are {', '.join(CHECKLISTS)}.")
+    if checklist == "2":
+        return _plan_v2(timing, edition, recording, timing_sha256=timing_sha256)
     durations = {f["name"]: int(f["duration_ms"]) for f in recording.get("files") or []}
     fixed: list[dict] = []
     removed_pairs = set()
@@ -263,11 +411,7 @@ def make_plan(timing: dict, edition: dict, recording: dict, *, timing_sha256: st
             fixed.append(_skip_item(name, skip, duration))
         if not placed:
             if entry.get("state") == "no_book_text":
-                middle = duration // 2
-                fixed.append({"kind": "no_text_file", "file": name, "sentences": [],
-                              "segments": _clip([[0, NO_TEXT_PART],
-                                                 [middle - NO_TEXT_PART // 2, middle + NO_TEXT_PART // 2]], duration),
-                              "why": "the tools found no book text in this file"})
+                fixed.append(_no_text_item(name, duration))
             continue
         audio_ms += duration
         first, last = placed[0], placed[-1]
@@ -289,94 +433,199 @@ def make_plan(timing: dict, edition: dict, recording: dict, *, timing_sha256: st
                            + ("removed by the aligner" if set(run) <= dropped else "never placed"))
             fixed.append(item)
             removed_pairs.add((name, item["neighbours"][0], item["neighbours"][1]))
-        # spot-check candidates
-        for k, s in enumerate(placed):
-            seg = _clip([[s["start_ms"] - SPOT_BEFORE, s["start_ms"] + SPOT_AFTER]], duration)
-            tie = _digest(CHECKLIST_VERSION, timing_sha256, name, s["id"])
-            base = {"kind": "spot", "file": name, "sentences": [s["id"]], "segments": seg, "tie": tie}
-            all_placed.append((s, base))
-            if s.get("aligned") is False:
-                candidates["not_aligned"].append(((s.get("conf") or 0.0, tie), dict(
-                    base, signal="not_aligned", why=f"not aligned (confidence {s.get('conf')})")))
-            if s.get("conf") is not None:
-                window = [p.get("conf") for p in placed[max(0, k - 1):k + 2] if p.get("conf") is not None]
-                mean = sum(window) / len(window)
-                if mean < LOW_CONF_BELOW:
-                    candidates["low_conf"].append(((mean, tie), dict(
-                        base, signal="low_conf",
-                        why=f"low-confidence stretch (mean {mean:.3f} over {len(window)} sentences)")))
-            candidates["random"].append(((tie,), dict(base, signal="random", why="seeded draw")))
-        for prev, nxt in zip(placed, placed[1:]):
-            gap = nxt["start_ms"] - prev["end_ms"]
-            if gap < GAP_MIN_MS or (name, prev["id"], nxt["id"]) in removed_pairs:
-                continue
-            if any(prev["end_ms"] <= sk["start_ms"] and sk["end_ms"] <= nxt["start_ms"] for sk in skips):
-                continue
-            if gap <= GAP_WHOLE_MAX:
-                seg = [[prev["end_ms"] - GAP_AROUND, nxt["start_ms"] + GAP_AROUND]]
-            else:
-                seg = [[prev["end_ms"] - GAP_AROUND, prev["end_ms"] + GAP_AROUND],
-                       [nxt["start_ms"] - GAP_AROUND, nxt["start_ms"] + GAP_AROUND]]
-            tie = _digest(CHECKLIST_VERSION, timing_sha256, name, "gap", prev["id"])
-            candidates["gap"].append(((-gap, tie), {
-                "kind": "spot", "signal": "gap", "file": name, "sentences": [prev["id"], nxt["id"]],
-                "segments": _clip(seg, duration), "gap": [prev["end_ms"], nxt["start_ms"]], "tie": tie,
-                "why": f"{gap / 1000:.1f} s with no sentence placed"}))
-    ratios = []
-    for s, base in all_placed:
-        words = _words(edition, s["id"])
-        if words >= 3 and s["end_ms"] > s["start_ms"]:
-            ratios.append((s, base, (s["end_ms"] - s["start_ms"]) / words))
-    if ratios:
-        median = statistics.median(r for _, _, r in ratios)
-        for s, base, r in ratios:
-            score = abs(math.log(r / median))
-            if score < math.log(LENGTH_FACTOR):
-                continue
-            candidates["length"].append(((-score, base["tie"]), dict(
-                base, signal="length", why=f"{r:.0f} ms a word, the median is {median:.0f}")))
-
+        _spot_candidates(candidates, all_placed, name, placed, skips, duration, removed_pairs,
+                         version=CHECKLIST_VERSION, timing_sha256=timing_sha256,
+                         before=SPOT_BEFORE, after=SPOT_AFTER, around=GAP_AROUND)
+    _length_candidates(candidates, all_placed, edition)
     wanted = math.ceil(SPOTS_PER_HOUR * audio_ms / 3_600_000)
-    queues = {signal: [c for _, c in sorted(candidates[signal], key=lambda pair: pair[0])] for signal in SIGNALS}
-    taken: dict[str, list] = {}
-    for item in fixed:
-        taken.setdefault(item["file"], []).extend(item["segments"])
-    spots: list[dict] = []
-    while len(spots) < wanted and any(queues.values()):
-        for signal in SIGNALS:
-            if len(spots) >= wanted:
-                break
-            queue = queues[signal]
-            while queue:
-                candidate = queue.pop(0)
-                mine = taken.setdefault(candidate["file"], [])
-                if candidate["segments"] and not _overlaps(candidate["segments"], mine, SPOT_SPACING):
-                    candidate = dict(candidate, pick=len(spots))
-                    spots.append(candidate)
-                    mine.extend(candidate["segments"])
-                    break
-    file_order = {entry["name"]: i for i, entry in enumerate(timing.get("files") or [])}
-    body = sorted(fixed + spots, key=lambda item: (file_order[item["file"]],
-                                                    item["segments"][0][0] if item["segments"] else 0))
-    report = automatic_report(timing, edition, recording)
-    items = [{"kind": "report", "file": None, "segments": [], "sentences": [],
-              "why": "the automatic report"}] + body
-    for index, item in enumerate(items):
-        item.pop("tie", None)
-        item["index"] = index
-        item["answers"] = list(ANSWERS[item["kind"]])
-        item["file_index"] = file_order.get(item["file"])
-        if item["sentences"]:
-            item["sentence_starts"] = [edition["sentences"][sid]["start"] for sid in item["sentences"]]
-    return {
-        "checklist": CHECKLIST_VERSION,
-        "timing_sha256": timing_sha256,
-        "audio_ms": audio_ms,
-        "spots_wanted": wanted,
-        "play_ms": sum(b - a for item in items for a, b in item["segments"]),
-        "report": report,
-        "items": items,
-    }
+    spots = _pick_spots(candidates, fixed, wanted)
+    return _finish("1", timing, edition, recording, timing_sha256, fixed, spots, audio_ms, wanted)
+
+
+# --- checklist 2 ---------------------------------------------------------------------------------
+
+
+def _join(segments, within=V2_JOIN) -> list[list[int]]:
+    """Segments in order, those that overlap or come within ``within`` of each other made one."""
+    out: list[list[int]] = []
+    for a, b in sorted([list(s) for s in segments]):
+        if out and a <= out[-1][1] + within:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def _near(one, other, within=V2_JOIN) -> bool:
+    return any(a <= d + within and c - within <= b for a, b in one for c, d in other)
+
+
+def _text_runs_on(files) -> tuple[set, set]:
+    """The files (by name) whose text runs on from the file with book text before them, and those
+    whose text runs on into the next: the first sentence of the one follows the last of the other."""
+    spans = [(entry["name"], placed[0]["id"], placed[-1]["id"]) for entry, placed in files if placed]
+    into, out_of = set(), set()
+    for (name_a, _, last_a), (name_b, first_b, _) in zip(spans, spans[1:]):
+        if first_b == last_a + 1:
+            out_of.add(name_a)
+            into.add(name_b)
+    return into, out_of
+
+
+def _unheard(entry, run, placed) -> dict | None:
+    """The aligner's evidence that a removed run is not read, or None when it is not all there
+    (docs/checklist-2.md, step 3): every sentence of the run removed by the aligner, which heard no
+    letter in the audio between the neighbours' words, at most V2_UNHEARD_MAX_GAP of it, with a gain
+    at least V2_UNHEARD_GAIN times what its drop rule needed; and both neighbours aligned with a
+    confidence of at least V2_UNHEARD_NEIGHBOUR_CONF."""
+    forced = entry.get("forced") or {}
+    dropped = set(forced.get("dropped_sentences") or [])
+    checked = {c.get("sentence"): c for c in forced.get("checked") or [] if c.get("kind") == "dropped"}
+    prev, nxt = _neighbours(run, placed)
+    if prev is None or nxt is None:
+        return None
+    for n in (prev, nxt):
+        if n.get("aligned") is not True or (n.get("conf") or 0.0) < V2_UNHEARD_NEIGHBOUR_CONF:
+            return None
+    gaps, gains, needs = [], [], []
+    for sid in run:
+        c = checked.get(sid)
+        if sid not in dropped or c is None:
+            return None
+        gap = c.get("gap_ms")
+        if c.get("heard") != "" or not isinstance(gap, list) or len(gap) != 2 or gap[1] - gap[0] > V2_UNHEARD_MAX_GAP:
+            return None
+        gain, needed = c.get("gain"), c.get("needed")
+        if gain is None or needed is None or gain < V2_UNHEARD_GAIN * needed:
+            return None
+        gaps.append(list(gap))
+        gains.append(gain)
+        needs.append(needed)
+    return {"file": entry["name"], "sentences": list(run), "neighbours": [prev["id"], nxt["id"]],
+            "gap": [prev["end_ms"], max(prev["end_ms"], nxt["start_ms"])], "heard_gap_ms": gaps,
+            "gain": gains, "needed": needs}
+
+
+def _heard_gap(entry, run):
+    """The span of audio the aligner left between the neighbours' words, over the run, or None."""
+    checked = {c.get("sentence"): c for c in (entry.get("forced") or {}).get("checked") or []}
+    spans = [checked[s]["gap_ms"] for s in run
+             if isinstance((checked.get(s) or {}).get("gap_ms"), list) and len(checked[s]["gap_ms"]) == 2]
+    if not spans:
+        return None
+    return [min(a for a, _ in spans), max(b for _, b in spans)]
+
+
+def _group_removed(items, duration) -> list[dict]:
+    """Removed-run items of one file, in time order: consecutive ones that cannot be restored and
+    whose excerpts come within V2_JOIN of each other become one, up to REMOVED_WHOLE_MAX."""
+    out: list[dict] = []
+    for item in items:
+        last = out[-1] if out else None
+        if (last is not None and last["restore"] is None and item["restore"] is None
+                and _near(last["segments"], item["segments"])
+                and max(b for _, b in item["segments"]) - min(a for a, _ in last["segments"]) <= REMOVED_WHOLE_MAX):
+            runs = last.get("runs") or [list(last["sentences"])]
+            out[-1] = dict(last, segments=_clip(_join(last["segments"] + item["segments"], REMOVED_WHOLE_MAX), duration),
+                           sentences=last["sentences"] + item["sentences"],
+                           gap=[last["gap"][0], item["gap"][1]],
+                           neighbours=[last["neighbours"][0], item["neighbours"][1]],
+                           runs=runs + [list(item["sentences"])],
+                           restore_rule="runs heard as one excerpt, none of which can be restored: "
+                                        + "; ".join(x for x in (last["restore_rule"], item["restore_rule"])))
+            out[-1]["why"] = f"{len(out[-1]['runs'])} runs of sentences not placed, close together"
+        else:
+            out.append(item)
+    return out
+
+
+def _with_skips(item, skips, duration):
+    merged = dict(item, segments=_clip(_join(item["segments"] + [s for k in skips for s in k["segments"]]), duration))
+    merged["skips"] = [dict(k["skip"]) for k in skips]
+    merged["offer"] = ANSWERS_WITH_SKIP
+    merged["why"] = item["why"] + "; with the proposed skip" + ("s " if len(skips) > 1 else " ") + ", ".join(
+        f"({k['skip'].get('kind')}) {k['skip']['start_ms'] / 1000:.1f}-{k['skip']['end_ms'] / 1000:.1f} s" for k in skips)
+    return merged
+
+
+def _plan_v2(timing: dict, edition: dict, recording: dict, *, timing_sha256: str) -> dict:
+    """The items of checklist 2 (docs/checklist-2.md)."""
+    durations = {f["name"]: int(f["duration_ms"]) for f in recording.get("files") or []}
+    entries = [(entry, _placed(entry)) for entry in timing.get("files") or []]
+    runs_into, runs_out_of = _text_runs_on(entries)
+    fixed: list[dict] = []
+    not_heard: list[dict] = []
+    removed_pairs = set()
+    candidates = {signal: [] for signal in SIGNALS}
+    all_placed = []
+    audio_ms = 0
+    for entry, placed in entries:
+        name = entry["name"]
+        duration = durations.get(name) or 0
+        skips = _skips(entry)
+        skip_items = [_skip_item(name, skip, duration, inside=V2_SKIP_INSIDE) for skip in skips]
+        if not placed:
+            fixed.extend(skip_items)
+            if entry.get("state") == "no_book_text":
+                fixed.append(_no_text_item(name, duration))
+            continue
+        audio_ms += duration
+        first, last = placed[0], placed[-1]
+        lead = V2_START_LEAD if name in runs_into else START_LOOKBACK
+        lead_from = max(_start_anchor(skips, first["start_ms"]), first["start_ms"] - lead)
+        lead_from = min(lead_from, first["start_ms"] - V2_START_LEAD)
+        start = {"kind": "file_start", "file": name, "sentences": [first["id"]],
+                 "segments": _clip([[lead_from, first["start_ms"] + V2_START_AFTER]], duration),
+                 "why": "the first sentence of the book in this file"}
+        tail = V2_END_AFTER if name in runs_out_of else END_MAX_AFTER
+        tail_to = min(_end_anchor(skips, last["end_ms"], duration), last["end_ms"] + tail)
+        tail_to = max(tail_to, last["end_ms"] + END_MIN_AFTER)
+        end = {"kind": "file_end", "file": name, "sentences": [last["id"]],
+               "segments": _clip([[max(last["start_ms"] - END_BEFORE, last["end_ms"] - V2_END_LAST_PART),
+                                   tail_to]], duration),
+               "why": "the last sentence of the book in this file"}
+        with_start, with_end, alone = [], [], []
+        for k in skip_items:
+            if _near(k["segments"], start["segments"]):
+                with_start.append(k)
+            elif _near(k["segments"], end["segments"]):
+                with_end.append(k)
+            else:
+                alone.append(k)
+        fixed.append(_with_skips(start, with_start, duration) if with_start else start)
+        fixed.append(_with_skips(end, with_end, duration) if with_end else end)
+        fixed.extend(alone)
+        dropped = set((entry.get("forced") or {}).get("dropped_sentences") or [])
+        removed = []
+        for run in _removed_runs(entry, placed):
+            evidence = _unheard(entry, run, placed)
+            if evidence is not None:
+                evidence["sentence_starts"] = [edition["sentences"][sid]["start"] for sid in run]
+                not_heard.append(evidence)
+                continue
+            item = _removed_item(name, run, placed, skips, duration, edition, before_ms=V2_REMOVED_AROUND,
+                                 after_ms=V2_REMOVED_AROUND, edge=V2_REMOVED_EDGE, heard_gap=_heard_gap(entry, run))
+            item["why"] = (f"{len(run)} sentence(s) not placed here: "
+                           + ("removed by the aligner" if set(run) <= dropped else "never placed"))
+            removed.append(item)
+        for item in _group_removed(removed, duration):
+            if item["restore"] is None:
+                item["offer"] = ANSWERS_REMOVED_NO_RESTORE
+            fixed.append(item)
+            removed_pairs.add((name, item["neighbours"][0], item["neighbours"][1]))
+            for run in item.get("runs") or []:
+                prev, nxt = _neighbours(run, placed)
+                removed_pairs.add((name, prev["id"] if prev else None, nxt["id"] if nxt else None))
+        _spot_candidates(candidates, all_placed, name, placed, skips, duration, removed_pairs,
+                         version="2", timing_sha256=timing_sha256,
+                         before=V2_SPOT_BEFORE, after=V2_SPOT_AFTER, around=V2_GAP_AROUND)
+    _length_candidates(candidates, all_placed, edition)
+    wanted = math.ceil(SPOTS_PER_HOUR * audio_ms / 3_600_000)
+    spots = _pick_spots(candidates, fixed, wanted)
+    plan = _finish("2", timing, edition, recording, timing_sha256, fixed, spots, audio_ms, wanted)
+    plan["removed_not_heard"] = not_heard
+    plan["report"]["removed_not_heard"] = not_heard
+    return plan
 
 
 # --- what the answers decide -------------------------------------------------------------
@@ -402,9 +651,15 @@ def outcome(plan: dict, answers: list) -> dict:
     for item, answer in zip(items, answers):
         if answer is None:
             continue
-        if answer not in ANSWERS[item["kind"]]:
+        if answer not in (item.get("answers") or ANSWERS[item["kind"]]):
             raise ValueError(f"{answer!r} is not an answer to a {item['kind']} item")
         kind = item["kind"]
+        if item.get("skips"):
+            # checklist 2: a start or an end heard with the skip(s) next to it
+            rows = [dict(file=item["file"], **skip) for skip in item["skips"]]
+            (refused if answer in ("skip_text", "cannot_tell") else confirmed).extend(rows)
+            if answer == "skip_text":
+                faults += 1  # the book text in the skip is played with nothing lit: off at one point
         if kind == "report":
             if plan["report"]["refuses"]:
                 reasons.extend("The automatic report refuses it: " + r for r in plan["report"]["refusals"])
@@ -418,7 +673,7 @@ def outcome(plan: dict, answers: list) -> dict:
                 restored.extend(dict(file=item["file"], **row) for row in item["restore"])
             elif answer != "not_read":
                 faults += 1
-        elif answer != "right":
+        elif answer not in ("right", "skip_text"):
             faults += 1
     if faults > allowed:
         reasons.append(f"{faults} places are off or cannot be told; at most {allowed} of the "
@@ -562,8 +817,15 @@ def describe(plan: dict) -> str:
         for item in items:
             segs = ", ".join(f"{a / 1000:.1f}-{b / 1000:.1f}" for a, b in item["segments"])
             extra = f" [{item['signal']}]" if item.get("signal") else ""
+            if item.get("skips"):
+                extra += " +skips " + ", ".join(f"{k['start_ms'] / 1000:.1f}-{k['end_ms'] / 1000:.1f} s"
+                                                 for k in item["skips"])
             lines.append(f"  {item['index']:3d} {item['kind']:<12}{extra} {segs} s; sentences "
                          f"{item['sentences']}; {item['why']}")
+    for row in plan.get("removed_not_heard") or []:
+        lines.append(f"not listened to (checklist {plan['checklist']}, the aligner's evidence): {row['file']} "
+                     f"sentences {row['sentences']}, between {row['neighbours'][0]} and {row['neighbours'][1]}, "
+                     f"heard nothing in {', '.join(f'{(b - a) / 1000:.1f} s' for a, b in row['heard_gap_ms'])}")
     return "\n".join(lines)
 
 
@@ -572,6 +834,8 @@ def main(argv=None) -> int:
                                      description="List the checklist's items for one timing file.")
     parser.add_argument("librivox_id")
     parser.add_argument("--timing", required=True, help="timing config: recordings/<id>/timing/<config>.json")
+    parser.add_argument("--checklist", default=CHECKLIST_VERSION, choices=CHECKLISTS,
+                        help=f"the checklist version (default {CHECKLIST_VERSION}; 2 is a candidate, docs/checklist-2.md)")
     parser.add_argument("--json", action="store_true", help="print the plan as JSON")
     args = parser.parse_args(argv)
     try:
@@ -579,7 +843,7 @@ def main(argv=None) -> int:
     except CheckError as error:
         print(error, file=sys.stderr)
         return 1
-    plan = make_plan(timing, edition, recording, timing_sha256=sha)
+    plan = make_plan(timing, edition, recording, timing_sha256=sha, checklist=args.checklist)
     print(json.dumps(plan, indent=1) if args.json else describe(plan))
     return 0
 

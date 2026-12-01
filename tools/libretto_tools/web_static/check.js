@@ -14,7 +14,7 @@ const C = {
   spans: new Map(), lit: null, ui: {},
 };
 const KEY_OF = { right: "1", confirm: "1", not_read: "1", read: "1", off: "2", refuse: "2",
-  read_in_gap: "2", wrong: "3", read_otherwise: "3", cannot_tell: "0" };
+  read_in_gap: "2", wrong: "3", read_otherwise: "3", skip_text: "4", cannot_tell: "0" };
 const WORDS = {
   read: "I have read the report",
   confirm: "No book text inside the skip: confirm it",
@@ -22,6 +22,7 @@ const WORDS = {
   right: "Right",
   off: "Off at one point",
   wrong: "Wrong",
+  skip_text: "Book text inside the skip: refuse it",
   cannot_tell: "Cannot tell",
   not_read: "Not read",
   read_in_gap: "Read while nothing is lit, and nothing else is said there",
@@ -32,8 +33,18 @@ const HIGHLIGHT_HELP = {
     "while no book text is read, and no book text is read with nothing lit (pauses aside)",
   off: "at one point it is not right, and it is right again before the excerpt ends",
   wrong: "not right at more than one point, or still not right when the excerpt ends",
+  skip_text: "book text, or part of a word of it, is heard inside the skip; the skip is left out, " +
+    "and this counts as off at one point",
   cannot_tell: "noise, music or speech too unclear to say",
 };
+
+// The words of an answer on this item (checklist 2 offers "read" without a repair where none is possible).
+function wordsOf(item, value) {
+  if (item.kind === "removed" && value === "read_otherwise" && !item.answers.includes("read_in_gap")) {
+    return "Read (no repair is possible here)";
+  }
+  return WORDS[value];
+}
 const TITLES = {
   report: "Step 1. The automatic report",
   skip: "Proposed skip",
@@ -55,10 +66,12 @@ function ev(type, extra) {
 async function start() {
   C.id = Lib.param("id");
   C.config = Lib.param("timing");
+  C.checklist = Lib.param("checklist");  // a version asked for by name; otherwise the server chooses
   if (!C.id || !C.config) return renderHome();
   const base = `/api/check/${encodeURIComponent(C.id)}/${encodeURIComponent(C.config)}`;
+  const asked = C.checklist ? `?checklist=${encodeURIComponent(C.checklist)}` : "";
   try {
-    [C.state, C.text] = await Promise.all([Lib.api(base), Lib.api(`${base}/text`)]);
+    [C.state, C.text] = await Promise.all([Lib.api(base + asked), Lib.api(`${base}/text`)]);
   } catch (error) {
     document.getElementById("app").replaceChildren(E("p", { class: "error" }, error.message),
       E("p", {}, E("a", { href: "/check/" }, "Back to the list")));
@@ -272,7 +285,8 @@ function render() {
   panel.append(
     E("p", { class: "small muted" }, `Item ${C.index + 1} of ${s.items.length} · ${s.answered} answered · ` +
       `faults ${s.faults} of at most ${s.faults_allowed}`),
-    E("h2", {}, TITLES[item.kind] + (item.signal ? ` (${item.signal.replace("_", " ")})` : "")),
+    E("h2", {}, TITLES[item.kind] + (item.signal ? ` (${item.signal.replace("_", " ")})` : "") +
+      (item.skips && item.skips.length ? ", with the proposed skip" : "")),
     E("p", { class: "small muted" }, item.why));
   if (item.kind === "report") {
     panel.append(...reportView(s.report));
@@ -282,7 +296,8 @@ function render() {
     panel.append(C.ui.where, E("div", { class: "progress" }, C.ui.bar),
       E("p", { class: "small muted" }, "Excerpt: " +
         item.segments.map(([a, b]) => `${Lib.fmt(a, 1)}–${Lib.fmt(b, 1)}`).join(", ") +
-        (item.skip ? ` · the skip is ${Lib.fmt(item.skip.start_ms, 1)}–${Lib.fmt(item.skip.end_ms, 1)}` : "")));
+        (item.skip ? ` · the skip is ${Lib.fmt(item.skip.start_ms, 1)}–${Lib.fmt(item.skip.end_ms, 1)}` : "") +
+        (item.skips || []).map((k) => ` · the skip is ${Lib.fmt(k.start_ms, 1)}–${Lib.fmt(k.end_ms, 1)}`).join("")));
     if (fileOf(item).exact === false) {
       panel.append(E("p", { class: "warn small" }, "The audio decoder is missing: positions after a jump can " +
         "be off by a tenth of a second. Build it with tools/scripts/build_whisper.sh."));
@@ -291,7 +306,7 @@ function render() {
   panel.append(E("p", { class: "question" }, question(item)));
   const list = E("ul", { class: "answers" }, item.answers.map((value) => E("li", {},
     E("button", { class: item.answer === value ? "given" : "", onclick: () => answer(value) },
-      E("kbd", {}, KEY_OF[value]), E("span", {}, E("b", {}, WORDS[value]),
+      E("kbd", {}, KEY_OF[value]), E("span", {}, E("b", {}, wordsOf(item, value)),
         HIGHLIGHT_HELP[value] && ["file_start", "file_end", "spot"].includes(item.kind)
           ? E("span", { class: "small muted" }, `: ${HIGHLIGHT_HELP[value]}`) : "")))));
   panel.append(list, E("p", { class: "small muted" },
@@ -311,6 +326,10 @@ function question(item) {
       : "Read the report. It refuses nothing, so the listening steps follow.";
     case "skip": return "Is any book text, or part of a word of it, heard inside the proposed skip?";
     case "file_start": case "file_end": case "spot":
+      if (item.skips && item.skips.length) {
+        return "Watch the lit sentence while you listen. Is any book text, or part of a word of it, heard " +
+          "inside the proposed skip? If not, is the highlight right throughout the excerpt?";
+      }
       return "Watch the lit sentence while you listen. Is the highlight right throughout the excerpt?";
     case "removed": return "The marked text was not placed, so a phone lights nothing for it. Is it read in this excerpt?";
     case "no_text_file": return "Is any book text heard?";
@@ -336,6 +355,18 @@ function reportView(report) {
       E("td", { class: "num" }, String(f.removed)),
       E("td", { class: "num" }, f.longest_gap_ms === null ? "–" : `${(f.longest_gap_ms / 1000).toFixed(1)} s`),
       E("td", { class: "num" }, String(f.proposed_skips)))))));
+  const unheard = C.state.removed_not_heard || [];
+  if (unheard.length) {
+    out.push(E("p", { class: "small" }, `Not listened to (checklist ${C.state.checklist}): ${unheard.length} run(s) of ` +
+      "sentences removed by the aligner, which heard no letter in the audio between their neighbours' words " +
+      "and gained at least twice what its rule needs by leaving them out; both neighbours are aligned with " +
+      "confidence 0.5 or more. They stay unlit, as a “not read” answer would leave them."),
+    E("ul", { class: "small" }, unheard.map((r) => E("li", {},
+      `File ${C.state.files.findIndex((f) => f.name === r.file) + 1}, ` +
+      `${((Math.max(...r.heard_gap_ms.map((g) => g[1])) - Math.min(...r.heard_gap_ms.map((g) => g[0]))) / 1000).toFixed(1)} s ` +
+      `heard as nothing at ${Lib.fmt(Math.min(...r.heard_gap_ms.map((g) => g[0])), 1)}: `,
+      E("i", {}, r.sentences.map((id) => C.text.text.slice(C.text.sentences[id][0], C.text.sentences[id][1])).join(" "))))));
+  }
   return out;
 }
 
@@ -379,9 +410,9 @@ function phoneView(item) {
 
 function statusList() {
   return E("div", { class: "status-list" }, C.state.items.map((item, k) => E("span", {
-    class: [item.answer ? "done" : "", ["wrong", "off", "cannot_tell", "read_otherwise", "refuse"].includes(item.answer) ? "bad" : "",
+    class: [item.answer ? "done" : "", ["wrong", "off", "cannot_tell", "read_otherwise", "refuse", "skip_text"].includes(item.answer) ? "bad" : "",
       k === C.index ? "current" : ""].join(" "),
-    title: `${TITLES[item.kind]}${item.answer ? ": " + WORDS[item.answer] : ""}`,
+    title: `${TITLES[item.kind]}${item.answer ? ": " + wordsOf(item, item.answer) : ""}`,
     onclick: () => goTo(k) }, String(k + 1))));
 }
 
@@ -392,7 +423,7 @@ function renderIntro() {
   const minutes = (ms) => `${(ms / 60000).toFixed(1)} min`;
   document.getElementById("app").replaceChildren(E("section", { class: "panel" },
     E("h2", {}, "Before you start"),
-    E("p", {}, `This check follows checklist ${s.checklist} (docs/checklist.md). It has ${s.items.length} items ` +
+    E("p", {}, `This check follows checklist ${s.checklist} (${s.checklist_document}). It has ${s.items.length} items ` +
       `and plays ${minutes(s.play_ms)} of audio; the cost limit for ${(s.audio_ms / 3600000).toFixed(2)} hours ` +
       `of audio is ${s.budget_minutes} minutes.`),
     E("p", {}, "Each item plays a few seconds of the recording with the text lit as a phone would light it. " +
@@ -406,7 +437,7 @@ function renderIntro() {
 
 async function begin() {
   try {
-    C.state = await Lib.api(`${C.base}/start`, {});
+    C.state = await Lib.api(`${C.base}/start`, C.checklist ? { checklist: C.checklist } : {});
   } catch (error) { Lib.toast(error.message, true); return; }
   C.ui = {};
   goTo(firstOpen());
@@ -432,6 +463,16 @@ function renderResult() {
   C.ui = {};
 }
 
+// A begun check opens with its own checklist and a work of a test run with the run's; otherwise
+// version 1 (the default) or the candidate version 2 can be chosen.
+function openLinks(c) {
+  const href = (checklist) => `/check/?id=${encodeURIComponent(c.librivox_id)}&timing=${encodeURIComponent(c.config)}` +
+    (checklist ? `&checklist=${encodeURIComponent(checklist)}` : "");
+  if (c.record !== null) return [E("a", { href: href(null) }, "Open")];
+  if (c.run) return [E("a", { href: href(null) }, `Open (checklist ${c.run.checklist}, fixed by run ${c.run.run})`)];
+  return [E("a", { href: href(null) }, "Open"), " · ", E("a", { href: href("2") }, "with checklist 2")];
+}
+
 async function renderHome() {
   const app = document.getElementById("app");
   try {
@@ -441,9 +482,9 @@ async function renderHome() {
       listing.checks.length ? E("table", {}, E("tbody", {}, listing.checks.map((c) => E("tr", {},
         E("td", { class: "mono" }, c.librivox_id), E("td", {}, c.title), E("td", { class: "mono" }, c.config),
         E("td", {}, c.record === null ? "not checked" : c.record.error ? c.record.error
-          : `${c.record.verdict || "in progress"}, ${c.record.answered}/${c.record.total}, ${c.record.minutes} min` +
-            (c.record.current ? "" : " (timing changed since)")),
-        E("td", {}, E("a", { href: `/check/?id=${encodeURIComponent(c.librivox_id)}&timing=${encodeURIComponent(c.config)}` }, "Open"))))))
+          : `checklist ${c.record.checklist}: ${c.record.verdict || "in progress"}, ${c.record.answered}/${c.record.total}, ` +
+            `${c.record.minutes} min` + (c.record.current ? "" : " (timing changed since)")),
+        E("td", {}, ...openLinks(c))))))
         : E("p", { class: "muted" }, "No timing files in the data directory.")));
   } catch (error) {
     app.replaceChildren(E("p", { class: "error" }, error.message));

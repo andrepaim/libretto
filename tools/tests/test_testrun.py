@@ -41,12 +41,12 @@ class FakeTools(testrun.Tools):
     def git_state(self):
         return {"commit": self.commit, "clean": self.clean, "changes": [] if self.clean else [" M x.py"],
                 "trees": {"tools": self.tools_tree, "importer": "i" * 40, "third_party": "w" * 40,
-                          "docs/checklist.md": "c" * 40},
+                          "docs/checklist.md": "c" * 40, "docs/checklist-2.md": "d" * 40},
                 "tools_clean": self.tools_clean,
                 "tools_changes": [] if self.tools_clean else [" M tools/libretto_tools/x.py"]}
 
-    def versions(self):
-        return {"tools": "0.1.0", "matcher": match.VERSION, "importer": "demo-0.1.0", "checklist": "1",
+    def versions(self, checklist="1"):
+        return {"tools": "0.1.0", "matcher": match.VERSION, "importer": "demo-0.1.0", "checklist": checklist,
                 "checklist_sha256": "c" * 64, "recogniser": "r1", "label_tool": "t", "check_tool": "t",
                 "score_tool": "0.1.0"}
 
@@ -527,6 +527,71 @@ def test_status_says_what_comes_next(data):
     assert "check" in state["next"]
     text = testrun.status_text(state)
     assert "tiny-phone-C" in text
+
+
+# --- the checklist version ------------------------------------------------------------------------
+
+
+def test_a_run_fixes_checklist_1_unless_told_otherwise(data):
+    fixed = fix_rehearsal(FakeTools())
+    assert fixed["versions"]["checklist"] == "1"
+    assert fixed["checking"]["checklist"] == "1" and fixed["checking"]["document"] == "docs/checklist.md"
+
+
+def test_a_run_can_fix_checklist_2_and_its_works_are_checked_with_it(data):
+    tools = produced(data, checklist="2")
+    fixed = json.loads((data / "testrun" / "r1" / "fixed.json").read_text())
+    assert fixed["versions"]["checklist"] == "2" and fixed["checking"]["checklist"] == "2"
+    assert fixed["checking"]["document"] == "docs/checklist-2.md"
+    check_all(data)  # the check page takes the run's version without being told
+    record = json.loads((data / "recordings" / "11" / "review" / "tiny-phone-C.json").read_text())
+    assert record["checklist"] == "2"
+    sealed = testrun.seal("r1", tools=tools)
+    assert sealed["works"]["11"]["verdict"] == "accepted"
+
+
+def test_seal_refuses_a_check_made_with_another_checklist(data):
+    tools = produced(data, checklist="2")
+    path = data / "recordings" / "11" / "review" / "tiny-phone-C.json"
+    check_all(data)
+    record = json.loads(path.read_text())
+    record["checklist"] = "1"
+    path.write_text(json.dumps(record))
+    with pytest.raises(testrun.TestRunError, match="checklist 1"):
+        testrun.seal("r1", tools=tools)
+
+
+def test_fix_refuses_a_checklist_that_does_not_exist(data):
+    with pytest.raises(testrun.TestRunError, match="checklist"):
+        fix_rehearsal(FakeTools(), checklist="7")
+
+
+def test_the_checksum_fixed_is_that_of_the_chosen_checklists_document():
+    for version, name in (("1", "checklist.md"), ("2", "checklist-2.md")):
+        path = testrun.CHECKLIST_DOCS[version]
+        assert path == testrun.paths.REPO_ROOT / "docs" / name and path.is_file()
+        assert f"docs/{name}" in testrun.TOOL_PATHS
+    assert testrun.Tools().checklist_sha256("2") == testrun.sha256_file(testrun.CHECKLIST_DOCS["2"])
+
+
+def test_the_standin_answers_the_items_of_checklist_2():
+    start = {"kind": "file_start", "segments": [[5_000, 13_000]], "sentences": [0],
+             "skips": [{"start_ms": 0, "end_ms": 8_000, "kind": "notice"}],
+             "answers": ["right", "off", "wrong", "skip_text", "cannot_tell"]}
+    placed = {0: (10_000, 14_000)}
+    assert testrun_standin.check_answer(start, placed, {0: (10_000, 14_000)}) == "right"
+    assert testrun_standin.check_answer(start, placed, {0: (7_000, 14_000)}) == "skip_text"
+    removed = {"kind": "removed", "segments": [[31_000, 43_000]], "sentences": [5], "gap": [34_000, 40_000],
+               "answers": ["not_read", "read_otherwise", "cannot_tell"]}
+    assert testrun_standin.check_answer(removed, {}, {}) == "not_read"
+    assert testrun_standin.check_answer(removed, {}, {5: (35_000, 38_000)}) == "read_otherwise"
+
+
+def test_the_standin_can_ask_for_a_checklist(data):
+    produced(data)
+    testrun.abandon("r1", "a test of the stand-in")
+    state = testrun_standin.check(data, 11, "tiny-phone-C", truth_timing(data, 11), checklist="2")
+    assert state["checklist"] == "2" and state["verdict"] == "accepted"
 
 
 def test_the_rule_conditions_agree_with_the_rule():

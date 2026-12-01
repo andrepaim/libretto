@@ -374,6 +374,11 @@ def build_from_review(edition: dict, recording: dict, timing: dict, record: dict
             "No check was done: there is no review record for this timing file."], **options)
     if record.get("format") != 1 or not isinstance(record.get("items"), list):
         raise PackError(["The review record is not one this tool understands."])
+    from .check import CHECKLISTS
+
+    if record.get("checklist") not in CHECKLISTS:
+        raise PackError([f"The review record was made with checklist {record.get('checklist')}, which this tool "
+                         f"does not have (it has {', '.join(CHECKLISTS)})."])
     made_on = (record.get("timing") or {}).get("sha256")
     if made_on != timing_sha256:
         raise PackError([f"The review record was made on timing {made_on}, but the timing file is now "

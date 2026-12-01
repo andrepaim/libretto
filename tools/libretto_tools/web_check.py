@@ -22,6 +22,7 @@ from .web_labels import LabelError, save_labels, valid_id
 FORMAT = 1
 TOOL = "libretto_tools.web_check 0.1.0"
 COST_LIMIT_MINUTES_PER_HOUR = 3
+CHECKLIST_DOCUMENTS = {"1": "docs/checklist.md", "2": "docs/checklist-2.md"}
 
 
 def _iso(moment: datetime | None = None) -> str:
@@ -70,9 +71,14 @@ def recompute(record: dict) -> dict:
 class CheckStore:
     _locks: dict[str, threading.Lock] = {}
 
-    def __init__(self, data_dir: Path, librivox_id, config: str):
+    def __init__(self, data_dir: Path, librivox_id, config: str, checklist: str | None = None):
+        """``checklist`` is the version asked for (docs/checklist.md, docs/checklist-2.md); None
+        takes the record's own, or the one a test run fixed for this work, or the default."""
         if not valid_id(librivox_id) or not valid_id(config):
             raise ReviewError("not a recording or timing name")
+        if checklist is not None and checklist not in check.CHECKLISTS:
+            raise ReviewError(f"there is no checklist {checklist!r}; the versions are {', '.join(check.CHECKLISTS)}")
+        self.asked = checklist
         self.data_dir = Path(data_dir)
         self.librivox_id = librivox_id
         self.config = config
@@ -88,8 +94,25 @@ class CheckStore:
 
     # --- the record -------------------------------------------------------------------------
 
-    def plan(self) -> dict:
-        return check.make_plan(self.timing, self.edition, self.recording, timing_sha256=self.timing_sha256)
+    def version(self, record: dict | None = None) -> str:
+        """The checklist of this check: the record's once it is begun; before, the one a live test
+        run fixed for this work (another asked for is refused), or the one asked for, or the default."""
+        if record is not None:
+            return record["checklist"]
+        from .testrun import fixed_checklist
+
+        held = fixed_checklist(self.data_dir, self.librivox_id, self.config)
+        if held is not None:
+            run, fixed = held
+            if self.asked is not None and self.asked != fixed:
+                raise ReviewError(f"recording {self.librivox_id} (timing {self.config}) is a work of test run {run}, "
+                                  f"which fixed checklist {fixed}; it is checked with that one, not {self.asked}")
+            return fixed
+        return self.asked or check.CHECKLIST_VERSION
+
+    def plan(self, record: dict | None = None) -> dict:
+        return check.make_plan(self.timing, self.edition, self.recording, timing_sha256=self.timing_sha256,
+                               checklist=self.version(record))
 
     def load(self) -> dict | None:
         if not self.path.exists():
@@ -97,9 +120,12 @@ class CheckStore:
         record = json.loads(self.path.read_text(encoding="utf-8"))
         if record.get("format") != FORMAT:
             raise ReviewError(f"{self.path.name} has an unknown format")
-        if record.get("checklist") != check.CHECKLIST_VERSION:
+        if record.get("checklist") not in check.CHECKLISTS:
             raise ReviewError(f"{self.path} was made with checklist {record.get('checklist')}; this tool "
-                              f"has checklist {check.CHECKLIST_VERSION}. Move it away to check again.")
+                              f"has checklists {', '.join(check.CHECKLISTS)}. Move it away to check again.")
+        if self.asked is not None and record["checklist"] != self.asked:
+            raise ReviewError(f"{self.path} was made with checklist {record['checklist']}, not {self.asked}. "
+                              "Move it away to check again with another checklist.")
         if (record.get("timing") or {}).get("sha256") != self.timing_sha256:
             raise ReviewError(f"The timing file has changed since this check began ({self.path} was made on "
                               f"timing {record['timing'].get('sha256')}, the file is now {self.timing_sha256}). "
@@ -139,6 +165,8 @@ class CheckStore:
                 "items": items,
                 "sessions": [],
             }
+            if "removed_not_heard" in plan:  # checklist 2
+                record["removed_not_heard"] = plan["removed_not_heard"]
             return self._save(record, now)
 
     def _session(self, record, session_id, now):
@@ -216,22 +244,25 @@ class CheckStore:
                        "minutes": 0, "answered": 0, "total": len(items), "faults": 0,
                        "faults_allowed": sum(1 for i in items if i["kind"] in check.FAULT_KINDS) // 4,
                        "started_at": None, "finished_at": None, "restored": [],
-                       "confirmed_skips": [], "refused_skips": [], "sessions_ms": {}}
+                       "confirmed_skips": [], "refused_skips": [], "sessions_ms": {},
+                       "removed_not_heard": plan.get("removed_not_heard")}
         else:
             summary = {key: record.get(key) for key in (
                 "report", "items", "audio_ms", "play_ms", "verdict", "reasons", "counted_ms", "minutes",
                 "answered", "total", "faults", "faults_allowed", "started_at", "finished_at", "restored",
-                "confirmed_skips", "refused_skips")}
+                "confirmed_skips", "refused_skips", "removed_not_heard")}
             summary["items"] = [{k: v for k, v in item.items() if k != "history"} for item in record["items"]]
             summary["sessions_ms"] = {s["id"]: check.account(s["events"])["counted_ms"] for s in record["sessions"]}
         hours = summary["audio_ms"] / 3_600_000
+        version = self.version(record)
         return dict(
             summary,
             librivox_id=self.recording.get("librivox_id"),
             title=self.recording.get("title", ""),
             config=self.config,
             method=self.timing.get("method"),
-            checklist=check.CHECKLIST_VERSION,
+            checklist=version,
+            checklist_document=CHECKLIST_DOCUMENTS[version],
             timing_sha256=self.timing_sha256,
             started=record is not None,
             record_path=str(self.path),
@@ -272,8 +303,12 @@ def list_checks(data_dir: Path) -> list[dict]:
                     current = check.sha256_bytes(timing.read_bytes()) == (record.get("timing") or {}).get("sha256")
                     row["record"] = {"verdict": record.get("verdict"), "answered": record.get("answered"),
                                      "total": record.get("total"), "minutes": record.get("minutes"),
-                                     "current": current}
+                                     "current": current, "checklist": record.get("checklist")}
                 except (OSError, ValueError):
                     row["record"] = {"error": "unreadable"}
+            from .testrun import fixed_checklist
+
+            held = fixed_checklist(data_dir, rec_dir.name, timing.stem)
+            row["run"] = {"run": held[0], "checklist": held[1]} if held else None
             out.append(row)
     return out

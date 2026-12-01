@@ -109,26 +109,27 @@ class App:
     def play_url(self, librivox_id: str, name: str) -> str:
         return f"/play/{quote(str(librivox_id), safe='')}/{quote(name, safe='')}"
 
-    def check_store(self, librivox_id: str, config: str) -> web_check.CheckStore:
+    def check_store(self, librivox_id: str, config: str, checklist: str | None = None) -> web_check.CheckStore:
         if not valid_id(librivox_id) or not valid_id(config):
             raise NotFound
         timing = self.data_dir / "recordings" / librivox_id / "timing" / f"{config}.json"
         recording = self.data_dir / "recordings" / librivox_id / "recording.json"
         if not timing.is_file() or not recording.is_file():
             raise NotFound
-        # Reading the edition is slow; keep the store while its inputs are unchanged.
+        # Reading the edition is slow; keep the store while its inputs are unchanged. A checklist
+        # version asked for by name (or none) has a store of its own.
         key = (timing.stat().st_mtime_ns, timing.stat().st_size, recording.stat().st_mtime_ns)
         with self._lock:
-            cached = self._checks.get((librivox_id, config))
+            cached = self._checks.get((librivox_id, config, checklist))
         if cached and cached[0] == key:
             store = cached[1]
             edition = self.data_dir / "texts" / str((store.timing.get("edition") or {}).get("gutenberg_id")) / "edition.json"
             if edition.is_file() and edition.stat().st_mtime_ns == cached[2]:
                 return store
-        store = web_check.CheckStore(self.data_dir, librivox_id, config)
+        store = web_check.CheckStore(self.data_dir, librivox_id, config, checklist=checklist)
         edition = self.data_dir / "texts" / str((store.timing.get("edition") or {}).get("gutenberg_id")) / "edition.json"
         with self._lock:
-            self._checks[(librivox_id, config)] = (key, store, edition.stat().st_mtime_ns)
+            self._checks[(librivox_id, config, checklist)] = (key, store, edition.stat().st_mtime_ns)
         return store
 
     def check_state(self, store) -> dict:
@@ -420,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["check"]:
             return self._json({"checks": web_check.list_checks(app.data_dir)}, head=head)
         if len(parts) in (3, 4) and parts[0] == "check":
-            store = app.check_store(parts[1], parts[2])
+            store = app.check_store(parts[1], parts[2], (query.get("checklist") or [None])[0])
             if len(parts) == 3:
                 return self._json(app.check_state(store), head=head)
             if parts[3] == "text":
@@ -475,7 +476,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def _post_check(self, librivox_id, config, action, payload):
-        store = self.app.check_store(librivox_id, config)
+        asked = payload.get("checklist") if action == "start" else None
+        if asked is not None and not isinstance(asked, str):
+            raise LabelError("the checklist version is a string")
+        store = self.app.check_store(librivox_id, config, asked)
         if action == "start":
             store.start()
         elif action == "answer":

@@ -15,7 +15,9 @@ by a configuration the scored ones are not. What they produce means nothing abou
   the other, is one point where the highlight is off (0 points: right, 1: off at one point, more:
   wrong). A skip is refused when a truth sentence overlaps it by more than 0.3 s. A run of removed
   sentences is "not read" when the truth places none of them in the file, "read in the gap" when
-  the truth places them all inside the gap, otherwise "read otherwise".
+  the truth places them all inside the gap (or "read otherwise" where checklist 2 offers no
+  repair), otherwise "read otherwise". A start or an end heard with a skip (checklist 2) is
+  "book text inside the skip" when a truth sentence overlaps the skip by more than 0.3 s.
 - ``label`` makes the labels through the labelling tool's API: the first and last sentence of each
   file and the middle one are the truth's, the main list is answered down its order (a sentence the
   truth does not place in any file is "not found"), every truth sentence of the passage is marked,
@@ -87,9 +89,20 @@ def _truth_by_file(truth: dict) -> dict[str, dict[int, tuple[int, int]]]:
 def check_answer(item: dict, placed: dict[int, tuple[int, int]], true: dict[int, tuple[int, int]]) -> str:
     """The stand-in's answer to one checklist item. ``placed``: the checked timing's sentences of the
     item's file, ``true``: the truth's, both {id: (start_ms, end_ms)}."""
+    answer = _check_answer(item, placed, true)
+    if answer == "read_in_gap" and answer not in (item.get("answers") or [answer]):
+        answer = "read_otherwise"  # checklist 2 offers no restoring answer where no repair is possible
+    return answer
+
+
+def _check_answer(item, placed, true) -> str:
     kind = item["kind"]
     if kind == "report":
         return "read"
+    for skip in item.get("skips") or []:  # checklist 2: a start or an end heard with a skip
+        a, b = skip["start_ms"], skip["end_ms"]
+        if max((min(b, e) - max(a, s) for s, e in true.values()), default=0) > SKIP_OVERLAP_MS:
+            return "skip_text"
     if kind == "skip":
         a, b = item["skip"]["start_ms"], item["skip"]["end_ms"]
         overlap = max((min(b, e) - max(a, s) for s, e in true.values()), default=0)
@@ -114,12 +127,14 @@ def check_answer(item: dict, placed: dict[int, tuple[int, int]], true: dict[int,
     return "right" if off == 0 else "off" if off == 1 else "wrong"
 
 
-def check(data_dir: Path, librivox_id, config: str, truth: dict) -> dict:
-    """Do the check of ``timing/<config>.json`` through the check page's API; returns its last state."""
+def check(data_dir: Path, librivox_id, config: str, truth: dict, checklist: str | None = None) -> dict:
+    """Do the check of ``timing/<config>.json`` through the check page's API; returns its last state.
+    ``checklist`` asks for a checklist version, as the page's ``?checklist=`` does; without it the
+    page's own choice holds (the record's, a run's, or the default)."""
     truth_files = _truth_by_file(truth)
     with _server(data_dir) as port:
         base = f"/api/check/{librivox_id}/{config}"
-        state = _call(port, "POST", f"{base}/start", {})
+        state = _call(port, "POST", f"{base}/start", {} if checklist is None else {"checklist": checklist})
         placed = {f["name"]: {row[0]: (row[1], row[2]) for row in f["sentences"]} for f in state["files"]}
         t, events = 0, [[0, "begin"]]
         for item in list(state["items"]):
@@ -240,6 +255,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("librivox_id")
     c.add_argument("--timing", required=True, help="the timing config that is checked")
     c.add_argument("--truth", required=True, type=Path, help="the timing file the answers come from")
+    c.add_argument("--checklist", default=None, help="the checklist version to ask for (default: the page's choice)")
     lab = commands.add_parser("label", help="make up labels as a program")
     lab.add_argument("librivox_id")
     lab.add_argument("--seed", required=True)
@@ -248,8 +264,9 @@ def main(argv: list[str] | None = None) -> int:
     truth = json.loads(args.truth.read_text(encoding="utf-8"))
     try:
         if args.command == "check":
-            state = check(paths.data_dir(), args.librivox_id, args.timing, truth)
-            print(f"{args.librivox_id}: verdict {state.get('verdict')}, {state.get('answered')} of {state.get('total')} "
+            state = check(paths.data_dir(), args.librivox_id, args.timing, truth, checklist=args.checklist)
+            print(f"{args.librivox_id}: checklist {state.get('checklist')}, verdict {state.get('verdict')}, "
+                  f"{state.get('answered')} of {state.get('total')} "
                   f"answered, {state.get('minutes')} minutes counted; {'; '.join(state.get('reasons') or [])}")
         else:
             state = label(paths.data_dir(), args.librivox_id, truth, args.seed)

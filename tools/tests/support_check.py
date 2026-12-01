@@ -35,3 +35,18 @@ def drop(timing, name, ids):
     entry["sentences"] = [s for s in entry["sentences"] if s["id"] not in ids]
     entry["forced"]["dropped_sentences"] = sorted(set(entry["forced"]["dropped_sentences"]) | set(ids))
     return timing
+
+
+def aligner_says(timing, name, sid, *, heard="", gap_ms=None, gain=300.0, needed=100.0):
+    """The aligner's own record of a removed sentence (``forced.checked``, docs/formats.md 4):
+    what it heard between the neighbours' words, the audio left there, and its gain."""
+    entry = next(f for f in timing["files"] if f["name"] == name)
+    entry["forced"].setdefault("checked", []).append({
+        "kind": "dropped", "sentence": sid, "conf": 0.0, "tokens": 10, "gain": gain, "needed": needed,
+        "gap_ms": list(gap_ms) if gap_ms is not None else None, "heard": heard})
+    return timing
+
+
+def placed(timing, name, sid):
+    entry = next(f for f in timing["files"] if f["name"] == name)
+    return next(s for s in entry["sentences"] if s["id"] == sid)

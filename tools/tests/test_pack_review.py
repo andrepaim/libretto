@@ -129,6 +129,29 @@ def test_cli_without_a_record_is_refused(data, capsys):
     assert "review record" in capsys.readouterr().err
 
 
+def test_a_check_of_checklist_2_builds_a_pack_that_names_it(data):
+    store = CheckStore(data, "42", CONFIG, checklist="2")
+    store.start()
+    record = answer_everything(store)
+    edition, recording, timing, sha = inputs(data)
+    result = build_from_review(edition, recording, timing, record, timing_sha256=sha)
+    assert validate_pack(result) == []
+    assert result["review"]["reviewed"] is True and result["review"]["checklist"] == "2"
+    # The notice was heard with the start of a.mp3 and confirmed there.
+    assert result["timing"]["files"][0]["skips"] == [{"start_ms": 0, "end_ms": 8_000, "kind": "notice"}]
+    start = next(i["index"] for i in record["items"] if i.get("skips"))
+    record = CheckStore(data, "42", CONFIG).answer(start, "skip_text", "s2", [])
+    result = build_from_review(edition, recording, timing, record, timing_sha256=sha)
+    assert result["timing"]["files"][0]["skips"] == []
+
+
+def test_a_record_of_a_checklist_this_tool_does_not_know_builds_nothing(data):
+    record = dict(finished(data), checklist="9")
+    edition, recording, timing, sha = inputs(data)
+    with pytest.raises(PackError, match="checklist 9"):
+        build_from_review(edition, recording, timing, record, timing_sha256=sha, force=True)
+
+
 def test_cli_no_longer_takes_a_review_typed_by_hand(data):
     with pytest.raises(SystemExit):
         pack.main(["build", "42", "--timing", CONFIG, "--reviewed", "--checklist", "1", "--minutes", "3"])
