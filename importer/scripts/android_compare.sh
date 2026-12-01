@@ -12,7 +12,7 @@
 # chooses the API levels, PORT_BASE=5670 the first emulator console port (one per level, two
 # apart; the emulators are always addressed as -s emulator-<port>), ACCEL=off or auto the
 # acceleration (off by default: this user cannot open /dev/kvm). The levels run side by side;
-# without acceleration the whole comparison takes about an hour.
+# without acceleration the whole comparison takes 25 to 60 minutes, depending on the host.
 #
 # What it does:
 #  1. builds the importer jar, its test jar and their run-time jars (Gradle :importer:androidCompareJars)
@@ -52,8 +52,10 @@
 #    dalvikvm64's default 256 MB heap, because EditionJson built the whole document in one
 #    StringBuilder (a 203 MB allocation). Writing it in pieces fixed that without changing a
 #    byte. Since then that text needs between 64 and 96 MB of heap on both levels (192 MB is
-#    the API 35 image's dalvik.vm.heapgrowthlimit) and, without acceleration, takes 40 to 65 s
-#    to import and 11 to 29 s to write; a real phone should be several times faster.
+#    the API 35 image's dalvik.vm.heapgrowthlimit; the desktop JVM needs 128 to 192 MB) and,
+#    without acceleration on a shared host, takes 26 to 67 s to import and 11 to 29 s to write
+#    (desktop: 1 to 3 s and 0.2 to 0.5 s). A real phone should be several times faster than the
+#    emulator. The last run, with the host less loaded, took 25 minutes.
 set -euo pipefail
 
 SDK=${1:?usage: android_compare.sh <android-sdk> [out-dir]}
