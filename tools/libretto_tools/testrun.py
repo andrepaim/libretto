@@ -754,6 +754,8 @@ def status(run: str, data_dir: Path | None = None) -> dict:
             lid = w["librivox_id"]
             record = _read_or_none(folder / batch / "produce" / f"{lid}.json")
             review = _read_or_none(_review_path(data, lid, timing))
+            if review is not None and (review.get("started_at") or "") < fixed["fixed_at"]:
+                review = {"verdict": "begun before the run was fixed", "minutes": None}
             rows.append({
                 "librivox_id": lid, "title": w.get("title"),
                 "produced": record["status"] if record else None,
@@ -789,6 +791,14 @@ def _next_step(fixed: dict, state: dict, run: str) -> str:
         if any(not r["produced"] for r in info["works"]):
             return f"produce the {batch} batch: python -m libretto_tools.testrun produce --run {run} --batch {batch}"
         if not info["sealed"]:
+            early = [str(r["librivox_id"]) for r in info["works"] if r["labels"]]
+            if early:
+                return (f"move the labels of {', '.join(early)} away (labels/<id>.json): labels are made only after "
+                        "the batch is sealed")
+            old = [str(r["librivox_id"]) for r in info["works"] if "before the run" in str(r["check"])]
+            if old:
+                return (f"move the review records of {', '.join(old)} away (recordings/<id>/review/{timing}.json): "
+                        "they were begun before the run was fixed; then check again")
             unchecked = [str(r["librivox_id"]) for r in info["works"]
                          if r["produced"] == "produced" and r["check"] not in ("accepted", "rejected")]
             if unchecked:

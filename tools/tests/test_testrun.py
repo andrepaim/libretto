@@ -492,6 +492,24 @@ def test_seal_refuses_a_check_begun_before_the_run_was_fixed(data):
         testrun.seal("r1", tools=tools)
 
 
+def test_status_does_not_count_a_check_or_labels_from_before_the_run(data):
+    tools = produced(data)
+    check_all(data)
+    path = data / "recordings" / "11" / "review" / "tiny-phone-C.json"
+    record = json.loads(path.read_text())
+    record["started_at"] = "2020-01-01T00:00:00+00:00"
+    path.write_text(json.dumps(record))
+    (data / "labels").mkdir()
+    (data / "labels" / "12.json").write_text("{}")
+    state = testrun.status("r1")
+    rows = {r["librivox_id"]: r for r in state["batches"]["test"]["works"]}
+    assert "before the run" in rows[11]["check"]
+    assert "12" in state["next"] and "labels" in state["next"]
+    (data / "labels" / "12.json").unlink()
+    state = testrun.status("r1")
+    assert "11" in state["next"] and "review records" in state["next"]
+
+
 def test_the_seal_fixes_the_edition_the_work_was_checked_on(data):
     tools = produced(data)
     check_all(data)
