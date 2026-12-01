@@ -1,6 +1,6 @@
 # Libretto
 
-Read-along audiobooks for Android: free LibriVox recordings with the book's text following the voice, and an AI companion. The plan and the decisions made so far are in `docs/proposal.md`. Phase 0 (feasibility) ended on 1 December 2026 without its test being run (proposal, section 11). The project is in Phase 1 (design): desktop tools only, no Android app yet.
+Read-along audiobooks for Android: free LibriVox recordings with the book's text following the voice, and an AI companion. The plan and the decisions made so far are in `docs/proposal.md`. Phase 0 (feasibility) ended on 1 December 2026 without its test being run (proposal, section 11). Phase 1 (design) was approved the same day: the mockups are in `design/mockups/` and the position rules in `docs/position-rules.md`. The project is in Phase 2: the first Android build, one prepared book.
 
 ## Layout
 

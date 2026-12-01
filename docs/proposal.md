@@ -1,12 +1,12 @@
 # Libretto: proposal and plan
 
-Status: proposal, revision 3, 30 November 2026. On 1 December 2026 the owner ended Phase 0 without running its test and moved the project to Phase 1 (design); what Phase 0 did and did not show is under [Phase 0](#phase-0-feasibility-medium-to-large) in section 11. No app code exists yet.
+Status: proposal, revision 3, 30 November 2026. On 1 December 2026 the owner ended Phase 0 without running its test (what it did and did not show is under [Phase 0](#phase-0-feasibility-medium-to-large) in section 11) and approved the Phase 1 design. Phase 2, the first build, has begun.
 
 This revision follows three rounds of review against the DistillPod code (commit `8b204f7`, version 0.39.0-alpha.1) and the speech library it pins (whisper.cpp `482279b`). What changed is listed in [appendix B](#appendix-b-what-changed-since-the-first-version). The owner's first decisions, made the same day, are recorded in [section 12](#12-decisions-for-the-owner).
 
 ## 1. Summary
 
-Libretto is an Android app for free public-domain audiobooks where **you can read the book while you listen to it**. The audio comes from LibriVox. The text is the real edition the narrator read from, not a machine transcript. The sentence being spoken is highlighted, tapping a sentence moves the audio there, and you can switch between reading and listening without losing your place.
+Libretto is an Android app for free public-domain audiobooks where **you can read the book while you listen to it**. The audio comes from LibriVox. Where an edition has been prepared, the text is the real edition the narrator read from. Every other recording follows a transcript made from its own audio (the owner's decision of 1 December 2026). The sentence being spoken is highlighted, tapping a sentence moves the audio there, and you can switch between reading and listening without losing your place.
 
 It is a sibling of DistillPod, in a separate repository with its own store listing. It reuses DistillPod's playback parts, downloader, ChatGPT connection and release tooling. The part that makes Libretto, matching one particular recording to one particular edition of the text, does not exist in DistillPod and is new work.
 
@@ -172,7 +172,7 @@ This is a main feature for the primary audience. Listening and reading still wor
 
 Because the true text is on the phone, these features do not need a transcript.
 
-The limit is the current place, not the furthest place ever reached. Someone who goes back to chapter 2 to listen again gets a recap of chapters 1 and 2. Someone who jumps ahead has chosen to move the limit. These features need a known place in the text, so they are available when reading by eye or when the recording has timings, and not for a recording that plays as audio only. Section 7 describes a coarser map that could bring them to many more recordings.
+The limit is the current place, not the furthest place ever reached. Someone who goes back to chapter 2 to listen again gets a recap of chapters 1 and 2. Someone who jumps ahead has chosen to move the limit. These features need a known place in the text, so they are available when reading by eye, when the recording has timings, and from a transcript, where the place is the transcript up to the current time (section 7). They are off for a recording that has neither a text nor a transcript yet. Section 7 describes a coarser map that could bring them to many more recordings.
 
 The promise has a limit that the app should state plainly. The app controls what text it sends. It cannot control what the model already knows, and the model has read most classics. "Built only from the part before your place" is the promise; "can never reveal the ending" is not.
 
@@ -266,13 +266,14 @@ The same split applies as for the real text: transcripts made ahead of time on a
 
 ### What each recording offers
 
-Before anything is downloaded, the catalog can say one of three things:
+Before anything is downloaded, the catalog can say one of four things. There were three until the owner made transcripts the base for every recording (1 December 2026):
 
 | Label | When |
 |---|---|
 | Read-along ready | A prepared edition exists for this recording |
 | Text available | The catalog links a usable text and the installed app can open it (from Phase 5). The text is read on its own; read-along may follow if the phone route ships |
-| Audio only | Everything else |
+| Transcript | A transcript of this recording's audio exists. It follows the voice phrase by phrase and the AI companion works from it |
+| Audio only | No transcript exists yet. Everything else |
 
 If the phone route ships, each audio file gets its own state after processing: preparing, matched, partly matched, or not matched. A text that fails to match can still be read by eye. For recordings with no usable text there would be a "transcript" state, in which the recognised text is shown, as in DistillPod.
 
@@ -543,6 +544,8 @@ The cost limit is tight on purpose. For a book of 4.8 hours in 19 audio files it
 
 **Check:** the owner approves the mockups, and each of these can be walked through on them without a gap: play, read by eye, resume; switch to another recording; a recording that waits for its download before read-along starts; a text with no timings; large text.
 
+**Done (1 December 2026).** The owner approved the mockups as drawn (`design/mockups/`, with the palette and icon in `design/`) and with them the position rules and the fifteen choices listed at their end ([position-rules.md](position-rules.md)). The five walk-throughs are in the mockups, each step naming the rules it follows.
+
 ### Phase 2: One prepared book on the phone (medium)
 
 The first build exists to test the feature that makes the product, before the catalog is built around it. It takes the importer and a checked prepared edition from Phase 0 and the rules from Phase 1.
@@ -581,7 +584,7 @@ Built on the one-book app of Phase 2, before the catalog, because it is one of t
 
 - The rights rule is decided and applied before the catalog is published.
 - Catalog job and the published catalog, with the measurements from section 8 deciding its shape.
-- On-phone catalog with search, filters and shelves; grouping of recordings; book page with the labels "Read-along ready" and "Audio only".
+- On-phone catalog with search, filters and shelves; grouping of recordings; book page with the labels "Read-along ready", "Transcript" and "Audio only".
 - Streaming and downloads per book, storage management, whole-book progress. Read-along on streamed audio only if Phase 0 found that a stream can be tied to the prepared bytes.
 
 **Check:** alpha 3. A book without read-along can be found, played over several days and finished. Tested and written down: search answers within a time limit set at the start of the phase, on the S22, including names with accents; an interrupted download resumes; the app reopens offline with its shelf and positions; a failed catalog refresh changes nothing.
@@ -650,6 +653,7 @@ The decisions are grouped by when they are needed.
 | Whether the product is worth building if four of the six listed books pass | Yes. Agreed before any result exists |
 | The controls for the ten test works, and the readings that make the test procedure mechanical ([phase0-test-run.md](phase0-test-run.md)) | Confirmed as written there |
 
+| The Phase 1 mockups, palette, icon and position rules ([position-rules.md](position-rules.md)) | Approved as drawn and as written, including the fifteen choices at the end of the rules |
 | The pilot: checking | Done by the owner on three tuning recordings, all accepted (section 11, "How it ended"). Checklist version 2 from here on |
 | The pilot: marking sentences | Not done. The owner declined it |
 | The Phase 0 test on the ten works | Not run. The owner chose to go on to Phase 1 without it and accepted the risk. The ten works stay unopened so that it can be run later unchanged |
@@ -765,6 +769,7 @@ During Phase 0:
 - The exploration set was chosen by a written rule and run with no listening ([phase0-exploration.md](phase0-exploration.md)). A text that is only an Internet Archive scan cannot be imported at all; Portuguese and Spanish are placed by methods A and B but have no method C and no notice skipping; a reader's own remarks can refuse a whole recording.
 - The importer was run on Android (API 29 and 35, emulators) and gives the same bytes as on the desktop for all 71 inputs tried. The one difference was memory: the largest text did not fit the default heap until the output was written in pieces. The script is `importer/scripts/android_compare.sh`.
 - On 1 December 2026 the owner confirmed the test set, the rule with its numbers and readings, the controls and the procedure's readings, and made transcripts the base for every recording (section 12).
+- Section 7's labels are four, not three, since transcripts became the base: "Transcript" where one exists, and "Audio only" where none does yet. The AI companion works from a transcript too.
 - Later the same day the owner checked three tuning recordings, declined to mark sentences, and ended Phase 0 without running its test, accepting the risk (section 11, "How it ended"). The plan's first sentence about phases, that one starts only when the check before it has passed, does not hold for Phase 0.
 - The recogniser's use of its own previous text inside a run is what caused the loops and the whole-second times seen on the tuning set with whisper.cpp. Configurations without it (`-noprev`) remove them. DistillPod's phone code does use the previous text inside each window, so a phone configuration without it needs a change there (`n_max_text_ctx = 0`) before Phase 6.
 

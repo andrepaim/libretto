@@ -332,6 +332,8 @@ The audio place does not change: it belongs to the audio, not the text.
 
 ## For the owner to confirm
 
+Confirmed by the owner on 1 December 2026, each as recommended, with the mockups.
+
 1. **A quote stored with the text place.** Recommendation: store the sentence's first words with the words around it, as marks already do, so a place survives an edition update (P27).
 2. **Each recording remembers its own audio place.** Recommendation: yes, so switching back to a recording that has no timing map does not lose where it was (P32, P34).
 3. **The reader reopens where it was left, without moving the place.** Recommendation: keep the view place as a view setting only, so a person who reads ahead by eye loses nothing, while Play, the Continue card and the companion keep the place set by an explicit action (P14).
