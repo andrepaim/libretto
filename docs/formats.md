@@ -231,17 +231,17 @@ The labelling tool must never show a method's answer. Its starting point for a s
 
 ## 7. Review record: `recordings/<librivox_id>/review/<config>.json`
 
-Written by the check page (`/check/` of `python -m libretto_tools.web`) while a person follows the checklist ([checklist.md](checklist.md)) for one recording and one timing file `timing/<config>.json`. `pack build --review` reads it. It is never written by hand, and it never refers to a label.
+Written by the check page (`/check/` of `python -m libretto_tools.web`) while a person follows the checklist ([checklist.md](checklist.md), or the candidate version 2, [checklist-2.md](checklist-2.md)) for one recording and one timing file `timing/<config>.json`. `pack build --review` reads it, and refuses a record of a checklist version the tools do not have. It is never written by hand, and it never refers to a label.
 
 | Field | Meaning |
 |---|---|
-| `format`, `checklist`, `tool` | `1`; the checklist version (`"1"`); the tool that wrote it |
+| `format`, `checklist`, `tool` | `1`; the checklist version the check follows, `"1"` or `"2"`, fixed when the check begins (by the page's `?checklist=`, or the version a live test run fixed for the work, otherwise `"1"`); the tool that wrote it |
 | `librivox_id` | The recording |
 | `timing` | `{ "config", "sha256", "method" }`: the timing file, and the SHA-256 of its bytes when the check began. The record cannot be continued, and builds no pack, once the file has other bytes |
 | `edition` | The timing's `edition` (4) |
 | `started_at`, `updated_at`, `finished_at` | ISO 8601. `finished_at` is when the verdict was reached, `null` while there is none |
 | `audio_ms`, `spots_wanted`, `play_ms` | The audio with book text the check covers, the number of spot checks the rule asks for it, and the audio the items play |
-| `report` | The automatic report of step 1: `{ "method", "accepted", "reasons", "warnings", "files", "refusals", "refuses" }` |
+| `report` | The automatic report of step 1: `{ "method", "accepted", "reasons", "warnings", "files", "refusals", "refuses" }`, and in checklist 2 `removed_not_heard` (below) |
 | `items` | Every item of the checklist, in order (below) |
 | `sessions` | One per opening of the page: `{ "id", "started_at", "events" }`. `events` are `[t_ms, type]` or `[t_ms, "show", item index]`, `t_ms` counted from the page's opening, of the types `begin`, `show`, `play`, `stop`, `input`, `answer`, `hidden`, `visible`, `blur`, `focus`, `pause`, `resume`; the time is worked out from them |
 | `counted_ms`, `minutes`, `away_ms`, `idle_ms` | The human time by the rule of the checklist (counted), the same in minutes rounded to 0.01, and the time left out because the page was hidden or paused (away) or nothing happened for longer than the idle limit (idle) |
@@ -251,12 +251,15 @@ Written by the check page (`/check/` of `python -m libretto_tools.web`) while a 
 | `answered`, `total` | Items answered and items in all |
 | `confirmed_skips`, `refused_skips` | `{ "file", "start_ms", "end_ms", "kind" }` of each proposed skip, by the person's answer |
 | `restored` | `{ "file", "id", "start_ms", "end_ms" }` of each sentence restored by the checklist's one repair |
+| `removed_not_heard` | Checklist 2 only (absent from a record of checklist 1): the runs of sentences removed by the aligner that the checklist does not listen to, on the aligner's evidence (checklist-2.md, step 3), each `{ "file", "sentences", "sentence_starts", "neighbours", "gap", "heard_gap_ms", "gain", "needed" }`: the placed sentences either side, the gap between their times, and per sentence the audio the aligner left between the neighbours' words and its gain against what its drop rule needed. They stay out of the timing, as an answer "not read" leaves them. The same list is in `report` |
 
-Each item: `{ "index", "kind", "file", "file_index", "segments", "sentences", "sentence_starts", "why", "answers", "answer", "answered_at", "ms", "history" }`, plus `signal` and `pick` on spot checks, `skip` on skips, and `gap`, `neighbours`, `restore` and `restore_rule` on removed sentences.
+Each item: `{ "index", "kind", "file", "file_index", "segments", "sentences", "sentence_starts", "why", "answers", "answer", "answered_at", "ms", "history" }`, plus `signal` and `pick` on spot checks, `skip` on skips, `skips` on a start or end heard with a skip (checklist 2), and `gap`, `neighbours`, `restore` and `restore_rule` on removed sentences (and `runs` on removed runs heard as one item, checklist 2).
 
 - `kind`: `"report"`, `"skip"`, `"file_start"`, `"file_end"`, `"removed"`, `"spot"` or `"no_text_file"`.
 - `segments`: `[start_ms, end_ms]` of the audio the item plays, in order. `sentences`: the edition identifiers the item is about, and `sentence_starts` their start offsets.
-- `answers`: what the item may be answered; `answer`: the answer in force (the last one given), `null` until then; `history`: every answer given, `{ "answer", "at", "session" }`.
+- `answers`: what the item may be answered; an answer the item does not list is refused. In checklist 1 they depend only on `kind`. In checklist 2 a start or end with `skips` also offers `"skip_text"` (book text inside the skip), and a removed run that cannot be restored has no `"read_in_gap"`. `answer`: the answer in force (the last one given), `null` until then; `history`: every answer given, `{ "answer", "at", "session" }`.
+- `skips` (checklist 2): `{ "start_ms", "end_ms", "kind" }` of the proposed skips whose edge the item's excerpt plays; an answer `"skip_text"` or `"cannot_tell"` refuses them, any other confirms them.
+- `runs` (checklist 2): the runs of sentences, each a list of identifiers, that one removed item covers when several close together are heard as one excerpt; `sentences` is all of them.
 - `ms`: the counted time while the item was shown.
 - `restore`: the times a removed sentence would get if the person hears it in its gap, worked out by the checklist's rule when the check began, or `null` when the rule allows no repair there (`restore_rule` says why).
 ## 8. Catalog copy: `catalog/<date>/`
@@ -378,13 +381,13 @@ testrun/<run>/report.md                        the written result
 | `git` | `{ "commit", "clean" }`: the commit of the tools. `fix` refuses a tree with uncommitted changes, and every later step refuses another commit or a dirty tree |
 | `works` | In order: `{ "rank", "batch", "librivox_id", "gutenberg_id", "title", "authors", "translators" }`. A test run takes them from `testset.json` (9): ranks 1 to 6 are batch `test`, 7 to 10 `reserve` |
 | `catalog` | `{ "date", "manifest_sha256", "testset", "testset_sha256" }`: the catalog copy (8) the works were chosen from, its manifest checked against `testset.json`, and the list itself; `null` for a rehearsal |
-| `versions` | `{ "tools", "matcher", "importer", "checklist", "checklist_sha256", "recogniser", "label_tool", "check_tool", "score_tool" }`. `checklist_sha256` is the checksum of `docs/checklist.md` |
+| `versions` | `{ "tools", "matcher", "importer", "checklist", "checklist_sha256", "recogniser", "label_tool", "check_tool", "score_tool" }`. `checklist` is the version `fix --checklist` chose (default `"1"`), and `checklist_sha256` the checksum of that version's document: `docs/checklist.md` for 1, `docs/checklist-2.md` for 2 |
 | `routes` | `{ "prepared", "phone" }`, each `{ "recognition", "method", "first_pass", "timing", "accepts_by", "importer", "engine", "matcher", "aligner" }`. `timing` is the timing file's name (`timing/<timing>.json`); `engine` is the recognition engine exactly as `recognise` writes it in a recognition file (3), the model's checksum included; `matcher` is `{ "version", "params" }`; `aligner` (method C) is `{ "model", "params", "first_pass" }` with the pinned model's revision and checksums |
 | `information` | The other configurations, run on every work for information: `{ "recognition", "method", "first_pass", "timing" }` |
 | `labelling` | `{ "seeds", "rules", "tool", "main_needed", "passage_ms", "middle_min_ms", "repeat_share", "repeat_wait_days", "search_limit_s", "max_passed_over" }`. `seeds` maps each work to the seed its labels must be started with; the last two are the pilot's limits (required for a test run) |
 | `controls` | Per work: `{ "different_text": [<gutenberg_id>], "chapter_removed": { "rule", "chapter" }, "wrong_order": { "rule", "order" } }`. The chapter is chosen at `produce` by the rule, from the edition and the prepared route's reference timing, and written to the produce record |
 | `thresholds` | The numbers of the rule (`score_rule.Thresholds`) |
-| `rule_readings`, `checking` | Where the readings of the rule and the checklist are written down, at the fixed commit |
+| `rule_readings`, `checking` | Where the readings of the rule and the checklist are written down, at the fixed commit. `checking` is `{ "checklist", "checklist_sha256", "document", "spot_checks_and_repairs" }`; while the run is live the check page checks its works' prepared timing with that checklist and refuses another, and `seal` refuses a review record of another |
 
 `produce/<librivox_id>.json`, written once per work (again only by `produce --retry` for a work whose tools failed, before any check of its batch; the earlier tries are kept in `earlier_attempts`):
 
@@ -421,7 +424,7 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.match <librivox_id> --method C --recognition <config> [--first-pass A\|B] [--emissions-cache]` | (1), (2), (3), audio, the model | (4) |
 | `python -m libretto_tools.pack build <librivox_id> --timing <config> --review [<record>]` (add `--force` for a pack for inspection) and `pack validate <file>` | (1), (2), (4), (7) | (5) |
 | `python -m libretto_tools.web` | (1), (2), (4), (5), audio | (6) and (7); serves the labelling tool, the preview and the check page |
-| `python -m libretto_tools.check <librivox_id> --timing <config>` | (1), (2), (4) | prints the checklist's items for that timing file and the audio they play |
+| `python -m libretto_tools.check <librivox_id> --timing <config> [--checklist 1\|2]` | (1), (2), (4) | prints the checklist's items for that timing file and the audio they play |
 | `python -m libretto_tools.score <librivox_id> --timing <config>` | (1), (4), (6) | a report |
 | `python -m libretto_tools.score <librivox_id> --pack` | (1), (5), (6) | a report |
 | `python -m libretto_tools.score <librivox_id> --timing <config> --recognition <config>` with no labels | (1), (3), (4) | a report with only the transcript difference, over the stretch of text the timing gives each audio file |
@@ -446,10 +449,10 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.exploration scan-text --catalog <date>` | (12), the Archive | the scan's OCR text and what the importer did with it (12) |
 | `python -m libretto_tools.archive_check servers <librivox_id> ...` | (2), the Archive's metadata and storage servers | (10) |
 | `python -m libretto_tools.archive_check derivatives --catalog <date> --exclude <testset.json>` | (8), the Archive's metadata | (10) |
-| `python -m libretto_tools.testrun fix --run <name> --kind test --testset <testset.json> --confirmed <date> --search-limit-s <s> --max-passed-over <n> --other-text <librivox_id>=<gutenberg_id> ...` (a rehearsal: `--kind rehearsal --work <id> ...`) | (8), (9), the code | `fixed.json` (13) |
+| `python -m libretto_tools.testrun fix --run <name> --kind test --testset <testset.json> --confirmed <date> --search-limit-s <s> --max-passed-over <n> --other-text <librivox_id>=<gutenberg_id> ... [--checklist 1\|2]` (a rehearsal: `--kind rehearsal --work <id> ...`) | (8), (9), the code | `fixed.json` (13) |
 | `python -m libretto_tools.testrun produce --run <name> [--batch test\|reserve] [--retry <id>]` | as `prepare` and `controls` | (1) to (4), the controls, `produce/` (13) |
 | `python -m libretto_tools.testrun status --run <name>` | (13), (6), (7) | prints where each work stands and the next step |
 | `python -m libretto_tools.testrun seal --run <name> [--batch test\|reserve]` | (1), (2), (4), (7) | (5) under `packs/`, `sealed.json` (13) |
 | `python -m libretto_tools.testrun decide --run <name>` and `report --run <name>` | (1), (4) to (7), (13) | `decide/`, `decision.json`, `report.md` (13) |
 | `python -m libretto_tools.testrun abandon --run <name> --reason <text>` | (13) | `abandoned.json` |
-| `python -m libretto_tools.testrun_standin check\|label <librivox_id> ...` | rehearsals only: a program in the person's place, through the web server | (7), (6) |
+| `python -m libretto_tools.testrun_standin check\|label <librivox_id> ...` (`check ... --checklist 2` asks for a version) | rehearsals only: a program in the person's place, through the web server | (7), (6) |

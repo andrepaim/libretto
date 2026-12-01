@@ -192,3 +192,77 @@ def test_the_check_api(data):
         assert status == 200 and b"check.js" in body
         status, _, body = request(port, "GET", "/api/check")
         assert json.loads(body)["checks"][0]["record"]["answered"] == 1
+
+
+# --- the checklist version -----------------------------------------------------------------------
+
+V1_RECORD = {"format", "checklist", "tool", "librivox_id", "timing", "edition", "started_at", "updated_at",
+             "finished_at", "audio_ms", "spots_wanted", "play_ms", "report", "items", "sessions", "verdict",
+             "reasons", "faults", "faults_allowed", "answered", "total", "confirmed_skips", "refused_skips",
+             "restored", "counted_ms", "away_ms", "idle_ms", "minutes"}
+
+
+def test_a_check_is_of_checklist_1_unless_another_is_asked_for(data):
+    record = store(data).start()
+    assert record["checklist"] == "1" and set(record) == V1_RECORD
+    assert store(data).state()["checklist"] == "1"
+
+
+def test_a_check_of_checklist_2_keeps_its_version_in_the_record(data):
+    s = CheckStore(data, "42", CONFIG, checklist="2")
+    assert s.state()["checklist"] == "2" and s.state()["started"] is False
+    record = s.start()
+    assert record["checklist"] == "2" and set(record) == V1_RECORD | {"removed_not_heard"}
+    assert [i["kind"] for i in record["items"]] == [i["kind"] for i in s.plan()["items"]]
+    start = next(i for i in record["items"] if i["kind"] == "file_start" and i["file"] == "a.mp3")
+    assert start["skips"] == [{"start_ms": 0, "end_ms": 8_000, "kind": "notice"}]
+    # Opened again without a version, the record's own is used.
+    again = store(data)
+    assert again.state()["checklist"] == "2"
+    record = answer_everything(again, {start["index"]: "skip_text"})
+    assert record["verdict"] == "accepted" and record["refused_skips"][0]["start_ms"] == 0
+    assert record["faults"] == 1
+
+
+def test_a_record_of_one_version_is_not_continued_as_another(data):
+    CheckStore(data, "42", CONFIG, checklist="2").start()
+    with pytest.raises(ReviewError, match="checklist 2"):
+        CheckStore(data, "42", CONFIG, checklist="1").load()
+    with pytest.raises(ReviewError, match="no checklist"):
+        CheckStore(data, "42", CONFIG, checklist="7")
+
+
+def write_run(data, checklist, abandoned=False):
+    folder = data / "testrun" / "r9"
+    write_json(folder / "fixed.json", {"run": "r9", "works": [{"librivox_id": 42, "batch": "test"}],
+                                       "routes": {"prepared": {"timing": CONFIG}},
+                                       "checking": {"checklist": checklist}})
+    if abandoned:
+        write_json(folder / "abandoned.json", {"reason": "x"})
+
+
+def test_a_work_of_a_test_run_is_checked_with_the_checklist_the_run_fixed(data):
+    write_run(data, "2")
+    assert store(data).state()["checklist"] == "2"
+    with pytest.raises(ReviewError, match="r9"):
+        CheckStore(data, "42", CONFIG, checklist="1").start()
+    assert store(data).start()["checklist"] == "2"
+
+
+def test_an_abandoned_run_fixes_nothing(data):
+    write_run(data, "2", abandoned=True)
+    assert store(data).state()["checklist"] == "1"
+
+
+def test_the_api_takes_the_checklist_version(data):
+    with running_server(data) as port:
+        status, _, body = request(port, "GET", f"/api/check/42/{CONFIG}?checklist=2")
+        assert status == 200 and json.loads(body)["checklist"] == "2"
+        status, _, body = request(port, "GET", f"/api/check/42/{CONFIG}?checklist=9")
+        assert status == 400
+        status, state = post_json(port, f"/api/check/42/{CONFIG}/start", {"checklist": "2"})
+        assert status == 200 and state["started"] and state["checklist"] == "2"
+        status, _, body = request(port, "GET", f"/api/check/42/{CONFIG}")
+        assert json.loads(body)["checklist"] == "2"
+        status, _, body = request(port, "GET", "/api/check")
+        assert json.loads(body)["checks"][0]["record"]["checklist"] == "2"

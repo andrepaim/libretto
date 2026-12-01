@@ -54,6 +54,8 @@ TOOL = "libretto_tools.testrun 0.1.0"
 KINDS = ("test", "rehearsal")
 BATCHES = ("test", "reserve")
 CHECKLIST_DOC = paths.REPO_ROOT / "docs" / "checklist.md"
+# The document of each checklist version (libretto_tools.check.CHECKLISTS); a run fixes one.
+CHECKLIST_DOCS = {"1": CHECKLIST_DOC, "2": paths.REPO_ROOT / "docs" / "checklist-2.md"}
 CHAPTER_RULE = (
     "controls.inner_chapter on the edition and the prepared route's reference timing: among the "
     "chapters lying wholly inside the stretch of text the reference places, holding neither its first "
@@ -65,7 +67,11 @@ CHAPTER_RULE = (
 ORDER_RULE = "the audio files listed in reverse order (not applicable to a recording of one file)"
 # The code that runs, and the checklist the person follows. After `fix`, a commit that changes
 # none of these (a document, the written result) is the same tools; any change to them is not.
-TOOL_PATHS = ("tools", "importer", "third_party", "docs/checklist.md")
+TOOL_PATHS = ("tools", "importer", "third_party", "docs/checklist.md", "docs/checklist-2.md")
+def _relative_doc(checklist: str) -> str:
+    return CHECKLIST_DOCS[checklist].relative_to(paths.REPO_ROOT).as_posix()
+
+
 _RUN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
@@ -210,15 +216,19 @@ class Tools:
         return {"commit": head.stdout.strip(), "clean": not changes, "changes": changes, "trees": trees,
                 "tools_clean": not tool_changes, "tools_changes": tool_changes}
 
-    def versions(self) -> dict:
+    def checklist_sha256(self, checklist: str) -> str:
+        return sha256_file(CHECKLIST_DOCS[checklist])
+
+    def versions(self, checklist: str | None = None) -> dict:
         from . import check, match, pack, prepare, recognise, web_check, web_labels
 
+        checklist = checklist or check.CHECKLIST_VERSION
         return {
             "tools": pack.tool_version(),
             "matcher": match.VERSION,
             "importer": prepare.importer_version(),
-            "checklist": check.CHECKLIST_VERSION,
-            "checklist_sha256": sha256_file(CHECKLIST_DOC),
+            "checklist": checklist,
+            "checklist_sha256": self.checklist_sha256(checklist),
             "recogniser": recognise.PINNED_REVISION,
             "label_tool": web_labels.TOOL,
             "check_tool": web_check.TOOL,
@@ -382,12 +392,18 @@ def fix(run: str, kind: str, *, tools: Tools, works: list | None = None, reserve
         testset: Path | None = None, other_texts: dict | None = None, prepared: Route = DEFAULT_PREPARED,
         phone: Route = DEFAULT_PHONE, information: list[Route] | None = None, confirmed: str | None = None,
         search_limit_s: int | None = None, max_passed_over: int | None = None,
-        data_dir: Path | None = None) -> dict:
-    """Write ``testrun/<run>/fixed.json`` and return it."""
+        data_dir: Path | None = None, checklist: str | None = None) -> dict:
+    """Write ``testrun/<run>/fixed.json`` and return it. ``checklist`` is the checklist version every
+    work of the run is checked with (default: version 1)."""
+    from . import check
+
     data = _data(data_dir)
     folder = run_dir(run, data)
     if kind not in KINDS:
         raise TestRunError(f"a run is of kind test or rehearsal, not {kind!r}")
+    checklist = checklist or check.CHECKLIST_VERSION
+    if checklist not in check.CHECKLISTS or checklist not in CHECKLIST_DOCS:
+        raise TestRunError(f"there is no checklist {checklist!r}; the versions are {', '.join(check.CHECKLISTS)}")
     if (folder / "fixed.json").exists():
         raise TestRunError(f"run {run} is already fixed ({folder / 'fixed.json'}); a fixed record is never "
                            "changed. Abandon it and fix a new run.")
@@ -431,7 +447,7 @@ def fix(run: str, kind: str, *, tools: Tools, works: list | None = None, reserve
     prepared, phone = prepared.resolved(), phone.resolved()
     information = [r.resolved() for r in (DEFAULT_INFORMATION if information is None else information)]
     information = [r for r in information if r.timing_name not in (prepared.timing_name, phone.timing_name)]
-    versions = tools.versions()
+    versions = tools.versions(checklist)
 
     def route(r: Route, accepts_by: str) -> dict:
         return dict(r.as_dict(), accepts_by=accepts_by, importer=versions["importer"], **tools.describe_route(r))
@@ -476,7 +492,8 @@ def fix(run: str, kind: str, *, tools: Tools, works: list | None = None, reserve
         "rule_readings": "docs/proposal.md section 11, 'How the tools read the rule', as implemented by "
                          "libretto_tools.score at the fixed commit",
         "checking": {"checklist": versions["checklist"], "checklist_sha256": versions["checklist_sha256"],
-                     "spot_checks_and_repairs": "docs/checklist.md version " + versions["checklist"]},
+                     "document": _relative_doc(checklist),
+                     "spot_checks_and_repairs": f"{_relative_doc(checklist)} version {versions['checklist']}"},
     }
     _write(folder / "fixed.json", fixed)
     return fixed
@@ -992,6 +1009,24 @@ def label_guard(data_dir: Path, librivox_id, seed=_UNSET) -> str | None:
     wanted = (fixed.get("labelling") or {}).get("seeds", {}).get(str(librivox_id))
     if seed is not _UNSET and wanted is not None and seed != wanted:
         return f"test run {folder.name} fixed the seed of recording {librivox_id} as {wanted!r}; start with that seed"
+    return None
+
+
+def fixed_checklist(data_dir: Path, librivox_id, timing: str) -> tuple[str, str] | None:
+    """(run, checklist version) when a run that is not abandoned lists ``librivox_id`` and checks the
+    timing ``timing`` (its prepared route's); None otherwise. The check page then uses that version,
+    so that a work of a run is checked with the checklist the run fixed."""
+    base = Path(data_dir) / "testrun"
+    if not base.is_dir():
+        return None
+    for folder in sorted(p for p in base.iterdir() if p.is_dir()):
+        fixed = _read_or_none(folder / "fixed.json")
+        if fixed is None or (folder / "abandoned.json").exists():
+            continue
+        if ((fixed.get("routes") or {}).get("prepared") or {}).get("timing") != timing:
+            continue
+        if any(str(w.get("librivox_id")) == str(librivox_id) for w in fixed.get("works") or []):
+            return folder.name, str((fixed.get("checking") or {}).get("checklist") or "1")
     return None
 
 
@@ -1589,6 +1624,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--confirmed", help="test: the date the owner confirmed the rule and the list")
     p.add_argument("--search-limit-s", type=int, help="the pilot's limit on searching for one sentence")
     p.add_argument("--max-passed-over", type=int, help="the pilot's limit on sentences passed over")
+    p.add_argument("--checklist", default=None, choices=sorted(CHECKLIST_DOCS),
+                   help="the checklist version every work is checked with (default 1; 2 is docs/checklist-2.md)")
 
     for name, help_text in (("produce", "step 1 of the order of work for a batch"),
                             ("seal", "fix the checked batch by its checksums and build its packs"),
@@ -1612,7 +1649,7 @@ def main(argv: list[str] | None = None) -> int:
                         phone=Route.parse(args.phone) if args.phone else DEFAULT_PHONE,
                         information=[Route.parse(i) for i in args.info] if args.info is not None else None,
                         confirmed=args.confirmed, search_limit_s=args.search_limit_s,
-                        max_passed_over=args.max_passed_over)
+                        max_passed_over=args.max_passed_over, checklist=args.checklist)
             print(f"Fixed run {args.run} ({fixed['kind']}) at commit {fixed['git']['commit']}: "
                   f"{run_dir(args.run) / 'fixed.json'}")
         elif args.command == "produce":
