@@ -1,0 +1,438 @@
+{
+ "valid": {
+  "allow_unreviewed": false,
+  "problems": []
+ },
+ "valid-unreviewed-allowed": {
+  "allow_unreviewed": true,
+  "problems": []
+ },
+ "valid-without-text": {
+  "allow_unreviewed": false,
+  "problems": []
+ },
+ "valid-format-float": {
+  "allow_unreviewed": false,
+  "problems": []
+ },
+ "valid-unread-not-checked": {
+  "allow_unreviewed": false,
+  "problems": []
+ },
+ "not-json": {
+  "allow_unreviewed": false,
+  "problems": [
+   "not_json"
+  ]
+ },
+ "not-object": {
+  "allow_unreviewed": false,
+  "problems": [
+   "not_object"
+  ]
+ },
+ "format-2": {
+  "allow_unreviewed": false,
+  "problems": [
+   "format"
+  ]
+ },
+ "version-0": {
+  "allow_unreviewed": false,
+  "problems": [
+   "version"
+  ]
+ },
+ "version-float": {
+  "allow_unreviewed": false,
+  "problems": [
+   "version"
+  ]
+ },
+ "tool-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "tool"
+  ]
+ },
+ "recording-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "recording_missing",
+   "timing_file_unlisted",
+   "timing_file_unlisted",
+   "timing_file_unlisted"
+  ]
+ },
+ "librivox-id-empty": {
+  "allow_unreviewed": false,
+  "problems": [
+   "librivox_id"
+  ]
+ },
+ "ia-identifier-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "ia_identifier"
+  ]
+ },
+ "recording-files-empty": {
+  "allow_unreviewed": false,
+  "problems": [
+   "files_missing",
+   "timing_file_unlisted",
+   "timing_file_unlisted",
+   "timing_file_unlisted"
+  ]
+ },
+ "recording-file-no-name": {
+  "allow_unreviewed": false,
+  "problems": [
+   "file_name",
+   "timing_file_unlisted"
+  ]
+ },
+ "recording-file-twice": {
+  "allow_unreviewed": false,
+  "problems": [
+   "file_twice"
+  ]
+ },
+ "sha1-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sha1_missing"
+  ]
+ },
+ "sha1-upper-case": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sha1_malformed"
+  ]
+ },
+ "sha1-too-short": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sha1_malformed"
+  ]
+ },
+ "size-zero": {
+  "allow_unreviewed": false,
+  "problems": [
+   "size"
+  ]
+ },
+ "duration-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "duration"
+  ]
+ },
+ "duration-shorter-than-timing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "time_outside"
+  ]
+ },
+ "etag-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "etag_missing"
+  ]
+ },
+ "etag-weak": {
+  "allow_unreviewed": false,
+  "problems": [
+   "etag_weak"
+  ]
+ },
+ "etag-number": {
+  "allow_unreviewed": false,
+  "problems": [
+   "etag_type"
+  ]
+ },
+ "text-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "text_missing"
+  ]
+ },
+ "source-url-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "text_field"
+  ]
+ },
+ "importer-empty": {
+  "allow_unreviewed": false,
+  "problems": [
+   "text_field"
+  ]
+ },
+ "text-sha256-malformed": {
+  "allow_unreviewed": false,
+  "problems": [
+   "checksum_malformed"
+  ]
+ },
+ "source-sha256-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "checksum_missing"
+  ]
+ },
+ "sentence-count-string": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_count"
+  ]
+ },
+ "sentence-count-too-low": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_count_low",
+   "sentence_count_low",
+   "sentence_count_low",
+   "sentence_unknown",
+   "sentence_unknown",
+   "sentence_unknown"
+  ]
+ },
+ "included-not-boolean": {
+  "allow_unreviewed": false,
+  "problems": [
+   "included_flag"
+  ]
+ },
+ "included-text-changed": {
+  "allow_unreviewed": false,
+  "problems": [
+   "included_sha256_mismatch"
+  ]
+ },
+ "included-sha256-malformed": {
+  "allow_unreviewed": false,
+  "problems": [
+   "included_sha256_malformed"
+  ]
+ },
+ "text-end-wrong": {
+  "allow_unreviewed": false,
+  "problems": [
+   "text_end"
+  ]
+ },
+ "text-start-negative": {
+  "allow_unreviewed": false,
+  "problems": [
+   "text_start"
+  ]
+ },
+ "blocks-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "included_list_missing"
+  ]
+ },
+ "included-text-body-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "included_text_missing"
+  ]
+ },
+ "block-without-id": {
+  "allow_unreviewed": false,
+  "problems": [
+   "row_id",
+   "sentence_block"
+  ]
+ },
+ "sentence-ids-decrease": {
+  "allow_unreviewed": false,
+  "problems": [
+   "row_order"
+  ]
+ },
+ "chapter-outside-included-text": {
+  "allow_unreviewed": false,
+  "problems": [
+   "row_outside"
+  ]
+ },
+ "block-chapter-not-included": {
+  "allow_unreviewed": false,
+  "problems": [
+   "block_chapter"
+  ]
+ },
+ "sentence-block-not-included": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_block"
+  ]
+ },
+ "timing-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "timing_missing"
+  ]
+ },
+ "method-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "method"
+  ]
+ },
+ "timing-files-not-a-list": {
+  "allow_unreviewed": false,
+  "problems": [
+   "timing_files_missing"
+  ]
+ },
+ "timing-file-unlisted": {
+  "allow_unreviewed": false,
+  "problems": [
+   "timing_file_unlisted"
+  ]
+ },
+ "timing-file-twice": {
+  "allow_unreviewed": false,
+  "problems": [
+   "timing_file_twice"
+  ]
+ },
+ "timing-file-without-skips": {
+  "allow_unreviewed": false,
+  "problems": [
+   "timing_file_lists"
+  ]
+ },
+ "sentence-id-float": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_id"
+  ]
+ },
+ "sentence-not-in-text": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_unknown"
+  ]
+ },
+ "sentence-not-included": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_not_included"
+  ]
+ },
+ "sentence-twice-in-a-file": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_twice_file"
+  ]
+ },
+ "sentence-in-two-files": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_two_files"
+  ]
+ },
+ "sentence-ends-before-it-starts": {
+  "allow_unreviewed": false,
+  "problems": [
+   "time_reversed"
+  ]
+ },
+ "skip-starts-below-zero": {
+  "allow_unreviewed": false,
+  "problems": [
+   "time_outside"
+  ]
+ },
+ "skip-beyond-the-file": {
+  "allow_unreviewed": false,
+  "problems": [
+   "time_outside"
+  ]
+ },
+ "time-not-a-whole-number": {
+  "allow_unreviewed": false,
+  "problems": [
+   "time_not_whole"
+  ]
+ },
+ "skip-not-an-object": {
+  "allow_unreviewed": false,
+  "problems": [
+   "skip_not_object"
+  ]
+ },
+ "sentences-out-of-time-order": {
+  "allow_unreviewed": false,
+  "problems": [
+   "out_of_order"
+  ]
+ },
+ "sentence-times-overlap": {
+  "allow_unreviewed": false,
+  "problems": [
+   "overlap"
+  ]
+ },
+ "skip-overlaps-a-sentence": {
+  "allow_unreviewed": false,
+  "problems": [
+   "skip_overlap"
+  ]
+ },
+ "files-not-in-text-order": {
+  "allow_unreviewed": false,
+  "problems": [
+   "file_order"
+  ]
+ },
+ "review-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "review_missing"
+  ]
+ },
+ "reviewed-not-boolean": {
+  "allow_unreviewed": false,
+  "problems": [
+   "not_reviewed",
+   "reviewed_flag"
+  ]
+ },
+ "reviewed-without-checklist": {
+  "allow_unreviewed": false,
+  "problems": [
+   "checklist"
+  ]
+ },
+ "reviewed-without-minutes": {
+  "allow_unreviewed": false,
+  "problems": [
+   "minutes"
+  ]
+ },
+ "reviewed-at-a-number": {
+  "allow_unreviewed": false,
+  "problems": [
+   "reviewed_at"
+  ]
+ },
+ "minutes-negative": {
+  "allow_unreviewed": false,
+  "problems": [
+   "minutes"
+  ]
+ },
+ "not-reviewed": {
+  "allow_unreviewed": false,
+  "problems": [
+   "not_reviewed"
+  ]
+ }
+}
