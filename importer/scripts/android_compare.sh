@@ -5,11 +5,14 @@
 #
 #   importer/scripts/android_compare.sh <android-sdk> [out-dir]
 #
-# Needs JAVA_HOME pointing at JDK 17, and in the SDK: build-tools (d8), emulator, platform-tools
-# and the system images android-29 and android-35 (google_apis, x86_64). out-dir defaults to
-# data/android-compare/ (ignored by Git). APIS="29 35" chooses the API levels, PORT_BASE=5670 the
-# first emulator console port (one per level, two apart), ACCEL=off or auto the acceleration
-# (off by default: this user cannot open /dev/kvm). Several hours without acceleration.
+# Needs JAVA_HOME pointing at JDK 17, python3, and in the SDK: build-tools (d8), emulator,
+# platform-tools and the system images android-29 and android-35 (google_apis, x86_64). out-dir
+# defaults to data/android-compare/ (ignored by Git). LIBRETTO_DATA is the data folder (default
+# data/ of this checkout; a worktree has none, so point it at the main checkout's). APIS="29 35"
+# chooses the API levels, PORT_BASE=5670 the first emulator console port (one per level, two
+# apart; the emulators are always addressed as -s emulator-<port>), ACCEL=off or auto the
+# acceleration (off by default: this user cannot open /dev/kvm). The levels run side by side;
+# without acceleration the whole comparison takes about an hour.
 #
 # What it does:
 #  1. builds the importer jar, its test jar and their run-time jars (Gradle :importer:androidCompareJars)
@@ -18,12 +21,16 @@
 #  2. on the desktop JVM, runs the importer's command line (libretto.importer.MainKt, the entry
 #     point ./gradlew :importer:run uses) on every input, and AndroidCompare's dumps of
 #     testdata/n1-unicode.txt (every code point's class and form) and testdata/normalization.tsv;
+#     then the whole JUnit suite (RealBooksTest over the staged texts only, never the rest of
+#     data/) and a measurement of the largest text;
 #  3. for each API level: creates the AVD Libretto_api<level> if it does not exist, boots it
-#     headless on its own port, pushes the dex and the inputs, runs the same commands with
-#     dalvikvm64, runs the importer's JUnit suite there, measures the largest text, pulls the
-#     results and shuts the emulator down;
-#  4. compares every edition.json, the importer's printed summary and exit status, and the two
-#     dumps, and writes out-dir/summary.txt.
+#     headless on its own port, stops the framework once the runtime answers (see boot()), pushes
+#     the dex and the inputs, runs the same commands with dalvikvm64, runs the JUnit suite there
+#     (all but RealBooksTest), measures the largest text (default heap, the device's
+#     dalvik.vm.heapgrowthlimit, and the smallest -Xmx that is enough), pulls the results and
+#     shuts the emulator down (the AVDs stay);
+#  4. compares every edition.json, the importer's printed summary, its stderr and exit status,
+#     and the two dumps, and writes out-dir/summary.txt.
 #
 # Inputs (nothing else is read): the importer's fixtures (importer/src/test/resources/fixtures,
 # source URL https://example.org/<name> as Fixtures.kt uses), the dumps of the shared vectors in
@@ -31,11 +38,22 @@
 # 60 survey texts data/survey/2026-11-30/texts/*/source.txt, each with the source URL
 # tools/libretto_tools/prepare.py gives the importer (source.json "url", else gutenberg:<id>).
 #
-# Found on 2026-12-01 (importer 0.3.0, emulator 37.2.13, no KVM so -accel off; system images
-# android-29 google_apis x86_64 revision 13, build QSR1.211112.011, and android-35 google_apis
-# x86_64 revision 9, build AE3A.240806.043): see the summary block at the end of this comment.
-#
-# RESULT 2026-12-01: (filled in below after the run)
+# Found on 2026-12-01, importer 0.3.0, desktop OpenJDK 17.0.21, d8 from build-tools 35.0.0
+# (--min-api 29), emulator 37.2.13 with -accel off, system images android-29 google_apis x86_64
+# revision 13 (QSR1.211112.011, ART of com.android.runtime) and android-35 google_apis x86_64
+# revision 9 (AE3A.240806.043, ART of com.android.art):
+#  - on both levels all 71 imports give an edition.json, printed summary, stderr and exit status
+#    byte-identical to the desktop's, and the dumps of every code point (136,784 lines) and of
+#    testdata/normalization.tsv are identical too;
+#  - the JUnit suite passes on both levels (133 tests: all but RealBooksTest) and on the desktop
+#    (134 tests);
+#  - the only difference was memory: before commit a7cb778 the command line ran out of memory on
+#    Gutenberg 2760 (3.6 MB, 626,647 words, a 53 MB edition.json) on both levels with
+#    dalvikvm64's default 256 MB heap, because EditionJson built the whole document in one
+#    StringBuilder (a 203 MB allocation). Writing it in pieces fixed that without changing a
+#    byte. Since then that text needs between 64 and 96 MB of heap on both levels (192 MB is
+#    the API 35 image's dalvik.vm.heapgrowthlimit) and, without acceleration, takes 40 to 65 s
+#    to import and 11 to 29 s to write; a real phone should be several times faster.
 set -euo pipefail
 
 SDK=${1:?usage: android_compare.sh <android-sdk> [out-dir]}
@@ -208,9 +226,10 @@ run_on() {  # run_on <api> <port>
     {
         echo "fingerprint $($sh getprop ro.build.fingerprint | tr -d '\r')"
         echo "sdk $($sh getprop ro.build.version.sdk | tr -d '\r')"
+        echo "framework stopped (sys.boot_completed='$($sh getprop sys.boot_completed | tr -d '\r')'); adbd as root"
         echo "vm $vm, $($sh getprop persist.sys.dalvik.vm.lib.2 | tr -d '\r')"
         for p in dalvik.vm.heapgrowthlimit dalvik.vm.heapsize dalvik.vm.heapstartsize; do echo "$p $($sh getprop $p | tr -d '\r')"; done
-        echo "default charset, locale: $($sh getprop persist.sys.locale | tr -d '\r') $($sh getprop ro.product.locale | tr -d '\r')"
+        echo "locale (persist.sys.locale, ro.product.locale): '$($sh getprop persist.sys.locale | tr -d '\r')' '$($sh getprop ro.product.locale | tr -d '\r')'"
     } > "$res/device.txt"
     say "API $api: importing $(wc -l < "$STAGE/inputs.txt") inputs with $vm"
     local t0=$SECONDS
@@ -218,7 +237,8 @@ run_on() {  # run_on <api> <port>
     echo "inputs and dumps: $((SECONDS - t0)) s" >> "$res/device.txt"
     say "API $api: JUnit"
     t0=$SECONDS
-    $sh "cd $DEV && ANDROID_DATA=$DEV/art $vm -Xmx1g -Dlibretto.repoRoot=$DEV/repo -cp $DEV/importer.dex.jar:$DEV/tests.dex.jar \
+    # The default heap: on the android-29 emulator dalvikvm64 -Xmx1g dies at start (SIGSEGV).
+    $sh "cd $DEV && ANDROID_DATA=$DEV/art $vm -Dlibretto.repoRoot=$DEV/repo -cp $DEV/importer.dex.jar:$DEV/tests.dex.jar \
         org.junit.runner.JUnitCore $DEVICE_TEST_CLASSES > out/junit.txt 2>&1; echo exit \$? >> out/junit.txt"
     echo "junit: $((SECONDS - t0)) s" >> "$res/device.txt"
     say "API $api: measuring $LARGEST"
