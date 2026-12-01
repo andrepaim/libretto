@@ -7,6 +7,9 @@ Read-along audiobooks for Android: free LibriVox recordings with the book's text
 - `docs/proposal.md`: the plan. Section 7 describes how matching works, section 11 the Phase 0 test.
 - `docs/formats.md`: the files the tools pass to each other. This is the contract between tools. Do not change the meaning of a field without changing the document in the same commit.
 - `importer/`: the text importer, Kotlin on the JVM with no Android dependencies. It later ships inside the app, so the same bytes must always give the same output on a desktop and on Android.
+- `core/`: the app's logic that needs no Android (reading and validating a prepared edition, timing lookups, the position rules), Kotlin on the JVM, tested on a desktop.
+- `app/`: the Android app. `gradle/build-logic/`: its build step that copies one prepared edition into the build.
+- `design/`: the approved mockups, palette and icon.
 - `tools/`: Python package `libretto_tools`, the desktop preparation tools. One module per command.
 - `testdata/`: small fixtures shared by the Kotlin and Python tests.
 - `third_party/`: pinned upstream sources as Git submodules.
@@ -23,7 +26,12 @@ cd tools && uv venv .venv && uv pip install -e '.[dev]'
 git submodule update --init third_party/whisper.cpp && tools/scripts/build_whisper.sh
 
 # Importer (JDK 17; on this machine: export JAVA_HOME=$HOME/.local/share/distillpod-tools/jdk-17.0.21+9)
-./gradlew :importer:test
+./gradlew :importer:test :core:test
+
+# App (also: export ANDROID_HOME=$HOME/.local/share/distillpod-tools/sdk)
+./gradlew :app:testDebugUnitTest :build-logic:test
+LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json ./gradlew :app:assembleDebug   # without it: no book
+ANDROID_SERIAL=emulator-<port> ./gradlew :app:connectedDebugAndroidTest   # emulators only; see app/README.md
 ```
 
 ## Rules
@@ -33,4 +41,5 @@ git submodule update --init third_party/whisper.cpp && tools/scripts/build_whisp
 - Python: standard library first. A new dependency goes into `tools/pyproject.toml` with a reason in the commit message.
 - Be polite to upstream services: identify the tool in the User-Agent without any personal detail, pause between requests, never fetch from `gutenberg.org` itself (use a mirror such as `aleph.pglaf.org`), and cache what you download.
 - Code copied from DistillPod is GPL-3.0-only; record the DistillPod commit it came from next to it.
+- Devices: use only the emulators `Libretto_api29` and `Libretto_api35`, always addressed as `-s emulator-<port>`. Never address an attached phone, never run `adb kill-server`, and leave the DistillPod emulators alone.
 - Commit on the branch you were given. Do not push, tag or open pull requests unless asked.
