@@ -352,7 +352,7 @@ def test_an_abandoned_run_no_longer_guards_its_works(data):
 
 
 def test_the_label_page_refuses_a_work_of_an_unsealed_batch(data):
-    from support_web import post_json, running_server
+    from support_web import post_json, request, running_server
 
     produced(data, works=(11, 12, 13))
     with running_server(data) as port:
@@ -360,6 +360,9 @@ def test_the_label_page_refuses_a_work_of_an_unsealed_batch(data):
         assert status == 400 and "not sealed" in body["error"]
         status, body = post_json(port, "/api/label/14/start", {"seed": "pilot"})
         assert status == 200 and body["stage"] == "boundaries"
+        status, _, raw = request(port, "GET", "/api/label")
+        rows = {r["librivox_id"]: r for r in json.loads(raw)["recordings"]}
+        assert "not sealed" in rows[11]["error"] and rows[14]["error"] is None
 
 
 def test_seal_fixes_the_accepted_files_by_their_checksums(data):
@@ -459,6 +462,41 @@ def test_passed_over_beyond_the_pilots_limit_makes_the_work_not_valid():
     report = {"main": {"marked": 30, "hits": 30, "misses": []}}
     assert testrun.within_limits(labels, report, max_passed_over=5) == (30, 30)
     assert testrun.within_limits(labels, report, max_passed_over=2) == (0, 0)
+
+
+def test_the_pilots_limit_counts_the_answers_in_force_in_list_order():
+    main = lambda s, status="marked": {"kind": "main", "status": status, "sentence": s, "time_ms": 1, "repeat_of": None}
+    # sentence 0 passed over, then answered again (marked): it is not a pass any more
+    labels = {"main_order": list(range(40)),
+              "items": [main(0, "not_found")] + [main(s) for s in range(1, 31)] + [main(0)]}
+    report = {"main": {"marked": 30, "hits": 30, "misses": []}}
+    assert testrun.within_limits(labels, report, max_passed_over=0) == (30, 30)
+
+
+def test_status_shows_the_seeds_once_the_batch_is_sealed(data):
+    tools = produced(data)
+    check_all(data)
+    assert "seed" not in testrun.status_text(testrun.status("r1"))
+    testrun.seal("r1", tools=tools)
+    assert "r1/11/rehearsal-labels-made-up-by-a-program" in testrun.status_text(testrun.status("r1"))
+
+
+def test_seal_refuses_a_check_begun_before_the_run_was_fixed(data):
+    tools = produced(data)
+    check_all(data)
+    path = data / "recordings" / "11" / "review" / "tiny-phone-C.json"
+    record = json.loads(path.read_text())
+    record["started_at"] = "2020-01-01T00:00:00+00:00"
+    path.write_text(json.dumps(record))
+    with pytest.raises(testrun.TestRunError, match="before the run was fixed"):
+        testrun.seal("r1", tools=tools)
+
+
+def test_the_seal_fixes_the_edition_the_work_was_checked_on(data):
+    tools = produced(data)
+    check_all(data)
+    sealed = testrun.seal("r1", tools=tools)
+    assert sealed["works"]["11"]["edition"]["sha256"] == testrun.sha256_file(data / "texts" / "777" / "edition.json")
 
 
 def test_status_says_what_comes_next(data):

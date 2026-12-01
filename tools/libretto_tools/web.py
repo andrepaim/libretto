@@ -209,6 +209,7 @@ class App:
                     entry["edition"] = True
                     labels = store.load()
                     entry["stage"] = web_labels.page_state(store.book, labels)["stage"]
+                    store.guard()  # a work of a test run is held until its batch is sealed
                 except (LabelError, ValueError, KeyError, OSError) as error:
                     entry["error"] = str(error)
                 out.append(entry)

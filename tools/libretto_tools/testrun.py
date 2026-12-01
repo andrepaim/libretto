@@ -763,6 +763,9 @@ def status(run: str, data_dir: Path | None = None) -> dict:
                 "minutes": review.get("minutes") if review else None,
                 "labels": _labels_stage(data, lid),
             })
+        if sealed:
+            for row in rows:
+                row["seed"] = fixed["labelling"]["seeds"].get(str(row["librivox_id"]))
         out["batches"][batch] = {"works": rows, "sealed": sealed,
                                  "produced": sum(1 for r in rows if r["produced"]), "total": len(rows)}
     out["next"] = _next_step(fixed, out, run)
@@ -811,6 +814,9 @@ def status_text(state: dict) -> str:
                          f"{('yes' if r['ran_as_fixed'] else 'NO') if r['ran_as_fixed'] is not None else '-':<9} "
                          f"{str(r['check'] or '-'):<20} {str(r['minutes'] if r['minutes'] is not None else '-'):>7}  "
                          f"{r['labels'] or '-'}")
+        if info["sealed"]:
+            lines.append("  Labels are started with the seed the run fixed:")
+            lines += [f"    {r['librivox_id']}: seed {r['seed']}" for r in info["works"]]
     if state["decision"]:
         lines.append(f"\nDecision so far: {state['decision']}")
     lines.append(f"\nNext: {state['next']}")
@@ -854,6 +860,12 @@ def seal(run: str, batch: str = "test", *, tools: Tools, data_dir: Path | None =
         if (review.get("timing") or {}).get("sha256") != timing_sha or timing_sha != record["routes"]["prepared"]["sha256"]:
             problems.append(f"{lid}: the review record, the timing file and what produce recorded do not have one "
                             "checksum; the timing changed after it was produced or checked")
+        if (review.get("started_at") or "") < fixed["fixed_at"]:
+            problems.append(f"{lid}: its check was begun before the run was fixed ({review.get('started_at')}); move "
+                            "the review record away and check again")
+        if review.get("checklist") != fixed["checking"]["checklist"]:
+            problems.append(f"{lid}: checked with checklist {review.get('checklist')}, the run fixed checklist "
+                            f"{fixed['checking']['checklist']}")
     if missing:
         raise TestRunError("these works have not been produced: " + ", ".join(missing)
                            + f" (python -m libretto_tools.testrun produce --run {run} --batch {batch})")
@@ -869,11 +881,13 @@ def seal(run: str, batch: str = "test", *, tools: Tools, data_dir: Path | None =
         record = records[lid]
         recording_path = data / "recordings" / str(lid) / "recording.json"
         recording = _read_or_none(recording_path) or {}
+        edition_path = data / "texts" / str(w.get("gutenberg_id")) / "edition.json"
         entry = {"title": w.get("title"), "tool_failed": record["status"] == "tool_failed",
                  "error": record["routes"]["prepared"].get("error"), "verdict": "rejected", "reasons": [],
                  "review": None, "timing": None, "pack": None, "phone_timing": None, "information": {},
                  "controls": {}, "audio_ms": sum(int(f.get("duration_ms") or 0) for f in recording.get("files") or []),
-                 "recording": _file_ref(recording_path, data) if recording_path.exists() else None}
+                 "recording": _file_ref(recording_path, data) if recording_path.exists() else None,
+                 "edition": _file_ref(edition_path, data) if edition_path.exists() else None}
         if entry["tool_failed"]:
             entry["reasons"] = ["a tool failed: " + str(entry["error"])]
         else:
@@ -921,7 +935,7 @@ def seal(run: str, batch: str = "test", *, tools: Tools, data_dir: Path | None =
 def _changed_after_seal(sealed: dict, data: Path) -> list[str]:
     changed = []
     for lid, entry in sealed["works"].items():
-        refs = [entry.get(k) for k in ("review", "timing", "pack", "phone_timing", "recording")]
+        refs = [entry.get(k) for k in ("review", "timing", "pack", "phone_timing", "recording", "edition")]
         refs += list((entry.get("information") or {}).values()) + list((entry.get("controls") or {}).values())
         for ref in refs:
             if not ref:
@@ -984,13 +998,13 @@ def abandon(run: str, reason: str, data_dir: Path | None = None) -> Path:
 def within_limits(labels: dict, report: dict, *, max_passed_over: int) -> tuple[int, int]:
     """(marked, hits) of the main score counting only the sentences marked before more than
     ``max_passed_over`` sentences of the main list had been passed over (the pilot's limit)."""
+    from .score_measures import main_answers
+
     main = report.get("main") or {}
     missed = {m.get("sentence") for m in main.get("misses") or []}
     needed = main.get("marked") or 0
     marked = hits = passed = 0
-    for item in labels.get("items") or []:
-        if item.get("kind") != "main" or item.get("repeat_of") is not None:
-            continue
+    for item in main_answers(labels):
         if item.get("status") == "marked":
             if marked >= needed:
                 break
