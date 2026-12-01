@@ -29,6 +29,10 @@ class PlatformIndependenceTest {
         "Locale", ".format(", "String.format", "toInt(16)", "toString(16)", "toIntOrNull", "toDouble", "toFloat",
         // Character sets: UTF-8 is decoded and encoded by Utf8.
         "Charsets", "Charset", "String(bytes", "decodeToString", "encodeToByteArray",
+        // Number parsing that accepts any Unicode digit (Character.digit), and the runtime's text package.
+        "parseInt", "parseLong", "toBigInteger", "toBigDecimal", "java.text", "CASE_INSENSITIVE_ORDER",
+        // The environment, the clock and chance.
+        "System.", "java.time", "Random", "Date(",
     )
 
     private fun sources(): List<File> {
@@ -76,6 +80,23 @@ class PlatformIndependenceTest {
             for (word in forbidden) if (code.contains(word)) found.add("${f.name}: $word")
         }
         assertEquals("platform text routines in the importer", emptyList<String>(), found)
+    }
+
+    /**
+     * Calls found by grepping the importer for what else differs between runtimes when it was first
+     * run on Android (importer/scripts/android_compare.sh): number parsing that accepts any Unicode
+     * digit, the runtime's text package, the environment, the clock and chance.
+     */
+    @Test
+    fun theScanAlsoCoversParsingTheEnvironmentAndTheClock() {
+        val calls = listOf(
+            "val n = Integer.parseInt(s)", "val n = java.lang.Long.parseLong(s)", "val n = s.toBigInteger()",
+            "val n = s.toBigDecimal()", "val f = java.text.DecimalFormat()", "val o = String.CASE_INSENSITIVE_ORDER",
+            "val e = System.getenv(name)", "val n = System.lineSeparator()", "val t = java.time.Instant.now()",
+            "val r = kotlin.random.Random.nextInt()", "val d = java.util.Date()",
+        )
+        val missed = calls.filter { call -> forbidden.none { code(call).contains(it) } }
+        assertEquals("calls the scan does not forbid", emptyList<String>(), missed)
     }
 
     @Test

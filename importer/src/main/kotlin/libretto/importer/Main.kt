@@ -33,7 +33,7 @@ fun main(args: Array<String>) {
     }
     val target = File(out)
     target.absoluteFile.parentFile?.mkdirs()
-    target.writeBytes(EditionJson.write(edition))
+    target.outputStream().buffered(1 shl 16).use { EditionJson.write(edition, it) }
     val levels = edition.chapters.groupingBy { it.level }.eachCount()
     println(
         "importer ${Importer.VERSION}: ${edition.chapters.size} chapters (level 1: ${levels[1] ?: 0}, level 2: ${levels[2] ?: 0}), " +
