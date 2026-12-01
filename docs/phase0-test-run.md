@@ -6,7 +6,9 @@ This document has four parts: the commands in order, the decisions taken to make
 
 ## Before the test set is opened
 
-The owner confirms the following. Items 1, 2, 4 and 5 were confirmed on 1 December 2026 (the date to give `fix --confirmed`); item 3, the checklist version and the pilot's two limits are still open and wait for the pilot.
+**Not run.** On 1 December 2026 the owner ended Phase 0 without running this test (proposal, section 11, "How it ended"). Nothing of the ten works was fetched, so the procedure can still be run later as written.
+
+The owner confirms the following. Items 1, 2, 4 and 5 were confirmed on 1 December 2026 (the date to give `fix --confirmed`). Still open if the test is run: item 3, and the two labelling limits, which the pilot was to give and did not (the owner checked three tuning recordings but marked no sentences). The checklist is version 2 (`--checklist 2`), from the owner's timed checks.
 
 1. The rule and its numbers (proposal, "The rule"), and the readings in "How the tools read the rule".
 2. The list of ten works and the open choices of [phase0-test-set.md](phase0-test-set.md).

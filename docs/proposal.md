@@ -1,6 +1,6 @@
 # Libretto: proposal and plan
 
-Status: proposal, revision 3, 30 November 2026. Phase 0 is under way on the branch `phase-0`; no app code exists yet.
+Status: proposal, revision 3, 30 November 2026. On 1 December 2026 the owner ended Phase 0 without running its test and moved the project to Phase 1 (design); what Phase 0 did and did not show is under [Phase 0](#phase-0-feasibility-medium-to-large) in section 11. No app code exists yet.
 
 This revision follows three rounds of review against the DistillPod code (commit `8b204f7`, version 0.39.0-alpha.1) and the speech library it pins (whisper.cpp `482279b`). What changed is listed in [appendix B](#appendix-b-what-changed-since-the-first-version). The owner's first decisions, made the same day, are recorded in [section 12](#12-decisions-for-the-owner).
 
@@ -419,6 +419,16 @@ Each phase ends with something that can be checked, and a phase starts only when
 
 ### Phase 0: Feasibility (medium to large)
 
+**How it ended (1 December 2026).** The owner decided not to run the test described below and to go on to Phase 1, and accepted the risk of doing so. So the rule was never applied and there is no outcome of go, extend, stop or not decided. What exists instead:
+
+- No sentence was marked by a person on any book, the pilot included. There is no measured accuracy of the highlight, on the tuning works or on new ones. The figures that exist come from the tools judging themselves and from a rehearsal with made-up labels.
+- The owner did the check on three tuning recordings, each on the timing `tiny-phone-C`, and accepted all three: *The Crocodile* (LibriVox 11117) with checklist 1 in 4.4 minutes against a limit of 6.0, with one fault of four allowed and one removed sentence put back; *The Crocodile*, version 2 (16158) with checklist 1 in 2.5 minutes against 4.9, though many clips were answered before they had played to the end; *Alice's Adventures in Wonderland* (4139) with checklist 2 in 5.0 minutes against 8.4, with three removed sentences put back. Checklist 2 is the one to use from here on: checklist 1 on *Alice* was estimated at 8.2 minutes, at the limit.
+- On the four tuning recordings every control gave its stated result (13 of 13 in the rehearsal), and the exploration set, the screening survey and the comparison on Android were run ([phase0-exploration.md](phase0-exploration.md), [phase0-survey.md](phase0-survey.md), appendix B).
+- The ten test works were never opened: no audio or text of any of them was fetched. The list, the rule, the controls and the procedure stand as confirmed, so the test can still be run later with nothing changed ([phase0-test-run.md](phase0-test-run.md)). Until it is, no test work should be opened for any other purpose.
+- Handed to the next phases: the importer (version 0.3.0), the three checked editions above with their sentence times, and the desktop preview.
+
+What this leaves open: whether the highlight is right on books the tools were not built on. Phase 2's check, the owner listening to and reading a whole book on the phone and reporting where the highlight was wrong, is now the first measurement by a person. Matching on the phone (Phase 6) has no decision from Phase 0 either way; it stays optional.
+
 The purpose is two decisions: whether prepared read-along is good enough and affordable, and whether matching on the phone stays in the plan as a candidate.
 
 **Scope of the test.** The first product is English prose read by a single reader, with a Project Gutenberg text. The decision is made on that kind of book only.
@@ -640,7 +650,11 @@ The decisions are grouped by when they are needed.
 | Whether the product is worth building if four of the six listed books pass | Yes. Agreed before any result exists |
 | The controls for the ten test works, and the readings that make the test procedure mechanical ([phase0-test-run.md](phase0-test-run.md)) | Confirmed as written there |
 
-**After the pilot, before the test books are opened**
+| The pilot: checking | Done by the owner on three tuning recordings, all accepted (section 11, "How it ended"). Checklist version 2 from here on |
+| The pilot: marking sentences | Not done. The owner declined it |
+| The Phase 0 test on the ten works | Not run. The owner chose to go on to Phase 1 without it and accepted the risk. The ten works stay unopened so that it can be run later unchanged |
+
+**Only if the Phase 0 test is run later, before the test books are opened**
 
 | Decision | My recommendation |
 |---|---|
@@ -750,7 +764,8 @@ During Phase 0:
 - The test is carried out by one command that keeps the order of work and records what is fixed ([phase0-test-run.md](phase0-test-run.md)). The readings it had to choose, and the proposed controls for the ten works, are listed there for the owner to confirm. It was rehearsed on the tuning set with a program in place of the person and made-up labels.
 - The exploration set was chosen by a written rule and run with no listening ([phase0-exploration.md](phase0-exploration.md)). A text that is only an Internet Archive scan cannot be imported at all; Portuguese and Spanish are placed by methods A and B but have no method C and no notice skipping; a reader's own remarks can refuse a whole recording.
 - The importer was run on Android (API 29 and 35, emulators) and gives the same bytes as on the desktop for all 71 inputs tried. The one difference was memory: the largest text did not fit the default heap until the output was written in pieces. The script is `importer/scripts/android_compare.sh`.
-- On 1 December 2026 the owner confirmed the test set, the rule with its numbers and readings, the controls and the procedure's readings, and made transcripts the base for every recording (section 12). The two configurations, the checklist version and the labelling limits wait for the pilot.
+- On 1 December 2026 the owner confirmed the test set, the rule with its numbers and readings, the controls and the procedure's readings, and made transcripts the base for every recording (section 12).
+- Later the same day the owner checked three tuning recordings, declined to mark sentences, and ended Phase 0 without running its test, accepting the risk (section 11, "How it ended"). The plan's first sentence about phases, that one starts only when the check before it has passed, does not hold for Phase 0.
 - The recogniser's use of its own previous text inside a run is what caused the loops and the whole-second times seen on the tuning set with whisper.cpp. Configurations without it (`-noprev`) remove them. DistillPod's phone code does use the previous text inside each window, so a phone configuration without it needs a change there (`n_max_text_ctx = 0`) before Phase 6.
 
 After the owner's first decisions:
