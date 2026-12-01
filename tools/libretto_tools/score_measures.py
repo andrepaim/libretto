@@ -73,9 +73,37 @@ def file_name(value, names: list[str] | None = None):
     return value
 
 
+def _question(entry: dict):
+    """What an answer answers (as the labelling tool counts it): a kind and a file for the file
+    boundaries and the middle sentence, a kind and a sentence for the main list and the passage.
+    None for a no-highlight stretch, which stands alone."""
+    kind = entry.get("kind")
+    if kind in ("file_first", "file_last", "file_middle"):
+        return (kind, entry.get("file"))
+    if kind in ("main", "passage"):
+        return (kind, entry.get("sentence"))
+    return None
+
+
 def originals(labels: dict) -> list[dict]:
-    """Items that are not repeats, in the order given."""
-    return [i for i in labels.get("items") or [] if i.get("repeat_of") is None]
+    """The answers in force, in the order given: the items that are not repeats, and of several
+    first-time answers to one question only the last (docs/formats.md section 6)."""
+    items = [i for i in labels.get("items") or [] if i.get("repeat_of") is None]
+    last = {}
+    for index, entry in enumerate(items):
+        key = _question(entry)
+        if key is not None:
+            last[key] = index
+    return [entry for index, entry in enumerate(items)
+            if _question(entry) is None or last[_question(entry)] == index]
+
+
+def main_answers(labels: dict) -> list[dict]:
+    """The main-list answers in force, in the order of the main list (an answer to a sentence the
+    list does not hold comes after, in the order given)."""
+    position = {sentence: k for k, sentence in enumerate(labels.get("main_order") or [])}
+    answers = [entry for entry in originals(labels) if entry.get("kind") == "main"]
+    return sorted(answers, key=lambda entry: position.get(entry.get("sentence"), len(position)))
 
 
 def nearest_rank(values, share: float = 0.95):
@@ -96,9 +124,7 @@ def _median(values):
 def main_items(labels: dict, needed: int = 30) -> tuple[list[dict], dict[str, int]]:
     """The first ``needed`` marked main items, and the count of every other status passed over."""
     chosen, passed = [], {}
-    for entry in originals(labels):
-        if entry.get("kind") != "main":
-            continue
+    for entry in main_answers(labels):
         if entry.get("status") == MARKED:
             if len(chosen) < needed:
                 chosen.append(entry)
@@ -290,14 +316,15 @@ def labelled_extents(labels: dict, names: list[str]) -> list[tuple[str, int, int
     """(file, start_ms, end_ms or None, sentence) of every marked sentence in the labels.
 
     A passage sentence runs until the next labelled start, ``no_highlight`` stretch or the passage
-    end. Any other label is a point (its ``end_ms`` when given).
+    end. Any other label is a point (its ``end_ms`` when given). Only the answers in force count.
     """
-    items = [i for i in labels.get("items") or [] if i.get("status") == MARKED and i.get("kind") != "no_highlight"]
+    in_force = originals(labels)
+    items = [i for i in in_force if i.get("status") == MARKED and i.get("kind") != "no_highlight"]
     passage = labels.get("passage") or {}
     passage_file = file_name(passage.get("file"), names)
     stops = sorted(
         [i["time_ms"] for i in items if i.get("kind") == "passage"]
-        + [i["time_ms"] for i in labels.get("items") or [] if i.get("kind") == "no_highlight"]
+        + [i["time_ms"] for i in in_force if i.get("kind") == "no_highlight"]
         + ([passage["end_ms"]] if passage else [])
     )
     result = []
@@ -340,7 +367,7 @@ def boundaries_from_labels(labels: dict) -> dict[str, dict[str, tuple[int, int]]
     result: dict[str, dict[str, tuple[int, int]]] = {}
     for entry in originals(labels):
         if entry.get("kind") in BOUNDARY_KINDS and entry.get("status") == MARKED:
-            result.setdefault(entry.get("file"), {}).setdefault(entry["kind"], (entry["sentence"], entry["time_ms"]))
+            result.setdefault(entry.get("file"), {})[entry["kind"]] = (entry["sentence"], entry["time_ms"])
     return result
 
 

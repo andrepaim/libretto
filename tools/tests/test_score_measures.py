@@ -224,18 +224,45 @@ def test_sampled_placement_within_one_sentence(edition, recording):
     files[B] = [(i, s + (12_000 if i >= 29 else 0), e + (12_000 if i >= 29 else 0)) for i, s, e in files[B]]
     result = sampled_placement(boundary_labels(edition), timing_placement(edition, recording, files))
     verdicts = {(r["kind"], r["file"]): (r["found"], r["right"]) for r in result["items"]}
+    # a.mp3's middle was answered twice; the later answer, "cannot tell", is the one in force
+    # (formats.md section 6), so that boundary is not checked.
     assert verdicts == {
         ("file_first", A): (1, True),
         ("file_last", A): (19, True),
-        ("file_middle", A): (10, True),
         ("file_first", B): (22, False),
         ("file_last", B): (38, True),
         ("file_middle", B): (28, False),
         ("file_first", "c.mp3"): (None, True),
         ("file_last", "c.mp3"): (None, True),
     }
-    assert result["checked"] == 8 and result["right"] == 6 and result["all_right"] is False
+    assert result["checked"] == 7 and result["right"] == 5 and result["all_right"] is False
     assert result["unchecked"] == 1
+
+
+def test_a_corrected_answer_counts_once_with_its_last_value(edition, recording):
+    # The listener marked sentence 3 at a wrong time, went on, then came back and marked it again.
+    errors = [0] * 32
+    placement = timing_placement(edition, recording, placement_with_errors(errors))
+    labels = main_labels(edition, 31)
+    name, time = truth(3)
+    labels["items"][3]["time_ms"] = time + 4_000
+    labels["items"].append(item("main", name, 3, "marked", time))
+    result = main_score(labels, placement)
+    assert result["marked"] == 30 and result["hits"] == 30
+    # in the order of the list: sentence 3 is still the fourth, so sentence 30 is left out
+    assert result["misses"] == []
+    labels["items"][-1]["time_ms"] = time + 4_000
+    labels["items"][3]["time_ms"] = time
+    assert main_score(labels, placement)["hits"] == 29
+
+
+def test_a_corrected_boundary_counts_with_its_last_value(edition, recording):
+    files = {A: [(i, 5_000 * i + 500, 5_000 * i + 4_000) for i in range(20)]}
+    labels = make_labels(edition, [item("file_first", A, 5, time_ms=25_500), item("file_last", A, 19, time_ms=95_500),
+                                   item("file_first", A, 0, time_ms=500)])
+    result = sampled_placement(labels, timing_placement(edition, recording, files))
+    assert result["checked"] == 2 and result["all_right"] is True
+    assert spans_from_labels(labels) == {A: (0, 19)}
 
 
 def test_a_notice_file_with_sentences_placed_in_it_is_wrong(edition, recording):
@@ -289,7 +316,7 @@ def test_coarse_placement_by_word_count_between_labelled_boundaries():
             item("main", A, 2, time_ms=7_000),
             item("main", A, 1, time_ms=4_000),
             item("main", A, 3, time_ms=12_000),
-            item("main", B, 3, time_ms=1_000),  # no boundaries for b.mp3
+            item("main", B, 0, time_ms=1_000),  # no boundaries for b.mp3 (another sentence: one answer each)
         ],
     )
     result = coarse_placement(edition, labels)

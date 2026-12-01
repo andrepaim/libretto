@@ -39,7 +39,9 @@ class WorkResult:
 
     ``accepted`` is the check's verdict (prepared route) or the phone configuration's own threshold
     (phone route); a tool that failed on a valid book is not accepted. ``marked`` and ``hits`` are the
-    main score; ``longest_wrong_ms`` is None when the passage was not measured.
+    main score; ``longest_wrong_ms`` is None when the passage was not measured. ``labellable`` is
+    False only for a work whose tools failed before there was an edition to label (the import
+    failed): it counts as rejected and is left out of step 1, which is about the labels.
     """
 
     work: str
@@ -54,6 +56,7 @@ class WorkResult:
     repeats_agree: int = 0
     checking_minutes: float = 0.0
     audio_hours: float = 0.0
+    labellable: bool = True
 
     @classmethod
     def from_report(cls, report: dict, **extra) -> "WorkResult":
@@ -132,6 +135,8 @@ def _validity(works: list[WorkResult], batch: Batch, t: Thresholds) -> list[str]
             f"at least {t.repeat_agreement:.0%} must. The labels must be redone."
         )
     for w in works:
+        if not w.labellable:
+            continue
         if w.marked < t.marked_per_work:
             reasons.append(f"{w.work}: only {w.marked} sentences could be marked, not {t.marked_per_work}.")
         if w.longest_wrong_ms is None:

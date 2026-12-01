@@ -350,6 +350,58 @@ Beside it:
 - `logs/<librivox_id>.<NN>.<module>.log`: the output of each command `exploration run` ran, in order, with its exit status.
 - `evidence/<librivox_id>.summary.json` and `<librivox_id>.checked.json`: what `evidence summary` and `evidence checked` wrote (`--json`).
 
+## 13. Test run: `testrun/<run>/`
+
+Written by `libretto_tools.testrun`, the Phase 0 test as one procedure (proposal section 11, "Fixed before the test set is opened" and "Order of work"; the steps for the person are in [phase0-test-run.md](phase0-test-run.md)). The tools it runs write their own files in their usual places (texts, recordings, timings, review records, labels); `testrun/<run>/` holds what the procedure adds: what was fixed, what ran, the checksums of the seal, the scores and the written result. A run's `<batch>` is `test` (the six) or `reserve` (the four).
+
+```
+testrun/<run>/fixed.json                       what is fixed before any work is opened
+testrun/<run>/abandoned.json                   { "abandoned_at", "reason" }: the run is left; nothing more runs in it
+testrun/<run>/<batch>/produce/<librivox_id>.json   what ran for one work, and whether it ran as fixed
+testrun/<run>/<batch>/controls/<librivox_id>/<route>/   the controls' own files and report.json (controls.py)
+testrun/<run>/<batch>/sealed.json              the checked batch, fixed by checksums
+testrun/<run>/<batch>/packs/<librivox_id>.edition-pack.json   the packs of the accepted works (5)
+testrun/<run>/decide/batch.json                the batch file for score decide
+testrun/<run>/decide/scores/<librivox_id>/<route or configuration>.json   score reports
+testrun/<run>/decision.json                    every application of the rule
+testrun/<run>/report.md                        the written result
+```
+
+`fixed.json`:
+
+| Field | Meaning |
+|---|---|
+| `run`, `kind`, `fixed_at`, `tool` | The run's name; `"test"` or `"rehearsal"`; when; this tool |
+| `confirmed` | The date the owner confirmed the rule, its readings and the list (required for a `test` run, `null` for a rehearsal) |
+| `git` | `{ "commit", "clean" }`: the commit of the tools. `fix` refuses a tree with uncommitted changes, and every later step refuses another commit or a dirty tree |
+| `works` | In order: `{ "rank", "batch", "librivox_id", "gutenberg_id", "title", "authors", "translators" }`. A test run takes them from `testset.json` (9): ranks 1 to 6 are batch `test`, 7 to 10 `reserve` |
+| `catalog` | `{ "date", "manifest_sha256", "testset", "testset_sha256" }`: the catalog copy (8) the works were chosen from, its manifest checked against `testset.json`, and the list itself; `null` for a rehearsal |
+| `versions` | `{ "tools", "matcher", "importer", "checklist", "checklist_sha256", "recogniser", "label_tool", "check_tool", "score_tool" }`. `checklist_sha256` is the checksum of `docs/checklist.md` |
+| `routes` | `{ "prepared", "phone" }`, each `{ "recognition", "method", "first_pass", "timing", "accepts_by", "importer", "engine", "matcher", "aligner" }`. `timing` is the timing file's name (`timing/<timing>.json`); `engine` is the recognition engine exactly as `recognise` writes it in a recognition file (3), the model's checksum included; `matcher` is `{ "version", "params" }`; `aligner` (method C) is `{ "model", "params", "first_pass" }` with the pinned model's revision and checksums |
+| `information` | The other configurations, run on every work for information: `{ "recognition", "method", "first_pass", "timing" }` |
+| `labelling` | `{ "seeds", "rules", "tool", "main_needed", "passage_ms", "middle_min_ms", "repeat_share", "repeat_wait_days", "search_limit_s", "max_passed_over" }`. `seeds` maps each work to the seed its labels must be started with; the last two are the pilot's limits (required for a test run) |
+| `controls` | Per work: `{ "different_text": [<gutenberg_id>], "chapter_removed": { "rule", "chapter" }, "wrong_order": { "rule", "order" } }`. The chapter is chosen at `produce` by the rule, from the edition and the prepared route's reference timing, and written to the produce record |
+| `thresholds` | The numbers of the rule (`score_rule.Thresholds`) |
+| `rule_readings`, `checking` | Where the readings of the rule and the checklist are written down, at the fixed commit |
+
+`produce/<librivox_id>.json`, written once per work (again only by `produce --retry` for a work whose tools failed, before any check of its batch; the earlier tries are kept in `earlier_attempts`):
+
+| Field | Meaning |
+|---|---|
+| `status` | `"produced"`, or `"tool_failed"` when the prepared route failed: the work is then rejected |
+| `routes` | `{ "prepared", "phone" }`, each `{ "timing", "path", "sha256", "accepted", "reasons", "error", "traceback", "steps", "not_as_fixed", "wall_s", "cpu_s" }`: the timing file and its checksum, the matcher's own acceptance, the error of a tool that failed, the lines `prepare` printed (which steps ran, which were current), and every way the timing or its recognition files differ from `fixed.json` |
+| `controls` | `{ "prepared", "phone" }`, each `{ "chapter", "chapter_within_file", "results", "timings", "report", "not_as_fixed" }`. `results` are the controls' results as `controls.py` gives them (`control`, `change`, `required`, `produced`, `checks`, `passed`), or `{ "control", "passed": false, "error" }` for a control that could not be run (no result counts as failed), or `{ "control", "applicable": false, "detail" }` (the wrong order of a recording of one file; a second chapter inside one audio file when the rule finds none). The phone route removes the chapters the prepared route removed |
+| `information` | One entry per information configuration, as in `routes` |
+| `ran_as_fixed`, `not_as_fixed` | False, with the reasons, when any timing of the two routes or their controls was not made as fixed: rule step 1, "the tools did not run as fixed" |
+
+`sealed.json`: `{ "run", "batch", "sealed_at", "commit", "works" }`. `seal` is refused until every work is produced and every produced work has a finished review record (7) of the prepared route's timing whose `timing.sha256` is the checksum of that file and of what `produce` recorded, begun after `fixed_at` and with the fixed checklist, and while any work of the batch has labels. Each entry of `works`: `verdict` (`"accepted"` or `"rejected"`; a work whose tools failed is rejected), `reasons`, `tool_failed`, `error`, `review` (`{ "path", "sha256", "record_sha256", "minutes", "counted_ms", "audio_ms", "started_at", "finished_at" }`), `timing`, `pack` (accepted works only), `phone_timing`, `information` (by name), `controls` (the routes' `report.json`), `recording`, `edition` (the `edition.json` the work was checked and is scored on), each `{ "path", "sha256" }` with `path` relative to the data directory, and `audio_ms`, the length of all the recording's audio files. An accepted check whose pack the validator refuses makes the work rejected. `decide` refuses to go on when any of these files no longer has its checksum.
+
+**The label guard.** The labelling tool (`web_labels.LabelStore`) refuses to start or change the labels of a recording that a run lists (one not abandoned) until that work's batch is sealed, and refuses to start them with a seed other than the run's; the page's list of recordings says why such a work is held. A recording that belongs to no run is not affected.
+
+`decide/batch.json` is the batch file `score decide` reads (`score.load_batch`): `test`, `reserve` (null until the rule said extend), `phone` (the six test works), `controls` and `phone_controls` (`"<librivox_id> <control>": passed`), `tools_ran_as_fixed`, `attempt`, `thresholds`. Each work is `{ "report", "work", "accepted", "checking_minutes", "audio_hours" }` with the score report's path relative to `decide/`, or, for a work that has no edition to label, `{ "work", "accepted": false, "labellable": false, "marked": 0, "hits": 0 }`. `checking_minutes` is the review record's `counted_ms` over 60,000 (every work, rejected ones included); `audio_hours` is the recording's whole length for an accepted work and 0 otherwise. `marked` and `hits` are given only when the pilot's limit on sentences passed over cuts the main list short. The prepared route is scored from the sealed pack of an accepted work and from the timing of a rejected one (no placement at all when the tools failed); the phone route and the information configurations from their timings.
+
+`decision.json`: `{ "run", "attempts" }`, one entry each time the rule is applied: `{ "attempt", "batches", "decided_at", "batch", "batch_sha256", "decision", "conditions", "notes", "not_as_fixed", "scores" }`. `decision` is `score_rule.decide`'s result, `conditions` every condition of the rule with its value (`{ "step", "condition", "work", "value", "passes" }`). After `extend` the next entry adds the reserve; after `not_decided` the next is attempt 2; any other outcome is final.
+
 ## Commands
 
 Each tool is one module, run from `tools/` with the project's virtual environment.
@@ -392,3 +444,10 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.exploration scan-text --catalog <date>` | (12), the Archive | the scan's OCR text and what the importer did with it (12) |
 | `python -m libretto_tools.archive_check servers <librivox_id> ...` | (2), the Archive's metadata and storage servers | (10) |
 | `python -m libretto_tools.archive_check derivatives --catalog <date> --exclude <testset.json>` | (8), the Archive's metadata | (10) |
+| `python -m libretto_tools.testrun fix --run <name> --kind test --testset <testset.json> --confirmed <date> --search-limit-s <s> --max-passed-over <n> --other-text <librivox_id>=<gutenberg_id> ...` (a rehearsal: `--kind rehearsal --work <id> ...`) | (8), (9), the code | `fixed.json` (13) |
+| `python -m libretto_tools.testrun produce --run <name> [--batch test\|reserve] [--retry <id>]` | as `prepare` and `controls` | (1) to (4), the controls, `produce/` (13) |
+| `python -m libretto_tools.testrun status --run <name>` | (13), (6), (7) | prints where each work stands and the next step |
+| `python -m libretto_tools.testrun seal --run <name> [--batch test\|reserve]` | (1), (2), (4), (7) | (5) under `packs/`, `sealed.json` (13) |
+| `python -m libretto_tools.testrun decide --run <name>` and `report --run <name>` | (1), (4) to (7), (13) | `decide/`, `decision.json`, `report.md` (13) |
+| `python -m libretto_tools.testrun abandon --run <name> --reason <text>` | (13) | `abandoned.json` |
+| `python -m libretto_tools.testrun_standin check\|label <librivox_id> ...` | rehearsals only: a program in the person's place, through the web server | (7), (6) |
