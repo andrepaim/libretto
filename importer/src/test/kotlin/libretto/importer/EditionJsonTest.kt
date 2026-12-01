@@ -1,5 +1,6 @@
 package libretto.importer
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +31,57 @@ class EditionJsonTest {
         assertTrue(json.endsWith("}\n"))
         assertTrue(json.contains("{\"kind\": \"heading\", \"start\": "))
         assertTrue(json.contains("\"chapter\": null}"))
+    }
+
+    @Test
+    fun writingToAStreamGivesTheSameBytes() {
+        for (name in Fixtures.names) {
+            val e = Fixtures.edition(name)
+            val sink = java.io.ByteArrayOutputStream()
+            EditionJson.write(e, sink)
+            assertArrayEquals(name, EditionJson.write(e), sink.toByteArray())
+        }
+    }
+
+    /**
+     * On Android an app gets a heap of 192 to 512 MB, and the edition of a 600,000-word book is a
+     * 53 MB file: built whole as a string (two bytes a character) it did not fit in 256 MB
+     * (importer/scripts/android_compare.sh, Gutenberg 2760 on API 29). So the document goes to
+     * the sink as it is written: here most of the text is out before the writer asks for a word.
+     */
+    @Test
+    fun theDocumentReachesTheSinkWhileItIsWritten() {
+        val text = "Word and word. ".repeat(20_000) + "Last."
+        var received = 0L
+        val sink = object : java.io.OutputStream() {
+            override fun write(b: Int) { received++ }
+            override fun write(b: ByteArray, off: Int, len: Int) { received += len }
+        }
+        val word = Word(0, 4, "word", 0)
+        val words = object : AbstractList<Word>() {
+            override val size = 3
+            override fun get(index: Int): Word {
+                assertTrue("only $received bytes written before the words", received > text.length / 2)
+                return word
+            }
+        }
+        val e = Edition("v", Source("u", "s", "k"), text, "t", emptyList(), emptyList(), emptyList(), emptyList(), words, emptyList())
+        EditionJson.write(e, sink)
+        assertTrue(received > text.length + 3 * 50)
+    }
+
+    /** Pieces are cut so that no surrogate pair is split between two of them. */
+    @Test
+    fun writtenInPiecesSupplementaryCharactersStayWhole() {
+        for (lead in 0..3) {
+            val text = "a".repeat(lead) + "𝄞".repeat(70_000) + " é"
+            val e = Edition("v", Source("u", "s", "k"), text, "t", listOf("𝄞"), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+            val sink = java.io.ByteArrayOutputStream()
+            EditionJson.write(e, sink)
+            val json = String(sink.toByteArray(), Charsets.UTF_8)
+            assertTrue(json.contains("\"text\": \"$text\",\n"))
+            assertArrayEquals(json.toByteArray(Charsets.UTF_8), sink.toByteArray())
+        }
     }
 
     @Test
