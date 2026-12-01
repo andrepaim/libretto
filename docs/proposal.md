@@ -475,7 +475,7 @@ One tuning work is labelled first, as a pilot, and the time for six and for ten 
 - The main score both over all test works as the tools produced them, and over the accepted works.
 - A listening test with the desktop preview: the owner follows one accepted work for 30 minutes at normal speed and at 1.5 times, and notes each time the highlight is visibly wrong. This informs the decision; it is not part of the rule.
 
-**The rule.** These numbers are my proposal and the owner confirms them before the test set is opened. The steps are applied in order.
+**The rule.** The owner confirmed these numbers on 1 December 2026, before the test set was opened. The steps are applied in order.
 
 1. *Is the measurement valid?* If the labels were not repeatable, 30 sentences could not be marked for a work, or the tools did not run as fixed, the measurement is repeated once with nothing changed. If it fails again the result is "not decided", and nothing is concluded about the product.
 2. *Conditions the prepared route must meet.* If any fails, stop.
@@ -498,9 +498,9 @@ The floor for a single work is 80% and not 90% because it rests on 30 sentences.
 
 The cost limit is tight on purpose. For a book of 4.8 hours in 19 audio files it allows about 14 minutes, or 45 seconds a file. If the checklist cannot be done in that time, either the checklist relies more on the automatic report or fewer books are prepared. The pilot shows which.
 
-"Stop" ends the work on matching the real text. It does not end the project. The owner decided that the product then uses transcripts made from the audio, as DistillPod does: the text on screen is what was recognised, phrase by phrase, so it is always in step with the voice, and the AI companion works from it. What that product looks like is in section 7.
+"Stop" ends the work on matching the real text. It does not end the project. The owner decided that the product then uses transcripts made from the audio, as DistillPod does: the text on screen is what was recognised, phrase by phrase, so it is always in step with the voice, and the AI companion works from it. What that product looks like is in section 7. On 1 December 2026 the owner went further and made transcripts the base for every recording (section 12), so a stop removes the upgrade to the real text and leaves the base as it is.
 
-**How the tools read the rule.** Building the scoring tools showed places where the wording above can be read two ways. The tools (`libretto_tools.score`) take the readings below. They are confirmed by the owner together with the numbers, before the test set is opened.
+**How the tools read the rule.** Building the scoring tools showed places where the wording above can be read two ways. The tools (`libretto_tools.score`) take the readings below. The owner confirmed them together with the numbers on 1 December 2026.
 
 - *Main score.* The first 30 marked sentences count, in the order of the list. "Within one second" includes exactly 1.000 seconds. Repeated labels are used only for the repeat agreement.
 - *The error that 95% stay under.* Taken over all 30 sentences, with a sentence that was not placed, or placed in another file, counted as an error without limit. If such a sentence falls at the 95% mark, the figure is reported as "more than 5% not placed".
@@ -630,19 +630,23 @@ The decisions are grouped by when they are needed.
 | Build the AI companion before the catalog, right after the one-book build | Yes |
 | If sentence-level read-along with the real text is not good enough | Use transcripts made from the audio, as DistillPod does. On an audiobook the focus is the audio, and a transcript serves it |
 
-**Open, raised by the last two decisions**
+**Decided by the owner, 1 December 2026**
 
-| Decision | My recommendation |
+| Decision | Outcome |
 |---|---|
-| Make transcripts the base for every recording, and the real text an upgrade where it has been prepared, instead of using transcripts only if the real text fails | Yes. See the note below |
+| Make transcripts the base for every recording, and the real text an upgrade where it has been prepared, instead of using transcripts only if the real text fails | Yes |
+| The ten test works and the rule that chose them ([phase0-test-set.md](phase0-test-set.md)) | Confirmed as drawn, with the plain reading of every open choice. *Anthem* stays: the test publishes nothing |
+| The Phase 0 rule and its numbers, and how the tools read them | Confirmed as in section 11, including that a title spoken only inside the LibriVox announcement is not the book's first sentence |
+| Whether the product is worth building if four of the six listed books pass | Yes. Agreed before any result exists |
+| The controls for the ten test works, and the readings that make the test procedure mechanical ([phase0-test-run.md](phase0-test-run.md)) | Confirmed as written there |
 
 **After the pilot, before the test books are opened**
 
 | Decision | My recommendation |
 |---|---|
-| The Phase 0 rule and its numbers | As in section 11 |
-| Time for checking, labelling, the repeats a week later and the listening test, and the extra time if the four reserve books are needed | Budgets taken from the pilot. My guess for labelling the six test books alone is five to nine hours |
-| Whether the product is worth building if four of the six listed books pass | The rule says go at that level. The owner should agree with that before seeing any result |
+| The configuration that decides for the prepared route, and the one for the phone route | Prepared: `tiny-phone` recognition with method C. Phone: `base-phone-tokens-noprev` with method B. The pilot's labels give the first real accuracy figures for both |
+| Checklist version 1 or version 2 ([checklist.md](checklist.md), [checklist-2.md](checklist-2.md)) | Version 2 unless the pilot shows version 1 fits the cost limit with room to spare. The owner's timed minutes on each decide |
+| Time for checking, labelling, the repeats a week later and the listening test, and the extra time if the four reserve books are needed; how long to search for one sentence and how many may be passed over | Budgets and limits taken from the pilot. My guess for labelling the six test books alone is five to nine hours |
 
 **After Phase 0, before the app is built**
 
@@ -746,6 +750,7 @@ During Phase 0:
 - The test is carried out by one command that keeps the order of work and records what is fixed ([phase0-test-run.md](phase0-test-run.md)). The readings it had to choose, and the proposed controls for the ten works, are listed there for the owner to confirm. It was rehearsed on the tuning set with a program in place of the person and made-up labels.
 - The exploration set was chosen by a written rule and run with no listening ([phase0-exploration.md](phase0-exploration.md)). A text that is only an Internet Archive scan cannot be imported at all; Portuguese and Spanish are placed by methods A and B but have no method C and no notice skipping; a reader's own remarks can refuse a whole recording.
 - The importer was run on Android (API 29 and 35, emulators) and gives the same bytes as on the desktop for all 71 inputs tried. The one difference was memory: the largest text did not fit the default heap until the output was written in pieces. The script is `importer/scripts/android_compare.sh`.
+- On 1 December 2026 the owner confirmed the test set, the rule with its numbers and readings, the controls and the procedure's readings, and made transcripts the base for every recording (section 12). The two configurations, the checklist version and the labelling limits wait for the pilot.
 - The recogniser's use of its own previous text inside a run is what caused the loops and the whole-second times seen on the tuning set with whisper.cpp. Configurations without it (`-noprev`) remove them. DistillPod's phone code does use the previous text inside each window, so a phone configuration without it needs a change there (`n_max_text_ctx = 0`) before Phase 6.
 
 After the owner's first decisions:

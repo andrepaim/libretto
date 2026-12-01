@@ -2,15 +2,15 @@
 
 The Phase 0 test (proposal, section 11) as one fixed procedure, run by `python -m libretto_tools.testrun`. Each step refuses to run before the one it depends on and says what is missing, so the test cannot go out of order: nothing is opened before the configuration is fixed, no label is made before the check of every work of its batch is finished and sealed, and the rule is applied only to sealed, labelled batches whose files still have the checksums of the seal. The files it writes are in [formats.md](formats.md), section 13.
 
-This document has four parts: the commands in order, the decisions taken to make the procedure mechanical (for the owner to confirm with the rule), the proposed controls for the ten test works, and what a rehearsal on the tuning recordings showed.
+This document has four parts: the commands in order, the decisions taken to make the procedure mechanical, the controls for the ten test works, and what a rehearsal on the tuning recordings showed. The owner confirmed the decisions and the controls on 1 December 2026, with the rule.
 
 ## Before the test set is opened
 
-The owner confirms, on one date:
+The owner confirms the following. Items 1, 2, 4 and 5 were confirmed on 1 December 2026 (the date to give `fix --confirmed`); item 3, the checklist version and the pilot's two limits are still open and wait for the pilot.
 
 1. The rule and its numbers (proposal, "The rule"), and the readings in "How the tools read the rule".
 2. The list of ten works and the open choices of [phase0-test-set.md](phase0-test-set.md).
-3. The two configurations that decide: prepared route `tiny-phone`, method C with first pass A (`timing/tiny-phone-C.json`); phone route `base-phone-tokens`, method B (`timing/base-phone-tokens-B.json`). The others run for information are, by default, those of `tools/scripts/tuning.sh`: `tiny-phone-A`, `base-phone-tokens-A`, `base-phone-tokens-C`, `base-whole-tokens-A`, `-B`, `-C`, `medium-gpu-A`, `-C` (`medium-gpu` needs the GPU).
+3. The two configurations that decide. Recommended, not yet fixed: prepared route `tiny-phone`, method C with first pass A (`timing/tiny-phone-C.json`); phone route `base-phone-tokens-noprev`, method B (`timing/base-phone-tokens-noprev-B.json`), which the tuning set favoured over `base-phone-tokens` after the rehearsal below was run. The others run for information are, by default, those of `tools/scripts/tuning.sh`: `tiny-phone-A`, `base-phone-tokens-A`, `base-phone-tokens-C`, `base-whole-tokens-A`, `-B`, `-C`, `medium-gpu-A`, `-C` (`medium-gpu` needs the GPU).
 4. The controls proposed below.
 5. The decisions listed below.
 
@@ -73,7 +73,7 @@ A run that has to be left (a rehearsal, or a run fixed by mistake) is abandoned 
 
 ## Decisions taken to make the procedure mechanical
 
-The proposal leaves these open; each is how the tools now read it, for the owner to confirm with the rule.
+The proposal leaves these open; each is how the tools read it. Confirmed by the owner on 1 December 2026.
 
 1. **The fixed tools are Git trees.** "Tool versions" are fixed as the commit at `fix` and the Git trees of `tools/`, `importer/`, `third_party/` (the pinned whisper.cpp), `docs/checklist.md` and `docs/checklist-2.md` (the checklist version is chosen at `fix` with `--checklist 1|2`, version 1 unless said). Later commits that change only documents are allowed; any change to those paths stops the run.
 2. **A tool failure.** "A tool that fails on a valid book counts as a rejected work": any error of fetching, importing, recognising or matching on the prepared route rejects the work; its checking time is 0. On the phone route it means "not accepted" by the phone route. If no edition was imported, the work cannot be labelled: it counts as rejected and is left out of step 1 (it cannot make the measurement "not valid", which is about labels; `WorkResult.labellable`). Otherwise it is labelled and scored with nothing placed (every sentence a miss). The controls of a route that failed on a work are not run and not counted: the work is already rejected on that route. A retry is allowed only before any check of the batch and is recorded.
@@ -88,7 +88,7 @@ The proposal leaves these open; each is how the tools now read it, for the owner
 11. **Attempts.** `decide` applies the rule once per state: after extend it adds the reserve; after not decided a second decision is attempt 2 and final; go and stop are final. It does not judge whether the repeated measurement changed anything.
 12. **Audio in no run.** The label guard looks only at runs in the same data directory that are not abandoned; a recording in none of them is never held up. A recording listed by two live runs is refused until one is abandoned.
 
-## Controls for the ten test works (proposal for the owner)
+## Controls for the ten test works (confirmed by the owner, 1 December 2026)
 
 Made without opening any of the ten: from the catalog metadata in `testset.json` and Project Gutenberg's own index `GUTINDEX.ALL`, fetched once from the mirror `aleph.pglaf.org` (dated 13 November 2026, SHA-256 `fe2897cd2509b085bcdae49b5d10f13e2da5c8996e7715d7015bf9589d781014`, kept in `data/mirrors/2026-12-01/`), plus the first 3 KB of PG 44024 to read its translator. The tool's User-Agent (`libretto-phase0/0.1`), no personal detail, one request at a time.
 
