@@ -251,6 +251,13 @@ function fileLabel(file) {
 
 function goTo(index) {
   stopPlaying();
+  // The server takes no answer before the report has been read, so no later item is shown before
+  // then: a person who clicked ahead would listen and answer for nothing.
+  const first = C.state.items[0];
+  if (index > 0 && first && first.kind === "report" && (first.answer === null || first.answer === undefined)) {
+    Lib.toast("Read the report and press 1 first.", true);
+    index = 0;
+  }
   C.index = index;
   C.lit = null;
   if (index >= C.state.items.length) { ev("show", -1); return renderResult(); }
@@ -323,7 +330,7 @@ function question(item) {
   switch (item.kind) {
     case "report": return C.state.report.refuses
       ? "The report refuses this recording. Read it; your answer ends the check with “rejected”."
-      : "Read the report. It refuses nothing, so the listening steps follow.";
+      : "Read the report, then press 1. It refuses nothing, so the listening steps follow.";
     case "skip": return "Is any book text, or part of a word of it, heard inside the proposed skip?";
     case "file_start": case "file_end": case "spot":
       if (item.skips && item.skips.length) {
