@@ -197,6 +197,19 @@ def test_fewer_than_30_marked_in_any_work_is_not_decided():
     assert decide(batch(test))["outcome"] == "not_decided"
 
 
+def test_a_work_that_could_not_be_labelled_is_rejected_and_left_out_of_step_1():
+    # The importer failed on it: there is no edition, so there is nothing to label. It counts as a
+    # rejected work (step 2), not as an invalid measurement (step 1).
+    test = six()
+    test[5] = WorkResult(work="w5", accepted=False, marked=0, hits=0, labellable=False)
+    result = decide(batch(test))
+    assert result["outcome"] == "go", result["reasons"]
+    assert result["pooled_all_works"]["marked"] == 150
+    test[0] = work("w0", accepted=False)
+    test[1] = work("w1", accepted=False)
+    assert decide(batch(test))["outcome"] == "stop"
+
+
 def test_tools_not_run_as_fixed_is_not_decided():
     assert decide(batch(six(), tools_ran_as_fixed=False))["outcome"] == "not_decided"
 

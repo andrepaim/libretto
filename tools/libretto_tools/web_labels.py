@@ -179,6 +179,7 @@ class LabelStore:
 
     def __init__(self, data_dir: Path, book: Book):
         self.book = book
+        self.data_dir = Path(data_dir)
         self.path = Path(data_dir) / "labels" / f"{book.librivox_id}.json"
         self.lock = LabelStore._locks.setdefault(str(self.path), threading.Lock())
         self.remap = None  # what carrying the labels to this edition's importer did, if anything
@@ -214,8 +215,19 @@ class LabelStore:
     def save(self, labels: dict) -> None:
         save_labels(self.path, stamp(labels, self.book.edition))
 
+    def guard(self, **seed) -> None:
+        """Refuse to write labels for a work of a Phase 0 test run before its batch is sealed, or
+        with another seed than the run fixed (``testrun.label_guard``). A recording that belongs to
+        no run, such as the pilot, is not held up."""
+        from .testrun import label_guard
+
+        why = label_guard(self.data_dir, self.book.librivox_id, **seed)
+        if why:
+            raise LabelError(why)
+
     def _change(self, action):
         with self.lock:
+            self.guard()
             labels = self.load()
             if labels is None:
                 raise LabelError("labelling has not been started for this recording")
@@ -225,6 +237,7 @@ class LabelStore:
 
     def start(self, seed, now=None) -> dict:
         with self.lock:
+            self.guard(seed=seed)
             labels = self.load()
             if labels is not None:
                 if labels["seed"] != seed:
