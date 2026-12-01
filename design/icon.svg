@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108" role="img" aria-label="Libretto: an open book with the spoken line lit">
+  <!-- Adaptive icon at 108 dp: the mark keeps inside the 66 dp safe circle centred on (54, 54).
+       Sibling of DistillPod's Ember Drop: the same warm ink plate and the same kind of three-stop gradient,
+       a different mark (an open book) and a different colour (lapis, not ember). -->
+  <defs>
+    <radialGradient id="plate" gradientUnits="userSpaceOnUse" cx="54" cy="59" r="76">
+      <stop offset="0" stop-color="#23201C"/>
+      <stop offset="1" stop-color="#100F0D"/>
+    </radialGradient>
+    <linearGradient id="lapis" gradientUnits="userSpaceOnUse" x1="32" y1="32" x2="76" y2="78">
+      <stop offset="0" stop-color="#CBD9FA"/>
+      <stop offset="0.55" stop-color="#8EADF0"/>
+      <stop offset="1" stop-color="#4B70C6"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" fill="url(#plate)"/>
+  <g transform="translate(54 55) scale(1.08) translate(-54 -55)">
+    <!-- The two pages, with lines of text cut out of them and a window for the lit line. -->
+    <path fill="url(#lapis)" fill-rule="evenodd" d="
+      M52.5 40.5C46 35.5 38 34.4 32 35.2Q28 35.8 28 39.8V67.8Q28 71.8 32 71.3C38 70.6 46 71.6 52.5 75Z
+      M55.5 40.5C62 35.5 70 34.4 76 35.2Q80 35.8 80 39.8V67.8Q80 71.8 76 71.3C70 70.6 62 71.6 55.5 75Z
+      M33.5 45h14a1.5 1.5 0 0 1 0 3h-14a1.5 1.5 0 0 1 0-3Z
+      M33.5 52h14a1.5 1.5 0 0 1 0 3h-14a1.5 1.5 0 0 1 0-3Z
+      M33.5 59h10a1.5 1.5 0 0 1 0 3h-10a1.5 1.5 0 0 1 0-3Z
+      M61 45h14a1.5 1.5 0 0 1 0 3h-14a1.5 1.5 0 0 1 0-3Z
+      M63.5 50.5h9a3.5 3.5 0 0 1 0 7h-9a3.5 3.5 0 0 1 0-7Z
+      M61 61h10a1.5 1.5 0 0 1 0 3h-10a1.5 1.5 0 0 1 0-3Z"/>
+    <!-- The lit line: the sentence being spoken. -->
+    <rect x="61" y="51.5" width="14" height="5" rx="2.5" fill="#F6EFE2"/>
+  </g>
+</svg>
