@@ -743,6 +743,10 @@ During Phase 0:
 
 - The rule's readings that the scoring tools had to choose are written out in section 11, for the owner to confirm with the numbers.
 - Appendix A notes that LibriVox's own section count is not reliable.
+- The test is carried out by one command that keeps the order of work and records what is fixed ([phase0-test-run.md](phase0-test-run.md)). The readings it had to choose, and the proposed controls for the ten works, are listed there for the owner to confirm. It was rehearsed on the tuning set with a program in place of the person and made-up labels.
+- The exploration set was chosen by a written rule and run with no listening ([phase0-exploration.md](phase0-exploration.md)). A text that is only an Internet Archive scan cannot be imported at all; Portuguese and Spanish are placed by methods A and B but have no method C and no notice skipping; a reader's own remarks can refuse a whole recording.
+- The importer was run on Android (API 29 and 35, emulators) and gives the same bytes as on the desktop for all 71 inputs tried. The one difference was memory: the largest text did not fit the default heap until the output was written in pieces. The script is `importer/scripts/android_compare.sh`.
+- The recogniser's use of its own previous text inside a run is what caused the loops and the whole-second times seen on the tuning set with whisper.cpp. Configurations without it (`-noprev`) remove them. DistillPod's phone code does use the previous text inside each window, so a phone configuration without it needs a change there (`n_max_text_ctx = 0`) before Phase 6.
 
 After the owner's first decisions:
 
