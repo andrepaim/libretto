@@ -27,9 +27,11 @@ PER_FILE = 25
 class FakeTools(testrun.Tools):
     """The tools as the test wants them: nothing is fetched, recognised or matched."""
 
-    def __init__(self, commit=COMMIT, clean=True):
+    def __init__(self, commit=COMMIT, clean=True, tools_tree="t" * 40, tools_clean=None):
         self.commit = commit
         self.clean = clean
+        self.tools_tree = tools_tree
+        self.tools_clean = clean if tools_clean is None else tools_clean
         self.prepared = []
         self.fail = {}            # (librivox_id, timing name) -> message
         self.matcher_version = match.VERSION
@@ -37,7 +39,11 @@ class FakeTools(testrun.Tools):
         self.control_results = {}  # route -> list of results
 
     def git_state(self):
-        return {"commit": self.commit, "clean": self.clean, "changes": [] if self.clean else [" M x.py"]}
+        return {"commit": self.commit, "clean": self.clean, "changes": [] if self.clean else [" M x.py"],
+                "trees": {"tools": self.tools_tree, "importer": "i" * 40, "third_party": "w" * 40,
+                          "docs/checklist.md": "c" * 40},
+                "tools_clean": self.tools_clean,
+                "tools_changes": [] if self.tools_clean else [" M tools/libretto_tools/x.py"]}
 
     def versions(self):
         return {"tools": "0.1.0", "matcher": match.VERSION, "importer": "demo-0.1.0", "checklist": "1",
@@ -156,7 +162,8 @@ def test_fix_writes_the_record_of_what_is_fixed(data):
     path = data / "testrun" / "r1" / "fixed.json"
     assert json.loads(path.read_text()) == fixed
     assert fixed["kind"] == "rehearsal"
-    assert fixed["git"] == {"commit": COMMIT, "clean": True}
+    assert fixed["git"]["commit"] == COMMIT and fixed["git"]["clean"] is True
+    assert fixed["git"]["trees"]["tools"] == "t" * 40 and set(fixed["git"]["trees"]) == set(testrun.TOOL_PATHS)
     assert [w["librivox_id"] for w in fixed["works"]] == [11, 12, 13, 14]
     assert {w["batch"] for w in fixed["works"]} == {"test"}
     assert fixed["routes"]["prepared"]["recognition"] == "tiny-phone"
@@ -247,12 +254,18 @@ def test_produce_runs_both_routes_the_information_ones_and_the_controls(data):
     assert state["batches"]["test"]["produced"] == 4
 
 
-def test_produce_refuses_another_commit(data):
+def test_produce_refuses_other_tools_but_not_another_commit_of_documents(data):
     fix_rehearsal(FakeTools())
-    with pytest.raises(testrun.TestRunError, match="commit"):
-        testrun.produce("r1", tools=FakeTools(commit="2" * 40), say=lambda s: None)
+    with pytest.raises(testrun.TestRunError, match="tools/"):
+        testrun.produce("r1", tools=FakeTools(commit="2" * 40, tools_tree="u" * 40), say=lambda s: None)
     with pytest.raises(testrun.TestRunError, match="uncommitted"):
         testrun.produce("r1", tools=FakeTools(clean=False), say=lambda s: None)
+    # a commit that changed only documents, and a document not committed yet, are not the tools
+    state = testrun.produce("r1", tools=FakeTools(commit="2" * 40, clean=False, tools_clean=True),
+                            say=lambda s: None)
+    assert state["batches"]["test"]["produced"] == 4
+    record = json.loads((data / "testrun" / "r1" / "test" / "produce" / "11.json").read_text())
+    assert record["commit"] == "2" * 40
 
 
 def test_a_tool_that_fails_rejects_the_work_not_the_run(data):

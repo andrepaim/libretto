@@ -63,6 +63,9 @@ CHAPTER_RULE = (
     "single audio file reads whole with text of its own before and after it), that chapter is removed "
     "in a second run of the control.")
 ORDER_RULE = "the audio files listed in reverse order (not applicable to a recording of one file)"
+# The code that runs, and the checklist the person follows. After `fix`, a commit that changes
+# none of these (a document, the written result) is the same tools; any change to them is not.
+TOOL_PATHS = ("tools", "importer", "third_party", "docs/checklist.md")
 _RUN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
@@ -191,6 +194,9 @@ class Tools:
     """What the procedure asks of the rest of the tools. Tests replace it."""
 
     def git_state(self) -> dict:
+        """The commit, whether the whole tree is clean, and the Git trees of the code that runs
+        (``TOOL_PATHS``) with whether they are clean."""
+
         def git(*args):
             return subprocess.run(["git", "-C", str(paths.REPO_ROOT), *args], capture_output=True, text=True)
 
@@ -198,7 +204,11 @@ class Tools:
         if head.returncode != 0:
             raise TestRunError(f"cannot read the Git commit of the tools: {head.stderr.strip()}")
         changes = [line for line in git("status", "--porcelain").stdout.splitlines() if line.strip()]
-        return {"commit": head.stdout.strip(), "clean": not changes, "changes": changes}
+        tool_changes = [line for line in git("status", "--porcelain", "--", *TOOL_PATHS).stdout.splitlines()
+                        if line.strip()]
+        trees = {p: git("rev-parse", f"HEAD:{p}").stdout.strip() or None for p in TOOL_PATHS}
+        return {"commit": head.stdout.strip(), "clean": not changes, "changes": changes, "trees": trees,
+                "tools_clean": not tool_changes, "tools_changes": tool_changes}
 
     def versions(self) -> dict:
         from . import check, match, pack, prepare, recognise, web_check, web_labels
@@ -438,7 +448,7 @@ def fix(run: str, kind: str, *, tools: Tools, works: list | None = None, reserve
         "kind": kind,
         "fixed_at": _now(),
         "confirmed": confirmed,
-        "git": {"commit": git["commit"], "clean": True},
+        "git": {"commit": git["commit"], "clean": True, "trees": git["trees"]},
         "works": chosen,
         "catalog": catalog,
         "versions": versions,
@@ -493,13 +503,18 @@ def _batch_works(fixed: dict, batch: str) -> list[dict]:
 
 
 def _require_commit(fixed: dict, tools: Tools, step: str) -> dict:
+    """The tools must be the fixed ones: the same Git trees of ``TOOL_PATHS``, with no uncommitted
+    change in them. Another commit that changed only documents is the same tools."""
     git = tools.git_state()
-    if not git["clean"]:
-        raise TestRunError(f"{step}: the tools have uncommitted changes; the run is fixed at commit "
-                           f"{fixed['git']['commit']}")
-    if git["commit"] != fixed["git"]["commit"]:
-        raise TestRunError(f"{step}: the tools are at commit {git['commit']}, the run was fixed at commit "
-                           f"{fixed['git']['commit']}; check that commit out (or fix a new run)")
+    if not git["tools_clean"]:
+        raise TestRunError(f"{step}: the tools have uncommitted changes ("
+                           + "; ".join(git.get("tools_changes") or [])[:300]
+                           + f"); the run is fixed at commit {fixed['git']['commit']}")
+    differ = [p for p in TOOL_PATHS if (git.get("trees") or {}).get(p) != (fixed["git"].get("trees") or {}).get(p)]
+    if differ:
+        raise TestRunError(f"{step}: {', '.join(p + '/' if '.' not in p else p for p in differ)} at commit "
+                           f"{git['commit']} differ from the run's fixed commit {fixed['git']['commit']}; check "
+                           "that commit out (or fix a new run)")
     return git
 
 
@@ -610,11 +625,11 @@ def _run_route(tools: Tools, data: Path, librivox_id, route: dict, say) -> dict:
     return out
 
 
-def _produce_work(fixed: dict, work: dict, tools: Tools, data: Path, folder: Path, say) -> dict:
+def _produce_work(fixed: dict, work: dict, tools: Tools, data: Path, folder: Path, say, commit: str) -> dict:
     lid = work["librivox_id"]
     routes = fixed["routes"]
     record = {"format": FORMAT, "librivox_id": lid, "gutenberg_id": work["gutenberg_id"], "started_at": _now(),
-              "commit": fixed["git"]["commit"], "routes": {}, "information": [], "controls": {}}
+              "commit": commit, "routes": {}, "information": [], "controls": {}}
     say(f"{lid} {work.get('title') or ''}: prepared route {routes['prepared']['timing']}")
     record["routes"]["prepared"] = _run_route(tools, data, lid, routes["prepared"], say)
     say(f"{lid}: phone route {routes['phone']['timing']}")
@@ -667,7 +682,7 @@ def produce(run: str, batch: str = "test", *, tools: Tools, retry=None, data_dir
     works = _batch_works(fixed, batch)
     if not works:
         raise TestRunError(f"run {run} has no {batch} works")
-    _require_commit(fixed, tools, "produce")
+    git = _require_commit(fixed, tools, "produce")
     if (folder / "sealed.json").exists():
         raise TestRunError(f"the {batch} batch of run {run} is sealed; nothing more is produced for it")
     if batch == "reserve":
@@ -690,7 +705,7 @@ def produce(run: str, batch: str = "test", *, tools: Tools, retry=None, data_dir
             if started:
                 raise TestRunError(f"the check has begun ({', '.join(map(str, started))}); a failed work can be "
                                    "retried only before any work of the batch is checked")
-        record = _produce_work(fixed, work, tools, data, folder, say)
+        record = _produce_work(fixed, work, tools, data, folder, say, git["commit"])
         if old is not None:
             record["earlier_attempts"] = (old.get("earlier_attempts") or []) + [
                 {k: old.get(k) for k in ("started_at", "finished_at", "status")}
@@ -815,7 +830,7 @@ def seal(run: str, batch: str = "test", *, tools: Tools, data_dir: Path | None =
     works = _batch_works(fixed, batch)
     if (folder / "sealed.json").exists():
         raise TestRunError(f"the {batch} batch of run {run} is already sealed")
-    _require_commit(fixed, tools, "seal")
+    git = _require_commit(fixed, tools, "seal")
     timing_name = fixed["routes"]["prepared"]["timing"]
     missing, unfinished, problems = [], [], []
     records = {}
@@ -847,7 +862,7 @@ def seal(run: str, batch: str = "test", *, tools: Tools, data_dir: Path | None =
                            + " (python -m libretto_tools.web, page /check/)")
     if problems:
         raise TestRunError("cannot seal: " + "; ".join(problems))
-    sealed = {"format": FORMAT, "run": run, "batch": batch, "sealed_at": _now(), "commit": fixed["git"]["commit"],
+    sealed = {"format": FORMAT, "run": run, "batch": batch, "sealed_at": _now(), "commit": git["commit"],
               "works": {}}
     for w in works:
         lid = w["librivox_id"]
