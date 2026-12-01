@@ -217,10 +217,109 @@ def test_parse_cli_json_without_tokens():
 def test_configs_are_the_named_ones():
     assert set(recognise.CONFIGS) == {"tiny-phone", "base-phone", "base-phone-tokens", "base-whole", "base-whole-tokens",
                                       "small-gpu", "medium-gpu", "large-v3-turbo-gpu", "large-v3-gpu",
-                                      "large-v3-turbo-gpu-noprev", "large-v3-gpu-noprev"}
+                                      "large-v3-turbo-gpu-noprev", "large-v3-gpu-noprev",
+                                      "tiny-phone-noprev", "base-phone-tokens-noprev", "base-whole-tokens-noprev",
+                                      "medium-gpu-noprev"}
     c = recognise.CONFIGS["base-whole-tokens"]
     assert (c.model, c.mode, c.tokens) == ("base", "whole", True)
     assert recognise.CONFIGS["tiny-phone"].model == "tiny"
+
+
+def test_noprev_configs_are_their_parents_without_the_previous_text():
+    for name in ["tiny-phone", "base-phone-tokens", "base-whole-tokens", "medium-gpu", "large-v3-turbo-gpu", "large-v3-gpu"]:
+        parent, child = recognise.CONFIGS[name], recognise.CONFIGS[name + "-noprev"]
+        assert parent.previous_text is True and child.previous_text is False
+        assert (child.model, child.mode, child.tokens, child.engine) == (parent.model, parent.mode, parent.tokens, parent.engine)
+
+
+def test_cli_arguments_of_the_existing_configs_are_unchanged(tmp_path):
+    cli = recognise.WhisperCli(binary=tmp_path / "whisper-cli", model=tmp_path / "ggml-base.bin", model_id="base", threads=4)
+    common = [str(tmp_path / "whisper-cli"), "-m", str(tmp_path / "ggml-base.bin"), "-f", str(tmp_path / "clip.wav"),
+              "-of", str(tmp_path / "out"), "-l", "en", "-t", "4", "-bs", "1", "-bo", "5", "-ng", "-np", "-oj"]
+    assert cli.arguments(tmp_path / "clip.wav", tmp_path / "out", "en", tokens=False) == common
+    assert cli.arguments(tmp_path / "clip.wav", tmp_path / "out", "en", tokens=True) == common + ["-ojf", "-dtw", "base", "-nfa"]
+
+
+def test_cli_without_the_previous_text_passes_max_context_zero(tmp_path):
+    cli = recognise.WhisperCli(binary=tmp_path / "whisper-cli", model=tmp_path / "ggml-base.bin", model_id="base",
+                               threads=4, previous_text=False)
+    old = recognise.WhisperCli(binary=tmp_path / "whisper-cli", model=tmp_path / "ggml-base.bin", model_id="base", threads=4)
+    for tokens in (False, True):
+        args = cli.arguments(tmp_path / "clip.wav", tmp_path / "out", "en", tokens=tokens)
+        assert args == old.arguments(tmp_path / "clip.wav", tmp_path / "out", "en", tokens=tokens) + ["-mc", "0"]
+
+
+def _described(cli, monkeypatch):
+    monkeypatch.setattr(recognise, "built_revision", lambda: recognise.PINNED_REVISION)
+    cli._sha256 = "ab" * 32
+    return cli.describe
+
+
+def test_cli_description_of_the_existing_configs_is_unchanged(tmp_path, monkeypatch):
+    cli = recognise.WhisperCli(binary=tmp_path / "whisper-cli", model=tmp_path / "ggml-base.bin", model_id="base", threads=4)
+    describe = _described(cli, monkeypatch)
+    expected = {
+        "program": "whisper-cli", "strategy": "greedy", "best_of": 5, "beam_size": 1, "temperature": 0.0,
+        "temperature_inc": 0.2, "entropy_thold": 2.4, "logprob_thold": -1.0, "no_speech_thold": 0.6,
+        "no_context": True, "n_max_text_ctx": 16384, "suppress_blank": True, "suppress_nst": False,
+        "translate": False, "threads": 4, "use_gpu": False, "flash_attn": True, "token_timestamps": False,
+        "dtw": None, "cli_flags": ["-l", "<language>", "-t", "4", "-bs", "1", "-bo", "5", "-ng", "-np", "-oj"],
+        "audio_decoder": "decode16k: miniaudio (whisper.cpp examples/miniaudio.h) at the file's rate, "
+                         "channel mean, area-average resampling to 16 kHz as DistillPod's PcmWaveWriter",
+    }
+    assert json.dumps(describe(False)["params"]) == json.dumps(expected)
+    expected_tokens = dict(expected, flash_attn=False, token_timestamps=True, dtw="base",
+                           cli_flags=expected["cli_flags"] + ["-ojf", "-dtw", "base", "-nfa"])
+    assert json.dumps(describe(True)["params"]) == json.dumps(expected_tokens)
+
+
+def test_cli_description_without_the_previous_text(tmp_path, monkeypatch):
+    cli = recognise.WhisperCli(binary=tmp_path / "whisper-cli", model=tmp_path / "ggml-base.bin", model_id="base",
+                               threads=4, previous_text=False)
+    for tokens in (False, True):
+        params = _described(cli, monkeypatch)(tokens)["params"]
+        assert params["n_max_text_ctx"] == 0 and params["no_context"] is True
+        assert params["cli_flags"][-2:] == ["-mc", "0"]
+
+
+def test_whisper_cpp_noprev_config_makes_an_engine_without_the_previous_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    rec_dir = tmp_path / "recordings" / "9"
+    (rec_dir / "audio").mkdir(parents=True)
+    (rec_dir / "audio" / "a.mp3").write_bytes(b"x")
+    (rec_dir / "recording.json").write_text(json.dumps({
+        "format": 1, "librivox_id": 9, "language": "English",
+        "files": [{"index": 0, "name": "a.mp3", "sha1": hashlib.sha1(b"x").hexdigest(), "duration_ms": 1000}]}))
+    seen = {}
+
+    def for_model(model_id, log=None, previous_text=True):
+        seen["model"], seen["previous_text"] = model_id, previous_text
+        engine = FakeEngine([[]])
+        engine.describe = lambda tokens=False: {"name": "whisper.cpp", "revision": "r", "model": "m",
+                                                "model_sha256": "s", "params": {}}
+        return engine
+
+    monkeypatch.setattr(recognise.WhisperCli, "for_model", staticmethod(for_model))
+    recognise.recognise_recording(9, "base-whole-tokens-noprev",
+                                  decode=lambda p: recognise.audio.Decoded(b"\0\0" * 16_000, 16000, 1, 16_000))
+    assert seen == {"model": "base", "previous_text": False}
+    recognise.recognise_recording(9, "base-whole-tokens",
+                                  decode=lambda p: recognise.audio.Decoded(b"\0\0" * 16_000, 16000, 1, 16_000))
+    assert seen == {"model": "base", "previous_text": True}
+
+
+def test_an_engine_given_for_another_previous_text_setting_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    rec_dir = tmp_path / "recordings" / "9"
+    (rec_dir / "audio").mkdir(parents=True)
+    (rec_dir / "audio" / "a.mp3").write_bytes(b"x")
+    (rec_dir / "recording.json").write_text(json.dumps({
+        "format": 1, "librivox_id": 9, "language": "English",
+        "files": [{"index": 0, "name": "a.mp3", "sha1": hashlib.sha1(b"x").hexdigest(), "duration_ms": 1000}]}))
+    engine = recognise.WhisperCli(binary=tmp_path / "whisper-cli", model=tmp_path / "m.bin", model_id="base")
+    with pytest.raises(recognise.RecognitionError, match="previous text"):
+        recognise.recognise_recording(9, "base-whole-tokens-noprev", engine=engine,
+                                      decode=lambda p: recognise.audio.Decoded(b"\0\0" * 16_000, 16000, 1, 16_000))
 
 
 def test_cli_arguments_reproduce_the_phone_settings(tmp_path):
