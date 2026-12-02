@@ -31,6 +31,11 @@ import java.io.File
  *
  * Seeks by the person arrive through [SessionPlayer] (from the app, the lock screen or a headset)
  * and are told apart from its own jumps over skips, which go to the player directly.
+ *
+ * A part that is not on the phone has a placeholder media item, so that the parts keep their
+ * places in the playlist, but the player is never asked to open it: while the current part is
+ * missing the player stays unprepared (idle), and it is prepared once the part is there. Opening
+ * the placeholder would only fail, with a "Playback error" in the log for a file not found.
  */
 @OptIn(UnstableApi::class)
 internal class PlaybackDirector(
@@ -80,8 +85,9 @@ internal class PlaybackDirector(
             exo.clearMediaItems()
         } else {
             val at = rec.clock.clamp(start)
+            if (!fileExists(at.file)) unprepare()
             exo.setMediaItems(rec.files.mapIndexed { i, f -> mediaItem(rec, i, f) }, at.file, at.ms)
-            exo.prepare()
+            prepareIfOnPhone()
             skipper.fileStarted(at)
             checkMissing()
         }
@@ -103,6 +109,11 @@ internal class PlaybackDirector(
         }
         val at = place
         recording = rec
+        // The playing part deleted: the player lets go of it before its item becomes a placeholder.
+        if (old.files[at.file].path != rec.files[at.file].path && !fileExists(at.file)) {
+            unprepare()
+            exo.pause()
+        }
         var replacedCurrent = false
         for (i in rec.files.indices) {
             if (old.files[i].path == rec.files[i].path) continue
@@ -112,7 +123,7 @@ internal class PlaybackDirector(
         if (replacedCurrent) {
             // Replacing the current item may move the player off it; it stays where it was.
             exo.seekTo(at.file, at.ms)
-            if (exo.playerError != null || exo.playbackState == Player.STATE_IDLE) exo.prepare()
+            prepareIfOnPhone()
         }
         val issue = hub.issue.value
         if (issue is PlaybackIssue.FileMissing && issue.file == at.file) {
@@ -176,7 +187,7 @@ internal class PlaybackDirector(
      * issue; a part that is not on the phone then plays as soon as it is ([update]).
      */
     fun readyToPlay(): Boolean {
-        if (exo.playerError != null) exo.prepare()
+        prepareIfOnPhone()
         if (hub.issue.value != PlaybackIssue.RecordingEnded) hub.issue.value = null
         if (!checkMissing()) return true
         playWhenAvailable = true
@@ -414,8 +425,15 @@ internal class PlaybackDirector(
 
     private fun moveTo(at: FilePoint, reason: SaveReason) {
         val rec = recording ?: return
-        if (exo.playerError != null) exo.prepare()
-        exo.seekTo(at.file, at.ms)
+        if (fileExists(at.file)) {
+            exo.seekTo(at.file, at.ms)
+            prepareIfOnPhone()
+        } else {
+            // Not opened (see the class comment); paused after the seek, as the failed opening paused it.
+            unprepare()
+            exo.seekTo(at.file, at.ms)
+            exo.pause()
+        }
         sleep.moved(at, rec.chapterStops)
         scheduleSleepStop()
         if (hub.issue.value != null) hub.issue.value = null
@@ -478,6 +496,21 @@ internal class PlaybackDirector(
     }
 
     // Files
+
+    /**
+     * Prepares the player (again after an error) when the current part is on the phone. The media
+     * session's play from an idle player (a headset, the lock screen) comes here too, through
+     * [SessionPlayer.prepare].
+     */
+    fun prepareIfOnPhone() {
+        if (exo.mediaItemCount == 0 || !fileExists(exo.currentMediaItemIndex)) return
+        if (exo.playerError != null || exo.playbackState == Player.STATE_IDLE) exo.prepare()
+    }
+
+    /** The player lets go of the media it has open, keeping the playlist and the place. */
+    private fun unprepare() {
+        if (exo.playbackState != Player.STATE_IDLE) exo.stop()
+    }
 
     private fun fileExists(file: Int): Boolean = recording?.files?.getOrNull(file)?.path?.let { File(it).isFile } == true
 
