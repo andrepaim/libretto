@@ -1,7 +1,8 @@
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
-// The plugin `libretto.bundled-pack`: copies one prepared edition into the app's assets at build
-// time (app/README.md). Plain Gradle API, no Android dependency, so it is tested with TestKit.
+// The plugins `libretto.bundled-pack` and `libretto.bundled-catalog`: copy one prepared edition and
+// a published catalog into the app's assets at build time (app/README.md).
+// Plain Gradle API, no Android dependency, so they are tested with TestKit.
 plugins {
     `java-gradle-plugin`
     kotlin("jvm") version "2.1.10"
@@ -21,6 +22,10 @@ gradlePlugin {
         create("bundledPack") {
             id = "libretto.bundled-pack"
             implementationClass = "libretto.gradle.BundledPackPlugin"
+        }
+        create("bundledCatalog") {
+            id = "libretto.bundled-catalog"
+            implementationClass = "libretto.gradle.BundledCatalogPlugin"
         }
     }
 }

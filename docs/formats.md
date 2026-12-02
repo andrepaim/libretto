@@ -523,6 +523,32 @@ Compact JSON (no spaces, no indentation), UTF-8 without escapes for non-ASCII ch
 
 **Validation.** `catalog_build.validate` checks a file in either shape and the detail files, and the phone's reader must refuse what it refuses: a file that is not strict UTF-8 JSON (no `NaN` or `Infinity`), not an object, `format` not the whole number 1 or an unknown `kind`; a field above missing or of the wrong kind (whole numbers written without a fraction or exponent; null only where it is allowed above); `id`s not strictly increasing; a `rank` below 1 or repeated; `file_count` not the length of `files` (shape 1) or of the detail file's `files`; a file with both or neither of `name` and `url`, a negative `seconds`, a `size` below 0, or a `sha1` that is not 40 lower-case hex digits; a file's reader id that is not among the recording's `readers`; `one_reader` true when the files do not all name the same single reader; a `text_source.kind` other than the three above. A file of the catalog of every recording also has every `work` equal to the `id` of one of its recordings. The fixtures under `testdata/catalog/` are small, made up and valid: `one-file/catalog.json`, `split/index.json` with `split/recordings/<id>.json`, and `prepared/catalog.json`, built by the builder from the invented catalog copy of the tests.
 
+## 16. The phone's catalog: `files/catalog/`
+
+Written by `libretto.core.catalog.CatalogKeeper` (in `core/`) when the phone takes in a published catalog (15), and only read afterwards. It is the phone's own copy, never published and never sent anywhere; a new version of this file is a new app version's concern only, since the phone can always take its catalog in again from the published one.
+
+```
+files/catalog/current                                   the name of the catalog file in use, and nothing else
+files/catalog/catalog-<date>-<sha12>-<selection>-<ms>.lbcat   the catalog in use
+```
+
+**Taking in.** The published file is read and checked (15, "Validation") into `incoming-<n>.lbcat` beside the one in use; when it is accepted, the file is renamed, opened once to be sure it reads, and `current` is replaced by renaming `current.tmp` over it. That rename is the switch. Anything else in the folder is left over from a take-in that was refused or cut short and is removed by the next one. A catalog is taken in when none is in use, or when it is not older (`catalog_date`) than the one in use and not the same copy; the catalog of the prepared recordings never replaces the catalog of every recording. Whether a catalog is already in use is read from the fields before its `recordings`, so the same bundled catalog is not read again on every launch.
+
+**The file** (`.lbcat`, version 1): big-endian whole numbers, UTF-8 text. Recording numbers `0..n-1` are positions in increasing `id`.
+
+| Part | Holds |
+|---|---|
+| Start | `LBCAT\0\0\x01` (the last byte is the version) |
+| Records | For each recording: its summary for a result list (title, then authors as id + 1 or 0, first name, last name; strings and counts as unsigned LEB128) and the recording's whole JSON object as in (15), deflated (zlib). A recording read from shape 2's index has no `files` |
+| Fixed | `n`, then `n` each of `id`, `rank`, `work`, `seconds`, language number, flags (1 read-along, 2 transcript, 4 text, 8 one reader), `n + 1` record offsets; genre numbers per recording and author ids per recording as start offsets (`n + 1`) and lists |
+| Names | The languages and the genres, in the order first met, numbered from 0 |
+| Authors | For the by-author shelf, by the rank of their best recording: id, recordings, works, first name, last name; authors named "Various", "Anonymous" or "Unknown" are not listed |
+| Words | Every word of a title, an author's or translator's name or a description, in rule N1's form, sorted by its UTF-8 bytes, with for each the recordings it is in: first those where it is in the title or a name, then those where it is only in the description, each as a count and the gaps between recording numbers (LEB128) |
+| Header | The published file's fields but `recordings` (15), with `recordings` the number of recordings |
+| End | The offsets of the parts (8 bytes each, 8 of them) and `LBCATEND` |
+
+A search puts each word of the query in N1's form, takes the recordings with a word that begins with it, keeps those with every word, groups them by `work` and orders the works: first those matched in a title or a name, then those matched only through a description, each by the best `rank` among its matching recordings. The `work` and `rank` numbers are used only while the catalog is in use; nothing stores them.
+
 ## Commands
 
 Each tool is one module, run from `tools/` with the project's virtual environment.
