@@ -411,6 +411,28 @@ testrun/<run>/report.md                        the written result
 
 `decision.json`: `{ "run", "attempts" }`, one entry each time the rule is applied: `{ "attempt", "batches", "decided_at", "batch", "batch_sha256", "decision", "conditions", "notes", "not_as_fixed", "scores" }`. `decision` is `score_rule.decide`'s result, `conditions` every condition of the rule with its value (`{ "step", "condition", "work", "value", "passes" }`). After `extend` the next entry adds the reserve; after `not_decided` the next is attempt 2; any other outcome is final.
 
+## 14. Companion stores, on the phone
+
+Not under `data/`: the app keeps these files in its own storage, one of each per installation, written by core's `RecapsJson` and `ConversationJson` (package `libretto.core.companion`) and read back all or nothing (a file that is damaged, of another version or of the other kind is refused with a reason, never half read). Compact JSON, UTF-8, without the top-level `format` of the files above: the version is the value of the first key. In both, `edition` is `{ "text_sha256", "importer" }`, the edition version as position-rules.md names it, and sentence numbers are the edition's sentence identifiers (1).
+
+**Recaps**: `{ "libretto_recaps": 1, "recaps": [...] }`, in a fixed order (edition, kind, `from`, `to`), so the same recaps always give the same text.
+
+| Field | Meaning |
+|---|---|
+| `edition` | The edition version the recap was made from. A recap is used only for the same version |
+| `kind` | `"part"`: a recap of one piece of the text (a chapter, or part of a chapter too long for one request), made from that text alone. `"story"`: a recap of the story from the first sentence of the text to `to`, folded from earlier recaps |
+| `from`, `to` | The first and last sentence the recap covers, `from` ≤ `to`. `to` is the place the recap stops at: it is used only where the companion's limit is at or after `to` |
+| `text` | The model's recap |
+
+**Conversation**: `{ "libretto_conversation": 1, "turns": [...] }`, the turns of "Ask about the book" in the order they were made.
+
+| Field | Meaning |
+|---|---|
+| `edition` | The edition version the turn was made in |
+| `limit` | The sentence at the place when the turn was made, the companion's limit then. A turn is added to a later request only when that request's limit is at or after it |
+| `question`, `answer` | What the person asked, and the whole answer |
+| `at` | When the answer was complete, in milliseconds since 1970 |
+
 ## Commands
 
 Each tool is one module, run from `tools/` with the project's virtual environment.
