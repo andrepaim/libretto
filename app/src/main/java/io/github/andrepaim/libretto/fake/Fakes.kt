@@ -10,6 +10,7 @@ import io.github.andrepaim.libretto.data.PositionStore
 import io.github.andrepaim.libretto.data.Settings
 import io.github.andrepaim.libretto.playback.AudiobookPlayer
 import io.github.andrepaim.libretto.playback.FilePoint
+import io.github.andrepaim.libretto.playback.PartSource
 import io.github.andrepaim.libretto.playback.PlaybackIssue
 import io.github.andrepaim.libretto.playback.Recording
 import io.github.andrepaim.libretto.playback.SaveReason
@@ -109,7 +110,7 @@ class FakePlayer(private val requireFiles: Boolean = false, private val clock: (
         updates++
         val i = _state.value.fileIndex
         val missing = _issue.value as? PlaybackIssue.FileMissing
-        if (missing != null && missing.file == i && recording.files.getOrNull(i)?.path != null) {
+        if (missing != null && missing.file == i && recording.files.getOrNull(i)?.let { it.source != PartSource.Waiting } == true) {
             _issue.value = null
             if (playWhenAvailable) {
                 playWhenAvailable = false
@@ -121,7 +122,7 @@ class FakePlayer(private val requireFiles: Boolean = false, private val clock: (
 
     override fun saveNow(reason: SaveReason) = emit(reason)
 
-    private fun missing(file: Int): Boolean = requireFiles && recording?.files?.getOrNull(file)?.path == null
+    private fun missing(file: Int): Boolean = requireFiles && recording?.files?.getOrNull(file)?.source.let { it == null || it == PartSource.Waiting }
 
     override fun play() {
         if (!_state.value.loaded) return
@@ -297,6 +298,12 @@ class InMemorySettings(skipNotices: Boolean = true) : Settings {
     override val followVoice: StateFlow<Boolean> = _followVoice.asStateFlow()
     override fun setFollowVoice(on: Boolean) {
         _followVoice.value = on
+    }
+
+    private val _notNow = MutableStateFlow(false)
+    override val companionNotNow: StateFlow<Boolean> = _notNow.asStateFlow()
+    override fun setCompanionNotNow(on: Boolean) {
+        _notNow.value = on
     }
 }
 

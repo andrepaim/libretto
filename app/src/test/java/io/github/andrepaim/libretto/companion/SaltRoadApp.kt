@@ -121,6 +121,12 @@ class SaltRoadRig(
     var gatewaysMade = 0
     var companionsMade = 0
     val companionDir get() = File(root, AppCompanion.DIR)
+
+    /** The book's own companion files: recaps and conversation are kept per recording. */
+    val recordingDir get() = File(companionDir, SaltRoadApp.installed.recording)
+
+    /** The settings of the installation, kept across [process]es as the settings file is. */
+    val settings = InMemorySettings()
     val positionFile get() = File(root, "position.json")
 
     inner class App(val container: DefaultAppContainer, val player: FakePlayer, private val scope: CoroutineScope) {
@@ -148,7 +154,7 @@ class SaltRoadRig(
             downloads = SimulatedDownloads(scope, onPhone = SaltRoadApp.onPhone),
             io = dispatcher,
             clock = { test.testScheduler.currentTime },
-            settings = InMemorySettings(),
+            settings = settings,
             account = { accountsMade++; account },
             ai = { gatewaysMade++; gateway },
             companion = { c: AppContainer, s: CoroutineScope -> companionsMade++; factory(c, s) },

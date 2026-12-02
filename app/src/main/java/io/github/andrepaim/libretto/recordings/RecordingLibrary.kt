@@ -1,0 +1,274 @@
+package io.github.andrepaim.libretto.recordings
+
+import io.github.andrepaim.libretto.data.BookInfo
+import io.github.andrepaim.libretto.data.BookState
+import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.data.Downloads
+import io.github.andrepaim.libretto.data.PartDownload
+import io.github.andrepaim.libretto.download.RecordingSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Prepared editions on the phone, by recording: the bundled one today ([bundled]). [load] gives
+ * the installed book for a prepared recording it has (or why it cannot be installed), and null
+ * for any other recording, which then plays as audio only.
+ */
+fun interface PackSource {
+    suspend fun load(recording: String): BookState?
+
+    companion object {
+        /** The build's one prepared edition, read once through [source]. */
+        fun bundled(source: suspend () -> BookState) = PackSource { id ->
+            when (val s = source()) {
+                is BookState.Ready -> s.takeIf { it.book.librivoxId == id }
+                else -> null
+            }
+        }
+    }
+}
+
+/**
+ * The [Recordings] of the app: the shelf in [shelfStore], each recording's place in [places], each
+ * recording's download made by [downloadsFor] (in the app an `AudioDownloads` behind the
+ * `DownloadQueue`), prepared editions from [packs].
+ *
+ * At start it reads the shelf, puts the build's own recording on it ([bundled]; its description is
+ * brought up to date if the build changed it), and opens the recording opened last (or else the
+ * one played last, or the build's). Everything runs in [scope] (the process's main-thread scope in
+ * the app); the stores do their own reading and writing off it.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class RecordingLibrary(
+    private val scope: CoroutineScope,
+    private val shelfStore: ShelfStore,
+    private val places: PositionStores,
+    private val packs: PackSource,
+    private val bundled: suspend () -> BookState,
+    private val downloadsFor: (id: String, source: suspend () -> RecordingSource) -> Downloads,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : Recordings {
+    private val engines = ConcurrentHashMap<String, Downloads>()
+    private val switching = Mutex()
+
+    private val _loaded = MutableStateFlow(false)
+    override val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
+    private val _opened = MutableStateFlow<OpenRecording?>(null)
+
+    /** The open recording, once its edition (if any) is read; null before [loaded] and when none is open. */
+    val opened: StateFlow<OpenRecording?> = _opened.asStateFlow()
+
+    private val _openBook = MutableStateFlow<BookState>(BookState.Loading)
+
+    /** What the screens show of the open recording: Loading, then its book, or NoBook (or the build's problem) when none. */
+    val openBook: StateFlow<BookState> = _openBook.asStateFlow()
+
+    override val open: StateFlow<String?> = opened.map { it?.id }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    /**
+     * Called with the recording open now just before another is opened, so that the container
+     * saves its place from the player first. Set by the container.
+     */
+    var beforeSwitch: (String?) -> Unit = {}
+
+    /** Called just before [id]'s audio is deleted, when it is open, so that nothing plays a file that is going. */
+    var stopPlayback: (String) -> Unit = {}
+
+    init {
+        scope.launch {
+            val build = bundled()
+            shelfStore.loaded.first { it }
+            seed(build)
+            val shelf = shelfStore.shelf.value
+            val first = shelf.open?.takeIf { shelf[it] != null }
+                ?: shelf.entries.filter { it.lastPlayedAt != null }.maxByOrNull { it.lastPlayedAt!! }?.id
+                ?: (build as? BookState.Ready)?.book?.librivoxId?.takeIf { shelf[it] != null }
+                ?: shelf.entries.firstOrNull()?.id
+            val o = first?.let { resolve(it) }
+            // The book first: whoever follows the open recording finds its book already there.
+            _openBook.value = o?.book ?: (build as? BookState.Unreadable) ?: BookState.NoBook
+            _opened.value = o
+            _loaded.value = true
+        }
+    }
+
+    /** The build's recording on the shelf, added the first time and its description kept up to date. */
+    private suspend fun seed(build: BookState) {
+        val ready = build as? BookState.Ready ?: return
+        val info = ready.installed?.let(RecordingInfo::of) ?: fromBook(ready.book)
+        val now = clock()
+        shelfStore.update { s ->
+            val had = s[info.id]
+            val next = if (had == null) s.with(StoredRecording(info, addedAt = now)) else if (had.recording != info) s.with(had.copy(recording = info)) else s
+            if (next.open == null) next.copy(open = info.id) else next
+        }
+    }
+
+    /** A book made up in a test has no pack behind it: it is the build's prepared recording all the same. */
+    private fun fromBook(b: BookInfo) = RecordingInfo(
+        b.librivoxId, b.title, listOfNotNull(b.author), b.readers,
+        b.files.map { PartInfo(it.name, it.title, it.url ?: "", it.durationMs, it.sizeBytes, it.sha1.ifEmpty { null }) },
+        prepared = true,
+    )
+
+    private suspend fun bookOf(entry: StoredRecording): BookState {
+        val prepared = if (entry.recording.prepared) packs.load(entry.id) else null
+        return when (prepared) {
+            is BookState.Ready, is BookState.Unreadable -> prepared
+            // Audio only; also a recording whose prepared edition is no longer on the phone.
+            else -> BookState.Ready(entry.recording.copy(prepared = false).bookInfo(), null)
+        }
+    }
+
+    private suspend fun resolve(id: String): OpenRecording? {
+        val entry = shelfStore.shelf.value[id] ?: return null
+        return OpenRecording(id, entry.recording, bookOf(entry), engine(id), places.of(id))
+    }
+
+    /** [id]'s download, made on first use; its source is read when it starts, from the shelf as it is then. */
+    private fun engine(id: String): Downloads = engines.getOrPut(id) {
+        downloadsFor(id) {
+            val entry = shelfStore.shelf.value[id]
+            if (entry == null) {
+                RecordingSource.Unavailable(io.github.andrepaim.libretto.data.DownloadProblem.NoBook)
+            } else {
+                val installed = (bookOf(entry) as? BookState.Ready)?.installed
+                when {
+                    installed != null && installed.list != null -> RecordingSource.of(installed)
+                    else -> RecordingSource.of(entry.recording.copy(prepared = installed != null), installed?.pack)
+                }
+            }
+        }
+    }
+
+    /** The download of recording [id], for the background runner of a fresh process; null when it is not on the shelf. */
+    suspend fun downloadsOf(id: String): Downloads? {
+        shelfStore.loaded.first { it }
+        return if (shelfStore.shelf.value[id] != null) engine(id) else null
+    }
+
+    // ------------------------------------------------------------------ the shelf
+
+    override val shelf: StateFlow<List<ShelfItem>> = combine(shelfStore.shelf, open, ::Pair).flatMapLatest { (s, openId) ->
+        if (s.entries.isEmpty()) flowOf(emptyList())
+        else combine(s.entries.map { e -> item(e, openId == e.id) }) { it.toList() }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    private fun item(e: StoredRecording, isOpen: Boolean) = engine(e.id).let { d ->
+        combine(d.state, d.parts, places.of(e.id).position) { state, parts, place ->
+            ShelfItem(
+                e.recording, e.addedAt, e.lastPlayedAt, e.finished, state, parts.sumOf { it.bytesOnPhone },
+                Progress.of(e.recording, place?.audio, e.finished), isOpen,
+            )
+        }
+    }
+
+    override val storage: StateFlow<AudioStorage> = shelf.map { items -> AudioStorage(items.sumOf { it.bytesOnPhone }, items.associate { it.recording.id to it.bytesOnPhone }) }
+        .stateIn(scope, SharingStarted.Eagerly, AudioStorage())
+
+    override fun add(recording: RecordingInfo) {
+        scope.launch {
+            shelfStore.loaded.first { it }
+            val now = clock()
+            shelfStore.update { s ->
+                val had = s[recording.id]
+                s.with(had?.copy(recording = recording) ?: StoredRecording(recording, addedAt = now))
+            }
+        }
+    }
+
+    override fun open(id: String) {
+        if (_opened.value?.id == id) return
+        // The place of the recording open now is taken from the player at once, before anything changes.
+        beforeSwitch(_opened.value?.id)
+        scope.launch {
+            switching.withLock {
+                _loaded.first { it }
+                val o = resolve(id) ?: return@withLock
+                shelfStore.update { it.copy(open = id) }
+                _openBook.value = o.book
+                _opened.value = o
+            }
+        }
+    }
+
+    override fun remove(id: String) {
+        scope.launch {
+            switching.withLock {
+                if (_opened.value?.id == id) {
+                    beforeSwitch(id)
+                    stopPlayback(id)
+                    _openBook.value = BookState.NoBook
+                    _opened.value = null
+                }
+                engine(id).deleteAudio()
+                shelfStore.update { s -> s.copy(entries = s.entries.filterNot { it.id == id }, open = s.open.takeUnless { it == id }) }
+            }
+        }
+    }
+
+    override fun setFinished(id: String, finished: Boolean) = change(id) { e ->
+        if (finished == e.finished) e else e.copy(finishedAt = if (finished) clock() else null)
+    }
+
+    /** [id] was listened to [at] (the time listening set its place): the shelf's "last played", which only moves forward. */
+    fun played(id: String, at: Long) {
+        val had = shelfStore.shelf.value[id] ?: return
+        if ((had.lastPlayedAt ?: Long.MIN_VALUE) >= at) return
+        change(id) { e -> if ((e.lastPlayedAt ?: Long.MIN_VALUE) < at) e.copy(lastPlayedAt = at) else e }
+    }
+
+    private fun change(id: String, f: (StoredRecording) -> StoredRecording) {
+        scope.launch { shelfStore.update { s -> s[id]?.let { s.with(f(it)) } ?: s } }
+    }
+
+    // ------------------------------------------------------------------ downloads
+
+    private fun onShelf(id: String) = shelfStore.shelf.value[id] != null
+
+    override fun startDownload(id: String) {
+        if (onShelf(id)) engine(id).start(emptyList())
+    }
+
+    override fun pauseDownload(id: String) {
+        if (onShelf(id)) engine(id).pause()
+    }
+
+    override fun cancelDownload(id: String) {
+        if (onShelf(id)) scope.launch { engine(id).cancel() }
+    }
+
+    override fun deleteAudio(id: String) {
+        if (!onShelf(id)) return
+        if (_opened.value?.id == id) stopPlayback(id)
+        scope.launch { engine(id).deleteAudio() }
+    }
+
+    override fun answerMobileData(id: String, allow: Boolean) {
+        if (onShelf(id)) engine(id).answerMobileData(allow)
+    }
+
+    override fun download(id: String): StateFlow<DownloadState> = if (onShelf(id)) engine(id).state else NOT_DOWNLOADED
+
+    override fun parts(id: String): StateFlow<List<PartDownload>> = if (onShelf(id)) engine(id).parts else NO_PARTS
+
+    private companion object {
+        val NOT_DOWNLOADED: StateFlow<DownloadState> = MutableStateFlow<DownloadState>(DownloadState.NotDownloaded).asStateFlow()
+        val NO_PARTS: StateFlow<List<PartDownload>> = MutableStateFlow<List<PartDownload>>(emptyList()).asStateFlow()
+    }
+}

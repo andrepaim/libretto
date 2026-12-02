@@ -163,7 +163,7 @@ fun Cover(title: String, author: String?, tile: Color, size: CoverSize, modifier
     }
 }
 
-/** What the recording offers: "Read-along ready", or that the pack was not checked. */
+/** What the recording offers: "Read-along ready", "Audio only", or that the pack was not checked. */
 @Composable
 fun ReadAlongLabel(readAlong: ReadAlong, modifier: Modifier = Modifier) {
     val c = Libretto.colors
@@ -175,10 +175,20 @@ fun ReadAlongLabel(readAlong: ReadAlong, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        val color = if (ready) c.onAccentContainer else c.error
+        val color = when (readAlong) {
+            ReadAlong.READY -> c.onAccentContainer
+            ReadAlong.AUDIO_ONLY -> c.muted
+            ReadAlong.NOT_CHECKED -> c.error
+        }
         if (ready) SpriteIcon(R.drawable.ic_check, null, size = 15.dp, tint = color)
         Text(
-            stringResource(if (ready) R.string.label_read_along_ready else R.string.label_not_checked),
+            stringResource(
+                when (readAlong) {
+                    ReadAlong.READY -> R.string.label_read_along_ready
+                    ReadAlong.AUDIO_ONLY -> R.string.label_audio_only
+                    ReadAlong.NOT_CHECKED -> R.string.label_not_checked
+                },
+            ),
             style = MaterialTheme.typography.labelMedium,
             color = color,
         )

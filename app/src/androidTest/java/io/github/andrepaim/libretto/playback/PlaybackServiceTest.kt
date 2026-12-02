@@ -116,6 +116,45 @@ class PlaybackServiceTest {
      * start, and the player logged a "Playback error" for a file it could not find. The person
      * sees the same either way: the part needs downloading, and nothing plays.
      */
+    /**
+     * Opening another recording (alpha 3's library): the player is loaded with the other one at its
+     * own place, paused; the playlist, and so the notification and the lock screen, are the other
+     * recording's, and the first one's pause saved its place under its own id.
+     */
+    @Test fun loadingAnotherRecordingReplacesThePlaylistAndItsLabels() = runBlocking(Dispatchers.Main) {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val a = File(dir, "a.wav").also { writeTone(it, 3_000, 440.0) }
+        val b = File(dir, "b.wav").also { writeTone(it, 3_000, 550.0) }
+        val c = File(dir, "c.wav").also { writeTone(it, 3_000, 660.0) }
+        fun rec(id: String, title: String, files: List<File>) = Recording(
+            id, title, "Nobody",
+            files.mapIndexed { i, f -> RecordingFile(f.path, "Part ${i + 1}", "${i + 1}".repeat(40), 3_000, linked = false, skips = emptyList()) },
+        )
+        val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+        val ownHub = PlaybackHub()
+        val director = PlaybackDirector(exo, ownHub, scope)
+        val saves = mutableListOf<SavePoint>()
+        val collecting = scope.launch { ownHub.saves.collect { saves += it } }
+        try {
+            director.load(rec("first", "First Book", listOf(a)), FilePoint(0, 0))
+            director.play()
+            withTimeout(30_000) { while (!exo.isPlaying) delay(50) }
+            delay(500)
+            director.load(rec("second", "Second Book", listOf(b, c)), FilePoint(1, 1_000))
+            withTimeout(30_000) { while (exo.playbackState != androidx.media3.common.Player.STATE_READY) delay(50) }
+            assertEquals(false, exo.playWhenReady)
+            assertEquals(2, exo.mediaItemCount)
+            assertEquals("second/1", exo.currentMediaItem?.mediaId)
+            assertEquals("Second Book", exo.mediaMetadata.title?.toString())
+            assertTrue(exo.currentPosition in 900L..1_100L)
+            assertTrue("the first recording's place was saved under its own id", saves.any { it.place.recording == "first" && it.reason == SaveReason.PAUSE })
+        } finally {
+            collecting.cancel()
+            director.release()
+            exo.release()
+        }
+    }
+
     @Test fun aPartNotOnThePhoneIsNotOpened() = runBlocking(Dispatchers.Main) {
         val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
         val second = File(dir, "present.wav").also { writeTone(it, 3_000, 660.0) }

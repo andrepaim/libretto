@@ -10,21 +10,19 @@ import io.github.andrepaim.libretto.ai.ChatGptGateway
 import io.github.andrepaim.libretto.companion.AppCompanion
 import io.github.andrepaim.libretto.companion.CompanionPlace
 import io.github.andrepaim.libretto.companion.ReadingCompanion
-import io.github.andrepaim.libretto.data.AppBook
 import io.github.andrepaim.libretto.data.BookRepository
 import io.github.andrepaim.libretto.data.BookSource
 import io.github.andrepaim.libretto.data.BookState
-import io.github.andrepaim.libretto.data.BundledBookRepository
 import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.data.Downloads
-import io.github.andrepaim.libretto.data.FilePositionStore
 import io.github.andrepaim.libretto.data.FileSettings
+import io.github.andrepaim.libretto.data.OpenBook
+import io.github.andrepaim.libretto.data.OpenPlace
 import io.github.andrepaim.libretto.data.Player
 import io.github.andrepaim.libretto.data.PositionStore
 import io.github.andrepaim.libretto.data.SavePoints
 import io.github.andrepaim.libretto.data.SavingPlayer
 import io.github.andrepaim.libretto.data.Settings
-import io.github.andrepaim.libretto.download.AppDownloads
 import io.github.andrepaim.libretto.fake.FakeAccount
 import io.github.andrepaim.libretto.fake.FakeCatalog
 import io.github.andrepaim.libretto.fake.FakeLibrary
@@ -35,7 +33,15 @@ import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
 import io.github.andrepaim.libretto.fake.InMemorySettings
 import io.github.andrepaim.libretto.fake.SimulatedDownloads
+import io.github.andrepaim.libretto.recordings.AppLibrary
+import io.github.andrepaim.libretto.recordings.InMemoryShelfStore
+import io.github.andrepaim.libretto.recordings.Recordings
+import io.github.andrepaim.libretto.recordings.OpenRecording
+import io.github.andrepaim.libretto.recordings.PackSource
+import io.github.andrepaim.libretto.recordings.PositionStores
+import io.github.andrepaim.libretto.recordings.RecordingLibrary
 import io.github.andrepaim.libretto.playback.AudiobookPlayer
+import io.github.andrepaim.libretto.playback.PlaybackIssue
 import io.github.andrepaim.libretto.playback.Recording
 import io.github.andrepaim.libretto.playback.ServicePlayer
 import kotlinx.coroutines.CompletableDeferred
@@ -43,22 +49,33 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import libretto.core.AudioPlace
 import libretto.core.PositionRules
+import libretto.core.SetBy
 import java.io.File
 
 /**
  * What the screens are fed by. One per process, made by [LibrettoApplication] on first use (by the
  * activity, or by the playback service when Android starts it for a media button); a test may set
  * its own before either starts.
+ *
+ * **The open recording.** [books], [positions] and [player] are always about the one recording
+ * open in the player ([recordings]' `open`): its book (prepared or audio only), its download, its
+ * stored place. Opening another recording ([Recordings.open]) switches all three at once, after the
+ * place of the one open before has been saved. So the screens written for one book (Home's
+ * Continue card, the book page, the player, the reader, the companion) keep working unchanged for
+ * the open recording; the screens of the library (search, the shelves, the work page, My books)
+ * use [library] and [catalog].
  */
 interface AppContainer {
+    /** The open recording's book and download. */
     val books: BookRepository
     /** The player the screens use: Play and Resume through the rules; every save point stored by one path. */
     val player: Player
+    /** The open recording's stored place. */
     val positions: PositionStore
     /** Asks the player for a save point; the activity calls it when the app goes to the background. */
     val savePoints: SavePoints
@@ -66,7 +83,7 @@ interface AppContainer {
     val account: Account
     /** Requests to the AI on that account (ai/). Made on first use. */
     val ai: AiGateway
-    /** The person's settings: the reader's text sheet, and the skipping of notices. */
+    /** The person's settings: the reader's text sheet, the skipping of notices, the companion's "Not now". */
     val settings: Settings
 
     /** The AI companion; made the first time it is asked for, when the person opens it. */
@@ -75,26 +92,28 @@ interface AppContainer {
     /** The catalog on the phone (library/): the made-up one of fake/ until the real catalog takes its place. */
     val catalog: Catalog
 
-    /** The person's shelf (library/): the made-up one of fake/ until the app's library takes its place. */
+    /** The person's shelf as the screens of Phase 4 see it (library/): the made-up one of fake/ until it is joined to [recordings]. */
     val library: Library
+
+    /** The person's recordings on the phone (recordings/): the shelf, opening one, each one's download, storage. */
+    val recordings: Recordings
 }
 
 /**
- * The app's wiring. [source] gives the installed book (read once per process); [downloads] the
- * audio on the phone; [player] plays it. The container gives the player a [Recording] built from
- * the installed book and what the downloader has verified, and a new one whenever that changes (a
- * part checked, the audio deleted), so a part becomes playable and linked without a restart.
+ * The app's wiring. [recordings] holds the shelf, each recording's place and download, and says which
+ * recording is open; [player] plays it. For the open recording the container gives the player a
+ * [Recording] built from its book and what its download has verified, and a new one whenever that
+ * changes (a part checked, the audio deleted), so a part becomes playable and linked without a
+ * restart; when another recording is opened, the player is loaded with that one at its own place.
  *
- * In the app ([forApp]) these are the real ones: core's reader through [AppBook], the
- * [AppDownloads] download and the [ServicePlayer]; the defaults are the stand-ins of fake/.
+ * In the app ([forApp]) these are the real ones ([AppLibrary], the [ServicePlayer]); the other
+ * constructor makes a library of the one recording of a [BookSource] over the stand-ins of fake/,
+ * as the tests and the first builds had it.
  */
 class DefaultAppContainer(
-    source: BookSource,
-    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-    override val positions: PositionStore = InMemoryPositionStore(),
+    override val recordings: RecordingLibrary,
+    scope: CoroutineScope,
     player: AudiobookPlayer = FakePlayer(),
-    downloads: Downloads = SimulatedDownloads(scope),
-    @Suppress("UNUSED_PARAMETER") io: CoroutineDispatcher = Dispatchers.IO,
     clock: () -> Long = System::currentTimeMillis,
     override val settings: Settings = InMemorySettings(),
     account: () -> Account = { FakeAccount() },
@@ -108,10 +127,33 @@ class DefaultAppContainer(
     catalog: (CoroutineScope) -> Catalog = { FakeCatalog(it) },
     library: (CoroutineScope) -> Library = { FakeLibrary(it, seeded = true) },
 ) : AppContainer {
+    /**
+     * One recording, the one of [source], with its place in [positions] and its download in
+     * [downloads]: the container of the tests and of the first builds.
+     */
+    constructor(
+        source: BookSource,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        positions: PositionStore = InMemoryPositionStore(),
+        player: AudiobookPlayer = FakePlayer(),
+        downloads: Downloads = SimulatedDownloads(scope),
+        @Suppress("UNUSED_PARAMETER") io: CoroutineDispatcher = Dispatchers.IO,
+        clock: () -> Long = System::currentTimeMillis,
+        settings: Settings = InMemorySettings(),
+        account: () -> Account = { FakeAccount() },
+        ai: () -> AiGateway = { FakeGateway() },
+        companion: (AppContainer, CoroutineScope) -> ReadingCompanion = { c, s -> CompanionPlace.standIn(c.books, c.positions, s) },
+        catalog: (CoroutineScope) -> Catalog = { FakeCatalog(it) },
+        library: (CoroutineScope) -> Library = { FakeLibrary(it, seeded = true) },
+    ) : this(single(source, scope, positions, downloads, clock), scope, player, clock, settings, account, ai, companion, catalog, library)
+
     override val account: Account by lazy(account)
     override val ai: AiGateway by lazy(ai)
     private val saving: SavingPlayer
-    override val books: BundledBookRepository = BundledBookRepository(source, downloads, scope, stopPlayback = { this.player.pause() })
+    private val openBook = OpenBook(scope, recordings)
+    private val openPlace = OpenPlace(scope)
+    override val books: OpenBook get() = openBook
+    override val positions: PositionStore get() = openPlace
     override val player: Player
     override val savePoints: SavePoints
 
@@ -125,63 +167,104 @@ class DefaultAppContainer(
     val started = CompletableDeferred<AudioPlace?>()
 
     init {
-        saving = SavingPlayer(player, positions, books, scope, settings, clock)
+        saving = SavingPlayer(player, openPlace, openBook, scope, settings, clock)
         this.player = saving
         savePoints = saving
+        recordings.beforeSwitch = { saving.beforeSwitch() }
+        recordings.stopPlayback = { saving.pause() }
 
         scope.launch {
-            val ready = books.book.filterIsInstance<BookState.Ready>().first()
-            positions.loaded.first { it }
-            // What is on the phone, before the player is given anything: a downloaded book is
-            // loaded with its files at once, and no part is taken for one just checked.
-            downloads.state.first { it != DownloadState.Checking }
-            val installed = ready.installed
-            val info = ready.book
-            // Once the book and the stored place are known (P16): nothing plays; the text place
-            // follows the audio place if its file is linked; the player waits, paused, at the audio place.
-            val first = downloads.onPhone.value
-            val rules = installed?.rules(first) ?: info.withoutTimings()
-            var place = positions.position.value
-            if (place != null) {
-                val reopened = PositionRules.reopen(place, rules).position
-                if (reopened != place) positions.save(reopened)
-                place = reopened
+            recordings.loaded.first { it }
+            recordings.opened.collectLatest { o -> wire(o, player) }
+        }
+        // The shelf's "last played", and "finished" when playback reaches the end of the recording.
+        // "Last played" is when listening last set the open recording's place.
+        scope.launch {
+            openPlace.position.collect { p ->
+                val set = p?.lastSet?.takeIf { it.by == SetBy.LISTENING } ?: return@collect
+                val id = p.recording ?: return@collect
+                recordings.played(id, set.at)
             }
-            val start = place?.audio?.takeIf { it.recording == info.librivoxId && it.file in info.files.indices }
-            var linked: Set<Int>? = null
-            downloads.onPhone.collect { onPhone ->
-                val recording = if (installed != null) Recording.of(installed, onPhone, downloads::pathOf)
-                else Recording.of(info.librivoxId, info.title, info.author, info.files, null, locate = { i, _ -> downloads.pathOf(i)?.let(::File) })
-                val now = installed?.linked(onPhone) ?: emptySet()
-                val before = linked
-                if (before == null) {
-                    player.load(recording, start)
-                    started.complete(start)
-                } else {
-                    player.update(recording)
-                    if (installed != null && (now - before).isNotEmpty()) saving.partsLinked(now - before, installed.rules(onPhone))
-                }
-                linked = now
+        }
+        scope.launch {
+            player.issue.collect { issue ->
+                if (issue == PlaybackIssue.RecordingEnded) recordings.opened.value?.id?.let { recordings.setFinished(it, true) }
             }
         }
     }
 
+    /** Wires the open recording [o] to the screens and the player, until another is opened. */
+    private suspend fun wire(o: OpenRecording?, player: AudiobookPlayer) {
+        openBook.attach(o, o?.book ?: recordings.openBook.value)
+        openPlace.attach(o?.positions)
+        if (o == null) {
+            started.complete(null)
+            return
+        }
+        val info = (o.book as? BookState.Ready)?.book
+        if (info == null) {
+            started.complete(null)
+            return
+        }
+        val installed = (o.book as BookState.Ready).installed
+        val downloads = o.downloads
+        o.positions.loaded.first { it }
+        // What is on the phone, before the player is given anything: a downloaded book is
+        // loaded with its files at once, and no part is taken for one just checked.
+        downloads.state.first { it != DownloadState.Checking }
+        // Once the book and the stored place are known (P16): nothing plays; the text place
+        // follows the audio place if its file is linked; the player waits, paused, at the audio place.
+        val first = downloads.onPhone.value
+        val rules = openBook.rulesBook.value ?: installed?.rules(first) ?: info.withoutTimings()
+        var place = o.positions.position.value
+        if (place != null) {
+            val reopened = PositionRules.reopen(place, rules).position
+            if (reopened != place) openPlace.save(reopened)
+            place = reopened
+        }
+        val start = place?.audio?.takeIf { it.recording == info.librivoxId && it.file in info.files.indices }
+        var linked: Set<Int>? = null
+        downloads.onPhone.collect { onPhone ->
+            val recording = if (installed != null) Recording.of(installed, onPhone, downloads::pathOf)
+            else Recording.of(info.librivoxId, info.title, info.author, info.files, null, locate = { i, _ -> downloads.pathOf(i)?.let(::File) })
+            val now = installed?.linked(onPhone) ?: emptySet()
+            val before = linked
+            if (before == null) {
+                player.load(recording, start)
+                started.complete(start)
+            } else {
+                player.update(recording)
+                if (installed != null && (now - before).isNotEmpty()) saving.partsLinked(now - before, installed.rules(onPhone))
+            }
+            linked = now
+        }
+    }
+
     companion object {
-        const val POSITION_FILE = "position.json"
         const val SETTINGS_FILE = "settings.properties"
+
+        /** A library of the one recording of [source]: the shelf in memory, every place in [positions], the download [downloads]. */
+        fun single(source: BookSource, scope: CoroutineScope, positions: PositionStore, downloads: Downloads, clock: () -> Long): RecordingLibrary =
+            RecordingLibrary(
+                scope = scope,
+                shelfStore = InMemoryShelfStore(),
+                places = PositionStores { positions },
+                packs = PackSource.bundled { source.load() },
+                bundled = { source.load() },
+                downloadsFor = { _, _ -> downloads },
+                clock = clock,
+            )
 
         fun forApp(context: Context): DefaultAppContainer {
             val app = context.applicationContext
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-            val positions = FilePositionStore(File(app.filesDir, POSITION_FILE), Dispatchers.IO, scope, report = { Log.w("Libretto", it) })
+            val library = AppLibrary.get(app)
+            val scope = library.scope
             val aiSettings by lazy { AiSettingsFile(ChatGptAccount.settingsFile(app)) }
             val chatGpt by lazy { ChatGptAccount.forApp(app, aiSettings) }
             return DefaultAppContainer(
-                source = AppBook.source(app),
+                recordings = library.library,
                 scope = scope,
-                positions = positions,
                 player = ServicePlayer(app),
-                downloads = AppDownloads.get(app),
                 settings = FileSettings(File(app.filesDir, SETTINGS_FILE), Dispatchers.IO, scope),
                 account = { chatGpt },
                 ai = { ChatGptGateway(chatGpt.session, aiSettings) },

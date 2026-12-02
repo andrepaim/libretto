@@ -9,6 +9,8 @@ import io.github.andrepaim.libretto.ai.ChatGptWording
 import io.github.andrepaim.libretto.data.BookRepository
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.PositionStore
+import io.github.andrepaim.libretto.data.Settings
+import io.github.andrepaim.libretto.fake.InMemorySettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +22,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -41,7 +45,8 @@ import io.github.andrepaim.libretto.ai.AccountState as AiAccount
 
 /**
  * The companion the app uses: core's [CompanionDriver] over the person's ChatGPT account ([account],
- * [gateway]), the stored recaps and conversation in [files].
+ * [gateway]), the stored recaps and conversation of the open recording in [files] (each
+ * recording has its own).
  *
  * - **The limit** is P36 on the stored place ([positions]) in the installed book ([books]),
  *   worked out by core ([libretto.core.companion.CompanionLimits]); [state] follows it. Each
@@ -64,17 +69,19 @@ class AppCompanion(
     private val positions: PositionStore,
     private val account: Account,
     gateway: AiGateway,
-    private val files: CompanionFiles,
+    private val files: CompanionShelf,
     private val scope: CoroutineScope,
     val budget: Budget = Budget(),
     private val compute: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Where "Not now" is remembered across restarts: the person's settings. */
+    private val settings: Settings = InMemorySettings(),
 ) : ReadingCompanion {
     private val completer = Completer { instructions, input, onDelta -> gateway.complete(instructions, input, onDelta).text }
 
     /** Cancel was pressed during the sign-in, which the account reports as declined. */
     private val cancelled = MutableStateFlow(false)
-    private val declined = MutableStateFlow(false)
+    private val declined: StateFlow<Boolean> get() = settings.companionNotNow
     private val turns = MutableStateFlow<List<Turn>>(emptyList())
 
     private val place: StateFlow<Place> = combine(positions.position, books.rulesBook, ::Pair)
@@ -99,15 +106,22 @@ class AppCompanion(
         all.filter { book.mayUse(it) }.map { Exchange(it.question, it.answer, refOf(it)) }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
+    /** The open recording, whose files the companion uses. */
+    private val recording: String? get() = books.rulesBook.value?.recording
+
     init {
-        scope.launch { files.stores().turns.collect { turns.value = it } }
+        scope.launch {
+            books.rulesBook.map { it?.recording }.distinctUntilChanged().collectLatest { id ->
+                if (id == null) turns.value = emptyList() else files.of(id).stores().turns.collect { turns.value = it }
+            }
+        }
     }
 
     // --- the account ---------------------------------------------------------------------------
 
     override fun signIn(browser: (url: String) -> Unit) {
         cancelled.value = false
-        declined.value = false
+        settings.setCompanionNotNow(false)
         // A sign-in whose last step failed for the network finishes without a new visit to the browser.
         val retry = when (val s = account.state.value) {
             is AiAccount.SignedOut -> s.canRetry
@@ -123,15 +137,17 @@ class AppCompanion(
     }
 
     override fun notNow() {
-        declined.value = true
+        settings.setCompanionNotNow(true)
     }
 
-    /** Signs out of ChatGPT on this phone and forgets the conversation; the recaps stay (they hold only the book). */
+    /** Signs out of ChatGPT on this phone and forgets every recording's conversation; the recaps stay (they hold only the book). */
     override fun signOut() {
         account.signOut()
         scope.launch {
-            val talk = files.stores().conversation
-            for (e in talk.all().map { it.edition }.distinct()) talk.clear(e)
+            for (id in files.recordings()) {
+                val talk = files.of(id).stores().conversation
+                for (e in talk.all().map { it.edition }.distinct()) talk.clear(e)
+            }
         }
     }
 
@@ -169,11 +185,12 @@ class AppCompanion(
         // The limit of the moment of the call.
         val position = positions.position.value
         val rules = books.rulesBook.value
+        val id = rules?.recording
         return channelFlow {
             send(Answer.Waiting)
             if (account.state.value !is AiAccount.SignedIn) return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
             val book = (SeamMapping.placeOf(position, rules) as? Place.On)?.book ?: return@channelFlow send(Answer.Failed(Problem.Failed))
-            val stores = files.stores()
+            val stores = files.of(id ?: return@channelFlow send(Answer.Failed(Problem.Failed))).stores()
             val driver = CompanionDriver(completer, stores.recaps, stores.conversation, budget, clock)
             val sofar = StringBuilder()
             val reply = try {
@@ -217,7 +234,7 @@ class AppCompanion(
 
     /** Kept on the phone in `reports.jsonl` (docs/formats.md section 14); sent nowhere. */
     override suspend fun report(report: AnswerReport): Boolean {
-        val kept = answers[report.ref.id] ?: files.stores().conversation.all().firstOrNull { refOf(it) == report.ref }
+        val kept = answers[report.ref.id] ?: recording?.let { files.of(it).stores().conversation.all().firstOrNull { t -> refOf(t) == report.ref } }
             ?.let { Kept(Feature.ASK, it.edition, it.limit, it.question, it.answer) }
         val w = JsonWriter().beginObject()
             .name("libretto_report").value(REPORT_VERSION)
@@ -236,7 +253,7 @@ class AppCompanion(
     companion object {
         const val REPORT_VERSION = 1
 
-        /** The companion's folder in the app's storage. */
+        /** The companion's folder in the app's storage: `<id>/` for each recording, and the reports. */
         const val DIR = "companion"
 
         /**
@@ -251,7 +268,7 @@ class AppCompanion(
             compute: CoroutineDispatcher = Dispatchers.Default,
             clock: () -> Long = System::currentTimeMillis,
         ): (AppContainer, CoroutineScope) -> ReadingCompanion = { c, scope ->
-            AppCompanion(c.books, c.positions, c.account, c.ai, CompanionFiles(dir, io, scope, report), scope, budget, compute, clock)
+            AppCompanion(c.books, c.positions, c.account, c.ai, CompanionShelf(dir, io, scope, report), scope, budget, compute, clock, c.settings)
         }
     }
 }

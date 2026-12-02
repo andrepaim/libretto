@@ -36,9 +36,31 @@ At start the app reads the pack and `recording.json` once per process, off the m
 
 `playback/ServicePlayer` drives `PlaybackService` (Media3) through its own session commands. The container (`AppContainer.kt`) gives it a `Recording` built from the installed book and what the downloader has on the phone (`Recording.of(installed, onPhone, pathOf)`), and a new one (`update`, without stopping playback) whenever a part is checked or the audio deleted, so a part becomes playable and linked without a restart; a part waited for plays as soon as it is checked. Deleting the audio pauses playback first. A headset's play after the process died resumes at the stored place (`MediaButtonReceiver`, `onPlaybackResumption`). The player screen shows a part that is not on the phone (with Download), one that cannot be decoded, the end of the book, the checked notice skipped with Play it, what the rules said at Play (P17, P18, P24, P25), the sleep timer, and the speed, sleep and notices sheet; "Skip checked LibriVox notices" is stored in `files/settings.properties`.
 
+### The library (alpha 3)
+
+The app keeps many recordings (`recordings/`). A recording is described by the app's own `RecordingInfo` (LibriVox id, title, authors, readers, language, and its parts in order with address and length, and size and SHA-1 where known); the catalog's entries are mapped onto it. It is **prepared** when a prepared edition for it is on the phone (today only the bundled one) and plays with read-along; otherwise it is **audio only**: it opens as `BookState.Ready` with `ReadAlong.AUDIO_ONLY` and no installed edition, its rules book has no timing map and no text, so it plays, saves and resumes by the rules for a recording without timings, with no reader text, no highlight and no companion.
+
+`RecordingLibrary` (the `Recordings` interface, `AppContainer.recordings`) holds the shelf, each recording's place and download, and which recording is open. `AppContainer.books`, `positions` and `player` always speak of the open recording (`data/OpenViews.kt`), so the screens written for one book work for it unchanged. `Recordings.open(id)` stores the open recording's place from the player first, then loads the other, paused, at its own stored place; the service, lock screen and notification follow the new playlist.
+
+Files, all in the app's `files/`, each written atomically (a temporary file, synced, renamed over the old one):
+
+| File | Holds |
+|---|---|
+| `library/shelf.json` | The shelf (`ShelfCodec`, `"libretto_shelf": 1`): each recording's `RecordingInfo`, when added, last played, finished; the recording open. Survives a missing or failed catalog |
+| `places/<id>.json` | Each recording's place, core's `Position` (`FilePositionStores`) |
+| `audio/<id>/` | Each recording's audio and `verified.tsv`, as alpha 2 kept it |
+| `download-queue.txt` | The recordings queued for download, in order (`DownloadQueue`) |
+| `download-answers.properties` | The mobile-data answer per recording |
+| `companion/<id>/` | Each recording's recaps and conversation; `companion/reports.jsonl` for the installation |
+| `settings.properties` | The settings, now also the companion's "Not now" |
+
+At its first start alpha 3 moves alpha 2's `position.json` to `places/<id>.json` and its companion recaps and conversation to `companion/<id>/` (`Alpha2Migration`, before the shelf is first read); everything else is read where alpha 2 wrote it, including the ChatGPT connection. The bundled recording is put on the shelf and opened.
+
+Downloads: one `AudioDownloads` per recording, all behind one `DownloadQueue` that runs them one at a time in the order asked, and is run by the one WorkManager work (`DownloadWorker`). Pausing one lets the next go on. Cancel keeps the parts already downloaded and checked, and deletes only the part under way. A part whose size or checksum the catalog does not know still downloads and resumes: the body is held to `Content-Length`, a resumed answer to the total first served and to the same validator, and the SHA-1 of the bytes is recorded, so a later change on the phone is found; whether the bytes are the ones LibriVox published cannot be known then.
+
 ### The stored place
 
-The place is core's `Position`, encoded by `PositionCodec`, in `files/position.json` (`data/FilePositionStore.kt`): read once at start, written on the IO dispatcher to a temporary file that is flushed and renamed over the old one. A file that cannot be used (damaged, torn, another version) is refused: the app starts with no place, says so once on Home and in the log (`Libretto`), and keeps the file as `position.json.refused`.
+The place is core's `Position`, encoded by `PositionCodec`, one per recording in `files/places/<id>.json` (`data/FilePositionStore.kt`; alpha 2 kept one in `files/position.json`): read once at start, written on the IO dispatcher to a temporary file that is flushed and renamed over the old one. A file that cannot be used (damaged, torn, another version) is refused: the app starts with no place, says so once on Home and in the log (`Libretto`), and keeps the file as `<id>.json.refused`.
 
 One path saves the place. The playback service emits every save point of P4, whoever caused it: the app's commands, the lock screen, a headset, a call taking audio focus, the next part starting, a checked skip, every 10 s of playing time, the app going to the background (`MainActivity.onStop` asks for it), the service stopping. `data/SavingPlayer.kt`, on the process's main-thread scope, takes each one once through `PositionRules.listen` and into the store; a save that changes no place is not written, and a passive one (background, service stopped) while paused at the place already saved is dropped, so a place set meanwhile in the reader stays. A move the reader decided with the rules (`Player.willMoveTo`, then the seek) is stored as the rule said, and its seek stores nothing over it. Nothing is saved before something was played or moved. Play and Resume go through `PositionRules.play` (P17, P18, P24, P25); at the end of the book Play starts it again from the beginning. At start the place is reopened by `PositionRules.reopen` (P16) and the player waits there, paused. The Continue card and the book page show what `PositionRules.resumeView` gives (P1 to P3).
 
@@ -88,9 +110,11 @@ Debug builds only; no signing key is in the repository.
 | Path | What |
 |---|---|
 | `data/Seams.kt` | The interfaces the screens are fed by: `BookRepository`, `Downloads`, `Player`, `PositionStore`, `SavePoints` |
-| `data/BundledPack.kt`, `data/BundledBookRepository.kt`, `data/InstalledBook.kt` | Finding the bundled pack, installing it through core, and the installed book |
+| `data/BundledPack.kt`, `data/BundledBookRepository.kt`, `data/InstalledBook.kt` | Finding the bundled pack, installing it through core, and the installed book; a one-book `BookRepository` for tests |
+| `data/OpenViews.kt` | `OpenBook` and `OpenPlace`: the open recording's book, download and place, as the screens' seams |
+| `recordings/` | `RecordingInfo`, the shelf and its store, the places per recording, `RecordingLibrary`, `AppLibrary` (the process's one), `Alpha2Migration` |
 | `data/FilePositionStore.kt`, `data/SavingPlayer.kt`, `data/Settings.kt` | The stored place, the one path of the save points, Play through the rules; the stored settings |
-| `download/` | The audio download: `AudioDownloads`, its store, transfer, network rule and WorkManager worker |
+| `download/` | The audio download: `AudioDownloads` (one recording), `DownloadTarget`, `DownloadQueue`, its store, transfer, network rule and WorkManager worker |
 | `playback/` | The Media3 service, `ServicePlayer`, checked skips, sleep timer, save cadence |
 | `fake/Fakes.kt` | `FakePlayer` (at the `AudiobookPlayer` level), `InMemoryPositionStore`, `InMemorySettings`, `SimulatedDownloads`: the tests' stand-ins |
 | `AppContainer.kt` | Wires them together: `forApp` uses the real download and player |

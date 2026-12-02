@@ -35,6 +35,15 @@ class FileSettingsTest {
         assertEquals(false, again.skipNotices.value)
     }
 
+    @Test fun theCompanionsNotNowIsKept() {
+        val file = java.io.File(folder.root, "settings.properties")
+        assertEquals(false, settings(file).companionNotNow.value)
+        settings(file).setCompanionNotNow(true)
+        assertEquals(true, settings(file).companionNotNow.value)
+        settings(file).setCompanionNotNow(false)
+        assertEquals(false, settings(file).companionNotNow.value)
+    }
+
     @Test fun aSizeOutOfRangeOrAnUnknownThemeGivesTheDefault() {
         val file = java.io.File(folder.root, "settings.properties")
         file.writeText("readerTextSize=99\ntheme=PURPLE\n")

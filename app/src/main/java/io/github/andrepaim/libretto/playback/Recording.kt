@@ -42,6 +42,11 @@ data class Recording(
             timeline: Timeline?,
             locate: (index: Int, file: AudioFile) -> File?,
             linked: (index: Int) -> Boolean = { true },
+            /**
+             * Whether part i, when it is not on the phone, is played straight from its address.
+             * Never in this build: such a part waits for its download. Streaming plugs in here.
+             */
+            stream: (index: Int) -> Boolean = { false },
         ): Recording {
             val playable = files.mapIndexed { i, f ->
                 val path = locate(i, f)?.absolutePath
@@ -53,6 +58,7 @@ data class Recording(
                     durationMs = f.durationMs,
                     linked = isLinked,
                     skips = if (isLinked) timeline!!.skipsOf(i).map { SkipRange(it.startMs, it.endMs, it.kind) } else emptyList(),
+                    streamUrl = f.url?.takeIf { path == null && it.isNotEmpty() && stream(i) },
                 )
             }
             val ends = timeline?.let { ChapterEnds.of(it.pack, it) } ?: emptyList()
@@ -89,4 +95,25 @@ data class RecordingFile(
     val linked: Boolean,
     /** The checked skips of the file, in time order; empty when it is not linked. */
     val skips: List<SkipRange>,
-)
+    /** The address it is played from while it is not on the phone, when it is streamed; null: it waits for its download. */
+    val streamUrl: String? = null,
+) {
+    /** Where the player takes this part from now. */
+    val source: PartSource get() = path?.let { PartSource.OnPhone(it) } ?: streamUrl?.let { PartSource.Stream(it) } ?: PartSource.Waiting
+}
+
+/**
+ * Where a part of the recording is played from. A part that is [Waiting] keeps its place in the
+ * playlist as silence ([MissingPart]) and is never opened; it plays once its download is checked.
+ * A [Stream]ed part is never linked: read-along needs the downloaded bytes' checksum (P21, P22).
+ */
+sealed interface PartSource {
+    /** On the phone: its file. */
+    data class OnPhone(val path: String) : PartSource
+
+    /** Played straight from LibriVox's address. Not produced in this build; the player already plays it. */
+    data class Stream(val url: String) : PartSource
+
+    /** Not on the phone and not streamed: waiting for its download. */
+    data object Waiting : PartSource
+}

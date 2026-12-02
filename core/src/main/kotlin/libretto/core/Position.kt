@@ -30,7 +30,12 @@ data class Position(
     val lostText: TextPlace? = null,
 )
 
-/** The exact audio place: a file of a recording (its index in listening order), the checksum of that file, milliseconds. */
+/**
+ * The exact audio place: a file of a recording (its index in listening order), the checksum of
+ * that file, milliseconds. [sha1] is empty when the checksum was not known when the place was
+ * set: a file streamed from an address the catalog gives no checksum for. Such a place is never
+ * taken for a changed file (P24), since nothing shows that it changed.
+ */
 data class AudioPlace(val recording: String, val file: Int, val sha1: String, val ms: Long)
 
 /** The quote kept with a text place: the sentence's first twelve words, with the twelve before and after them. */

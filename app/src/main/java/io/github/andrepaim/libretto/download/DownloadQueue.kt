@@ -1,0 +1,206 @@
+package io.github.andrepaim.libretto.download
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/**
+ * What runs the queue when the app is not in front: WorkManager in the app ([WorkManagerBackground]),
+ * nothing in the JVM tests, where the queue runs in its own scope.
+ */
+interface QueueRunner {
+    /**
+     * Arranges for [DownloadQueue.runAll] to be called once the network allows: on any network when
+     * [anyNetwork], else unmetered only. [running]: asked from inside a run, which the next follows.
+     */
+    fun schedule(anyNetwork: Boolean, running: Boolean = false)
+
+    /** At start, with recordings queued: makes sure a run is arranged, keeping one that is (it may be this very run). */
+    fun ensure(anyNetwork: Boolean) = schedule(anyNetwork)
+
+    /** Nothing is queued any more: the arranged run is not needed. */
+    fun cancel()
+
+    /** Whether a run is arranged or under way, as the runner knows it, also across a restart. */
+    val pending: Flow<Boolean> get() = emptyFlow()
+}
+
+/**
+ * Several recordings' downloads, one recording at a time, in the order they were asked for. Each
+ * recording's [AudioDownloads] is given [backgroundFor] its id as its [Background]: starting it
+ * puts it in the queue, pausing or cancelling it takes it out (and stops it if it is the one
+ * running), and the others go on.
+ *
+ * The queue is kept in [file] (one line per recording: its id, and whether it keeps to unmetered
+ * networks), so that it survives a restart and a worker started in a fresh process finds it. The
+ * runner (WorkManager) calls [runAll]; without one the queue runs itself in [scope]. On mobile
+ * data, a recording whose download keeps to Wi-Fi waits and the next one allowed goes first.
+ */
+class DownloadQueue(
+    private val file: File?,
+    private val scope: CoroutineScope,
+    private val network: () -> NetworkAccess?,
+    private val runner: QueueRunner?,
+    private val engine: suspend (String) -> AudioDownloads?,
+) {
+    data class Item(val id: String, val unmeteredOnly: Boolean)
+
+    private val items = MutableStateFlow<List<Item>>(emptyList())
+
+    /** The recordings waiting or downloading, in order. */
+    val queued: StateFlow<List<String>> = MutableStateFlow<List<String>>(emptyList()).also { out ->
+        scope.launch { items.collect { list -> out.value = list.map { it.id } } }
+    }.asStateFlow()
+
+    private val _current = MutableStateFlow<String?>(null)
+
+    /** The recording downloading now, or null. */
+    val current: StateFlow<String?> = _current.asStateFlow()
+
+    private val loaded = CompletableDeferred<Unit>()
+    private val runLock = Mutex()
+    private val lock = Any()
+    @Volatile private var running: Deferred<RunOutcome>? = null
+    @Volatile private var runningId: String? = null
+    @Volatile private var inProcess: Job? = null
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            val stored = read()
+            synchronized(lock) { items.value = (stored + items.value).distinctBy { it.id } }
+            loaded.complete(Unit)
+            if (stored.isNotEmpty()) runner?.ensure(anyNetwork = stored.any { !it.unmeteredOnly })
+        }
+        runner?.let { r ->
+            scope.launch {
+                var seen = false
+                r.pending.collect { pending ->
+                    // The runner's work ended with recordings still queued and none running here:
+                    // it was stopped from the notification (Pause), or gave up. They are paused.
+                    if (pending) seen = true
+                    else if (seen && runningId == null && items.value.isNotEmpty()) change { emptyList() }
+                }
+            }
+        }
+    }
+
+    /** The [Background] of recording [id]'s download. */
+    fun backgroundFor(id: String): Background = object : Background {
+        override fun schedule(unmeteredOnly: Boolean) = enqueue(id, unmeteredOnly)
+        override fun cancel() = remove(id)
+        override val pending: Flow<Boolean> get() = items.map { list -> list.any { it.id == id } }
+    }
+
+    private fun enqueue(id: String, unmeteredOnly: Boolean) {
+        change { list -> if (list.any { it.id == id }) list.map { if (it.id == id) Item(id, unmeteredOnly) else it } else list + Item(id, unmeteredOnly) }
+        val r = runner
+        if (r != null) {
+            // A run under way takes the new recording in its turn.
+            if (runningId == null) r.schedule(anyNetwork = items.value.any { !it.unmeteredOnly })
+        } else if (inProcess?.isActive != true) {
+            inProcess = scope.launch { runAll(retry = false) }
+        }
+    }
+
+    private fun remove(id: String) {
+        change { list -> list.filterNot { it.id == id } }
+        if (runningId == id) running?.cancel()
+        if (items.value.isEmpty() && runningId == null) runner?.cancel()
+    }
+
+    /**
+     * Downloads the queued recordings, one at a time, each as far as it goes; a recording that
+     * finishes, or stops for a reason trying again will not help soon, leaves the queue. Returns
+     * [RunOutcome.RETRY] when a connection failed and [retry] allows the runner to try again later
+     * (the recording stays first); otherwise that recording leaves the queue too, with its problem
+     * shown. Recordings that must wait for Wi-Fi are left queued, and the runner is asked again.
+     */
+    suspend fun runAll(retry: Boolean): RunOutcome = runLock.withLock {
+        loaded.await()
+        while (true) {
+            val net = network()
+            val next = items.value.firstOrNull { net != null && !net.blocked && (!net.metered || !it.unmeteredOnly) } ?: break
+            val eng = engine(next.id)
+            if (eng == null) {
+                change { list -> list.filterNot { it.id == next.id } }
+                continue
+            }
+            val job = scope.async { eng.run() }
+            running = job
+            runningId = next.id
+            _current.value = next.id
+            val outcome = try {
+                job.await()
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) {
+                    job.cancel()
+                    throw e
+                }
+                null // this recording was paused; the others go on
+            } finally {
+                running = null
+                runningId = null
+                _current.value = null
+            }
+            if (outcome == RunOutcome.RETRY && retry) return RunOutcome.RETRY
+            change { list -> list.filterNot { it.id == next.id } }
+        }
+        val left = items.value
+        if (left.isNotEmpty()) runner?.schedule(anyNetwork = left.any { !it.unmeteredOnly }, running = true)
+        RunOutcome.DONE
+    }
+
+    private fun change(transform: (List<Item>) -> List<Item>) {
+        val next = synchronized(lock) { transform(items.value).also { items.value = it } }
+        val f = file ?: return
+        scope.launch(Dispatchers.IO) {
+            loaded.await()
+            synchronized(lock) { if (items.value == next) write(f, next) }
+        }
+    }
+
+    private fun read(): List<Item> {
+        val f = file ?: return emptyList()
+        if (!f.isFile) return emptyList()
+        return runCatching {
+            f.readLines().mapNotNull { line ->
+                val p = line.split('\t')
+                if (p.size == 2 && p[0].isNotBlank()) Item(p[0], p[1] != "any") else null
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun write(f: File, list: List<Item>) {
+        try {
+            f.parentFile?.mkdirs()
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(list.joinToString("") { "${it.id}\t${if (it.unmeteredOnly) "unmetered" else "any"}\n" })
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: IOException) {
+            // Kept in memory; the next change writes it again.
+        }
+    }
+
+    /** For the worker's notification: the queued recordings' engines, read off the main thread. */
+    suspend fun engineOf(id: String): AudioDownloads? = withContext(Dispatchers.IO) { engine(id) }
+}

@@ -26,6 +26,8 @@ import androidx.work.WorkerParameters
 import io.github.andrepaim.libretto.MainActivity
 import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.recordings.AppLibrary
+import kotlinx.coroutines.flow.collectLatest
 import io.github.andrepaim.libretto.ui.Format
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
@@ -35,13 +37,27 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
-/** Hands the download to WorkManager, which runs [DownloadWorker] when the network allows, also after a restart. */
-class WorkManagerBackground(private val context: Context) : Background {
-    override fun schedule(unmeteredOnly: Boolean) {
+/**
+ * Hands the download queue to WorkManager, which runs [DownloadWorker] when the network allows,
+ * also after a restart. One unique work for every recording: the worker downloads the queue.
+ */
+class WorkManagerBackground(private val context: Context) : QueueRunner {
+    override fun schedule(anyNetwork: Boolean, running: Boolean) {
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setConstraints(
-                Constraints.Builder().setRequiredNetworkType(if (unmeteredOnly) NetworkType.UNMETERED else NetworkType.CONNECTED).build(),
+                Constraints.Builder().setRequiredNetworkType(if (anyNetwork) NetworkType.CONNECTED else NetworkType.UNMETERED).build(),
             )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .addTag(WORK)
+            .build()
+        // From inside the running work, the next run follows it; otherwise it replaces one waiting with another constraint.
+        val policy = if (running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE
+        WorkManager.getInstance(context).enqueueUniqueWork(WORK, policy, request)
+    }
+
+    override fun ensure(anyNetwork: Boolean) {
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(if (anyNetwork) NetworkType.CONNECTED else NetworkType.UNMETERED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .addTag(WORK)
             .build()
@@ -62,38 +78,42 @@ class WorkManagerBackground(private val context: Context) : Background {
 }
 
 /**
- * Downloads the book's audio as WorkManager work, in a foreground service of type dataSync so that
+ * Downloads the queued recordings' audio ([DownloadQueue.runAll]) as WorkManager work, in a foreground service of type dataSync so that
  * it goes on with the app in the background, with the notification Android requires. When Android
  * refuses the foreground start (an app in the background, Android 12+), it runs as ordinary work;
  * if the process ends, WorkManager runs it again and the download continues from its partial file.
  */
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val downloads = AppDownloads.get(applicationContext)
-        promote(downloads.state.value)
+        val library = AppLibrary.get(applicationContext)
+        val queue = library.queue
+        promote(DownloadState.Checking)
         val outcome = coroutineScope {
             val notifier = launch {
-                downloads.state.collect { state ->
-                    if (state is DownloadState.Downloading) {
-                        promote(state)
-                        delay(1_000) // at most one notification update a second
+                queue.current.collectLatest { id ->
+                    val downloads = id?.let { queue.engineOf(it) } ?: return@collectLatest
+                    downloads.state.collect { state ->
+                        if (state is DownloadState.Downloading) {
+                            promote(state)
+                            delay(1_000) // at most one notification update a second
+                        }
                     }
                 }
             }
             try {
-                downloads.run()
+                queue.runAll(retry = runAttemptCount < 3)
             } finally {
                 notifier.cancel()
             }
         }
         return when (outcome) {
             RunOutcome.DONE -> Result.success()
-            RunOutcome.RETRY -> if (runAttemptCount < 3) Result.retry() else Result.failure()
+            RunOutcome.RETRY -> Result.retry()
             RunOutcome.FAILED -> Result.failure()
         }
     }
 
-    override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(AppDownloads.get(applicationContext).state.value)
+    override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(DownloadState.Checking)
 
     private suspend fun promote(state: DownloadState) {
         try {

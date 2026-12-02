@@ -143,7 +143,12 @@ object PositionCodec {
 
     private fun sha1(o: JsonValue.Obj): String = o.str("sha1").also { if (!HEX40.matches(it)) throw Damaged("a `sha1` is not 40 lower-case hex digits") }
 
-    private fun audio(o: JsonValue.Obj?): AudioPlace? = o?.let { AudioPlace(it.str("recording"), it.int("file"), sha1(it), it.long("ms")) }
+    /** An audio place's checksum: 40 hex digits, or empty when the file's checksum was not known ([AudioPlace]). */
+    private fun placeSha1(o: JsonValue.Obj): String = o.str("sha1").also {
+        if (it.isNotEmpty() && !HEX40.matches(it)) throw Damaged("a `sha1` is neither empty nor 40 lower-case hex digits")
+    }
+
+    private fun audio(o: JsonValue.Obj?): AudioPlace? = o?.let { AudioPlace(it.str("recording"), it.int("file"), placeSha1(it), it.long("ms")) }
 
     private fun edition(o: JsonValue.Obj?): EditionVersion {
         o ?: throw Damaged("an `edition` is null")

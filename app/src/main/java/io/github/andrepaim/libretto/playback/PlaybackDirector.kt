@@ -1,6 +1,7 @@
 package io.github.andrepaim.libretto.playback
 
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
@@ -110,13 +111,13 @@ internal class PlaybackDirector(
         val at = place
         recording = rec
         // The playing part deleted: the player lets go of it before its item becomes a placeholder.
-        if (old.files[at.file].path != rec.files[at.file].path && !fileExists(at.file)) {
+        if (old.files[at.file].source != rec.files[at.file].source && !fileExists(at.file)) {
             unprepare()
             exo.pause()
         }
         var replacedCurrent = false
         for (i in rec.files.indices) {
-            if (old.files[i].path == rec.files[i].path) continue
+            if (old.files[i].source == rec.files[i].source) continue
             exo.replaceMediaItem(i, mediaItem(rec, i, rec.files[i]))
             if (i == at.file) replacedCurrent = true
         }
@@ -515,7 +516,12 @@ internal class PlaybackDirector(
         if (exo.playbackState != Player.STATE_IDLE) exo.stop()
     }
 
-    private fun fileExists(file: Int): Boolean = recording?.files?.getOrNull(file)?.path?.let { File(it).isFile } == true
+    /** Whether part [file] can be opened now: its file is on the phone, or it is streamed. A part waiting for its download cannot. */
+    private fun fileExists(file: Int): Boolean = when (val s = recording?.files?.getOrNull(file)?.source) {
+        is PartSource.OnPhone -> File(s.path).isFile
+        is PartSource.Stream -> true
+        PartSource.Waiting, null -> false
+    }
 
     /** True, with the issue set, when the current file is not on the phone. */
     private fun checkMissing(): Boolean {
@@ -554,7 +560,11 @@ internal class PlaybackDirector(
 
         /** The notification and the lock screen: the book's title, and the part with the author. */
         fun mediaItem(rec: Recording, index: Int, file: RecordingFile): MediaItem {
-            val uri = file.path?.let { Uri.fromFile(File(it)) } ?: MissingPart.uri(rec.id, index, file.durationMs)
+            val uri = when (val s = file.source) {
+                is PartSource.OnPhone -> Uri.fromFile(File(s.path))
+                is PartSource.Stream -> s.url.toUri()
+                PartSource.Waiting -> MissingPart.uri(rec.id, index, file.durationMs)
+            }
             val metadata = MediaMetadata.Builder()
                 .setTitle(rec.title)
                 .setArtist(listOfNotNull(file.title, rec.author).joinToString(" · "))

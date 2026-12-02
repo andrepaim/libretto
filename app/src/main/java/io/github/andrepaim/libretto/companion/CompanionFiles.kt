@@ -25,9 +25,9 @@ import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * The companion's files in the app's storage, in [dir] (docs/formats.md section 14):
- * `recaps.json` and `conversation.json` in core's forms, and `reports.jsonl`, the reports kept on
- * the phone (sent nowhere).
+ * One recording's companion files in the app's storage, in [dir] (docs/formats.md section 14):
+ * `recaps.json` and `conversation.json` in core's forms; and [reportsFile], the reports kept on
+ * the phone (sent nowhere), one file for the installation ([CompanionShelf]).
  *
  * - Nothing is read or written until [stores] is first called; then both files are read on [io].
  * - A file that cannot be used (not UTF-8, not JSON, damaged, another version or kind) is empty:
@@ -44,6 +44,7 @@ class CompanionFiles(
     private val report: (String) -> Unit,
     /** Called on the thread that reads or writes, just before; for the tests. */
     private val beforeIo: () -> Unit = {},
+    private val reportsFile: File = File(dir, REPORTS),
 ) {
     /** The stores the driver uses, filled from the files; [turns] follows the conversation for the screens. */
     class Stores(val recaps: InMemoryRecapStore, val conversation: InMemoryConversationStore, val turns: StateFlow<List<Turn>>)
@@ -128,7 +129,7 @@ class CompanionFiles(
             withContext(io) {
                 beforeIo()
                 try {
-                    val file = File(dir, REPORTS)
+                    val file = reportsFile
                     val before = if (file.exists()) file.readText(Charsets.UTF_8).let { if (it.isEmpty() || it.endsWith("\n")) it else it + "\n" } else ""
                     writeAtomically(file, before + line + "\n")
                     true

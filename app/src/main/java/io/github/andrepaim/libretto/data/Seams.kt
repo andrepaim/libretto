@@ -14,14 +14,15 @@ import libretto.core.Position
 import libretto.core.SaveReason
 
 // The interfaces the screens' view models are fed by. The place is core's Position; the book is
-// core's validated pack (InstalledBook). In the app the download is download/AudioDownloads and
-// the player is playback/ServicePlayer, both behind these interfaces (AppContainer); the fakes in
-// fake/ stand in for them in the JVM and instrumented tests.
+// core's validated pack (InstalledBook), or an audio-only recording's description. In the app the
+// download is download/AudioDownloads and the player is playback/ServicePlayer, both behind these
+// interfaces (AppContainer), which speak of the recording open in the player (library/); the fakes
+// in fake/ stand in for them in the JVM and instrumented tests.
 //
 // Members added after the first build have defaults, so that a stand-in written for the first
 // shape still compiles.
 
-/** The book that came with the build, and its download. */
+/** The open recording's book (prepared or audio only) and its download; in the app, `data/OpenBook`. */
 interface BookRepository {
     val book: StateFlow<BookState>
     val download: StateFlow<DownloadState>
@@ -46,10 +47,13 @@ interface BookRepository {
 
     /** Stops playback, stops the download and deletes the book's audio from the phone. The place stays. */
     fun deleteAudio() {}
+
+    /** Cancel during a download ([Downloads.cancel]): the parts already downloaded and checked stay, and so does playback. */
+    fun cancelDownload() = pauseDownload()
 }
 
 /**
- * Downloading the book's audio files ([InstalledBook.files]: name, URL, size, SHA-1): in the app
+ * Downloading one recording's audio files (name, URL, and size and SHA-1 where known): in the app
  * [io.github.andrepaim.libretto.download.AudioDownloads], in tests
  * [io.github.andrepaim.libretto.fake.SimulatedDownloads].
  */
@@ -74,6 +78,12 @@ interface Downloads {
 
     /** Deletes the book's audio and everything remembered of it; the mobile-data answer stays. */
     suspend fun deleteAudio() {}
+
+    /**
+     * Cancel during a download: stops it and deletes the part under way; the parts already
+     * downloaded and checked stay (the reading of 2 December 2026). The next start fetches the rest.
+     */
+    suspend fun cancel() = pause()
 
     /** Where the finished file of part [index] is on the phone (whatever its checksum), or null. */
     fun pathOf(index: Int): String? = null
@@ -306,8 +316,9 @@ data class PlayerState(
 }
 
 /**
- * The stored place of the one work: core's [Position] (docs/position-rules.md, "What is stored"),
- * moved only by core's `PositionRules`.
+ * The stored place of one recording: core's [Position] (docs/position-rules.md, "What is stored"),
+ * moved only by core's `PositionRules`. In the app each recording has its own
+ * (`library/FilePositionStores`), and `AppContainer.positions` is the open recording's.
  */
 interface PositionStore {
     /** The stored Position, or null when there is none (or until [loaded]). */
