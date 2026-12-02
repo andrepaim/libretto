@@ -10,6 +10,7 @@ import io.github.andrepaim.libretto.data.PartStatus
 import io.github.andrepaim.libretto.data.Player
 import io.github.andrepaim.libretto.data.PositionStore
 import io.github.andrepaim.libretto.data.ReadAlong
+import io.github.andrepaim.libretto.library.Offers
 import io.github.andrepaim.libretto.playback.PlaybackIssue
 import io.github.andrepaim.libretto.playback.SkippedNotice
 import io.github.andrepaim.libretto.playback.SleepStatus
@@ -52,7 +53,19 @@ sealed interface PlayerUiState {
         val notice: Notice? = null,
         /** The current part as the phone has it (null before the files were looked at). */
         val part: PartDownload? = null,
+        /**
+         * What the recording offers, when the library says (library/); null for the build's own
+         * book, which is read-along ready. Without read-along there is no Read along and no
+         * companion, and the player says why.
+         */
+        val offers: Offers? = null,
+        /** The audio comes by streaming (a recording of the library not downloaded): "Streaming". */
+        val streaming: Boolean = false,
+        /** The work has other recordings: the overflow menu offers Switch recording. */
+        val canSwitch: Boolean = false,
     ) : PlayerUiState {
+        /** Read along and the companion are offered: the build's book, or a recording with read-along. */
+        val readsAlong: Boolean get() = offers?.readAlong ?: true
         /** P23: the current part is on the phone with other bytes than the pack's; it plays as audio only. */
         val audioOnly: Boolean get() = part?.status == PartStatus.CHANGED
 

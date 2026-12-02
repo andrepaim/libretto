@@ -14,6 +14,7 @@ import io.github.andrepaim.libretto.library.SearchQuery
 import io.github.andrepaim.libretto.library.ShelfKind
 import io.github.andrepaim.libretto.library.WorkDetail
 import io.github.andrepaim.libretto.library.WorkSummary
+import io.github.andrepaim.libretto.library.fold
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -22,8 +23,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.Normalizer
-import java.util.Locale
 
 /**
  * A made-up catalog of public-domain titles, so that the search, shelves and work page can be
@@ -154,10 +153,6 @@ class FakeCatalog(
         val LANGUAGES = mapOf("en" to "English", "de" to "German", "es" to "Spanish", "fr" to "French", "pt" to "Portuguese")
         val GENRES = listOf("Satire", "Novel", "Short stories", "Gothic", "Children", "Drama", "Adventure")
 
-        /** Lower case, without accents: "Misérables" and "miserables" are the same word. */
-        fun fold(s: String): String =
-            Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
-                .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
 
         private var serial = 95_000
 
