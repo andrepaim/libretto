@@ -96,6 +96,7 @@ BLOCKS = [
         "They walked together to a shepherd's hut, where he lit a fire and shared his bread.",
         "He said that his name was Ossrinel and that he had been following the compass for many years.",
         "He did not ask to see it, and she did not offer it.",
+        "Outside, the wind moved over the stones all night, and twice she heard the goats calling to each other in the dark.",
         "Before she slept she watched him write something in a small book by the light of the fire.",
     ]),
     ("paragraph", 2, [
