@@ -166,6 +166,10 @@
     <string name="issue_missing_downloading">Part %1$d has not downloaded yet. It plays as soon as it has been downloaded and checked.</string>
     <string name="issue_cannot_decode">Part %1$d cannot be played: its audio cannot be decoded on this phone.</string>
     <string name="issue_cannot_play">Part %1$d could not be played (error %2$d). Try Play again.</string>
+    <string name="issue_stream_no_network">No network. Part %1$d goes on from here when the phone is back online.</string>
+    <string name="issue_stream_wifi">Part %1$d streams on Wi-Fi: mobile data is not allowed for this book.</string>
+    <string name="issue_stream_answered">Part %1$d could not be streamed: the archive answered %2$d. Try Play again, or download it.</string>
+    <string name="issue_stream_unreachable">Part %1$d could not be reached. Try Play again, or download it.</string>
     <string name="issue_ended">You have reached the end of the book. Play starts it again from the beginning.</string>
     <string name="skipped_notice">Skipped the LibriVox notice (%1$s)</string>
     <string name="play_it">Play it</string>

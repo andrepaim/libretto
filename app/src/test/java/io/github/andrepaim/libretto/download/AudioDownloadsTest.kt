@@ -278,6 +278,28 @@ class AudioDownloadsTest {
     }
 
     @Test
+    fun `allowing mobile data with no download asked for, for streaming, starts none, and a later start uses it`() {
+        network = NetworkAccess(blocked = false, metered = true)
+        val runner = RecordingBackground()
+        val d = downloads(background = runner)
+        d.settled()
+        d.answerMobileData(allow = true)
+        assertTrue(d.detail.value.mobileAllowed)
+        assertEquals(MobileDataAnswer.ALLOWED, MobileDataAnswers(answersFile)["90001"])
+        assertEquals(DownloadState.NotDownloaded, d.state.value)
+        assertEquals(emptyList<Boolean>(), runner.scheduled)
+        // Declining, too, only records the answer.
+        d.answerMobileData(allow = false)
+        assertEquals(DownloadState.NotDownloaded, d.state.value)
+        assertEquals(emptyList<Boolean>(), runner.scheduled)
+        assertTrue(archive.requests.isEmpty())
+        // The person then downloads it: the kept answer is used, without asking again.
+        d.answerMobileData(allow = true)
+        d.start(book)
+        assertEquals(listOf(false), runner.scheduled)
+    }
+
+    @Test
     fun `declining mobile data waits for Wi-Fi, through the background runner`() {
         network = NetworkAccess(blocked = false, metered = true)
         val runner = RecordingBackground()

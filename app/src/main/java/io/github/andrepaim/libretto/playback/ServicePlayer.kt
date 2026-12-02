@@ -106,6 +106,7 @@ class ServicePlayer(
             fileDurationsMs = recording.files.map { it.durationMs },
             speed = hub.state.value.speed,
             positionAtMs = android.os.SystemClock.elapsedRealtime(),
+            parts = recording.files.map { it.play },
         )
         waiting.removeAll { it.first == PlaybackCommands.LOAD || it.first == PlaybackCommands.UPDATE }
         custom(PlaybackCommands.LOAD, PlaybackCommands.place(at.file, at.ms))

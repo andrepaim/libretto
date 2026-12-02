@@ -1,5 +1,6 @@
 package io.github.andrepaim.libretto.data
 
+import io.github.andrepaim.libretto.playback.PartPlay
 import io.github.andrepaim.libretto.playback.PlaybackIssue
 import io.github.andrepaim.libretto.playback.SkippedNotice
 import io.github.andrepaim.libretto.playback.SleepStatus
@@ -309,7 +310,21 @@ data class PlayerState(
      * need not delay the highlight.
      */
     val positionAtMs: Long = 0,
+    /**
+     * How each part is played now, in playlist order (playback/StreamRule): from its file on the
+     * phone, streamed, or waiting for its download, a network or Wi-Fi. Empty until the player has
+     * the recording.
+     */
+    val parts: List<PartPlay> = emptyList(),
+    /** Playback was asked for and the player is waiting for audio: a stream filling its buffer, or a seek in one. */
+    val buffering: Boolean = false,
 ) {
+    /** How the current part is played now; null before the player has the recording. */
+    val part: PartPlay? get() = parts.getOrNull(fileIndex)
+
+    /** The current part comes by streaming: the player's "Streaming". */
+    val streaming: Boolean get() = part == PartPlay.STREAMED
+
     val fileDurationMs: Long get() = fileDurationsMs.getOrElse(fileIndex) { 0 }
     val bookPositionMs: Long get() = fileDurationsMs.take(fileIndex).sum() + positionMs
     val bookDurationMs: Long get() = fileDurationsMs.sum()

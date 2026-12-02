@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.PlayerMessage
 import androidx.media3.session.SessionCommand
@@ -37,6 +38,11 @@ import java.io.File
  * places in the playlist, but the player is never asked to open it: while the current part is
  * missing the player stays unprepared (idle), and it is prepared once the part is there. Opening
  * the placeholder would only fail, with a "Playback error" in the log for a file not found.
+ *
+ * A streamed part is opened from its address ([StreamSources]). When it cannot go on (the network
+ * went, mobile data not allowed, the archive refused it) the player pauses at the place with an
+ * issue that says why ([PlaybackIssue.StreamWaits], [PlaybackIssue.StreamFailed]) and never runs
+ * on to the next part; one that waits for the network or Wi-Fi goes on by itself ([update]).
  */
 @OptIn(UnstableApi::class)
 internal class PlaybackDirector(
@@ -46,7 +52,11 @@ internal class PlaybackDirector(
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val tickMs: Long = POSITION_TICK_MS,
 ) : Player.Listener {
+    /** The recording as the player has it: [latest], except a stream kept playing its buffer after the network went (see [update]). */
     private var recording: Recording? = null
+
+    /** The recording as the app last gave it: what the streaming rule says of each part now. */
+    private var latest: Recording? = null
     private var durations: List<Long> = emptyList()
     private val skipper = NoticeSkipper()
     private val sleep = SleepTimer()
@@ -63,6 +73,9 @@ internal class PlaybackDirector(
     /** Playback was asked for and the current part is not on the phone: it plays once it is (P21, P22). */
     private var playWhenAvailable = false
 
+    /** The last pause was the player's own ([pauseToWait]), not the person's: it keeps [playWhenAvailable]. */
+    private var ownPause = false
+
     init {
         exo.addListener(this)
     }
@@ -77,9 +90,11 @@ internal class PlaybackDirector(
         scheduleSleepStop()
         restoreVolume()
         recording = rec
+        latest = rec
         durations = rec.files.map { it.durationMs }
         touched = false
         playWhenAvailable = false
+        ownPause = false
         hub.skipped.value = null
         hub.issue.value = null
         if (rec.files.isEmpty()) {
@@ -97,10 +112,16 @@ internal class PlaybackDirector(
     }
 
     /**
-     * The recording has changed on the phone ([Recording.of] again): files downloaded and checked,
-     * or deleted. The media items of the files whose place changed are replaced; the one playing is
-     * kept as it is (a file that plays is on the phone, and stays there unless deleted, which pauses
-     * first). A part waited for plays when it arrives.
+     * The recording has changed on the phone or on the network ([Recording.of] again): files
+     * downloaded and checked, or deleted; parts that can now be streamed, or no longer. The media
+     * items of the parts whose source changed are replaced, the current one at the same place: a
+     * part streamed whose download is checked goes on from its file at the same millisecond (P22).
+     * A part waited for plays when it can.
+     *
+     * A part streaming when the network goes keeps playing what the player has buffered, and pauses,
+     * saying so, when that runs out ([onPlaybackStateChanged]); it goes on, at the same place, when
+     * the network is back. A part streaming when the phone moves to mobile data that the person has
+     * not allowed stops at once: no byte is fetched over it.
      */
     fun update(rec: Recording) {
         val old = recording
@@ -109,16 +130,21 @@ internal class PlaybackDirector(
             return
         }
         val at = place
-        recording = rec
-        // The playing part deleted: the player lets go of it before its item becomes a placeholder.
-        if (old.files[at.file].source != rec.files[at.file].source && !fileExists(at.file)) {
+        latest = rec
+        val keep = at.file.takeIf { exo.playWhenReady && old.files[it].source is PartSource.Stream && rec.files[it].play == PartPlay.WAITS_FOR_NETWORK }
+        val now = if (keep == null) rec else rec.copy(files = rec.files.mapIndexed { i, f -> if (i == keep) f.copy(streamUrl = old.files[i].streamUrl) else f })
+        recording = now
+        // The current part cannot be had now (deleted, or a stream that may not go on): the player
+        // lets go of it before its item becomes a placeholder. If it was playing, it goes on when it can.
+        if (old.files[at.file].source != now.files[at.file].source && !fileExists(at.file)) {
+            val wasPlaying = exo.playWhenReady
             unprepare()
-            exo.pause()
+            if (wasPlaying && now.files[at.file].play.waits) pauseToWait() else exo.pause()
         }
         var replacedCurrent = false
-        for (i in rec.files.indices) {
-            if (old.files[i].source == rec.files[i].source) continue
-            exo.replaceMediaItem(i, mediaItem(rec, i, rec.files[i]))
+        for (i in now.files.indices) {
+            if (old.files[i].source == now.files[i].source) continue
+            exo.replaceMediaItem(i, mediaItem(now, i, now.files[i]))
             if (i == at.file) replacedCurrent = true
         }
         if (replacedCurrent) {
@@ -127,18 +153,31 @@ internal class PlaybackDirector(
             prepareIfOnPhone()
         }
         val issue = hub.issue.value
-        if (issue is PlaybackIssue.FileMissing && issue.file == at.file) {
+        if (issue.waitsFor(at.file)) {
             if (fileExists(at.file)) {
                 hub.issue.value = null
+                prepareIfOnPhone()
                 if (playWhenAvailable) {
                     playWhenAvailable = false
                     exo.play()
                 }
+            } else {
+                // Still waiting, perhaps for something else now (Wi-Fi rather than a network).
+                hub.issue.value = missingIssue(at.file, playWhenAvailable)
             }
         } else {
             checkMissing()
         }
+        // Already waiting for audio when the network went: the buffer has run out.
+        if (exo.playWhenReady && exo.playbackState == Player.STATE_BUFFERING) waitIfTheStreamCannotGoOn()
         publish()
+    }
+
+    /** An issue that clears by itself when part [file] can be played: it waits for its download, a network or Wi-Fi. */
+    private fun PlaybackIssue?.waitsFor(file: Int): Boolean = when (this) {
+        is PlaybackIssue.FileMissing -> this.file == file
+        is PlaybackIssue.StreamWaits -> this.file == file
+        else -> false
     }
 
     /** [items] are the media items of the recording the app last gave ([PlaybackHub.recording]): load it at [start]. */
@@ -192,7 +231,7 @@ internal class PlaybackDirector(
         if (hub.issue.value != PlaybackIssue.RecordingEnded) hub.issue.value = null
         if (!checkMissing()) return true
         playWhenAvailable = true
-        hub.issue.value = PlaybackIssue.FileMissing(exo.currentMediaItemIndex, playsWhenDownloaded = true)
+        hub.issue.value = missingIssue(exo.currentMediaItemIndex, playWhenPossible = true)
         return false
     }
 
@@ -321,7 +360,10 @@ internal class PlaybackDirector(
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) playWhenAvailable = false
+        if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+            if (ownPause) ownPause = false else playWhenAvailable = false
+        }
+        if (playWhenReady && exo.playbackState == Player.STATE_BUFFERING) waitIfTheStreamCannotGoOn()
         if (!playWhenReady) {
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && sleep.fileEnded(exo.currentMediaItemIndex)) {
                 scheduleSleepStop()
@@ -339,21 +381,20 @@ internal class PlaybackDirector(
         }
         scheduleSleepStop()
         if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && checkMissing()) {
-            val wasPlaying = exo.playWhenReady
-            exo.pause()
+            // Playback went on into a part still downloading, or one that cannot be streamed now:
+            // it goes on when the part is checked, or can be streamed.
+            val goesOn = exo.playWhenReady && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+            if (goesOn) pauseToWait() else exo.pause()
             // The player let go of the part before; it waits at the start of this one, which it does not open.
             unprepare()
             exo.seekTo(exo.currentMediaItemIndex, 0)
-            // Playback went on into a part still downloading: it goes on when the part is checked.
-            if (wasPlaying && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
-                playWhenAvailable = true
-                hub.issue.value = PlaybackIssue.FileMissing(exo.currentMediaItemIndex, playsWhenDownloaded = true)
-            }
+            if (goesOn) hub.issue.value = missingIssue(exo.currentMediaItemIndex, playWhenPossible = true)
         }
         publish()
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_BUFFERING && exo.playWhenReady) waitIfTheStreamCannotGoOn()
         if (playbackState == Player.STATE_ENDED) {
             hub.issue.value = PlaybackIssue.RecordingEnded
             // Nothing is left "playing" at the end: the lock screen shows Play, and the place is saved.
@@ -364,11 +405,60 @@ internal class PlaybackDirector(
         publish()
     }
 
+    /**
+     * A stream cannot go on: an error from the network or the archive. It pauses at the place and
+     * says why; it never skips on to the next part. One that lost the network goes on when the
+     * network is back ([update]); one the archive refused waits for Play (a retry) or a download.
+     */
     override fun onPlayerError(error: PlaybackException) {
         val file = exo.currentMediaItemIndex
-        hub.issue.value = PlaybackIssue.of(error.errorCode, file, fileExists(file))
-        exo.pause()
+        // Paused already because the stream ran dry (waitIfTheStreamCannotGoOn): it still goes on when it can.
+        val wasPlaying = exo.playWhenReady || playWhenAvailable
+        val issue = if (recording?.files?.getOrNull(file)?.source is PartSource.Stream) {
+            val now = latest?.files?.getOrNull(file)?.play ?: PartPlay.STREAMED
+            PlaybackIssue.ofStream(error.errorCode, httpCodeOf(error), file, now, wasPlaying)
+        } else {
+            PlaybackIssue.of(error.errorCode, file, fileExists(file))
+        }
+        if (issue is PlaybackIssue.StreamWaits && issue.playsWhenBack) pauseToWait() else exo.pause()
+        hub.issue.value = issue
         publish()
+    }
+
+    /**
+     * Pauses for the player's own reason (the part cannot be had now) rather than the person's:
+     * playback goes on by itself when it can. The pause's own event may come later (Media3 defers
+     * an event caused inside a listener), so it is marked as this pause, not taken for the person's.
+     */
+    private fun pauseToWait() {
+        if (exo.playWhenReady) ownPause = true
+        exo.pause()
+        playWhenAvailable = true
+    }
+
+    /**
+     * The player is waiting for audio while playback is wanted. If the part is a stream kept
+     * playing its buffer after the network went, the buffer has run out: pause there, saying so,
+     * and go on when the network is back. Otherwise it is only filling its buffer (a slow server, a
+     * seek): [PlayerState.buffering] says so and nothing else happens.
+     */
+    private fun waitIfTheStreamCannotGoOn() {
+        val file = exo.currentMediaItemIndex
+        if (recording?.files?.getOrNull(file)?.source !is PartSource.Stream) return
+        val now = latest?.files?.getOrNull(file)?.play ?: return
+        if (!now.waits) return
+        pauseToWait()
+        hub.issue.value = PlaybackIssue.waiting(file, now, playWhenPossible = true)
+    }
+
+    /** The archive's HTTP answer behind [error], when it was one. */
+    private fun httpCodeOf(error: PlaybackException): Int? {
+        var cause: Throwable? = error.cause
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) return cause.responseCode
+            cause = cause.cause
+        }
+        return null
     }
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) = publish()
@@ -523,13 +613,19 @@ internal class PlaybackDirector(
         PartSource.Waiting, null -> false
     }
 
-    /** True, with the issue set, when the current file is not on the phone. */
+    /** True, with the issue set, when the current part cannot be played now (not on the phone, not streamed). */
     private fun checkMissing(): Boolean {
         val rec = recording ?: return false
         val file = exo.currentMediaItemIndex
         if (file !in rec.files.indices || fileExists(file)) return false
-        hub.issue.value = PlaybackIssue.FileMissing(file)
+        hub.issue.value = missingIssue(file, playWhenAvailable)
         return true
+    }
+
+    /** What part [file], which cannot be played now, waits for: its download, a network, or Wi-Fi. */
+    private fun missingIssue(file: Int, playWhenPossible: Boolean): PlaybackIssue {
+        val play = recording?.files?.getOrNull(file)?.play ?: PartPlay.WAITS_FOR_DOWNLOAD
+        return PlaybackIssue.waiting(file, play, playWhenPossible) ?: PlaybackIssue.FileMissing(file, playWhenPossible)
     }
 
     // Publishing
@@ -547,6 +643,8 @@ internal class PlaybackDirector(
             fileDurationsMs = durations,
             speed = exo.playbackParameters.speed,
             positionAtMs = now(),
+            parts = recording?.files?.map { it.play }.orEmpty(),
+            buffering = loaded && exo.playWhenReady && exo.playbackState == Player.STATE_BUFFERING,
         )
     }
 
