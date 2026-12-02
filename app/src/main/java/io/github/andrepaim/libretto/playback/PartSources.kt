@@ -3,6 +3,7 @@ package io.github.andrepaim.libretto.playback
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -42,7 +43,7 @@ internal class PartSources(private val files: MediaSource.Factory) : MediaSource
 internal object MissingPart {
     private const val PREFIX = "file:///libretto-not-downloaded/"
 
-    fun uri(recordingId: String, index: Int, durationMs: Long): Uri = Uri.parse("$PREFIX$recordingId/$index?ms=$durationMs")
+    fun uri(recordingId: String, index: Int, durationMs: Long): Uri = "$PREFIX$recordingId/$index?ms=$durationMs".toUri()
 
     /** The length of the part [item] stands for, or null when it is a file. */
     fun durationMsOf(item: MediaItem): Long? {
