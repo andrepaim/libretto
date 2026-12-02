@@ -155,8 +155,7 @@ private fun SearchField(text: String, onText: (String) -> Unit, onClear: () -> U
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SpriteIcon(R.drawable.ic_search, null, tint = c.muted)
-        Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
-            if (text.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = c.muted)
+        Box(Modifier.weight(1f).padding(vertical = 4.dp)) {
             BasicTextField(
                 value = text,
                 onValueChange = onText,
@@ -166,6 +165,13 @@ private fun SearchField(text: String, onText: (String) -> Unit, onClear: () -> U
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }.testTag("search-field"),
+                decorationBox = { inner ->
+                    // 48 dp to touch at every text size; the hint inside the field, under the text.
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                        if (text.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = c.muted)
+                        inner()
+                    }
+                },
             )
         }
         if (text.isNotEmpty()) IconBtn(R.drawable.ic_close, stringResource(R.string.clear), onClear)

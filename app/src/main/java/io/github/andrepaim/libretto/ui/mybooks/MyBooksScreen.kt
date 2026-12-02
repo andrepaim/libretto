@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -133,17 +134,28 @@ private fun FilterBar(text: String, onFilter: (String?) -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val label = stringResource(R.string.search_my_books)
-    TopBar(title = null, navigation = { IconBtn(R.drawable.ic_back, stringResource(R.string.close_search), { onFilter(null) }) }, actions = {
-        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.s2).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-            if (text.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = c.muted)
+    // The top bar's place: Back closes the search, the field takes the rest of the row.
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 64.dp).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        IconBtn(R.drawable.ic_back, stringResource(R.string.close_search), { onFilter(null) })
+        Box(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(c.s2).padding(horizontal = 16.dp)) {
             BasicTextField(
                 value = text, onValueChange = { onFilter(it) }, singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.text), cursorBrush = SolidColor(c.accent),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label }.testTag("my-books-filter"),
+                decorationBox = { inner ->
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                        if (text.isEmpty()) Text(label, style = MaterialTheme.typography.bodyLarge, color = c.muted)
+                        inner()
+                    }
+                },
             )
         }
         if (text.isNotEmpty()) IconBtn(R.drawable.ic_close, stringResource(R.string.clear), { onFilter("") })
-    })
+    }
 }
 
 /** "Libretto holds 312 MB on this phone", with what is free. */
