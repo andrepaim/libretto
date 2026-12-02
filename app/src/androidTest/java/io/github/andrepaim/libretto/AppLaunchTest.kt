@@ -84,9 +84,26 @@ class AppLaunchTest {
             compose.waitUntilAtLeastOneExists(hasTestTag("home"), 5_000)
             // The player was started from the book page, so Home now has its mini player.
             compose.onNodeWithTag("mini-player").assertIsDisplayed()
-            // The book is playing: the Continue card offers Pause, not Resume.
+        }
+    }
+
+    /**
+     * While the book plays the Continue card offers Pause, not Resume, and Pause gives Resume back.
+     * It needs a stored place: without one there is no card (P3), and the stand-in player of these
+     * tests stores nothing at Play.
+     */
+    @Test fun theContinueCardOffersPauseWhileTheBookPlays() {
+        TestContainers.install(TestContainers.tinyPack, TestContainers.place(), onPhone = TestContainers.tinyOnPhone)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.waitUntilAtLeastOneExists(hasText("Part 1 · 1:41"), 10_000)
+            compose.onNodeWithText("Resume").performClick()
+            compose.waitUntilAtLeastOneExists(hasTestTag("player"), 5_000)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntilAtLeastOneExists(hasTestTag("home"), 5_000)
             compose.waitUntilAtLeastOneExists(hasText("Pause"), 5_000)
             compose.onAllNodesWithText("Resume").assertCountEquals(0)
+            compose.onNodeWithText("Pause").performClick()
+            compose.waitUntilAtLeastOneExists(hasText("Resume"), 5_000)
         }
     }
 }
