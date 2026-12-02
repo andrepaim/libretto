@@ -91,6 +91,8 @@ class PlaybackServiceTest {
         // Play: the state says playing, and the position moves on, into the second file. Android 15
         // gives audio focus only to an app the person can see ("blocked by hardening" otherwise),
         // so the app's activity is opened first, as it is when someone presses Play.
+        // The activity runs on a container with no book, so it loads nothing into the service.
+        io.github.andrepaim.libretto.TestContainers.install(io.github.andrepaim.libretto.TestContainers.noPack)
         val activity = ActivityScenario.launch(MainActivity::class.java)
         p.play()
         withTimeout(90_000) {

@@ -64,6 +64,7 @@ fun LibrettoApp(container: AppContainer) {
                     onRead = { open(Screen.Reader) },
                     onOpenPlayer = { open(Screen.Player) },
                     onTogglePlay = home::togglePlay,
+                    onDismissTrouble = home::dismissTrouble,
                 )
                 Screen.Book -> BookScreen(
                     state = book.state.collectAsStateWithLifecycle().value,
@@ -75,6 +76,7 @@ fun LibrettoApp(container: AppContainer) {
                         if (opensPlayer) open(Screen.Player)
                     },
                     onRead = { open(Screen.Reader) },
+                    onAction = book::act,
                 )
                 Screen.Player -> PlayerScreen(
                     state = player.state.collectAsStateWithLifecycle().value,
@@ -84,6 +86,7 @@ fun LibrettoApp(container: AppContainer) {
                     onForward30 = player::forward30,
                     onSeek = player::seekToFraction,
                     onReadAlong = { open(Screen.Reader) },
+                    actions = player.actions,
                 )
                 Screen.Reader -> ReaderScreen(
                     state = reader.state.collectAsStateWithLifecycle().value,

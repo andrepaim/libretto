@@ -28,6 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.andrepaim.libretto.R
+import io.github.andrepaim.libretto.data.PlaceTrouble
+import io.github.andrepaim.libretto.ui.components.TextAction
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.MiniPlayer
 import io.github.andrepaim.libretto.ui.Resume
@@ -35,6 +37,7 @@ import io.github.andrepaim.libretto.ui.icon
 import io.github.andrepaim.libretto.ui.label
 import io.github.andrepaim.libretto.ui.listeningText
 import io.github.andrepaim.libretto.ui.placeLines
+import io.github.andrepaim.libretto.ui.rememberNotificationAsk
 import libretto.core.ResumeButton
 import io.github.andrepaim.libretto.ui.components.ActionButton
 import io.github.andrepaim.libretto.ui.components.ActionKind
@@ -61,8 +64,10 @@ fun HomeScreen(
     onRead: () -> Unit,
     onOpenPlayer: () -> Unit,
     onTogglePlay: () -> Unit,
+    onDismissTrouble: () -> Unit = {},
 ) {
     val c = Libretto.colors
+    val ask = rememberNotificationAsk()
     Column(Modifier.fillMaxSize().background(c.bg).testTag("home")) {
         TopBar(title = null, navigation = {
             Text(stringResource(R.string.app_name), style = ReadingType.wordmark, modifier = Modifier.padding(start = 12.dp))
@@ -77,8 +82,10 @@ fun HomeScreen(
                     NoticeCard(stringResource(R.string.unreadable_title), state.reason, Modifier.padding(16.dp, 4.dp))
                 }
                 is HomeUiState.Ready -> {
+                    // A stored place that could not be read is said once, plainly.
+                    state.trouble?.let { trouble -> item { TroubleCard(trouble, onDismissTrouble) } }
                     if (state.resume != null) {
-                        item { ContinueCard(state.book, state.readBy, state.resume, onOpenBook, onResume, onRead) }
+                        item { ContinueCard(state.book, state.readBy, state.resume, onOpenBook, { ask(onResume) }, onRead) }
                     }
                     item { Shelf(state.book, onOpenBook) }
                 }
@@ -127,6 +134,30 @@ private fun ContinueCard(book: BookCard, readBy: String?, resume: Resume, onOpen
                 resume.onePlace -> ActionButton(stringResource(R.string.read), R.drawable.ic_book, ActionKind.Neutral, onRead, m)
             }
         }
+    }
+}
+
+@Composable
+private fun TroubleCard(trouble: PlaceTrouble, onDismiss: () -> Unit) {
+    val c = Libretto.colors
+    Column(
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.s1)
+            .padding(start = 14.dp, end = 6.dp, top = 14.dp, bottom = 4.dp).testTag("place-trouble"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val notSaved = trouble == PlaceTrouble.NOT_SAVED
+        Text(stringResource(if (notSaved) R.string.trouble_not_saved_title else R.string.trouble_title), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(
+                when (trouble) {
+                    PlaceTrouble.REFUSED -> R.string.trouble_refused
+                    PlaceTrouble.UNREADABLE -> R.string.trouble_unreadable
+                    PlaceTrouble.NOT_SAVED -> R.string.trouble_not_saved
+                },
+            ),
+            style = MaterialTheme.typography.bodyMedium, color = c.muted, modifier = Modifier.padding(end = 8.dp),
+        )
+        TextAction(stringResource(R.string.ok), onDismiss, Modifier.align(Alignment.End))
     }
 }
 

@@ -65,7 +65,7 @@ class ReaderTest {
 
     private class Rig(onPhone: List<LocalFile?>) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val books = BundledBookRepository(TestContainers.tinyPack, SimulatedDownloads(scope, onPhone = onPhone), scope)
+        val books = BundledBookRepository(io.github.andrepaim.libretto.data.BookSource.once(TestContainers.tinyPack, Dispatchers.IO), SimulatedDownloads(scope, onPhone = onPhone), scope)
         val player = RecordingPlayer()
         val vm = ReaderViewModel(books, player, InMemoryPositionStore())
     }

@@ -58,6 +58,17 @@ object TestContainers {
             downloads = SimulatedDownloads(scope, stepMs = downloadStepMs, onPhone = onPhone),
         )
         ApplicationProvider.getApplicationContext<LibrettoApplication>().container = container
+        grantNotifications()
         return container
+    }
+
+    /**
+     * Android 13+: the app asks for the notification permission the first time a download or
+     * playback needs it. The tests grant it first, so that no system dialog covers the screens.
+     */
+    fun grantNotifications() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.uiAutomation.grantRuntimePermission(instrumentation.targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
     }
 }

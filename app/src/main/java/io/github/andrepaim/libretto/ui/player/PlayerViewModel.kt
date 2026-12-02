@@ -123,4 +123,12 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
 
     /** "Download" on a part that is not on the phone: the whole book's download, which fetches what is missing. */
     fun download() = books.startDownload()
+
+    /** What the screen's sheet, notices and issue line call. */
+    val actions = PlayerActions(
+        onSpeed = ::setSpeed, onSkipNotices = ::setSkipNotices, onPlaySkipped = ::playSkipped,
+        onPlayLastReadAloud = ::playLastReadAloud, onDismissNotice = ::dismissNotice,
+        onSleepAfter = ::sleepAfter, onSleepAtEndOfChapter = ::sleepAtEndOfChapter,
+        onExtendSleep = ::extendSleep, onCancelSleep = ::cancelSleep, onDownload = ::download,
+    )
 }
