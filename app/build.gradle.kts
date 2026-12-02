@@ -45,6 +45,8 @@ android {
 
     // The tiny pack written for the tests is also an asset of the instrumented tests' own APK.
     sourceSets.getByName("androidTest").assets.srcDir("src/test/resources")
+    // The shared catalog fixtures (testdata/catalog/), read in place, for the catalog's device tests.
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("testdata/catalog"))
 
     buildFeatures { compose = true }
     compileOptions {

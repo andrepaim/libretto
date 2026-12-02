@@ -1,0 +1,84 @@
+package io.github.andrepaim.libretto.catalog
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import libretto.core.catalog.CatalogFilter
+import libretto.core.catalog.CatalogKeeper
+import libretto.core.catalog.Selection
+import libretto.core.catalog.TakeInResult
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.InputStream
+
+/**
+ * The catalog on Android itself: the shared fixtures of testdata/catalog/ (assets of the test APK)
+ * taken in, searched with and without accents, switched, and a damaged one refused, in the app's
+ * own files folder, the memory map and the zlib of the platform.
+ */
+@RunWith(AndroidJUnit4::class)
+class CatalogDeviceTest {
+    private val testAssets = InstrumentationRegistry.getInstrumentation().context.assets
+    private val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "catalog-device-test").apply { deleteRecursively() }
+
+    @After fun tidy() { dir.deleteRecursively() }
+
+    private fun bytes(path: String) = testAssets.open(path).use { it.readBytes() }
+    private val full get() = bytes("one-file/catalog.json")
+    private val prepared get() = bytes("prepared/catalog.json")
+    private fun newer(b: ByteArray) = String(b).replace("\"catalog_date\":\"2026-11-30\"", "\"catalog_date\":\"2027-01-15\"").toByteArray()
+
+    @Test fun aCatalogIsTakenInAndSearchedWithOrWithoutAccents() {
+        val k = CatalogKeeper(dir)
+        assertTrue(k.takeIn { full.inputStream() } is TakeInResult.Taken)
+        val c = k.open()!!
+        assertEquals(listOf(2, 3, 4, 5), c.search("ivan").works.map { it.leadRecordingId })
+        assertEquals(listOf(2, 3, 4, 5), c.search("IVÁN").works.map { it.leadRecordingId })
+        assertEquals(listOf(5), c.search("крок").works.map { it.leadRecordingId })
+        assertEquals(listOf(1, 7), c.search("quiet garden").works.single().recordingIds)
+        assertEquals(listOf(5), c.search("", CatalogFilter(languages = setOf("Russian"))).works.map { it.leadRecordingId })
+        assertEquals(3, c.recording(1)!!.files!!.size)
+        assertFalse(8 in c)
+    }
+
+    @Test fun aNewerCatalogIsSwitchedToAndADamagedOneChangesNothing() {
+        val k = CatalogKeeper(dir)
+        k.takeIn { full.inputStream() }
+        val old = k.open()!!
+        val damaged = newer(full).let { it.copyOf(it.size / 2) }
+        assertTrue(k.takeIn { damaged.inputStream() } is TakeInResult.Refused)
+        assertEquals("2026-11-30", k.open()!!.header.catalogDate)
+        assertTrue(k.takeIn { newer(full).inputStream() } is TakeInResult.Taken)
+        assertEquals("2027-01-15", k.open()!!.header.catalogDate)
+        assertEquals(listOf(2, 3, 4, 5), old.search("ivan").works.map { it.leadRecordingId })
+        assertEquals(1, dir.list()!!.count { it.endsWith(".lbcat") })
+    }
+
+    @Test fun theFirstLaunchTakesInTheSmallCatalogThenTheLargeOne() {
+        val bundled = object : BundledCatalogs {
+            override fun open(name: String): InputStream? = when (name) {
+                BundledCatalogs.PREPARED -> prepared.inputStream()
+                BundledCatalogs.ALL -> full.inputStream()
+                else -> null
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val app = AppCatalog(CatalogKeeper(dir), bundled, scope)
+            runBlocking { app.start().join() }
+            assertEquals(Selection.ALL, app.catalog.value!!.header.selection)
+            assertEquals(CatalogStatus.Ready, app.status.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+}
