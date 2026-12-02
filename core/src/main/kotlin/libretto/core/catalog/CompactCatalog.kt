@@ -1,0 +1,623 @@
+package libretto.core.catalog
+
+import libretto.core.JsonException
+import libretto.core.JsonReader
+import libretto.core.JsonValue
+import libretto.importer.Norm
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.util.zip.Deflater
+import java.util.zip.Inflater
+
+/**
+ * The phone's own copy of a catalog: one compact file (docs/formats.md section 16), written once
+ * when a catalog is taken in and then only read, through a memory map. Opening it reads a few
+ * whole numbers per recording; a search reads the word list and the lists of recordings each word
+ * is in, straight from the map, and decodes only the results it returns. Plain Kotlin and
+ * `java.nio`, so it is the same code and the same file on a desktop and on Android.
+ */
+class CompactCatalog private constructor(private val file: File, private val buf: ByteBuffer) : Catalog {
+    class DamagedException(message: String) : IOException(message)
+
+    companion object {
+        const val VERSION = 1
+        private val MAGIC = byteArrayOf('L'.b, 'B'.b, 'C'.b, 'A'.b, 'T'.b, 0, 0, VERSION.toByte())
+        private val END = "LBCATEND".toByteArray(Charsets.US_ASCII)
+        private const val SECTIONS = 8 // fixed, lists, strings, authors, terms, postings, header, end
+        private const val FOOTER = SECTIONS * 8 + 8
+
+        private const val READ_ALONG = 1
+        private const val TRANSCRIPT = 2
+        private const val TEXT = 4
+        private const val ONE_READER = 8
+
+        private val NOT_A_PERSON = setOf("various", "anonymous", "unknown")
+
+        private val Char.b get() = code.toByte()
+
+        /**
+         * Reads and checks the catalog in [stream] and writes it to [file]. On a refusal, or if
+         * anything fails, [file] does not exist afterwards; it is complete and flushed to the disk
+         * once this returns [CatalogReadResult.Read].
+         */
+        fun build(stream: InputStream, file: File, maxProblems: Int = 20): CatalogReadResult {
+            file.delete()
+            var ok = false
+            try {
+                val writer = Writer(file)
+                writer.use { w ->
+                    val result = CatalogReader.read(stream, w, maxProblems)
+                    if (result is CatalogReadResult.Read) {
+                        w.finish(result.header)
+                        ok = true
+                    }
+                    return result
+                }
+            } finally {
+                if (!ok) file.delete()
+            }
+        }
+
+        /** Opens a file [build] wrote; [DamagedException] when it is not one, or is cut short. */
+        fun open(file: File): CompactCatalog {
+            val buf = try {
+                RandomAccessFile(file, "r").use { raf ->
+                    val size = raf.length()
+                    if (size < MAGIC.size + FOOTER || size > Int.MAX_VALUE) throw DamagedException("$file is not a catalog file of this app")
+                    raf.channel.map(FileChannel.MapMode.READ_ONLY, 0, size)
+                }
+            } catch (e: DamagedException) {
+                throw e
+            } catch (e: IOException) {
+                throw DamagedException("$file cannot be read: ${e.message}")
+            }
+            for (i in MAGIC.indices) if (buf.get(i) != MAGIC[i]) throw DamagedException("$file is not a catalog file of version $VERSION")
+            val endAt = buf.capacity() - END.size
+            for (i in END.indices) if (buf.get(endAt + i) != END[i]) throw DamagedException("$file is cut short")
+            return try {
+                CompactCatalog(file, buf)
+            } catch (e: RuntimeException) {
+                throw DamagedException("$file is damaged: $e")
+            }
+        }
+    }
+
+    // --- what open reads ---------------------------------------------------------------------
+
+    private val section = IntArray(SECTIONS) { buf.getLong(buf.capacity() - FOOTER + it * 8).toInt() }
+    private val n: Int
+    private val ids: IntArray
+    private val ranks: IntArray
+    private val works: IntArray
+    private val seconds: IntArray
+    private val langs: IntArray
+    private val flags: IntArray
+    private val recordAt: IntArray
+    private val genreStart: IntArray
+    private val genreList: IntArray
+    private val authorStart: IntArray
+    private val authorList: IntArray
+    private val languageNames: List<String>
+    private val genreNames: List<String>
+    private val termCount: Int
+    private val termOffsetsAt: Int
+    private val postOffsetsAt: Int
+    private val termBytesAt: Int
+    private val postingsAt: Int
+    override val header: CatalogHeader
+
+    /** Recording numbers (positions in id order) in rank order, and each one's work as a dense number. */
+    private val byRank: IntArray
+    private val workOf: IntArray
+    private val workStart: IntArray
+    private val workMembers: IntArray
+
+    init {
+        for (i in 1 until SECTIONS) require(section[i] >= section[i - 1] && section[i] <= buf.capacity() - FOOTER) { "sections out of order" }
+        var p = section[0]
+        n = buf.getInt(p); p += 4
+        fun ints(count: Int): IntArray = IntArray(count).also { a -> buf.duplicate().apply { position(p) }.asIntBuffer().get(a); p += 4 * count }
+        ids = ints(n); ranks = ints(n); works = ints(n); seconds = ints(n); langs = ints(n); flags = ints(n); recordAt = ints(n + 1)
+        genreStart = ints(n + 1); genreList = ints(genreStart[n])
+        authorStart = ints(n + 1); authorList = ints(authorStart[n])
+        p = section[2]
+        fun strings(): List<String> {
+            val count = buf.getInt(p); p += 4
+            return List(count) { val len = buf.getInt(p); p += 4; utf8(p, len).also { p += len } }
+        }
+        languageNames = strings()
+        genreNames = strings()
+        p = section[4]
+        termCount = buf.getInt(p)
+        termOffsetsAt = p + 4
+        postOffsetsAt = termOffsetsAt + 4 * (termCount + 1)
+        termBytesAt = postOffsetsAt + 4 * (termCount + 1)
+        postingsAt = section[5]
+        header = readHeader(utf8(section[6], section[7] - section[6]))
+        require(header.recordings == n) { "the header counts ${header.recordings} recordings, the file holds $n" }
+
+        val order = LongArray(n) { (ranks[it].toLong() shl 32) or it.toLong() }
+        order.sort()
+        byRank = IntArray(n) { order[it].toInt() }
+        val dense = HashMap<Int, Int>()
+        workOf = IntArray(n)
+        for (s in byRank) workOf[s] = dense.getOrPut(works[s]) { dense.size }
+        val w = dense.size
+        workStart = IntArray(w + 1)
+        for (s in 0 until n) workStart[workOf[s] + 1]++
+        for (i in 0 until w) workStart[i + 1] += workStart[i]
+        val fill = workStart.copyOf(w)
+        workMembers = IntArray(n)
+        for (s in byRank) workMembers[fill[workOf[s]]++] = s
+    }
+
+    override fun close() {
+        // A memory map is released when it is no longer reachable; nothing else is held open.
+    }
+
+    // --- search ------------------------------------------------------------------------------
+
+    override fun search(query: String, filter: CatalogFilter, limit: Int): SearchResult {
+        val words = Norm.words(query).distinct()
+        var inNames: LongArray? = null
+        var inAny: LongArray? = null
+        for (word in words) {
+            val (names, any) = termBits(word)
+            inNames = inNames?.also { and(it, names) } ?: names
+            inAny = inAny?.also { and(it, any) } ?: any
+        }
+        val pass = Pass(filter)
+        val matched = LongArray((n + 63) / 64)
+        val workTier = ByteArray(workStart.size - 1)
+        val order = IntList(64)
+        var recordings = 0
+        for (s in byRank) {
+            if (inAny != null && !bit(inAny, s)) continue
+            if (!pass.passes(s)) continue
+            matched[s ushr 6] = matched[s ushr 6] or (1L shl s)
+            recordings++
+            val w = workOf[s]
+            if (workTier[w].toInt() == 0 && (inNames == null || bit(inNames, s))) { workTier[w] = 1; order.add(w) }
+        }
+        for (s in byRank) {
+            if (!bit(matched, s)) continue
+            val w = workOf[s]
+            if (workTier[w].toInt() == 0) { workTier[w] = 2; order.add(w) }
+        }
+        val shown = minOf(limit, order.size)
+        val results = ArrayList<WorkResult>(shown)
+        for (i in 0 until shown) results += summary(order[i], matched)
+        return SearchResult(results, order.size, recordings)
+    }
+
+    private fun summary(w: Int, matched: LongArray): WorkResult {
+        val ids = ArrayList<Int>(2)
+        var lead = -1
+        var shortest = Int.MAX_VALUE
+        var longest = 0
+        var f = 0
+        for (i in workStart[w] until workStart[w + 1]) {
+            val s = workMembers[i]
+            if (!bit(matched, s)) continue
+            if (lead < 0) lead = s
+            ids += this.ids[s]
+            shortest = minOf(shortest, seconds[s])
+            longest = maxOf(longest, seconds[s])
+            f = f or flags[s]
+        }
+        val (title, authors) = readSummary(lead)
+        return WorkResult(
+            this.ids[lead], title, authors, languageNames[langs[lead]], ids, workStart[w + 1] - workStart[w], shortest, longest,
+            Offers(f and READ_ALONG != 0, f and TRANSCRIPT != 0, f and TEXT != 0),
+        )
+    }
+
+    private inner class Pass(val filter: CatalogFilter) {
+        private val languages = filter.languages.mapNotNull { languageNames.indexOf(it).takeIf { i -> i >= 0 } }.toSet()
+        private val genres = filter.genres.mapNotNull { genreNames.indexOf(it).takeIf { i -> i >= 0 } }.toSet()
+        private val never = (filter.languages.isNotEmpty() && languages.isEmpty()) || (filter.genres.isNotEmpty() && genres.isEmpty())
+
+        fun passes(s: Int): Boolean {
+            if (never) return false
+            if (languages.isNotEmpty() && langs[s] !in languages) return false
+            if (!filter.passesLength(seconds[s])) return false
+            if (filter.offers.isNotEmpty() && !filter.passesOffers(offers(s))) return false
+            if (genres.isNotEmpty() && (genreStart[s] until genreStart[s + 1]).none { genreList[it] in genres }) return false
+            if (filter.authorIds.isNotEmpty() && (authorStart[s] until authorStart[s + 1]).none { authorList[it] in filter.authorIds }) return false
+            return true
+        }
+    }
+
+    private fun offers(s: Int) = Offers(flags[s] and READ_ALONG != 0, flags[s] and TRANSCRIPT != 0, flags[s] and TEXT != 0)
+
+    /** The recordings with a word beginning with [prefix]: in a name or title, and anywhere. */
+    private fun termBits(prefix: String): Pair<LongArray, LongArray> {
+        val names = LongArray((n + 63) / 64)
+        val any = LongArray((n + 63) / 64)
+        val key = prefix.toByteArray(Charsets.UTF_8)
+        var t = lowerBound(key)
+        while (t < termCount && startsWith(t, key)) {
+            var p = postingsAt + buf.getInt(postOffsetsAt + 4 * t)
+            for (field in 0..1) {
+                var count = 0
+                var shift = 0
+                while (true) { val b = buf.get(p++).toInt(); count = count or ((b and 0x7f) shl shift); if (b >= 0) break; shift += 7 }
+                var s = -1
+                repeat(count) {
+                    var d = 0
+                    var sh = 0
+                    while (true) { val b = buf.get(p++).toInt(); d = d or ((b and 0x7f) shl sh); if (b >= 0) break; sh += 7 }
+                    s += d
+                    val m = 1L shl s
+                    any[s ushr 6] = any[s ushr 6] or m
+                    if (field == 0) names[s ushr 6] = names[s ushr 6] or m
+                }
+            }
+            t++
+        }
+        return names to any
+    }
+
+    private fun termStart(t: Int) = buf.getInt(termOffsetsAt + 4 * t)
+
+    /** Compares term [t] with [key], as unsigned bytes. */
+    private fun compare(t: Int, key: ByteArray): Int {
+        val a = termBytesAt + termStart(t)
+        val len = termStart(t + 1) - termStart(t)
+        val m = minOf(len, key.size)
+        for (i in 0 until m) {
+            val x = buf.get(a + i).toInt() and 0xff
+            val y = key[i].toInt() and 0xff
+            if (x != y) return x - y
+        }
+        return len - key.size
+    }
+
+    private fun startsWith(t: Int, key: ByteArray): Boolean {
+        val a = termBytesAt + termStart(t)
+        if (termStart(t + 1) - termStart(t) < key.size) return false
+        for (i in key.indices) if (buf.get(a + i) != key[i]) return false
+        return true
+    }
+
+    private fun lowerBound(key: ByteArray): Int {
+        var lo = 0
+        var hi = termCount
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (compare(mid, key) < 0) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    // --- lookups -----------------------------------------------------------------------------
+
+    private fun seqOf(id: Int): Int = java.util.Arrays.binarySearch(ids, id)
+
+    override fun contains(id: Int): Boolean = seqOf(id) >= 0
+
+    override fun recording(id: Int): CatalogRecording? {
+        val s = seqOf(id)
+        return if (s < 0) null else detail(s)
+    }
+
+    override fun work(recordingId: Int): List<CatalogRecording>? {
+        val s = seqOf(recordingId)
+        if (s < 0) return null
+        val w = workOf[s]
+        return (workStart[w] until workStart[w + 1]).map { detail(workMembers[it]) }
+    }
+
+    override fun languages(): List<Facet> = facets(languageNames.size, { s -> intArrayOf(langs[s]) }, languageNames)
+
+    override fun genres(): List<Facet> = facets(genreNames.size, { s -> genreList.copyOfRange(genreStart[s], genreStart[s + 1]) }, genreNames)
+
+    private fun facets(size: Int, of: (Int) -> IntArray, names: List<String>): List<Facet> {
+        val recordings = IntArray(size)
+        val works = IntArray(size)
+        val seen = HashSet<Long>()
+        for (s in 0 until n) for (v in of(s)) {
+            recordings[v]++
+            if (seen.add((v.toLong() shl 32) or workOf[s].toLong())) works[v]++
+        }
+        return (0 until size).map { Facet(names[it], recordings[it], works[it]) }
+            .sortedWith(compareByDescending<Facet> { it.recordings }.thenBy { it.name })
+    }
+
+    override fun authors(limit: Int): List<AuthorFacet> {
+        var p = section[3]
+        val count = buf.getInt(p); p += 4
+        val out = ArrayList<AuthorFacet>(minOf(limit, count))
+        for (i in 0 until minOf(limit, count)) {
+            val id = buf.getInt(p); val recs = buf.getInt(p + 4); val ws = buf.getInt(p + 8); p += 12
+            val firstLen = buf.getInt(p); p += 4
+            val first = utf8(p, firstLen); p += firstLen
+            val lastLen = buf.getInt(p); p += 4
+            val last = utf8(p, lastLen); p += lastLen
+            out += AuthorFacet(id, AuthorName(id, first, last), recs, ws)
+        }
+        return out
+    }
+
+    private fun readSummary(s: Int): Pair<String, List<AuthorName>> {
+        val r = Cursor(recordAt[s])
+        r.varint() // the summary's length
+        val title = r.string()
+        val authors = List(r.varint()) {
+            val id = r.varint() - 1
+            AuthorName(if (id < 0) null else id, r.string(), r.string())
+        }
+        return title to authors
+    }
+
+    private fun detail(s: Int): CatalogRecording {
+        val r = Cursor(recordAt[s])
+        val summaryLength = r.varint()
+        r.p += summaryLength
+        val len = r.varint()
+        val packed = ByteArray(len).also { buf.duplicate().apply { position(r.p) }.get(it) }
+        val inflater = Inflater()
+        val json = try {
+            inflater.setInput(packed)
+            val out = ByteArrayOutputStream(len * 4)
+            val chunk = ByteArray(16 * 1024)
+            while (!inflater.finished()) {
+                val k = inflater.inflate(chunk)
+                if (k == 0 && (inflater.needsInput() || inflater.needsDictionary())) throw DamagedException("$file: recording ${ids[s]} is cut short")
+                out.write(chunk, 0, k)
+            }
+            out.toString("UTF-8")
+        } finally {
+            inflater.end()
+        }
+        val value = try { JsonReader.fromString(json).readValue() } catch (e: JsonException) { throw DamagedException("$file: recording ${ids[s]}: ${e.message}") }
+        val problems = Problems(5)
+        return try { CatalogReader.recording(value, null, problems) } catch (e: Full) { null }
+            ?: throw DamagedException("$file: recording ${ids[s]}: ${problems.list}")
+    }
+
+    private inner class Cursor(var p: Int) {
+        fun varint(): Int {
+            var v = 0
+            var shift = 0
+            while (true) { val b = buf.get(p++).toInt(); v = v or ((b and 0x7f) shl shift); if (b >= 0) return v; shift += 7 }
+        }
+
+        fun string(): String { val len = varint(); return utf8(p, len).also { p += len } }
+    }
+
+    private fun utf8(at: Int, len: Int): String {
+        val bytes = ByteArray(len)
+        buf.duplicate().apply { position(at) }.get(bytes)
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun readHeader(json: String): CatalogHeader {
+        val o = JsonReader.fromString(json).readValue() as JsonValue.Obj
+        fun s(name: String, from: JsonValue.Obj = o) = (from[name] as JsonValue.Str).value
+        fun i(name: String, from: JsonValue.Obj = o) = (from[name] as JsonValue.Num).long.toInt()
+        val tool = o["tool"] as JsonValue.Obj
+        val rights = o["rights"] as JsonValue.Obj
+        val left = o["left_out"] as JsonValue.Obj
+        return CatalogHeader(
+            CatalogShape.entries.first { it.kind == s("kind") }, s("catalog_date"), s("copy_sha256"), s("downloads_read_at"),
+            s("name", tool), s("version", tool), Selection.entries.first { it.value == s("selection") },
+            RightsRule(s("rule", rights), (rights["term_years"] as? JsonValue.Num)?.long?.toInt(), (rights["year"] as? JsonValue.Num)?.long?.toInt()),
+            i("no_audio", left), i("rights", left), i("recordings"),
+        )
+    }
+
+    private fun bit(a: LongArray, s: Int) = (a[s ushr 6] ushr s) and 1L != 0L
+
+    private fun and(into: LongArray, other: LongArray) { for (i in into.indices) into[i] = into[i] and other[i] }
+
+    // --- writing -----------------------------------------------------------------------------
+
+    private class Counting(val out: OutputStream) : OutputStream() {
+        var count = 0L
+        override fun write(b: Int) { out.write(b); count++ }
+        override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); count += len }
+        override fun flush() = out.flush()
+        override fun close() = out.close()
+    }
+
+    private class AuthorAcc(val first: String, val last: String, var bestRank: Int) {
+        var recordings = 0
+        val works = HashSet<Int>()
+    }
+
+    private class Writer(file: File) : CatalogSink, AutoCloseable {
+        private val fos = FileOutputStream(file)
+        private val counting = Counting(BufferedOutputStream(fos, 1 shl 16))
+        private val out = DataOutputStream(counting)
+        private val ids = IntList(); private val ranks = IntList(); private val works = IntList(); private val seconds = IntList()
+        private val langs = IntList(); private val flags = IntList(); private val recordAt = IntList()
+        private val genreStart = IntList().apply { add(0) }; private val genreList = IntList()
+        private val authorStart = IntList().apply { add(0) }; private val authorList = IntList()
+        private val languages = LinkedHashMap<String, Int>()
+        private val genres = LinkedHashMap<String, Int>()
+        private val terms = HashMap<String, Int>()
+        private val termList = ArrayList<String>()
+        private var postings = LongArray(1 shl 16)
+        private var postingCount = 0
+        private val authors = HashMap<Int, AuthorAcc>()
+        private val deflater = Deflater(Deflater.DEFAULT_COMPRESSION)
+        private val chunk = ByteArray(16 * 1024)
+        private val nameTerms = HashSet<Int>()
+        private val descTerms = HashSet<Int>()
+
+        init { out.write(MAGIC) }
+
+        private fun pos(): Int {
+            val p = counting.count
+            if (p > Int.MAX_VALUE - (1 shl 20)) throw IOException("The catalog is too large for this app's file")
+            return p.toInt()
+        }
+
+        override fun recording(recording: CatalogRecording) {
+            val r = recording
+            val seq = ids.size
+            recordAt.add(pos())
+            val summary = ByteArrayOutputStream(64)
+            string(summary, r.title)
+            varint(summary, r.authors.size)
+            for (a in r.authors) { varint(summary, (a.id ?: -1) + 1); string(summary, a.firstName); string(summary, a.lastName) }
+            val detail = deflate(CatalogJson.recording(r).toByteArray(Charsets.UTF_8))
+            varint(out, summary.size()); summary.writeTo(out)
+            varint(out, detail.size()); detail.writeTo(out)
+
+            ids.add(r.id); ranks.add(r.rank); works.add(r.work); seconds.add(r.seconds)
+            langs.add(languages.getOrPut(r.language) { languages.size })
+            flags.add((if (r.offers.readAlong) READ_ALONG else 0) or (if (r.offers.transcript) TRANSCRIPT else 0) or
+                (if (r.offers.text) TEXT else 0) or (if (r.oneReader) ONE_READER else 0))
+            for (g in r.genres) genreList.add(genres.getOrPut(g) { genres.size })
+            genreStart.add(genreList.size)
+            for (a in r.authors) {
+                val id = a.id ?: continue
+                authorList.add(id)
+                if (a.displayName.lowercase() in NOT_A_PERSON) continue
+                val acc = authors.getOrPut(id) { AuthorAcc(a.firstName, a.lastName, r.rank) }
+                acc.bestRank = minOf(acc.bestRank, r.rank)
+                acc.recordings++
+                acc.works += r.work
+            }
+            authorStart.add(authorList.size)
+
+            nameTerms.clear(); descTerms.clear()
+            val names = StringBuilder(r.title)
+            for (p in r.authors) names.append(' ').append(p.firstName).append(' ').append(p.lastName)
+            for (p in r.translators) names.append(' ').append(p.firstName).append(' ').append(p.lastName)
+            for (w in Norm.words(names.toString())) {
+                val t = term(w)
+                if (nameTerms.add(t)) posting(t, seq, 0)
+            }
+            for (w in Norm.words(r.description)) {
+                val t = term(w)
+                if (t !in nameTerms && descTerms.add(t)) posting(t, seq, 1)
+            }
+        }
+
+        private fun term(w: String): Int = terms.getOrPut(w) { termList.add(w); termList.size - 1 }
+
+        private fun posting(term: Int, seq: Int, field: Int) {
+            if (postingCount == postings.size) postings = postings.copyOf(postingCount * 2)
+            postings[postingCount++] = (term.toLong() shl 32) or (seq.toLong() shl 1) or field.toLong()
+        }
+
+        private fun deflate(bytes: ByteArray): ByteArrayOutputStream {
+            deflater.reset()
+            deflater.setInput(bytes)
+            deflater.finish()
+            val o = ByteArrayOutputStream(bytes.size / 3 + 16)
+            while (!deflater.finished()) { val k = deflater.deflate(chunk); o.write(chunk, 0, k) }
+            return o
+        }
+
+        fun finish(header: CatalogHeader) {
+            val n = ids.size
+            recordAt.add(pos())
+            val section = LongArray(SECTIONS)
+            // fixed arrays and lists
+            section[0] = pos().toLong()
+            out.writeInt(n)
+            for (list in listOf(ids, ranks, works, seconds, langs, flags, recordAt, genreStart)) ints(list)
+            ints(genreList); ints(authorStart); ints(authorList)
+            section[1] = pos().toLong()
+            section[2] = pos().toLong()
+            for (names in listOf(languages.keys, genres.keys)) {
+                out.writeInt(names.size)
+                for (s in names) { val b = s.toByteArray(Charsets.UTF_8); out.writeInt(b.size); out.write(b) }
+            }
+            // authors, by the rank of their best recording
+            section[3] = pos().toLong()
+            val sorted = authors.entries.sortedWith(compareBy({ it.value.bestRank }, { it.key }))
+            out.writeInt(sorted.size)
+            for ((id, a) in sorted) {
+                out.writeInt(id); out.writeInt(a.recordings); out.writeInt(a.works.size)
+                for (s in listOf(a.first, a.last)) { val b = s.toByteArray(Charsets.UTF_8); out.writeInt(b.size); out.write(b) }
+            }
+            // terms, in the order of their UTF-8 bytes, and their recordings
+            section[4] = pos().toLong()
+            val bytes = termList.map { it.toByteArray(Charsets.UTF_8) }
+            val order = (0 until termList.size).sortedWith { a, b -> compareBytes(bytes[a], bytes[b]) }
+            val place = IntArray(order.size).also { for ((i, t) in order.withIndex()) it[t] = i }
+            val keys = postings.copyOf(postingCount)
+            for (i in keys.indices) keys[i] = (place[(keys[i] ushr 32).toInt()].toLong() shl 32) or (keys[i] and 0xffffffffL)
+            keys.sort()
+            val blob = ByteArrayOutputStream(postingCount * 2)
+            val postAt = IntArray(order.size + 1)
+            var k = 0
+            val namesList = IntList(256)
+            val descList = IntList(256)
+            for (t in order.indices) {
+                postAt[t] = blob.size()
+                val first = k
+                while (k < keys.size && (keys[k] ushr 32).toInt() == t) k++
+                namesList.clear(); descList.clear()
+                for (i in first until k) {
+                    val seq = ((keys[i] and 0xffffffffL) ushr 1).toInt()
+                    if (keys[i] and 1L == 0L) namesList.add(seq) else descList.add(seq)
+                }
+                for (list in listOf(namesList, descList)) {
+                    varint(blob, list.size)
+                    var last = -1
+                    for (i in 0 until list.size) { varint(blob, list[i] - last); last = list[i] }
+                }
+            }
+            postAt[order.size] = blob.size()
+            out.writeInt(order.size)
+            var at = 0
+            out.writeInt(0)
+            for (t in order) { at += bytes[t].size; out.writeInt(at) }
+            for (p in postAt) out.writeInt(p)
+            for (t in order) out.write(bytes[t])
+            section[5] = pos().toLong()
+            blob.writeTo(out)
+            section[6] = pos().toLong()
+            out.write(CatalogJson.header(header).toByteArray(Charsets.UTF_8))
+            section[7] = pos().toLong()
+            for (s in section) out.writeLong(s)
+            out.write(END)
+            out.flush()
+            fos.fd.sync()
+        }
+
+        private fun ints(list: IntList) { for (i in 0 until list.size) out.writeInt(list[i]) }
+
+        override fun close() {
+            deflater.end()
+            out.close()
+        }
+    }
+}
+
+private fun compareBytes(a: ByteArray, b: ByteArray): Int {
+    val m = minOf(a.size, b.size)
+    for (i in 0 until m) {
+        val x = a[i].toInt() and 0xff
+        val y = b[i].toInt() and 0xff
+        if (x != y) return x - y
+    }
+    return a.size - b.size
+}
+
+private fun varint(out: OutputStream, value: Int) {
+    var v = value
+    while (v and 0x7f.inv() != 0) { out.write((v and 0x7f) or 0x80); v = v ushr 7 }
+    out.write(v)
+}
+
+private fun string(out: OutputStream, s: String) {
+    val b = s.toByteArray(Charsets.UTF_8)
+    varint(out, b.size)
+    out.write(b)
+}

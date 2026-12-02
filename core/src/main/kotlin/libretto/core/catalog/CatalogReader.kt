@@ -423,6 +423,7 @@ internal class IntList(capacity: Int = 1024) {
         a[size++] = v
     }
     operator fun get(i: Int) = a[i]
+    fun clear() { size = 0 }
     fun toArray(): IntArray = a.copyOf(size)
 }
 

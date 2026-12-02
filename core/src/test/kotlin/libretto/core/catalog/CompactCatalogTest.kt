@@ -1,0 +1,192 @@
+package libretto.core.catalog
+
+import libretto.core.JsonValue
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/** Search, shelves and lookups over the shared fixture, kept in the phone's own compact file. */
+class CompactCatalogTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val opened = ArrayList<Catalog>()
+
+    @After fun close() = opened.forEach { it.close() }
+
+    private fun open(source: File = CatalogFixtures.oneFile): Catalog = open(source.readBytes())
+
+    private fun open(bytes: ByteArray): Catalog {
+        val file = File(tmp.root, "c${opened.size}.lbcat")
+        val result = CompactCatalog.build(bytes.inputStream(), file)
+        check(result is CatalogReadResult.Read) { "refused: $result" }
+        return CompactCatalog.open(file).also { opened += it }
+    }
+
+    private fun Catalog.leads(query: String, filter: CatalogFilter = CatalogFilter.NONE) = search(query, filter).works.map { it.leadRecordingId }
+
+    @Test fun theHeaderIsKept() {
+        val c = open()
+        assertEquals("2026-11-30", c.header.catalogDate)
+        assertEquals(Selection.ALL, c.header.selection)
+        assertEquals(8, c.header.recordings)
+    }
+
+    @Test fun namesAreFoundWithOrWithoutAccentsAndInAnyCase() {
+        val c = open()
+        val expected = listOf(2, 3, 4, 5)
+        assertEquals(expected, c.leads("ivan"))
+        assertEquals(expected, c.leads("Iván"))
+        assertEquals(expected, c.leads("IVAN"))
+        assertEquals(expected, c.leads("  novelist "))
+    }
+
+    @Test fun eachWordMatchesTheBeginningOfAWord() {
+        val c = open()
+        assertEquals(listOf(2, 3, 4), c.leads("cro"))
+        assertEquals(listOf(2, 3, 4), c.leads("Crocodile"))
+        assertEquals(listOf(5), c.leads("крок"))
+        assertEquals(emptyList<Int>(), c.leads("odile"))
+    }
+
+    @Test fun severalWordsMustAllMatchOneRecording() {
+        val c = open()
+        assertEquals(listOf(2, 3, 4), c.leads("ivan crocodile"))
+        assertEquals(listOf(2, 3, 4), c.leads("crocodile, ivan!"))
+        assertEquals(emptyList<Int>(), c.leads("ann sea"))
+    }
+
+    @Test fun theDescriptionIsSearchedToo() {
+        val c = open()
+        assertEquals(listOf(9), c.leads("sitting"))
+        assertEquals(listOf(1), c.leads("girl key"))
+    }
+
+    @Test fun worksMatchedByTitleOrNameComeBeforeThoseMatchedOnlyByTheirDescription() {
+        val tree = CatalogFixtures.tree(CatalogFixtures.oneFile).withRecording(5) { it.with("description", str("About a quiet crocodile.")) }
+        val c = open(tree.toJson().toByteArray())
+        // recording 6 is ranked first in the catalog, but matches only in its description
+        assertEquals(listOf(2, 3, 4, 6), c.leads("crocodile"))
+        assertEquals(listOf(1, 6), c.leads("quiet"))
+    }
+
+    @Test fun aWorkGroupsItsRecordingsInRankOrderAndSummarisesThem() {
+        val c = open()
+        val r = c.search("quiet garden")
+        assertEquals(1, r.works.size)
+        val w = r.works[0]
+        assertEquals(1, w.leadRecordingId)
+        assertEquals("The Quiet Garden", w.title)
+        assertEquals(listOf(AuthorName(595734, "Ann", "Author")), w.authors)
+        assertEquals("English", w.language)
+        assertEquals(listOf(1, 7), w.recordingIds)
+        assertEquals(2, w.recordingsInWork)
+        assertEquals(6900, w.shortestSeconds)
+        assertEquals(7200, w.longestSeconds)
+        assertTrue(w.offers.readAlong)
+        assertEquals(1, r.totalWorks)
+        assertEquals(2, r.totalRecordings)
+    }
+
+    @Test fun anEmptyQueryIsEveryWorkByRank() {
+        val c = open()
+        val r = c.search("")
+        assertEquals(listOf(6, 2, 1, 3, 4, 9, 5), r.works.map { it.leadRecordingId })
+        assertEquals(7, r.totalWorks)
+        assertEquals(8, r.totalRecordings)
+        val two = c.search("", limit = 2)
+        assertEquals(listOf(6, 2), two.works.map { it.leadRecordingId })
+        assertEquals(7, two.totalWorks)
+    }
+
+    @Test fun filtersAreAndAcrossGroupsAndOrWithinOne() {
+        val c = open()
+        assertEquals(listOf(5), c.leads("", CatalogFilter(languages = setOf("Russian"))))
+        val short = c.search("", CatalogFilter(lengths = setOf(LengthBand.UNDER_2_HOURS)))
+        assertEquals(listOf(6, 2, 7, 3, 4, 9, 5), short.works.map { it.leadRecordingId })
+        assertEquals(listOf(7), short.works[2].recordingIds) // recording 1 is two hours, not under
+        assertEquals(listOf(6, 9), c.leads("", CatalogFilter(genres = setOf("Poetry"))))
+        assertEquals(listOf(6, 2, 9), c.leads("", CatalogFilter(genres = setOf("Poetry", "Short Stories"))))
+        assertEquals(listOf(1), c.leads("", CatalogFilter(offers = setOf(Offer.READ_ALONG))))
+        assertEquals(listOf(6, 2, 7, 3, 4, 9, 5), c.leads("", CatalogFilter(offers = setOf(Offer.AUDIO_ONLY))))
+        assertEquals(listOf(2, 3, 4, 5), c.leads("", CatalogFilter(authorIds = setOf(799249))))
+        assertEquals(listOf(2), c.leads("ivan", CatalogFilter(genres = setOf("Short Stories"), languages = setOf("English"))))
+        assertEquals(listOf(2, 3, 4), c.leads("", CatalogFilter(lengths = setOf(LengthBand.UNDER_2_HOURS), languages = setOf("English"), genres = setOf("Satire"), authorIds = setOf(799249))))
+        assertEquals(emptyList<Int>(), c.leads("", CatalogFilter(lengths = setOf(LengthBand.OVER_10_HOURS))))
+        assertEquals(listOf(1), c.leads("", CatalogFilter(lengths = setOf(LengthBand.FROM_2_TO_5_HOURS))))
+    }
+
+    @Test fun theShelvesAreFilters() {
+        val c = open()
+        assertEquals(listOf(1), c.shelf(HomeShelf.ReadAlongReady).works.map { it.leadRecordingId })
+        assertEquals(listOf(6, 2, 7, 3, 4, 9, 5), c.shelf(HomeShelf.ShortReads).works.map { it.leadRecordingId })
+        assertEquals(listOf(6, 2, 1), c.shelf(HomeShelf.Popular, limit = 3).works.map { it.leadRecordingId })
+        assertEquals(listOf(1), c.shelf(HomeShelf.ByAuthor(595734)).works.map { it.leadRecordingId })
+        assertEquals(listOf(6, 9), c.shelf(HomeShelf.ByGenre("Poetry")).works.map { it.leadRecordingId })
+        assertEquals(listOf(5), c.shelf(HomeShelf.ByLanguage("Russian")).works.map { it.leadRecordingId })
+    }
+
+    @Test fun aWorkAndARecordingAreLookedUpByARecordingsId() {
+        val c = open()
+        val whole = CatalogFixtures.recordings(CatalogFixtures.oneFile)
+        assertEquals(whole.filter { it.id in setOf(1, 7) }.sortedBy { it.rank }, c.work(7))
+        assertEquals(whole.first { it.id == 9 }, c.recording(9))
+        for (r in whole) assertEquals(r, c.recording(r.id))
+        assertNull(c.recording(8))
+        assertNull(c.work(8))
+        assertFalse(8 in c)
+        assertTrue(9 in c)
+    }
+
+    @Test fun aCatalogTakenFromTheIndexHasNoFiles() {
+        val c = open(CatalogFixtures.index)
+        assertEquals(CatalogShape.INDEX, c.header.shape)
+        assertNull(c.recording(1)!!.files)
+        assertEquals(CatalogFixtures.recordings(CatalogFixtures.index), (1..9).mapNotNull { c.recording(it) })
+    }
+
+    @Test fun languagesGenresAndAuthorsAreCounted() {
+        val c = open()
+        assertEquals(listOf(Facet("English", 7, 6), Facet("Russian", 1, 1)), c.languages())
+        assertEquals(
+            listOf(Facet("Satire", 4, 4), Facet("Children's Fiction", 2, 1), Facet("Poetry", 2, 2), Facet("Short Stories", 1, 1)),
+            c.genres(),
+        )
+        val authors = c.authors()
+        assertEquals(3, authors.size)
+        assertEquals(AuthorFacet(799249, AuthorName(799249, "Iván", "Novelist"), 4, 4), authors[0])
+        assertEquals(AuthorFacet(595734, AuthorName(595734, "Ann", "Author"), 2, 1), authors[1])
+        assertEquals("Poet", authors[2].name.lastName)
+        assertTrue(authors.none { it.name.lastName == "Various" })
+    }
+
+    @Test fun theSameCatalogGivesTheSameBytes() {
+        val a = File(tmp.root, "a.lbcat")
+        val b = File(tmp.root, "b.lbcat")
+        CompactCatalog.build(CatalogFixtures.oneFile.inputStream(), a)
+        CompactCatalog.build(CatalogFixtures.oneFile.inputStream(), b)
+        assertTrue(a.readBytes().contentEquals(b.readBytes()))
+    }
+
+    @Test fun aRefusedCatalogLeavesNoFile() {
+        val file = File(tmp.root, "bad.lbcat")
+        val bad = CatalogFixtures.tree(CatalogFixtures.oneFile).withRecording(0) { it.with("work", JsonValue.Num(true, 8, 8.0)) }
+        val result = CompactCatalog.build(bad.toJson().byteInputStream(), file)
+        assertTrue(result is CatalogReadResult.Refused)
+        assertFalse(file.exists())
+    }
+
+    @Test fun aDamagedFileIsNotOpened() {
+        val file = File(tmp.root, "c.lbcat")
+        CompactCatalog.build(CatalogFixtures.oneFile.inputStream(), file)
+        val bytes = file.readBytes()
+        file.writeBytes(bytes.copyOf(bytes.size - 3))
+        assertTrue(runCatching { CompactCatalog.open(file) }.exceptionOrNull() is CompactCatalog.DamagedException)
+        file.writeBytes(ByteArray(0))
+        assertTrue(runCatching { CompactCatalog.open(file) }.exceptionOrNull() is CompactCatalog.DamagedException)
+    }
+}
