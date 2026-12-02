@@ -87,12 +87,9 @@ fun LibrettoApp(container: AppContainer) {
                 )
                 Screen.Reader -> ReaderScreen(
                     state = reader.state.collectAsStateWithLifecycle().value,
+                    lit = reader.lit.collectAsStateWithLifecycle(),
+                    actions = reader,
                     onBack = ::back,
-                    onTogglePlay = reader::togglePlay,
-                    onBack15 = reader::back15,
-                    onForward30 = reader::forward30,
-                    onPreviousPart = reader::previousPart,
-                    onNextPart = reader::nextPart,
                 )
             }
         }

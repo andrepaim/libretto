@@ -1,0 +1,351 @@
+{
+ "format": 1,
+ "version": 1,
+ "tool": {
+  "name": "libretto_tools.pack",
+  "version": "0.1.0"
+ },
+ "recording": {
+  "librivox_id": 90002,
+  "ia_identifier": "bell_example_librivox",
+  "files": [
+   {
+    "name": "bell_01_example_64kb.mp3",
+    "size": 900000,
+    "sha1": "0123456789abcdef0123456789abcdef01234567",
+    "duration_ms": 120000,
+    "etag": null
+   },
+   {
+    "name": "bell_02_example_64kb.mp3",
+    "size": 500000,
+    "sha1": "89abcdef0123456789abcdef0123456789abcdef",
+    "duration_ms": 60000,
+    "etag": null
+   }
+  ]
+ },
+ "text": {
+  "source_url": "https://aleph.pglaf.org/example/bell.txt",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "importer": "0.3.0",
+  "text_sha256": "605bf57c8de502729e1c57c781909498d0c5e0b8fabb63d44a4901d94d81d561",
+  "gutenberg_id": 90002,
+  "sentence_count": 14,
+  "included": true,
+  "start": 0,
+  "end": 423,
+  "included_sha256": "605bf57c8de502729e1c57c781909498d0c5e0b8fabb63d44a4901d94d81d561",
+  "text": "THE BELL\n\nContents: The Tower; The Rope.\n\nCHAPTER I. The Tower\n\nThe bell had not rung for forty years. Its rope hung slack in the dark. The keeper swept beneath it every morning.\n\nRing once for morning,\nRing twice for night.\n\nNobody remembered who wrote the rhyme. A note of the parish clerk said it was older than the tower.\n\nCHAPTER II. The Rope\n\nOne winter the rope began to sway. The keeper held his broom and listened.",
+  "blocks": [
+   {
+    "id": 0,
+    "kind": "heading",
+    "start": 0,
+    "end": 8,
+    "chapter": 0
+   },
+   {
+    "id": 1,
+    "kind": "other",
+    "start": 10,
+    "end": 40,
+    "chapter": 0
+   },
+   {
+    "id": 2,
+    "kind": "heading",
+    "start": 42,
+    "end": 62,
+    "chapter": 1
+   },
+   {
+    "id": 3,
+    "kind": "paragraph",
+    "start": 64,
+    "end": 178,
+    "chapter": 1
+   },
+   {
+    "id": 4,
+    "kind": "verse",
+    "start": 180,
+    "end": 224,
+    "chapter": 1
+   },
+   {
+    "id": 5,
+    "kind": "paragraph",
+    "start": 226,
+    "end": 325,
+    "chapter": 1
+   },
+   {
+    "id": 6,
+    "kind": "heading",
+    "start": 327,
+    "end": 347,
+    "chapter": 2
+   },
+   {
+    "id": 7,
+    "kind": "paragraph",
+    "start": 349,
+    "end": 423,
+    "chapter": 2
+   }
+  ],
+  "chapters": [
+   {
+    "id": 0,
+    "title": "THE BELL",
+    "start": 0,
+    "end": 423,
+    "level": 1
+   },
+   {
+    "id": 1,
+    "title": "CHAPTER I. The Tower",
+    "start": 42,
+    "end": 325,
+    "level": 2
+   },
+   {
+    "id": 2,
+    "title": "CHAPTER II. The Rope",
+    "start": 327,
+    "end": 423,
+    "level": 2
+   }
+  ],
+  "sentences": [
+   {
+    "id": 0,
+    "start": 0,
+    "end": 8,
+    "block": 0,
+    "first_word": 0,
+    "last_word": 1
+   },
+   {
+    "id": 1,
+    "start": 10,
+    "end": 40,
+    "block": 1,
+    "first_word": 2,
+    "last_word": 6
+   },
+   {
+    "id": 2,
+    "start": 42,
+    "end": 52,
+    "block": 2,
+    "first_word": 7,
+    "last_word": 8
+   },
+   {
+    "id": 3,
+    "start": 53,
+    "end": 62,
+    "block": 2,
+    "first_word": 9,
+    "last_word": 10
+   },
+   {
+    "id": 4,
+    "start": 64,
+    "end": 102,
+    "block": 3,
+    "first_word": 11,
+    "last_word": 18
+   },
+   {
+    "id": 5,
+    "start": 103,
+    "end": 135,
+    "block": 3,
+    "first_word": 19,
+    "last_word": 25
+   },
+   {
+    "id": 6,
+    "start": 136,
+    "end": 178,
+    "block": 3,
+    "first_word": 26,
+    "last_word": 32
+   },
+   {
+    "id": 7,
+    "start": 180,
+    "end": 224,
+    "block": 4,
+    "first_word": 33,
+    "last_word": 40
+   },
+   {
+    "id": 8,
+    "start": 226,
+    "end": 264,
+    "block": 5,
+    "first_word": 41,
+    "last_word": 46
+   },
+   {
+    "id": 9,
+    "start": 265,
+    "end": 325,
+    "block": 5,
+    "first_word": 47,
+    "last_word": 59
+   },
+   {
+    "id": 10,
+    "start": 327,
+    "end": 338,
+    "block": 6,
+    "first_word": 60,
+    "last_word": 61
+   },
+   {
+    "id": 11,
+    "start": 339,
+    "end": 347,
+    "block": 6,
+    "first_word": 62,
+    "last_word": 63
+   },
+   {
+    "id": 12,
+    "start": 349,
+    "end": 383,
+    "block": 7,
+    "first_word": 64,
+    "last_word": 70
+   },
+   {
+    "id": 13,
+    "start": 384,
+    "end": 423,
+    "block": 7,
+    "first_word": 71,
+    "last_word": 77
+   }
+  ],
+  "notices": []
+ },
+ "timing": {
+  "method": "C",
+  "config": {
+   "recognition": "made-up"
+  },
+  "files": [
+   {
+    "name": "bell_01_example_64kb.mp3",
+    "state": "matched",
+    "sentences": [
+     {
+      "id": 0,
+      "start_ms": 11000,
+      "end_ms": 13000
+     },
+     {
+      "id": 2,
+      "start_ms": 14000,
+      "end_ms": 15000
+     },
+     {
+      "id": 3,
+      "start_ms": 15000,
+      "end_ms": 16500
+     },
+     {
+      "id": 4,
+      "start_ms": 17000,
+      "end_ms": 21000
+     },
+     {
+      "id": 5,
+      "start_ms": 21000,
+      "end_ms": 24000
+     },
+     {
+      "id": 6,
+      "start_ms": 24500,
+      "end_ms": 28000
+     },
+     {
+      "id": 7,
+      "start_ms": 29000,
+      "end_ms": 34000
+     },
+     {
+      "id": 8,
+      "start_ms": 37000,
+      "end_ms": 40000
+     }
+    ],
+    "skips": [
+     {
+      "start_ms": 0,
+      "end_ms": 10000,
+      "kind": "notice"
+     },
+     {
+      "start_ms": 41000,
+      "end_ms": 46000,
+      "kind": "closing"
+     }
+    ]
+   },
+   {
+    "name": "bell_02_example_64kb.mp3",
+    "state": "matched",
+    "sentences": [
+     {
+      "id": 10,
+      "start_ms": 2000,
+      "end_ms": 3000
+     },
+     {
+      "id": 11,
+      "start_ms": 3000,
+      "end_ms": 4000
+     },
+     {
+      "id": 12,
+      "start_ms": 5000,
+      "end_ms": 9000
+     },
+     {
+      "id": 13,
+      "start_ms": 9000,
+      "end_ms": 12000
+     }
+    ],
+    "skips": []
+   }
+  ],
+  "unread": [
+   [
+    1,
+    1
+   ],
+   [
+    9,
+    9
+   ]
+  ]
+ },
+ "review": {
+  "reviewed": true,
+  "checklist": "2",
+  "reviewed_at": "2026-12-01T12:00:00+00:00",
+  "minutes": 2.0,
+  "problems": [],
+  "verdict": "accepted",
+  "record_sha256": null,
+  "refused_skips": [],
+  "restored": []
+ }
+}
