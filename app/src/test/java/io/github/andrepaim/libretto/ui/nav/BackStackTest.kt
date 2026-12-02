@@ -61,6 +61,26 @@ class BackStackTest {
         assertEquals(stack.entries, restored.entries)
     }
 
+    @Test fun aTabReplacesWhatWasOverHomeAndBackReturnsHome() {
+        val stack = BackStack()
+        stack.tab(Screen.Search)
+        stack.open(Screen.Work)
+        stack.tab(Screen.MyBooks)
+        assertEquals(listOf(Screen.Home, Screen.MyBooks), stack.entries)
+        stack.tab(Screen.Home)
+        assertEquals(listOf(Screen.Home), stack.entries)
+    }
+
+    @Test fun theTabIsTheBottomScreenOverHome() {
+        val stack = BackStack()
+        assertEquals(Screen.Home, stack.tab)
+        stack.tab(Screen.Search)
+        stack.open(Screen.Work)
+        stack.open(Screen.Player)
+        assertEquals(Screen.Search, stack.tab)
+        assertTrue(Screen.Search.isTab && Screen.MyBooks.isTab && Screen.Home.isTab && !Screen.Work.isTab)
+    }
+
     @Test fun aSavedStackThatMakesNoSenseRestoresToHome() {
         assertEquals(listOf(Screen.Home), BackStack.restore(listOf("Nowhere")).entries)
         assertEquals(listOf(Screen.Home), BackStack.restore(listOf("Book", "Home")).entries)

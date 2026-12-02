@@ -11,6 +11,10 @@ import io.github.andrepaim.libretto.companion.AppCompanion
 import io.github.andrepaim.libretto.companion.CompanionPlace
 import io.github.andrepaim.libretto.companion.ReadingCompanion
 import io.github.andrepaim.libretto.fake.FakeAccount
+import io.github.andrepaim.libretto.fake.FakeCatalog
+import io.github.andrepaim.libretto.fake.FakeLibrary
+import io.github.andrepaim.libretto.library.Catalog
+import io.github.andrepaim.libretto.library.Library
 import io.github.andrepaim.libretto.fake.FakeGateway
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
 import java.io.File
@@ -79,6 +83,9 @@ object TestContainers {
         onPhone: List<LocalFile?> = emptyList(),
         realCompanion: Boolean = false,
         gateway: FakeGateway = standInGateway(),
+        /** The made-up catalog and shelf of fake/ the screens of Phase 4 are drawn from. */
+        catalog: (CoroutineScope) -> Catalog = { FakeCatalog(it) },
+        library: (CoroutineScope) -> Library = { FakeLibrary(it, seeded = true) },
     ): DefaultAppContainer {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val standIn: (AppContainer, CoroutineScope) -> ReadingCompanion = { c, s -> CompanionPlace.standIn(c.books, c.positions, s) }
@@ -90,6 +97,8 @@ object TestContainers {
             account = { if (realCompanion) FakeAccount(AccountState.SignedIn(FakeAccount.MODELS)) else FakeAccount() },
             ai = { gateway },
             companion = if (realCompanion) AppCompanion.factory(companionDir, Dispatchers.IO, report = { Log.w("Libretto", it) }) else standIn,
+            catalog = catalog,
+            library = library,
         )
         ApplicationProvider.getApplicationContext<LibrettoApplication>().container = container
         grantNotifications()

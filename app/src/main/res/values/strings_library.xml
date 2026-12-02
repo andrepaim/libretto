@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The catalog's and the shelf's screens: the bottom bar, Search, Home's shelves, the work page,
+     My books, and the player of a library recording (design/mockups/screens/search.html, home.html,
+     book.html, player.html; walk-throughs 2 and 4). -->
+<resources>
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_my_books">My books</string>
+
+    <!-- Search -->
+    <string name="search_title">Search</string>
+    <string name="search_field">Search title, author or description</string>
+    <string name="clear">Clear</string>
+    <string name="filters">Filters</string>
+    <string name="filters_n">Filters · %1$d</string>
+    <string name="search_empty_title">Find a book</string>
+    <string name="search_empty_body">Search by title, author or words from the description. Libretto searches its catalog on this phone, offline, so it answers at once and needs no connection.</string>
+    <string name="searching">Searching…</string>
+    <string name="no_results_title">Nothing found</string>
+    <string name="no_results_body">No book matches “%1$s” with these filters. Try fewer words, or remove a filter.</string>
+    <string name="no_results_filters">No book matches these filters.</string>
+    <string name="clear_filters">Clear filters</string>
+    <plurals name="results_count">
+        <item quantity="one">%1$d book</item>
+        <item quantity="other">%1$d books</item>
+    </plurals>
+    <plurals name="catalog_bundled">
+        <item quantity="one">Catalog: the small one that came with the app, %1$d book.</item>
+        <item quantity="other">Catalog: the small one that came with the app, %1$d books.</item>
+    </plurals>
+    <plurals name="catalog_full">
+        <item quantity="one">Catalog of %2$s, %1$d book.</item>
+        <item quantity="other">Catalog of %2$s, %1$d books.</item>
+    </plurals>
+    <string name="searched_offline">Searched on this phone, offline. A work shows the best its recordings offer; each recording has its own label.</string>
+    <string name="catalog_refresh">Refresh</string>
+    <string name="catalog_refreshing">Refreshing the catalog…</string>
+    <string name="catalog_failed">The catalog could not be refreshed: %1$s. Nothing changed; the catalog you had is still used.</string>
+    <string name="refresh_no_network">no connection</string>
+    <string name="refresh_service">the server did not answer</string>
+    <string name="refresh_damaged">the download was damaged</string>
+    <string name="try_again">Try again</string>
+
+    <!-- The filter sheet -->
+    <string name="filter_language">Language</string>
+    <string name="filter_any">Any</string>
+    <string name="filter_length">Length</string>
+    <string name="filter_genre">Genre</string>
+    <string name="filter_offers">What a recording offers</string>
+    <string name="filter_read_along">Read-along ready only</string>
+    <string name="filter_read_along_sub">The book’s text follows the voice</string>
+    <string name="filter_transcript">Has a transcript</string>
+    <string name="filter_transcript_sub">Text made from the audio follows the voice</string>
+    <plurals name="show_results">
+        <item quantity="one">Show %1$d result</item>
+        <item quantity="other">Show %1$d results</item>
+    </plurals>
+    <string name="show_no_results">No results</string>
+    <string name="counting">Counting…</string>
+    <string name="length_under_2">Under 2 h</string>
+    <string name="length_2_5">2–5 h</string>
+    <string name="length_5_10">5–10 h</string>
+    <string name="length_over_10">Over 10 h</string>
+    <string name="read_along_ready_chip">Read-along ready</string>
+
+    <!-- Home's shelves -->
+    <string name="see_all">See all</string>
+    <string name="see_all_of">See all: %1$s</string>
+    <string name="cover_ready">A recording of this book is read-along ready</string>
+    <string name="continue_audio_only">Audio only: nothing to read along with yet.</string>
+
+    <!-- The work page -->
+    <string name="labels">Labels</string>
+    <string name="labels_explained">What the labels mean</string>
+    <string name="labels_sheet_title">What a recording offers</string>
+    <string name="label_ready_body">The book’s own text follows the voice sentence by sentence, checked by a person. Tap a sentence to play from it.</string>
+    <string name="label_text_body">The book’s text can be read by eye. It keeps its own place; it does not follow this recording.</string>
+    <string name="label_transcript_body">Text made from the audio follows the voice phrase by phrase. Names and old words may be misspelled.</string>
+    <string name="label_audio_body">Listening only, for now.</string>
+    <string name="add_to_my_books">Add to My books</string>
+    <string name="remove_from_my_books">Remove from My books</string>
+    <string name="remove_title">Remove from My books?</string>
+    <string name="remove_body">%1$s goes off your shelf and its audio is deleted from this phone. Your place in the book is kept.</string>
+    <string name="remove">Remove</string>
+    <string name="work_gone_title">No longer in the catalog</string>
+    <string name="work_gone_body">The catalog on this phone no longer has this book. What is on your shelf stays.</string>
+    <string name="chooser_title">Where should %1$s start?</string>
+    <string name="chooser_reading_place">Your reading place: %1$s</string>
+    <string name="chooser_beginning">From the beginning</string>
+    <string name="chooser_note">Libretto does not guess which part holds your place: these titles were not checked against the text.</string>
+
+    <!-- My books -->
+    <string name="tab_in_progress">In progress</string>
+    <string name="tab_downloaded">Downloaded</string>
+    <string name="tab_finished">Finished</string>
+    <string name="search_my_books">Search in my books</string>
+    <string name="close_search">Close search</string>
+    <string name="my_books_empty_title">Nothing here yet</string>
+    <string name="my_books_empty_body">Books you add, play or download appear here. Find one under Search.</string>
+    <string name="empty_in_progress">No book in progress.</string>
+    <string name="empty_downloaded">Nothing is downloaded: every book on your shelf streams.</string>
+    <string name="empty_finished">No book finished yet.</string>
+    <string name="no_shelf_match">No book on your shelf matches “%1$s”.</string>
+    <string name="storage_total">Libretto holds %1$s on this phone</string>
+    <string name="storage_free">%1$s free on the phone. Audio you delete can be downloaded again, and your place stays.</string>
+    <string name="progress_percent">%1$d%% of the book</string>
+
+    <!-- The player of a library recording -->
+    <string name="player_audio_only">Audio only: this recording has no text or transcript yet, so nothing follows the voice and the companion is off.</string>
+    <string name="player_no_text_here">The companion and the text need a place in the book’s text, which this recording does not have.</string>
+    <string name="streaming">Streaming</string>
+    <string name="switch_recording">Switch recording</string>
+    <string name="now_playing_name">%1$s · now playing</string>
+</resources>

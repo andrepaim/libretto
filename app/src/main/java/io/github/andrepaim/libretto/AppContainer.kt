@@ -26,6 +26,10 @@ import io.github.andrepaim.libretto.data.SavingPlayer
 import io.github.andrepaim.libretto.data.Settings
 import io.github.andrepaim.libretto.download.AppDownloads
 import io.github.andrepaim.libretto.fake.FakeAccount
+import io.github.andrepaim.libretto.fake.FakeCatalog
+import io.github.andrepaim.libretto.fake.FakeLibrary
+import io.github.andrepaim.libretto.library.Catalog
+import io.github.andrepaim.libretto.library.Library
 import io.github.andrepaim.libretto.fake.FakeGateway
 import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
@@ -67,6 +71,12 @@ interface AppContainer {
 
     /** The AI companion; made the first time it is asked for, when the person opens it. */
     val companion: ReadingCompanion
+
+    /** The catalog on the phone (library/): the made-up one of fake/ until the real catalog takes its place. */
+    val catalog: Catalog
+
+    /** The person's shelf (library/): the made-up one of fake/ until the app's library takes its place. */
+    val library: Library
 }
 
 /**
@@ -94,6 +104,9 @@ class DefaultAppContainer(
      * stand-in of fake/ by default (it sends nothing anywhere), [AppCompanion] in the app.
      */
     companion: (AppContainer, CoroutineScope) -> ReadingCompanion = { c, s -> CompanionPlace.standIn(c.books, c.positions, s) },
+    /** The catalog and the shelf the screens of Phase 4 are built against: fake/'s made-up ones until they are joined. */
+    catalog: (CoroutineScope) -> Catalog = { FakeCatalog(it) },
+    library: (CoroutineScope) -> Library = { FakeLibrary(it, seeded = true) },
 ) : AppContainer {
     override val account: Account by lazy(account)
     override val ai: AiGateway by lazy(ai)
@@ -104,6 +117,9 @@ class DefaultAppContainer(
 
     /** Made on first use only, when the person opens the companion; nothing of it runs before. */
     override val companion: ReadingCompanion by lazy { companion(this, scope) }
+
+    override val catalog: Catalog by lazy { catalog(scope) }
+    override val library: Library by lazy { library(scope) }
 
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
     val started = CompletableDeferred<AudioPlace?>()

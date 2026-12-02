@@ -24,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -69,6 +71,8 @@ import io.github.andrepaim.libretto.ui.components.SpriteIcon
 import io.github.andrepaim.libretto.ui.components.TextAction
 import io.github.andrepaim.libretto.ui.components.TopBar
 import io.github.andrepaim.libretto.ui.companion.CompanionSpark
+import io.github.andrepaim.libretto.ui.library.LibraryWords
+import io.github.andrepaim.libretto.ui.library.OfferLabel
 import io.github.andrepaim.libretto.ui.rememberNotificationAsk
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import kotlinx.coroutines.delay
@@ -104,10 +108,13 @@ fun PlayerScreen(
     onBack15: () -> Unit,
     onForward30: () -> Unit,
     onSeek: (Float) -> Unit,
-    onReadAlong: () -> Unit,
+    /** Read along; null for a recording whose text is not in this build: the button is shown, disabled. */
+    onReadAlong: (() -> Unit)?,
     actions: PlayerActions = PlayerActions(),
     /** ✦ beside Read along (ui/companion); none without it. */
     onCompanion: (() -> Unit)? = null,
+    /** The overflow menu's Switch recording, for a work with other recordings ([PlayerUiState.Ready.canSwitch]). */
+    onSwitch: (() -> Unit)? = null,
 ) {
     val c = Libretto.colors
     var sheet by remember { mutableStateOf(false) }
@@ -121,7 +128,7 @@ fun PlayerScreen(
             navigation = { IconBtn(R.drawable.ic_down, stringResource(R.string.close_player), onBack) },
             actions = {
                 IconBtn(R.drawable.ic_contents, stringResource(R.string.contents), {})
-                IconBtn(R.drawable.ic_more, stringResource(R.string.more), {})
+                OverflowMenu(if (ready?.canSwitch == true) onSwitch else null)
             },
         )
         if (ready == null) return@Column
@@ -138,7 +145,8 @@ fun PlayerScreen(
                 }
                 if (by != null) Text(by, style = MaterialTheme.typography.bodyMedium, color = c.muted, modifier = Modifier.padding(top = 2.dp))
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ReadAlongLabel(ready.readAlong)
+                    // A recording of the library has its own labels; the build's book, its read-along label.
+                    if (ready.offers != null) for (l in ready.offers.labels) OfferLabel(l) else ReadAlongLabel(ready.readAlong)
                     if (ready.audioOnly) {
                         Text(
                             stringResource(R.string.audio_only_parts, stringResource(R.string.part_n, ready.partNumber)),
@@ -177,13 +185,24 @@ fun PlayerScreen(
             SleepLine(ready.sleep, actions)
             IssueLine(ready, actions)
             StatusLine(ready, actions)
-            Row(
-                Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp).fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ActionButton(stringResource(R.string.read_along), R.drawable.ic_book, ActionKind.Filled, onReadAlong, Modifier.weight(1f))
-                if (onCompanion != null) CompanionSpark(onCompanion, tonal = true)
+            if (ready.readsAlong) {
+                Row(
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp).fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ActionButton(stringResource(R.string.read_along), R.drawable.ic_book, ActionKind.Filled, onReadAlong ?: {}, Modifier.weight(1f), enabled = onReadAlong != null)
+                    if (onCompanion != null) CompanionSpark(onCompanion, tonal = true)
+                }
+            } else {
+                // No read-along: no Read along and no companion, and the player says why (walk-through 4).
+                val offers = ready.offers
+                Text(
+                    if (offers == null || offers.audioOnly) stringResource(R.string.player_audio_only)
+                    else listOfNotNull(LibraryWords.offerNote(offers), stringResource(R.string.player_no_text_here)).joinToString(" "),
+                    style = MaterialTheme.typography.bodySmall, color = c.muted,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 16.dp).testTag("no-read-along"),
+                )
             }
             Spacer(Modifier.navigationBarsPadding())
         }
@@ -332,7 +351,9 @@ private fun StatusLine(state: PlayerUiState.Ready, actions: PlayerActions) {
         val small = MaterialTheme.typography.bodySmall
         val center = Modifier.align(Alignment.CenterVertically)
         val skipped = state.skipped
-        when (val d = state.download) {
+        if (state.streaming) {
+            Text(stringResource(R.string.streaming), style = small, color = c.muted, modifier = center)
+        } else when (val d = state.download) {
             is DownloadState.Downloading -> Text(
                 stringResource(R.string.status_downloading, Format.megabytes(d.bytesDone), Format.megabytes(d.bytesTotal)),
                 style = small, color = c.muted, modifier = center,
@@ -347,6 +368,26 @@ private fun StatusLine(state: PlayerUiState.Ready, actions: PlayerActions) {
             TextAction(stringResource(R.string.play_it), actions.onPlaySkipped, modifier = center)
         } else if (state.skipNotices && !state.audioOnly) {
             Text(" · " + stringResource(R.string.notices_skipped), style = small, color = c.muted, modifier = center)
+        }
+    }
+}
+
+/** ⋮: Switch recording when the work has other recordings; otherwise the button is there for the layout. */
+@Composable
+private fun OverflowMenu(onSwitch: (() -> Unit)?) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconBtn(R.drawable.ic_more, stringResource(R.string.more), { if (onSwitch != null) open = true }, Modifier.testTag("player-more"))
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Libretto.colors.s2) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.switch_recording), style = MaterialTheme.typography.bodyLarge) },
+                leadingIcon = { SpriteIcon(R.drawable.ic_swap, null) },
+                onClick = {
+                    open = false
+                    onSwitch?.invoke()
+                },
+                modifier = Modifier.testTag("menu-switch"),
+            )
         }
     }
 }
