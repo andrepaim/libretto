@@ -6,9 +6,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
@@ -23,36 +20,44 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * What the app needs of playback beyond the screens' [Player] seam: the issues, the checked skips,
- * the sleep timer and the moments to save the place. The orchestrator wires these.
+ * Playback as the app's container sees it: the screens' [Player] (whose issue, skip, sleep and
+ * setting members every player here must give), plus what only the container uses: the recording
+ * with its files on the phone, and the moments to save the place, which the container turns into
+ * the stored Position (data/SavingPlayer).
  */
 interface AudiobookPlayer : Player {
-    /** Why nothing plays when something should: a missing or damaged file, or the end of the book. */
-    val issue: StateFlow<PlaybackIssue?>
-
-    /** The checked skip last jumped over (P20), until "Play it" or the next load. */
-    val skipped: StateFlow<SkippedNotice?>
+    override val issue: StateFlow<PlaybackIssue?>
+    override val skipped: StateFlow<SkippedNotice?>
 
     /** "Skip checked LibriVox notices"; on unless set off. Not stored here: the settings own it. */
-    val skipNotices: StateFlow<Boolean>
+    override val skipNotices: StateFlow<Boolean>
+    override val sleep: StateFlow<SleepStatus?>
 
-    val sleep: StateFlow<SleepStatus?>
-
-    /** The moments of P4 (pause, seek, change of file, every 10 s of playing, background, service stopped). */
+    /**
+     * The moments of P4 (pause, seek, change of file, a skip, every 10 s of playing, background,
+     * service stopped), whoever caused them: the app, the lock screen, a headset, the player
+     * itself. Nothing is emitted before something was played or moved after a load.
+     */
     val saves: SharedFlow<SavePoint>
 
     /** [Player.load] with everything: where the files are, which are linked, their skips, the labels. */
     fun load(recording: Recording, start: AudioPlace?)
 
-    fun setSkipNotices(on: Boolean)
+    /**
+     * The same recording with what changed on the phone: a part downloaded and checked becomes
+     * playable and linked (P21, P22), a deleted one stops being playable. Playback goes on.
+     */
+    fun update(recording: Recording)
 
-    /** "Play it": plays the skip last jumped over; it is not applied again until another file has played. */
-    fun playSkipped()
+    /** Asks for a save point now, for [reason] (going to the background); none when nothing was played or moved. */
+    fun saveNow(reason: SaveReason)
 
-    fun sleepAfter(minutes: Int)
-    fun sleepAtEndOfChapter()
-    fun extendSleep()
-    fun cancelSleep()
+    override fun setSkipNotices(on: Boolean)
+    override fun playSkipped()
+    override fun sleepAfter(minutes: Int)
+    override fun sleepAtEndOfChapter()
+    override fun extendSleep()
+    override fun cancelSleep()
 }
 
 /**
@@ -67,7 +72,7 @@ interface AudiobookPlayer : Player {
  */
 class ServicePlayer(
     context: Context,
-    private val recordingOf: (List<AudioFile>) -> Recording,
+    private val recordingOf: (List<AudioFile>) -> Recording = { files -> Recording.of("", "", null, files, null, locate = { _, _ -> null }) },
     private val hub: PlaybackHub = PlaybackHub.shared,
 ) : AudiobookPlayer {
     private val app = context.applicationContext
@@ -86,17 +91,6 @@ class ServicePlayer(
     override val sleep: StateFlow<SleepStatus?> = hub.sleep.asStateFlow()
     override val saves: SharedFlow<SavePoint> = hub.saves.asSharedFlow()
 
-    init {
-        onMain {
-            ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-                override fun onStop(owner: LifecycleOwner) {
-                    // Only a connected service has a place to save.
-                    if (controller?.isConnected == true) custom(PlaybackCommands.APP_BACKGROUND, Bundle.EMPTY)
-                }
-            })
-        }
-    }
-
     override fun load(files: List<AudioFile>, start: AudioPlace?) = load(recordingOf(files), start)
 
     override fun load(recording: Recording, start: AudioPlace?) = onMain {
@@ -112,8 +106,21 @@ class ServicePlayer(
             fileDurationsMs = recording.files.map { it.durationMs },
             speed = hub.state.value.speed,
         )
-        waiting.removeAll { it.first == PlaybackCommands.LOAD }
+        waiting.removeAll { it.first == PlaybackCommands.LOAD || it.first == PlaybackCommands.UPDATE }
         custom(PlaybackCommands.LOAD, PlaybackCommands.place(at.file, at.ms))
+    }
+
+    override fun update(recording: Recording) = onMain {
+        if (lastRecording == null) return@onMain load(recording, null)
+        lastRecording = recording
+        hub.recording.value = recording
+        // The service reads the latest recording when the command arrives: one waiting is enough.
+        if (waiting.none { it.first == PlaybackCommands.UPDATE || it.first == PlaybackCommands.LOAD }) custom(PlaybackCommands.UPDATE, Bundle.EMPTY)
+    }
+
+    /** Only a connected service has a place to save; one that is not running has saved its last already. */
+    override fun saveNow(reason: SaveReason) = onMain {
+        if (reason == SaveReason.BACKGROUND && controller?.isConnected == true) custom(PlaybackCommands.APP_BACKGROUND, Bundle.EMPTY)
     }
 
     override fun play() = custom(PlaybackCommands.PLAY, Bundle.EMPTY)

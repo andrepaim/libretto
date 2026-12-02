@@ -51,6 +51,12 @@ internal class PlaybackDirector(
     private var sleepMessage: PlayerMessage? = null
     private var fadeBaseline: Float? = null
 
+    /** Something was played or moved since the last load: before that there is no place to save (P3). */
+    private var touched = false
+
+    /** Playback was asked for and the current part is not on the phone: it plays once it is (P21, P22). */
+    private var playWhenAvailable = false
+
     init {
         exo.addListener(this)
     }
@@ -66,6 +72,8 @@ internal class PlaybackDirector(
         restoreVolume()
         recording = rec
         durations = rec.files.map { it.durationMs }
+        touched = false
+        playWhenAvailable = false
         hub.skipped.value = null
         hub.issue.value = null
         if (rec.files.isEmpty()) {
@@ -81,10 +89,60 @@ internal class PlaybackDirector(
         publish()
     }
 
+    /**
+     * The recording has changed on the phone ([Recording.of] again): files downloaded and checked,
+     * or deleted. The media items of the files whose place changed are replaced; the one playing is
+     * kept as it is (a file that plays is on the phone, and stays there unless deleted, which pauses
+     * first). A part waited for plays when it arrives.
+     */
+    fun update(rec: Recording) {
+        val old = recording
+        if (old == null || old.id != rec.id || old.files.size != rec.files.size || exo.mediaItemCount != rec.files.size) {
+            load(rec, if (old == null) FilePoint(0, 0) else place)
+            return
+        }
+        val at = place
+        recording = rec
+        var replacedCurrent = false
+        for (i in rec.files.indices) {
+            if (old.files[i].path == rec.files[i].path) continue
+            exo.replaceMediaItem(i, mediaItem(rec, i, rec.files[i]))
+            if (i == at.file) replacedCurrent = true
+        }
+        if (replacedCurrent) {
+            // Replacing the current item may move the player off it; it stays where it was.
+            exo.seekTo(at.file, at.ms)
+            if (exo.playerError != null || exo.playbackState == Player.STATE_IDLE) exo.prepare()
+        }
+        val issue = hub.issue.value
+        if (issue is PlaybackIssue.FileMissing && issue.file == at.file) {
+            if (fileExists(at.file)) {
+                hub.issue.value = null
+                if (playWhenAvailable) {
+                    playWhenAvailable = false
+                    exo.play()
+                }
+            }
+        } else {
+            checkMissing()
+        }
+        publish()
+    }
+
+    /** At the end of the recording: ended, or paused at the last file's end. */
+    fun atEnd(): Boolean {
+        val rec = recording ?: return false
+        if (exo.playbackState == Player.STATE_ENDED || hub.issue.value == PlaybackIssue.RecordingEnded) return true
+        val last = rec.files.lastIndex
+        return exo.currentMediaItemIndex == last && exo.currentPosition >= rec.clock.durationOf(last) - END_SLACK_MS
+    }
+
     /** A seek by the person: a checked skip it lands in is not jumped (P20). */
     fun personSeek(to: FilePoint) {
         val rec = recording ?: return
         val at = rec.clock.clamp(to)
+        touched = true
+        playWhenAvailable = false
         skipper.personSeeked(at)
         moveTo(at, SaveReason.SEEK)
     }
@@ -99,21 +157,32 @@ internal class PlaybackDirector(
         val rec = recording ?: return
         if (file !in rec.files.indices) return
         val at = FilePoint(file, 0)
+        touched = true
+        playWhenAvailable = false
         skipper.fileStarted(at)
         moveTo(at, if (file != exo.currentMediaItemIndex) SaveReason.FILE_CHANGE else SaveReason.SEEK)
     }
 
-    /** Called before the player plays: false when the current file cannot play, which is then the issue. */
+    /**
+     * Called before the player plays: false when the current file cannot play, which is then the
+     * issue; a part that is not on the phone then plays as soon as it is ([update]).
+     */
     fun readyToPlay(): Boolean {
         if (exo.playerError != null) exo.prepare()
         if (hub.issue.value != PlaybackIssue.RecordingEnded) hub.issue.value = null
-        return !checkMissing()
+        if (!checkMissing()) return true
+        playWhenAvailable = true
+        hub.issue.value = PlaybackIssue.FileMissing(exo.currentMediaItemIndex, playsWhenDownloaded = true)
+        return false
     }
 
-    /** Play, as Media3's play button: at the end of the recording the last part starts again. */
+    /**
+     * Play. At the end of the recording the book starts again from its beginning (the rules are
+     * silent on a finished book; Media3 would restart the last part).
+     */
     fun play() {
         if (recording == null || exo.mediaItemCount == 0) return
-        if (exo.playbackState == Player.STATE_ENDED) chooseFile(exo.currentMediaItemIndex)
+        if (atEnd()) chooseFile(0)
         if (readyToPlay()) exo.play()
     }
 
@@ -121,6 +190,7 @@ internal class PlaybackDirector(
         val notice = hub.skipped.value ?: return
         if (recording == null) return
         skipper.playIt(notice)
+        touched = true
         hub.skipped.value = null
         moveTo(FilePoint(notice.file, notice.startMs), SaveReason.SEEK)
         if (readyToPlay()) exo.play()
@@ -168,6 +238,7 @@ internal class PlaybackDirector(
                 val rec = hub.recording.value ?: return false
                 load(rec, FilePoint(args.getInt(PlaybackCommands.FILE), args.getLong(PlaybackCommands.MS)))
             }
+            PlaybackCommands.UPDATE.customAction -> update(hub.recording.value ?: return false)
             PlaybackCommands.SEEK_BY.customAction -> seekBy(args.getLong(PlaybackCommands.DELTA_MS))
             PlaybackCommands.PLAY_SKIPPED.customAction -> playSkipped()
             PlaybackCommands.SLEEP_FOR.customAction -> sleepFor(args.getLong(PlaybackCommands.DURATION_MS))
@@ -185,10 +256,10 @@ internal class PlaybackDirector(
         return true
     }
 
-    /** A moment to save the place. Nothing is emitted before a recording is loaded. */
+    /** A moment to save the place. Nothing is emitted before a recording is loaded and something played or moved in it. */
     fun save(reason: SaveReason) {
         val rec = recording ?: return
-        if (exo.mediaItemCount == 0) return
+        if (exo.mediaItemCount == 0 || !touched) return
         val at = place
         val file = rec.files.getOrNull(at.file) ?: return
         hub.saves.tryEmit(SavePoint(reason, AudioPlace(rec.id, at.file, file.sha1, at.ms), isPlaying()))
@@ -211,6 +282,7 @@ internal class PlaybackDirector(
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         val t = now()
         if (isPlaying) {
+            touched = true
             counting = true
             lastTick = t
             cadence.playing(t)
@@ -229,6 +301,7 @@ internal class PlaybackDirector(
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) playWhenAvailable = false
         if (!playWhenReady) {
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && sleep.fileEnded(exo.currentMediaItemIndex)) {
                 scheduleSleepStop()
@@ -245,7 +318,15 @@ internal class PlaybackDirector(
             save(SaveReason.FILE_CHANGE)
         }
         scheduleSleepStop()
-        if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && checkMissing()) exo.pause()
+        if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && checkMissing()) {
+            val wasPlaying = exo.playWhenReady
+            exo.pause()
+            // Playback went on into a part still downloading: it goes on when the part is checked.
+            if (wasPlaying && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                playWhenAvailable = true
+                hub.issue.value = PlaybackIssue.FileMissing(exo.currentMediaItemIndex, playsWhenDownloaded = true)
+            }
+        }
         publish()
     }
 
@@ -423,6 +504,9 @@ internal class PlaybackDirector(
     }
 
     companion object {
+        /** How close to the last file's end counts as the end of the book: the pack's length and the decoder's can differ a little. */
+        const val END_SLACK_MS = 1_000L
+
         /** The notification and the lock screen: the book's title, and the part with the author. */
         fun mediaItem(rec: Recording, index: Int, file: RecordingFile): MediaItem {
             val uri = file.path?.let { Uri.fromFile(File(it)) } ?: Uri.parse("file:///libretto-not-downloaded/${rec.id}/$index")

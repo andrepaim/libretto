@@ -1,10 +1,12 @@
 package io.github.andrepaim.libretto.data
 
 import android.content.res.AssetManager
+import io.github.andrepaim.libretto.download.RecordingList
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import libretto.core.EditionText
-import libretto.core.JsonException
-import libretto.core.JsonReader
-import libretto.core.JsonValue
 import libretto.core.Pack
 import libretto.core.PackReader
 import libretto.core.PackResult
@@ -54,9 +56,18 @@ object BundledPack {
             is PackResult.Refused -> return BookState.Unreadable("$name cannot be installed: " + reasons(result.problems.map { it.message }))
             is PackResult.Valid -> result.pack
         }
-        val recording = files.read(RECORDING)?.let { recordingJson(it) }
-        val info = info(pack, recording)
-        return BookState.Ready(info, InstalledBook(pack, Timeline(pack), EditionText.of(pack), info))
+        // recording.json is read here and nowhere else: the screens' names and the download's addresses.
+        var listProblem: String? = null
+        val list = files.read(RECORDING)?.let { text ->
+            try {
+                RecordingList.parse(text)
+            } catch (e: IllegalArgumentException) {
+                listProblem = e.message
+                null
+            }
+        }
+        val info = info(pack, list)
+        return BookState.Ready(info, InstalledBook(pack, Timeline(pack), EditionText.of(pack), info, list, listProblem))
     }
 
     private fun reasons(messages: List<String>): String {
@@ -65,29 +76,19 @@ object BundledPack {
         return if (more <= 0) shown else "$shown And $more more problem${if (more == 1) "" else "s"}."
     }
 
-    /** recording.json as an object, or null when it is not one: it only adds names and addresses. */
-    private fun recordingJson(text: String): JsonValue.Obj? = try {
-        JsonReader.fromString(text).let { r -> r.readValue().also { r.endDocument() } } as? JsonValue.Obj
-    } catch (_: JsonException) {
-        null
-    }
-
-    private fun JsonValue?.string(): String? = (this as? JsonValue.Str)?.value?.takeIf { it.isNotBlank() }
-    private fun JsonValue?.items(): List<JsonValue> = (this as? JsonValue.Arr)?.items ?: emptyList()
-
-    private fun info(pack: Pack, recording: JsonValue.Obj?): BookInfo {
-        val sections = recording?.get("files").items().mapNotNull { it as? JsonValue.Obj }.associateBy { it["name"].string() }
+    private fun info(pack: Pack, list: RecordingList?): BookInfo {
+        val sections = list?.files?.associateBy { it.name } ?: emptyMap()
         val files = pack.recording.files.map { f ->
             val section = sections[f.name]
-            AudioFile(f.name, section?.get("section_title").string(), f.size, f.sha1, f.durationMs, section?.get("url").string())
+            AudioFile(f.name, section?.sectionTitle, f.size, f.sha1, f.durationMs, section?.url)
         }
-        val readers = pack.recording.files.flatMap { f -> sections[f.name]?.get("readers").items().mapNotNull { it.string() } }.distinct()
+        val readers = pack.recording.files.flatMap { f -> sections[f.name]?.readers ?: emptyList() }.distinct()
         val included = pack.text.included
         val id = pack.recording.librivoxId
         val work = pack.work
         return BookInfo(
             librivoxId = id,
-            title = work?.title ?: ownTitle(pack) ?: recording?.get("title").string()?.let(::withoutVersion) ?: "LibriVox recording $id",
+            title = work?.title ?: ownTitle(pack) ?: list?.title?.let(::withoutVersion) ?: "LibriVox recording $id",
             author = if (work != null) authors(work.authors) else included?.notices?.firstNotNullOfOrNull { AUTHOR.find(it)?.groupValues?.get(1)?.trim() },
             readers = readers,
             files = files,
@@ -133,5 +134,37 @@ object BundledPack {
             if (word.isNotEmpty()) first = false
             out
         }
+    }
+}
+
+/**
+ * Where the installed book comes from, read once per process however many ask: the screens'
+ * repository and the download (also in the background worker's fresh process) take the same
+ * [BookState], so the pack and `recording.json` are read and validated once.
+ */
+fun interface BookSource {
+    suspend fun load(): BookState
+
+    companion object {
+        /** [BundledPack.load] of [files] on [io], once; later calls get the same result. */
+        fun once(files: PackFiles, io: CoroutineDispatcher): BookSource = OnceBookSource(files, io)
+    }
+}
+
+private class OnceBookSource(private val files: PackFiles, private val io: CoroutineDispatcher) : BookSource {
+    private val lock = Mutex()
+    @Volatile private var result: BookState? = null
+
+    override suspend fun load(): BookState = result ?: lock.withLock {
+        result ?: withContext(io) { BundledPack.load(files) }.also { result = it }
+    }
+}
+
+/** The process's one [BookSource]: the build's `assets/pack/`, read once, for the screens and the download alike. */
+object AppBook {
+    @Volatile private var source: BookSource? = null
+
+    fun source(context: android.content.Context): BookSource = source ?: synchronized(this) {
+        source ?: BookSource.once(AssetPackFiles(context.applicationContext.assets), kotlinx.coroutines.Dispatchers.IO).also { source = it }
     }
 }

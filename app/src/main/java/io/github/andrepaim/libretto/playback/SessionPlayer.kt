@@ -24,7 +24,8 @@ internal class SessionPlayer(private val exo: ExoPlayer, private val director: P
     override fun seekBack() = director.seekBy(-SEEK_BACK_MS)
     override fun seekForward() = director.seekBy(SEEK_FORWARD_MS)
 
-    override fun seekToDefaultPosition() = director.chooseFile(currentMediaItemIndex)
+    /** Media3's play button calls this at the end of the recording: the book starts again from its beginning. */
+    override fun seekToDefaultPosition() = director.chooseFile(if (director.atEnd()) 0 else currentMediaItemIndex)
     override fun seekToDefaultPosition(mediaItemIndex: Int) = director.chooseFile(mediaItemIndex)
 
     override fun seekToNextMediaItem() {

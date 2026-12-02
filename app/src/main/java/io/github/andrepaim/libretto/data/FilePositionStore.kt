@@ -28,7 +28,8 @@ import java.util.concurrent.atomic.AtomicLong
  * - A file that cannot be used (not UTF-8, not JSON, damaged, another version) is refused as a
  *   whole: the app starts with no place, [report] is told once, and the file is moved aside to
  *   `<name>.refused` (replacing an older one) so that the next start does not report it again and
- *   the next save writes a fresh one. Nothing here throws on a bad file.
+ *   the next save writes a fresh one. Nothing here throws on a bad file. [trouble] says so too,
+ *   for Home to say once.
  * - Written on [io], never on the caller's thread: the bytes go to `<name>.tmp`, are flushed to the
  *   disk, and the temporary file is renamed over the old one in one step, so a kill leaves either
  *   the old Position or the new one, never part of one.
@@ -47,6 +48,12 @@ class FilePositionStore(
     override val position: StateFlow<Position?> = _position.asStateFlow()
     private val _loaded = MutableStateFlow(false)
     override val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+    private val _trouble = MutableStateFlow<PlaceTrouble?>(null)
+    override val trouble: StateFlow<PlaceTrouble?> = _trouble.asStateFlow()
+
+    override fun dismissTrouble() {
+        _trouble.value = null
+    }
 
     private val lock = Mutex()
     private val requested = AtomicLong(0)
@@ -77,6 +84,7 @@ class FilePositionStore(
                     written = upTo
                 } catch (e: IOException) {
                     report("The place could not be saved (${e.message}); it is kept until the app closes.")
+                    _trouble.value = PlaceTrouble.NOT_SAVED
                 }
             }
         }
@@ -93,6 +101,7 @@ class FilePositionStore(
             return refuse("it is not UTF-8 text")
         } catch (e: IOException) {
             report("The saved place could not be read (${e.message}); the app starts with no place.")
+            _trouble.value = PlaceTrouble.UNREADABLE
             return null
         }
         return when (val decoded = PositionCodec.decode(text)) {
@@ -109,6 +118,7 @@ class FilePositionStore(
             ""
         }
         report("The saved place could not be used: $why. The app starts with no place.$kept")
+        _trouble.value = PlaceTrouble.REFUSED
         return null
     }
 

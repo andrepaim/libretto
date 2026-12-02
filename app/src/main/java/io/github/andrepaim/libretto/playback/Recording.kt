@@ -1,6 +1,8 @@
 package io.github.andrepaim.libretto.playback
 
 import io.github.andrepaim.libretto.data.AudioFile
+import io.github.andrepaim.libretto.data.InstalledBook
+import libretto.core.LocalFile
 import libretto.core.Timeline
 import java.io.File
 
@@ -55,6 +57,22 @@ data class Recording(
             }
             val ends = timeline?.let { ChapterEnds.of(it.pack, it) } ?: emptyList()
             return Recording(id, title, author, playable, ends)
+        }
+
+        /**
+         * The recording of the installed [book] as the phone has it: [onPhone] is what the
+         * downloader found (each finished file's checksum and size, null where none is), and
+         * [pathOf] where part i's finished file is. A file plays when it is on the phone, and is
+         * linked only when its bytes have the pack's checksum (`InstalledBook.linked`); a file whose
+         * bytes differ plays as audio only (P23).
+         */
+        fun of(book: InstalledBook, onPhone: List<LocalFile?>, pathOf: (Int) -> String?): Recording {
+            val linked = book.linked(onPhone)
+            return of(
+                book.recording, book.title, book.author, book.files, book.timeline,
+                locate = { i, _ -> if (onPhone.getOrNull(i) != null) pathOf(i)?.let(::File) else null },
+                linked = { it in linked },
+            )
         }
     }
 }

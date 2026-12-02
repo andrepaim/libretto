@@ -1,16 +1,19 @@
 package io.github.andrepaim.libretto.download
 
+import io.github.andrepaim.libretto.data.DownloadProblem
+import io.github.andrepaim.libretto.data.InstalledBook
 import libretto.core.Fit
+import libretto.core.JsonException
+import libretto.core.JsonReader
+import libretto.core.JsonValue
 import libretto.core.LocalFile
 import libretto.core.Pack
 import libretto.core.PackFit
-import org.json.JSONException
-import org.json.JSONObject
 
 /**
  * One audio file of the recording as `recording.json` lists it (docs/formats.md, section 2): where
  * to fetch it and what the fetch tool found there. [etag] and [lastModified] are the headers the
- * server sent with those bytes.
+ * server sent with those bytes; [sectionTitle] and [readers] are LibriVox's, for the screens.
  */
 data class RemoteFile(
     val index: Int,
@@ -20,10 +23,16 @@ data class RemoteFile(
     val sha1: String,
     val etag: String?,
     val lastModified: String?,
+    val sectionTitle: String? = null,
+    val readers: List<String> = emptyList(),
 )
 
-/** The recording's files, in listening order, from the `recording.json` bundled beside the pack. */
-data class RecordingList(val librivoxId: String, val files: List<RemoteFile>) {
+/**
+ * The recording's files, in listening order, from the `recording.json` bundled beside the pack.
+ * Read once, by [parse], when the book is installed ([io.github.andrepaim.libretto.data.BundledPack]);
+ * the download and the screens take it from the same [InstalledBook].
+ */
+data class RecordingList(val librivoxId: String, val files: List<RemoteFile>, val title: String? = null) {
     /**
      * The pack against what the list says the archive holds, before a byte is fetched: a pack for
      * another recording, or for another set of files, is refused here (proposal, section 11:
@@ -34,40 +43,48 @@ data class RecordingList(val librivoxId: String, val files: List<RemoteFile>) {
     companion object {
         private val SHA1 = Regex("[0-9a-f]{40}")
 
-        /** Throws [IllegalArgumentException], in words, for a list that cannot be downloaded from. */
+        /**
+         * Throws [IllegalArgumentException], in words, for a list that cannot be downloaded from.
+         * Read with core's JSON reader, as the pack is: one parser for every bundled file.
+         */
         fun parse(text: String): RecordingList {
             val root = try {
-                JSONObject(text)
-            } catch (e: JSONException) {
+                JsonReader.fromString(text).let { r -> r.readValue().also { r.endDocument() } }
+            } catch (e: JsonException) {
                 throw IllegalArgumentException("recording.json is not JSON: ${e.message}")
             }
-            try {
-                if (root.optBoolean("partial", false)) {
-                    throw IllegalArgumentException("recording.json lists a partial fetch, not the whole recording")
-                }
-                val id = root.get("librivox_id").toString()
-                val files = root.getJSONArray("files")
-                require(files.length() > 0) { "recording.json lists no audio files" }
-                val list = (0 until files.length()).map { i ->
-                    val f = files.getJSONObject(i)
-                    val name = f.getString("name")
-                    val url = f.getString("url")
-                    val size = f.getLong("size")
-                    val sha1 = f.getString("sha1").lowercase()
-                    require(name.isNotBlank()) { "file $i of recording.json has no name" }
-                    require(url.startsWith("https://") || url.startsWith("http://")) { "$name has no web address" }
-                    require(size > 0) { "$name has no size" }
-                    require(SHA1.matches(sha1)) { "$name has no SHA-1" }
-                    RemoteFile(i, name, url, size, sha1, f.text("etag"), f.text("last_modified"))
-                }
-                return RecordingList(id, list)
-            } catch (e: JSONException) {
-                throw IllegalArgumentException("recording.json is incomplete: ${e.message}")
+            if (root !is JsonValue.Obj) throw IllegalArgumentException("recording.json is not a JSON object")
+            if ((root["partial"] as? JsonValue.Bool)?.value == true) {
+                throw IllegalArgumentException("recording.json lists a partial fetch, not the whole recording")
             }
+            val id = when (val v = root["librivox_id"]) {
+                is JsonValue.Num -> if (v.isInt) v.long.toString() else null
+                is JsonValue.Str -> v.value.takeIf { it.isNotBlank() }
+                else -> null
+            } ?: throw IllegalArgumentException("recording.json is incomplete: it has no librivox_id")
+            val files = (root["files"] as? JsonValue.Arr)?.items
+                ?: throw IllegalArgumentException("recording.json is incomplete: it has no list of files")
+            require(files.isNotEmpty()) { "recording.json lists no audio files" }
+            val list = files.mapIndexed { i, item ->
+                val f = item as? JsonValue.Obj ?: throw IllegalArgumentException("file $i of recording.json is not an object")
+                val name = f["name"].text() ?: throw IllegalArgumentException("file $i of recording.json has no name")
+                val url = f["url"].text()
+                require(url != null && (url.startsWith("https://") || url.startsWith("http://"))) { "$name has no web address" }
+                val size = (f["size"] as? JsonValue.Num)?.takeIf { it.isInt }?.long
+                require(size != null && size > 0) { "$name has no size" }
+                val sha1 = f["sha1"].text()?.lowercase()
+                require(sha1 != null && SHA1.matches(sha1)) { "$name has no SHA-1" }
+                RemoteFile(
+                    i, name, url, size, sha1, f["etag"].text(), f["last_modified"].text(),
+                    sectionTitle = f["section_title"].text(),
+                    readers = (f["readers"] as? JsonValue.Arr)?.items?.mapNotNull { it.text() } ?: emptyList(),
+                )
+            }
+            return RecordingList(id, list, root["title"].text())
         }
 
-        /** A JSON null or a missing key is no value, not the word "null" (as optString would give). */
-        private fun JSONObject.text(key: String): String? = if (isNull(key)) null else getString(key).takeIf { it.isNotBlank() }
+        /** A JSON null, a missing key or a blank string is no value. */
+        private fun JsonValue?.text(): String? = (this as? JsonValue.Str)?.value?.takeIf { it.isNotBlank() }
     }
 }
 
@@ -75,6 +92,18 @@ data class RecordingList(val librivoxId: String, val files: List<RemoteFile>) {
 sealed interface RecordingSource {
     data class Ready(val pack: Pack, val list: RecordingList) : RecordingSource
 
-    /** In words, for the book page. */
-    data class Unavailable(val reason: String) : RecordingSource
+    /** Why the book's audio cannot be downloaded at all; the screens word it. */
+    data class Unavailable(val problem: DownloadProblem) : RecordingSource
+
+    companion object {
+        /**
+         * The download's source from the one installed book (the same validated pack and list the
+         * screens use), or why there is none: no book, or no usable `recording.json` beside it.
+         */
+        fun of(book: InstalledBook?): RecordingSource {
+            if (book == null) return Unavailable(DownloadProblem.NoBook)
+            val list = book.list ?: return Unavailable(DownloadProblem.NoList(book.listProblem))
+            return Ready(book.pack, list)
+        }
+    }
 }

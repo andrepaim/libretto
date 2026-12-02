@@ -16,9 +16,13 @@ class MainActivity : ComponentActivity() {
         setContent { LibrettoApp(container) }
     }
 
-    /** position-rules.md P4: the Position is saved when the app goes to the background. */
+    /**
+     * position-rules.md P4: the Position is saved when the app goes to the background. The player
+     * emits the save point (when something was played or moved), and it is stored by the one path
+     * every save point takes (data/SavingPlayer). A rotation is not going to the background.
+     */
     override fun onStop() {
         super.onStop()
-        appContainer.savePoints.save(SaveReason.BACKGROUND)
+        if (!isChangingConfigurations) appContainer.savePoints.save(SaveReason.BACKGROUND)
     }
 }

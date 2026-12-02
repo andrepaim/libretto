@@ -1,112 +1,205 @@
 package io.github.andrepaim.libretto.data
 
+import io.github.andrepaim.libretto.playback.AudiobookPlayer
+import io.github.andrepaim.libretto.playback.PlaybackIssue
+import io.github.andrepaim.libretto.playback.SavePoint
+import io.github.andrepaim.libretto.playback.SkippedNotice
+import io.github.andrepaim.libretto.playback.SleepStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import libretto.core.AudioPlace
+import libretto.core.Notice
+import libretto.core.PlayCommand
 import libretto.core.Playback
 import libretto.core.Position
 import libretto.core.PositionRules
 import libretto.core.SaveReason
+import libretto.core.Skip
+import io.github.andrepaim.libretto.playback.SaveReason as PlayerSaveReason
 
 /**
- * The player the screens use: [inner] (the fake now, Media3 later) with the save points of
- * position-rules.md P4 around it. Each save asks core's [PositionRules.listen] for the new
- * Position at the player's file and millisecond, and stores it.
+ * The player the screens use, and the one path by which the place is saved.
  *
- * - Pause, a seek (−15 s, +30 s, the scrubber) and a part chosen ([skipToFile]) save when the
- *   screens ask for them, through this object.
- * - A change of file while playing and every 10 seconds of playback are seen in [inner]'s state:
- *   any player that keeps `state` up to date while it plays gets them (the fake never plays).
- * - Going to the background is [save] with [SaveReason.BACKGROUND], from the activity.
+ * Saving (position-rules.md P4, P16): every save point comes from [inner]'s `saves`, whoever
+ * caused it (the app's commands, the lock screen, a headset, the player going on to the next part,
+ * a checked skip, every 10 s of playing, the app going to the background, the service stopping).
+ * Each one goes once through [PositionRules.listen] and into [positions]. The skip has already been
+ * applied by playback's NoticeSkipper, so `listen` is asked at the place the player is, with skips
+ * off: the stored place is where the player is, and its text place is text(a). A save that would
+ * change neither place is not written; a passive one (background, service stopped) while paused at
+ * the place already saved is dropped, so a place set meanwhile by the reader is not put back.
  *
- * Nothing is saved before something was played or moved, so opening and closing the app does not
- * invent a place (P3). The P20 skip that [PositionRules.listen] may ask for is not yet applied:
- * it needs a linked file, which needs the real download.
+ * Play and Resume go through [PositionRules.play] (P3, P17, P18, P21, P24, P25): when the rules
+ * keep the stored audio place, playback goes on from where the player is; when they move it, the
+ * player is moved there first and the new Position is stored. At the end of the book, which the
+ * rules do not cover, Play starts the book again from its beginning.
+ *
+ * Everything here runs on the main thread ([scope] is the process's, `Dispatchers.Main.immediate`
+ * in the app): the collector of save points and the screens' calls never run at the same time, and
+ * a Position is read, decided and handed to [positions] without suspending in between.
  */
 class SavingPlayer(
-    private val inner: Player,
+    private val inner: AudiobookPlayer,
     private val positions: PositionStore,
     private val books: BookRepository,
     private val scope: CoroutineScope,
+    private val settings: Settings,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : Player, SavePoints {
     override val state: StateFlow<PlayerState> get() = inner.state
+    override val issue: StateFlow<PlaybackIssue?> get() = inner.issue
+    override val skipped: StateFlow<SkippedNotice?> get() = inner.skipped
+    override val sleep: StateFlow<SleepStatus?> get() = inner.sleep
+    override val skipNotices: StateFlow<Boolean> get() = settings.skipNotices
 
-    // The state last seen, the playback since the last save (media milliseconds), and whether
-    // anything was played or moved since then.
-    private var seen: PlayerState = inner.state.value
-    private var playedMs = 0L
-    private var dirty = false
+    private val _notice = MutableStateFlow<Notice?>(null)
+    override val notice: StateFlow<Notice?> = _notice.asStateFlow()
+
+    /** The audio place this object last stored from a save point of the player; main thread only. */
+    private var lastFromPlayer: AudioPlace? = null
 
     init {
-        scope.launch { inner.state.collect { observe(it) } }
+        scope.launch { inner.saves.collect { keep(it) } }
+        scope.launch { settings.skipNotices.collect { inner.setSkipNotices(it) } }
     }
 
-    private fun observe(now: PlayerState) {
-        val before = seen
-        seen = now
-        if (!now.loaded || !before.loaded) return
-        if (now.isPlaying) dirty = true
-        if (!(now.isPlaying && before.isPlaying)) return
-        if (now.fileIndex != before.fileIndex) {
-            save(SaveReason.FILE_CHANGED) // the player went on to the next part
-        } else if (now.positionMs > before.positionMs) {
-            playedMs += now.positionMs - before.positionMs
-            if (PositionRules.autosaveDue(0, playedMs)) save(SaveReason.ELAPSED)
-        }
-    }
+    // ---------------------------------------------------------------- saving
 
-    /** Runs a command of the screens on [inner], and takes its result as seen, so it is not taken for playback. */
-    private inline fun command(block: () -> Unit) {
-        block()
-        seen = inner.state.value
-    }
-
-    override fun load(files: List<AudioFile>, start: AudioPlace?) = command { inner.load(files, start) }
-    override fun play() = command { inner.play(); dirty = true }
-    override fun setSpeed(speed: Float) = command { inner.setSpeed(speed) }
-
-    override fun pause() {
-        val wasPlaying = inner.state.value.isPlaying
-        command { inner.pause() }
-        if (wasPlaying) save(SaveReason.PAUSE)
-    }
-
-    override fun seekBy(deltaMs: Long) {
-        command { inner.seekBy(deltaMs) }
-        save(SaveReason.SEEK, explicit = true)
-    }
-
-    override fun seekTo(fileIndex: Int, positionMs: Long) {
-        val file = inner.state.value.fileIndex
-        command { inner.seekTo(fileIndex, positionMs) }
-        save(if (fileIndex != file) SaveReason.FILE_CHANGED else SaveReason.SEEK, explicit = true)
-    }
-
-    override fun skipToFile(fileIndex: Int) {
-        command { inner.skipToFile(fileIndex) }
-        save(SaveReason.FILE_CHANGED, explicit = true)
-    }
-
-    override fun save(reason: SaveReason) = save(reason, explicit = false)
-
-    /** P4: the Position at the player's place, worked out by the rules, stored. [explicit]: a seek or a part chosen. */
-    private fun save(reason: SaveReason, explicit: Boolean) {
-        val s = inner.state.value
-        if (!s.loaded) return
-        if (explicit) dirty = true
-        if (!dirty && !s.isPlaying) return
+    private fun keep(point: SavePoint) {
         val book = books.rulesBook.value ?: return
-        val event = when (reason) {
-            SaveReason.PAUSE -> PositionRules.ListenEvent.PAUSE
-            SaveReason.SEEK -> PositionRules.ListenEvent.SEEK
+        if (point.place.recording != book.recording) return // not this book's (a test's tones, an old recording)
+        val passive = point.reason == PlayerSaveReason.BACKGROUND || point.reason == PlayerSaveReason.SERVICE_STOPPED
+        if (passive && !point.isPlaying && point.place == lastFromPlayer) return
+        val now = positions.position.value ?: Position()
+        val event = when (point.reason) {
+            PlayerSaveReason.PAUSE -> PositionRules.ListenEvent.PAUSE
+            PlayerSaveReason.SEEK -> PositionRules.ListenEvent.SEEK
             else -> PositionRules.ListenEvent.PROGRESS
         }
-        val now = positions.position.value ?: Position()
-        val next = PositionRules.listen(now, book, s.fileIndex, s.positionMs, clock(), Playback(s.isPlaying), event).position
-        playedMs = 0
-        dirty = false
-        scope.launch { positions.save(next) }
+        val next = PositionRules.listen(
+            now, book, point.place.file, point.place.ms, clock(), Playback(point.isPlaying, skipsOn = false), event,
+        ).position
+        lastFromPlayer = next.audio
+        if (next.audio == now.audio && next.text == now.text && next.recording == now.recording) return
+        store(next)
+    }
+
+    /** Hands [p] to the store; on the main thread the store has it before this returns. */
+    private fun store(p: Position) {
+        scope.launch { positions.save(p) }
+    }
+
+    override fun save(reason: SaveReason) {
+        inner.saveNow(
+            when (reason) {
+                SaveReason.PAUSE -> PlayerSaveReason.PAUSE
+                SaveReason.SEEK, SaveReason.EXPLICIT -> PlayerSaveReason.SEEK
+                SaveReason.FILE_CHANGED -> PlayerSaveReason.FILE_CHANGE
+                SaveReason.ELAPSED -> PlayerSaveReason.PERIODIC
+                SaveReason.BACKGROUND -> PlayerSaveReason.BACKGROUND
+            },
+        )
+    }
+
+    // ---------------------------------------------------------------- Play and Resume
+
+    override fun play() {
+        val book = books.rulesBook.value
+        val s = inner.state.value
+        if (book == null || !s.loaded) return inner.play()
+        if (atEnd(s)) {
+            // The rules say nothing about a finished book; Media3 would restart the last part.
+            _notice.value = null
+            inner.skipToFile(0)
+            inner.play()
+            return
+        }
+        val stored = positions.position.value ?: Position()
+        // P20 is applied by the player when it starts inside a checked skip, so not here.
+        val out = PositionRules.play(stored, book, clock(), Playback(playing = false, skipsOn = false))
+        _notice.value = out.notice
+        val target = (out.play as? PlayCommand.PlayFrom)?.place
+        if (target == null) {
+            // P18: nothing is read aloud after the place; nothing plays and no place changes.
+            if (out.notice is Notice.RecordingEndsBefore) return
+            // P3 without timings for the text place: this build has no section chooser; play where the player is.
+            return inner.play()
+        }
+        if (stored.audio != null && out.position != stored) store(out.position) // P17, P24, P25
+        // The rules kept the place the player itself saved: the player is there, or ahead by what is not saved yet.
+        val keep = target == stored.audio && stored.audio == lastFromPlayer
+        if (!keep && (s.fileIndex != target.file || s.positionMs != target.ms)) inner.seekTo(target.file, target.ms)
+        inner.play()
+    }
+
+    private fun atEnd(s: PlayerState): Boolean {
+        if (inner.issue.value == PlaybackIssue.RecordingEnded) return true
+        val last = s.fileDurationsMs.lastIndex
+        return last >= 0 && s.fileIndex == last && s.positionMs >= s.fileDurationMs - END_SLACK_MS
+    }
+
+    /** P18: "Play the last part read aloud", as P10 on the last timed sentence before the text place. */
+    override fun playLastReadAloud() {
+        val book = books.rulesBook.value ?: return
+        val stored = positions.position.value ?: return
+        val out = PositionRules.playLastReadAloud(stored, book, clock(), inner.state.value.isPlaying)
+        val target = (out.play as? PlayCommand.PlayFrom)?.place ?: return
+        _notice.value = null
+        store(out.position)
+        inner.seekTo(target.file, target.ms)
+        inner.play()
+    }
+
+    /** P20 "Play it": the rules' place is stored (the skip's start), and the player plays the skip. */
+    override fun playSkipped() {
+        val notice = inner.skipped.value
+        val book = books.rulesBook.value
+        if (notice != null && book != null) {
+            val skip = book.map?.skipsOf(notice.file)?.firstOrNull { it.startMs == notice.startMs }
+                ?: Skip(notice.startMs, notice.endMs, notice.kind ?: "notice")
+            val out = PositionRules.playSkip(positions.position.value ?: Position(), book, notice.file, skip, clock())
+            store(out.position)
+        }
+        inner.playSkipped()
+    }
+
+    override fun dismissNotice() {
+        _notice.value = null
+    }
+
+    /**
+     * Parts that have just been downloaded and checked (P22, P28): the rules decide what the stored
+     * place becomes now that they are linked; the player has already been given the files.
+     */
+    fun partsLinked(files: Set<Int>) {
+        val book = books.rulesBook.value ?: return
+        for (file in files.sorted()) {
+            val stored = positions.position.value ?: return
+            val out = PositionRules.downloadChecked(stored, book, file, clock(), inner.state.value.isPlaying)
+            if (out.position != stored) store(out.position)
+            if (out.notice != null) _notice.value = out.notice
+        }
+    }
+
+    // ---------------------------------------------------------------- the rest, as the player has it
+
+    override fun load(files: List<AudioFile>, start: AudioPlace?) = inner.load(files, start)
+    override fun pause() = inner.pause()
+    override fun seekBy(deltaMs: Long) = inner.seekBy(deltaMs)
+    override fun seekTo(fileIndex: Int, positionMs: Long) = inner.seekTo(fileIndex, positionMs)
+    override fun skipToFile(fileIndex: Int) = inner.skipToFile(fileIndex)
+    override fun setSpeed(speed: Float) = inner.setSpeed(speed)
+    override fun setSkipNotices(on: Boolean) = settings.setSkipNotices(on)
+    override fun sleepAfter(minutes: Int) = inner.sleepAfter(minutes)
+    override fun sleepAtEndOfChapter() = inner.sleepAtEndOfChapter()
+    override fun extendSleep() = inner.extendSleep()
+    override fun cancelSleep() = inner.cancelSleep()
+
+    private companion object {
+        /** As the player's: how close to the last file's end counts as the end of the book. */
+        const val END_SLACK_MS = 1_000L
     }
 }

@@ -2,84 +2,135 @@ package io.github.andrepaim.libretto
 
 import android.content.Context
 import android.util.Log
-import io.github.andrepaim.libretto.data.AssetPackFiles
+import io.github.andrepaim.libretto.data.AppBook
 import io.github.andrepaim.libretto.data.BookRepository
+import io.github.andrepaim.libretto.data.BookSource
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.BundledBookRepository
 import io.github.andrepaim.libretto.data.Downloads
 import io.github.andrepaim.libretto.data.FilePositionStore
-import io.github.andrepaim.libretto.data.PackFiles
+import io.github.andrepaim.libretto.data.FileSettings
 import io.github.andrepaim.libretto.data.Player
 import io.github.andrepaim.libretto.data.PositionStore
 import io.github.andrepaim.libretto.data.SavePoints
 import io.github.andrepaim.libretto.data.SavingPlayer
+import io.github.andrepaim.libretto.data.Settings
+import io.github.andrepaim.libretto.download.AppDownloads
 import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
+import io.github.andrepaim.libretto.fake.InMemorySettings
 import io.github.andrepaim.libretto.fake.SimulatedDownloads
+import io.github.andrepaim.libretto.playback.AudiobookPlayer
+import io.github.andrepaim.libretto.playback.Recording
+import io.github.andrepaim.libretto.playback.ServicePlayer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import libretto.core.AudioPlace
 import libretto.core.PositionRules
 import java.io.File
 
 /**
- * What the screens are fed by. One per process, made by [LibrettoApplication]; a test may set
- * its own before the activity starts. The real download and player replace the fakes here and
- * nowhere else.
+ * What the screens are fed by. One per process, made by [LibrettoApplication] on first use (by the
+ * activity, or by the playback service when Android starts it for a media button); a test may set
+ * its own before either starts.
  */
 interface AppContainer {
     val books: BookRepository
-    /** The player the screens use; its pause, seeks and part changes are save points (P4). */
+    /** The player the screens use: Play and Resume through the rules; every save point stored by one path. */
     val player: Player
     val positions: PositionStore
-    /** Every save point of P4 in one place; the activity calls it when the app goes to the background. */
+    /** Asks the player for a save point; the activity calls it when the app goes to the background. */
     val savePoints: SavePoints
 }
 
+/**
+ * The app's wiring. [source] gives the installed book (read once per process); [downloads] the
+ * audio on the phone; [player] plays it. The container gives the player a [Recording] built from
+ * the installed book and what the downloader has verified, and a new one whenever that changes (a
+ * part checked, the audio deleted), so a part becomes playable and linked without a restart.
+ *
+ * In the app ([forApp]) these are the real ones: core's reader through [AppBook], the
+ * [AppDownloads] download and the [ServicePlayer]; the defaults are the stand-ins of fake/.
+ */
 class DefaultAppContainer(
-    packFiles: PackFiles,
+    source: BookSource,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     override val positions: PositionStore = InMemoryPositionStore(),
-    player: Player = FakePlayer(),
+    player: AudiobookPlayer = FakePlayer(),
     downloads: Downloads = SimulatedDownloads(scope),
-    io: CoroutineDispatcher = Dispatchers.IO,
+    @Suppress("UNUSED_PARAMETER") io: CoroutineDispatcher = Dispatchers.IO,
     clock: () -> Long = System::currentTimeMillis,
+    settings: Settings = InMemorySettings(),
 ) : AppContainer {
-    override val books: BundledBookRepository = BundledBookRepository(packFiles, downloads, scope, io)
-    private val saving = SavingPlayer(player, positions, books, scope, clock)
-    override val player: Player = saving
-    override val savePoints: SavePoints = saving
+    private val saving: SavingPlayer
+    override val books: BundledBookRepository = BundledBookRepository(source, downloads, scope, stopPlayback = { this.player.pause() })
+    override val player: Player
+    override val savePoints: SavePoints
+
+    /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
+    val started = CompletableDeferred<AudioPlace?>()
 
     init {
-        // Once the book and the stored place are known (P16): nothing plays; the text place follows
-        // the audio place if its file is linked; the player waits, paused, at the audio place.
+        saving = SavingPlayer(player, positions, books, scope, settings, clock)
+        this.player = saving
+        savePoints = saving
+
         scope.launch {
-            val book = books.book.filterIsInstance<BookState.Ready>().first().book
+            val ready = books.book.filterIsInstance<BookState.Ready>().first()
             positions.loaded.first { it }
-            val rules = books.rulesBook.filterNotNull().first()
+            val installed = ready.installed
+            val info = ready.book
+            // Once the book and the stored place are known (P16): nothing plays; the text place
+            // follows the audio place if its file is linked; the player waits, paused, at the audio place.
+            val first = downloads.onPhone.value
+            val rules = installed?.rules(first) ?: info.withoutTimings()
             var place = positions.position.value
             if (place != null) {
                 val reopened = PositionRules.reopen(place, rules).position
                 if (reopened != place) positions.save(reopened)
                 place = reopened
             }
-            val start = place?.audio?.takeIf { it.recording == book.librivoxId && it.file in book.files.indices }
-            player.load(book.files, start)
+            val start = place?.audio?.takeIf { it.recording == info.librivoxId && it.file in info.files.indices }
+            var linked: Set<Int>? = null
+            downloads.onPhone.collect { onPhone ->
+                val recording = if (installed != null) Recording.of(installed, onPhone, downloads::pathOf)
+                else Recording.of(info.librivoxId, info.title, info.author, info.files, null, locate = { i, _ -> downloads.pathOf(i)?.let(::File) })
+                val now = installed?.linked(onPhone) ?: emptySet()
+                val before = linked
+                if (before == null) {
+                    player.load(recording, start)
+                    started.complete(start)
+                } else {
+                    player.update(recording)
+                    if ((now - before).isNotEmpty()) saving.partsLinked(now - before)
+                }
+                linked = now
+            }
         }
     }
 
     companion object {
         const val POSITION_FILE = "position.json"
+        const val SETTINGS_FILE = "settings.properties"
 
         fun forApp(context: Context): DefaultAppContainer {
+            val app = context.applicationContext
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-            val positions = FilePositionStore(File(context.filesDir, POSITION_FILE), Dispatchers.IO, scope, report = { Log.w("Libretto", it) })
-            return DefaultAppContainer(AssetPackFiles(context.assets), scope, positions)
+            val positions = FilePositionStore(File(app.filesDir, POSITION_FILE), Dispatchers.IO, scope, report = { Log.w("Libretto", it) })
+            return DefaultAppContainer(
+                source = AppBook.source(app),
+                scope = scope,
+                positions = positions,
+                player = ServicePlayer(app),
+                downloads = AppDownloads.get(app),
+                settings = FileSettings(File(app.filesDir, SETTINGS_FILE), Dispatchers.IO, scope),
+            )
         }
     }
 }

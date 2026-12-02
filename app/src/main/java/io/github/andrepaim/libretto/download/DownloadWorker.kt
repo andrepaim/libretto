@@ -26,6 +26,7 @@ import androidx.work.WorkerParameters
 import io.github.andrepaim.libretto.MainActivity
 import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.ui.Format
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -128,7 +129,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             builder.setContentText(
                 context.getString(
                     R.string.download_notification_progress, part, state.fileCount,
-                    FailureWords.megabytes(state.bytesDone), FailureWords.megabytes(state.bytesTotal),
+                    Format.megabytes(state.bytesDone), Format.megabytes(state.bytesTotal),
                 ),
             )
             builder.setProgress(1000, (state.bytesDone * 1000 / state.bytesTotal).toInt(), false)

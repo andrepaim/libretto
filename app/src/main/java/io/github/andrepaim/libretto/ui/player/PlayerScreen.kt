@@ -1,10 +1,15 @@
+@file:OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+
 package io.github.andrepaim.libretto.ui.player
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,11 +26,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,9 +51,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.playback.PlaybackIssue
+import io.github.andrepaim.libretto.playback.SleepStatus
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.components.ActionButton
 import io.github.andrepaim.libretto.ui.components.ActionKind
+import io.github.andrepaim.libretto.ui.components.Chip
 import io.github.andrepaim.libretto.ui.components.Cover
 import io.github.andrepaim.libretto.ui.components.CoverSize
 import io.github.andrepaim.libretto.ui.components.IconBtn
@@ -53,13 +66,34 @@ import io.github.andrepaim.libretto.ui.components.ProgressLine
 import io.github.andrepaim.libretto.ui.components.ReadAlongLabel
 import io.github.andrepaim.libretto.ui.components.SkipButton
 import io.github.andrepaim.libretto.ui.components.SpriteIcon
+import io.github.andrepaim.libretto.ui.components.TextAction
 import io.github.andrepaim.libretto.ui.components.TopBar
+import io.github.andrepaim.libretto.ui.rememberNotificationAsk
 import io.github.andrepaim.libretto.ui.theme.Libretto
+import kotlinx.coroutines.delay
+import libretto.core.Notice
+import java.util.Locale
+
+/** What the player screen can ask for besides its transport row. */
+class PlayerActions(
+    val onSpeed: (Float) -> Unit = {},
+    val onSkipNotices: (Boolean) -> Unit = {},
+    val onPlaySkipped: () -> Unit = {},
+    val onPlayLastReadAloud: () -> Unit = {},
+    val onDismissNotice: () -> Unit = {},
+    val onSleepAfter: (Int) -> Unit = {},
+    val onSleepAtEndOfChapter: () -> Unit = {},
+    val onExtendSleep: () -> Unit = {},
+    val onCancelSleep: () -> Unit = {},
+    val onDownload: () -> Unit = {},
+)
 
 /**
- * The player (design/mockups/screens/player.html, "Playing, read-along ready"): DistillPod's layout,
- * with Read along as the one filled action. The companion's ✦ is left out (no AI in Phase 2), and
- * so are the speed, sleep and contents sheets: their buttons are there and do nothing yet.
+ * The player (design/mockups/screens/player.html): DistillPod's layout, with Read along as the one
+ * filled action, the line that says what plays (on this phone, the notice skipped with Play it, a
+ * part that is not on the phone, one that cannot be decoded, the end of the book, what the rules
+ * said at Play), and the speed, sleep and notices sheet behind the speed pill and the moon. The
+ * companion's ✦ is left out (no AI in Phase 2).
  */
 @Composable
 fun PlayerScreen(
@@ -70,8 +104,11 @@ fun PlayerScreen(
     onForward30: () -> Unit,
     onSeek: (Float) -> Unit,
     onReadAlong: () -> Unit,
+    actions: PlayerActions = PlayerActions(),
 ) {
     val c = Libretto.colors
+    var sheet by remember { mutableStateOf(false) }
+    val ask = rememberNotificationAsk()
     Column(Modifier.fillMaxSize().background(c.bg).testTag("player")) {
         val ready = state as? PlayerUiState.Ready
         TopBar(
@@ -97,7 +134,16 @@ fun PlayerScreen(
                     else -> ready.readBy
                 }
                 if (by != null) Text(by, style = MaterialTheme.typography.bodyMedium, color = c.muted, modifier = Modifier.padding(top = 2.dp))
-                ReadAlongLabel(ready.readAlong, Modifier.padding(top = 8.dp))
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ReadAlongLabel(ready.readAlong)
+                    if (ready.audioOnly) {
+                        Text(
+                            stringResource(R.string.audio_only_parts, stringResource(R.string.part_n, ready.partNumber)),
+                            style = MaterialTheme.typography.labelMedium, color = c.muted,
+                            modifier = Modifier.heightIn(min = 26.dp).clip(RoundedCornerShape(8.dp)).background(c.s3).padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
             Scrubber(ready, onSeek)
             Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp)) {
@@ -119,13 +165,15 @@ fun PlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                SpeedPill(ready.speed)
+                SpeedPill(ready.speed) { sheet = true }
                 SkipButton(forward = false, onClick = onBack15)
-                PlayButton(ready.isPlaying, onTogglePlay, size = 72.dp)
+                PlayButton(ready.isPlaying, { if (ready.isPlaying) onTogglePlay() else ask(onTogglePlay) }, size = 72.dp)
                 SkipButton(forward = true, onClick = onForward30)
-                IconBtn(R.drawable.ic_moon, stringResource(R.string.sleep_timer), {})
+                IconBtn(R.drawable.ic_moon, sleepLabel(ready.sleep), { sheet = true })
             }
-            StatusLine(ready.download)
+            SleepLine(ready.sleep, actions)
+            IssueLine(ready, actions)
+            StatusLine(ready, actions)
             ActionButton(
                 stringResource(R.string.read_along), R.drawable.ic_book, ActionKind.Filled, onReadAlong,
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp).fillMaxWidth(),
@@ -133,9 +181,9 @@ fun PlayerScreen(
             Spacer(Modifier.navigationBarsPadding())
         }
     }
+    if (sheet && ready != null) PlaybackSheet(ready, actions) { sheet = false }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Scrubber(state: PlayerUiState.Ready, onSeek: (Float) -> Unit) {
     val c = Libretto.colors
@@ -163,15 +211,20 @@ private fun Scrubber(state: PlayerUiState.Ready, onSeek: (Float) -> Unit) {
     }
 }
 
+private fun speedText(speed: Float): String {
+    val rounded = Math.round(speed * 10) / 10f
+    return if (rounded == rounded.toInt().toFloat()) "%.0f".format(Locale.ROOT, rounded) else "%.1f".format(Locale.ROOT, rounded)
+}
+
 @Composable
-private fun SpeedPill(speed: Float) {
+private fun SpeedPill(speed: Float, onClick: () -> Unit) {
     val c = Libretto.colors
-    val text = "%.1f×".format(java.util.Locale.ROOT, speed)
+    val text = "%.1f×".format(Locale.ROOT, speed)
     val label = stringResource(R.string.speed, text)
     Box(
         Modifier.widthIn(min = 56.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.s3)
             .semantics { contentDescription = label }
-            .clickable(role = Role.Button) {}
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -179,25 +232,168 @@ private fun SpeedPill(speed: Float) {
     }
 }
 
+/** The countdown's time left, counted down on the screen from the player's anchor (a monotonic clock). */
 @Composable
-private fun StatusLine(download: DownloadState) {
+private fun remaining(status: SleepStatus.Countdown): Long {
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(status) {
+        while (status.counting) {
+            now = SystemClock.elapsedRealtime()
+            delay(1_000)
+        }
+    }
+    return status.remainingAt(now)
+}
+
+@Composable
+private fun sleepLabel(sleep: SleepStatus?): String = when (sleep) {
+    null -> stringResource(R.string.sleep_timer)
+    is SleepStatus.Countdown -> stringResource(R.string.sleep_timer_set, stringResource(R.string.sleep_in, Format.clock(remaining(sleep))))
+    is SleepStatus.EndOfChapter -> stringResource(R.string.sleep_timer_set, stringResource(R.string.sleep_at_chapter_end))
+}
+
+@Composable
+private fun SleepLine(sleep: SleepStatus?, actions: PlayerActions) {
+    if (sleep == null) return
     val c = Libretto.colors
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp).testTag("sleep"),
         horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.Center,
     ) {
-        when (download) {
-            DownloadState.Downloaded -> {
-                SpriteIcon(R.drawable.ic_check, null, size = 16.dp, tint = c.success)
-                Text(stringResource(R.string.on_this_phone), style = MaterialTheme.typography.bodySmall, color = c.success, modifier = Modifier.padding(start = 6.dp))
-            }
-            DownloadState.NotDownloaded -> Text(stringResource(R.string.status_not_downloaded), style = MaterialTheme.typography.bodySmall, color = c.muted)
+        SpriteIcon(R.drawable.ic_moon, null, size = 16.dp, tint = c.muted, modifier = Modifier.align(Alignment.CenterVertically))
+        val text = when (sleep) {
+            is SleepStatus.Countdown -> stringResource(R.string.sleep_in, Format.clock(remaining(sleep)))
+            is SleepStatus.EndOfChapter -> stringResource(R.string.sleep_at_chapter_end)
+        }
+        Text(text, style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(start = 6.dp).align(Alignment.CenterVertically))
+        if (sleep is SleepStatus.Countdown) TextAction(stringResource(R.string.sleep_extend), actions.onExtendSleep)
+        TextAction(stringResource(R.string.sleep_cancel), actions.onCancelSleep)
+    }
+}
+
+/** Why nothing plays, and what the rules said at Play: the part not on the phone, the end of the book, P17, P18, P24… */
+@Composable
+private fun IssueLine(state: PlayerUiState.Ready, actions: PlayerActions) {
+    val c = Libretto.colors
+    val issue = state.issue
+    val issueText = when (issue) {
+        null -> null
+        is PlaybackIssue.FileMissing ->
+            if (state.downloading) stringResource(R.string.issue_missing_downloading, issue.file + 1) else stringResource(R.string.issue_missing, issue.file + 1)
+        is PlaybackIssue.CannotDecode -> stringResource(R.string.issue_cannot_decode, issue.file + 1)
+        is PlaybackIssue.CannotPlay -> stringResource(R.string.issue_cannot_play, issue.file + 1, issue.errorCode)
+        PlaybackIssue.RecordingEnded -> stringResource(R.string.issue_ended)
+    }
+    if (issueText != null) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).testTag("issue"), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(issueText, style = MaterialTheme.typography.bodySmall, color = if (issue == PlaybackIssue.RecordingEnded) c.muted else c.error)
+            if (issue is PlaybackIssue.FileMissing && !state.downloading) TextAction(stringResource(R.string.download_part), actions.onDownload)
+        }
+    }
+    val notice = state.notice
+    val noticeText = when (notice) {
+        is Notice.FileChanged -> stringResource(if (notice.fromText) R.string.notice_file_changed_text else R.string.notice_file_changed)
+        is Notice.RecordingChanged -> stringResource(if (notice.fromText) R.string.notice_recording_changed_text else R.string.notice_recording_changed)
+        is Notice.NotInRecording -> stringResource(R.string.notice_not_in_recording)
+        is Notice.RecordingEndsBefore -> stringResource(R.string.notice_ends_before)
+        Notice.ReadAlongOn -> stringResource(R.string.notice_read_along_on)
+        is Notice.PartChanged -> stringResource(R.string.notice_part_changed)
+        // The rest are the reader's (P10, P28), or said by the issue above (P21: no streaming here).
+        else -> null
+    } ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).testTag("notice"), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(noticeText, style = MaterialTheme.typography.bodySmall, color = c.text)
+        FlowRow(horizontalArrangement = Arrangement.Center) {
+            if (notice is Notice.RecordingEndsBefore && notice.lastReadAloud != null) TextAction(stringResource(R.string.play_last_read_aloud), actions.onPlayLastReadAloud)
+            TextAction(stringResource(R.string.ok), actions.onDismissNotice)
+        }
+    }
+}
+
+/** "On this phone · LibriVox notices skipped", "Skipped the LibriVox notice (0:18) · Play it", the download under way. */
+@Composable
+private fun StatusLine(state: PlayerUiState.Ready, actions: PlayerActions) {
+    val c = Libretto.colors
+    if (state.issue is PlaybackIssue.FileMissing) return
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp).testTag("status"),
+        horizontalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        val small = MaterialTheme.typography.bodySmall
+        val center = Modifier.align(Alignment.CenterVertically)
+        val skipped = state.skipped
+        when (val d = state.download) {
             is DownloadState.Downloading -> Text(
-                stringResource(R.string.status_downloading, Format.megabytes(download.bytesDone), Format.megabytes(download.bytesTotal)),
-                style = MaterialTheme.typography.bodySmall, color = c.muted,
+                stringResource(R.string.status_downloading, Format.megabytes(d.bytesDone), Format.megabytes(d.bytesTotal)),
+                style = small, color = c.muted, modifier = center,
             )
-            is DownloadState.Failed -> Text(stringResource(R.string.download_failed, download.reason), style = MaterialTheme.typography.bodySmall, color = c.error)
+            else -> if (state.part != null || d == DownloadState.Downloaded) {
+                SpriteIcon(R.drawable.ic_check, null, size = 16.dp, tint = c.success, modifier = center)
+                Text(stringResource(R.string.on_this_phone), style = small, color = c.success, modifier = Modifier.padding(start = 6.dp).align(Alignment.CenterVertically))
+            }
+        }
+        if (skipped != null) {
+            Text(" · " + stringResource(R.string.skipped_notice, Format.clock(skipped.durationMs)), style = small, color = c.muted, modifier = center)
+            TextAction(stringResource(R.string.play_it), actions.onPlaySkipped, modifier = center)
+        } else if (state.skipNotices && !state.audioOnly) {
+            Text(" · " + stringResource(R.string.notices_skipped), style = small, color = c.muted, modifier = center)
+        }
+    }
+}
+
+/** The mockup's "Speed, sleep and notices" sheet. */
+@Composable
+private fun PlaybackSheet(state: PlayerUiState.Ready, actions: PlayerActions, onClose: () -> Unit) {
+    val c = Libretto.colors
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = c.s1) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp).testTag("playback-sheet")) {
+            Text(stringResource(R.string.sheet_playback), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(R.string.speed_value, speedText(state.speed)),
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp),
+            )
+            Slider(
+                value = state.speed,
+                onValueChange = { actions.onSpeed(Math.round(it * 10) / 10f) },
+                valueRange = 0.5f..3f,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent, inactiveTrackColor = c.divider),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (speed in listOf(0.8f, 1f, 1.2f, 1.5f, 2f)) {
+                    Chip(stringResource(R.string.speed_value, speedText(speed)), on = Math.abs(state.speed - speed) < 0.05f, onClick = { actions.onSpeed(speed) })
+                }
+            }
+            Text(stringResource(R.string.sheet_sleep), style = MaterialTheme.typography.titleSmall, color = c.muted, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+            val sleep = state.sleep
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (minutes in listOf(15, 30, 60)) {
+                    val on = sleep is SleepStatus.Countdown && Math.abs(sleep.remainingMs - minutes * 60_000L) < 60_000
+                    Chip(stringResource(R.string.sleep_minutes, minutes), on = on, onClick = { actions.onSleepAfter(minutes) })
+                }
+                Chip(stringResource(R.string.sleep_end_of_chapter), on = sleep is SleepStatus.EndOfChapter, onClick = actions.onSleepAtEndOfChapter)
+                if (sleep != null) Chip(stringResource(R.string.sleep_off), on = false, onClick = actions.onCancelSleep)
+            }
+            Text(stringResource(R.string.sheet_notices), style = MaterialTheme.typography.titleSmall, color = c.muted, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.s2).clickable(role = Role.Switch) { actions.onSkipNotices(!state.skipNotices) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.skip_notices_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.skip_notices_sub), style = MaterialTheme.typography.bodySmall, color = c.muted)
+                }
+                Switch(
+                    checked = state.skipNotices,
+                    onCheckedChange = null,
+                    colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent),
+                )
+            }
         }
     }
 }
