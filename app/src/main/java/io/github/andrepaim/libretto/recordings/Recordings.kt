@@ -86,6 +86,8 @@ data class ShelfItem(
     val progress: Progress,
     /** It is the recording open in the player. */
     val open: Boolean,
+    /** Its stored place (audio and text), or null when it has none. */
+    val place: libretto.core.Position? = null,
 )
 
 /**

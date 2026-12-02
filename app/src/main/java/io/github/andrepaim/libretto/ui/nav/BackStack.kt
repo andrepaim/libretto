@@ -2,10 +2,10 @@ package io.github.andrepaim.libretto.ui.nav
 
 /**
  * The screens. Home, Search and My books are the tabs of the bottom bar; the others open over
- * them. Book is the build's own book; Work is a work of the catalog.
+ * them. Work is a work and its recordings: the one book page, the build's own recording included.
  */
 enum class Screen {
-    Home, Book, Player, Reader, Search, MyBooks, Work;
+    Home, Player, Reader, Search, MyBooks, Work;
 
     val isTab: Boolean get() = this == Home || this == Search || this == MyBooks
 }

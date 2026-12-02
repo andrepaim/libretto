@@ -27,9 +27,9 @@ class ShelfStoreTest {
             PartInfo("one.mp3", "Part One", "https://example.invalid/one.mp3", 60_000, 1_234, "a".repeat(40)),
             PartInfo("two.mp3", null, "https://example.invalid/two.mp3", 30_000, null, null),
         ),
-        language = "English", work = "work-7",
+        language = "English",
     )
-    private val prepared = audioOnly.copy(id = "90001", title = "Lantern", prepared = true, language = null, work = null)
+    private val prepared = audioOnly.copy(id = "90001", title = "Lantern", prepared = true, language = null)
 
     private val shelf = Shelf(
         listOf(

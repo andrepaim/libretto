@@ -38,14 +38,16 @@ import io.github.andrepaim.libretto.ui.mybooks.MyBooksScreen
 import io.github.andrepaim.libretto.ui.mybooks.MyBooksTab
 import io.github.andrepaim.libretto.ui.mybooks.MyBooksViewModel
 import io.github.andrepaim.libretto.ui.nav.Screen
-import io.github.andrepaim.libretto.ui.player.LibraryPlayerViewModel
+import io.github.andrepaim.libretto.ui.player.SwitchRecordingViewModel
+import io.github.andrepaim.libretto.ui.player.PlayerUiState
+import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.data.ReadAlong
 import io.github.andrepaim.libretto.ui.player.PlayerScreen
 import io.github.andrepaim.libretto.ui.player.SwitchRecordingSheet
 import io.github.andrepaim.libretto.ui.search.Results
 import io.github.andrepaim.libretto.ui.search.SearchScreen
 import io.github.andrepaim.libretto.ui.search.SearchViewModel
 import io.github.andrepaim.libretto.ui.shelves.HomeLibrary
-import io.github.andrepaim.libretto.ui.shelves.OpenedOnShelf
 import io.github.andrepaim.libretto.ui.shelves.ShelvesViewModel
 import io.github.andrepaim.libretto.ui.theme.LibrettoTheme
 import io.github.andrepaim.libretto.ui.work.WorkActions
@@ -172,22 +174,24 @@ class LibraryLargeTextTest {
         val shelves = ShelvesViewModel(catalog, library)
         val card = BookCard("11117", "The Crocodile", "Fyodor Dostoyevsky", readAlongReady = true)
         val resume = Resume(Listening(1, 101_000), Reading("I", "“‘A capital idea!’ he said…”"), onePlace = true, leader = Which.AUDIO, main = ResumeButton.RESUME, second = null)
-        val state = HomeUiState.Ready(card, "Read by Reader A", resume, MiniPlayer(1, false, 0.1f))
-        val opened = mutableStateOf<OpenedOnShelf?>(null)
+        val state = mutableStateOf<HomeUiState>(HomeUiState.Ready(card, "Read by Reader A", resume, MiniPlayer(1, false, 0.1f)))
         show {
             val s = shelves.state.collectAsStateWithLifecycle().value
             HomeScreen(
-                state, {}, {}, {}, {}, {},
-                library = HomeLibrary(s.shelves, opened.value, {}, {}, {}, {}, {}, {}, {}, { bar(Screen.Home) }),
+                state.value, {}, {}, {}, {}, {},
+                library = HomeLibrary(s.shelves, {}, {}, { bar(Screen.Home) }),
             )
         }
         check("Home, the build's book and the shelves")
-        val pride = library.shelf.value.first { it.work.title == "Pride and Prejudice" }
-        compose.runOnIdle { opened.value = OpenedOnShelf(pride, isPlaying = false) }
+        val audioOnly = Resume(Listening(3, 754_000), null, onePlace = true, leader = Which.AUDIO, main = ResumeButton.RESUME, second = null)
+        compose.runOnIdle {
+            state.value = HomeUiState.Ready(
+                BookCard("95019", "Pride and Prejudice", "Jane Austen", readAlongReady = false), "Read by Reader U", audioOnly, MiniPlayer(3, false, 0.3f),
+                offers = io.github.andrepaim.libretto.library.Offers.AUDIO_ONLY,
+            )
+        }
+        compose.waitUntilAtLeastOneExists(hasTestTag("continue-why"), 30_000)
         check("Home, an audio-only recording to continue")
-        val frankenstein = library.shelf.value.first { it.work.title == "Frankenstein" }
-        compose.runOnIdle { opened.value = OpenedOnShelf(frankenstein, isPlaying = true) }
-        check("Home, a recording with two places, playing")
     }
 
     @Test fun theWorkPageItsLabelsAndTheChooser() {
@@ -224,16 +228,22 @@ class LibraryLargeTextTest {
     }
 
     @Test fun thePlayerOfAnAudioOnlyRecordingAndTheSwitch() {
-        val vm = LibraryPlayerViewModel(catalog, library)
+        val vm = SwitchRecordingViewModel(catalog, library)
+        val pride = library.shelf.value.first { it.work.title == "Pride and Prejudice" }
+        val player = PlayerUiState.Ready(
+            book = BookCard(pride.recording.id, pride.work.title, pride.work.author, readAlongReady = false), readBy = "Read by Reader U",
+            readAlong = ReadAlong.AUDIO_ONLY, partTitle = "Chapter 3", partNumber = 3, partCount = pride.recording.partCount, positionMs = 754_000,
+            partDurationMs = 673_000, bookPositionMs = pride.bookPositionMs, bookDurationMs = pride.recording.durationMs, isPlaying = false, speed = 1f,
+            download = DownloadState.NotDownloaded, offers = io.github.andrepaim.libretto.library.Offers.AUDIO_ONLY, streaming = true,
+        )
         show {
-            val s = vm.state.collectAsStateWithLifecycle().value
-            if (s != null) PlayerScreen(s, {}, {}, {}, {}, {}, onReadAlong = null, onSwitch = vm::openSwitch)
+            val canSwitch = vm.canSwitch.collectAsStateWithLifecycle().value
+            PlayerScreen(player.copy(canSwitch = canSwitch), {}, {}, {}, {}, {}, onReadAlong = null, onSwitch = vm::openSwitch)
             vm.switch.collectAsStateWithLifecycle().value?.let { SwitchRecordingSheet(it, vm::switchTo, vm::choose, vm::closeSwitch) }
         }
-        val pride = library.shelf.value.first { it.work.title == "Pride and Prejudice" }
         compose.runOnIdle { library.open(pride.recording, pride.work) }
-        waitUntil { vm.state.value?.canSwitch == true }
-        check("The player, audio only")
+        waitUntil { vm.canSwitch.value }
+        check("The player, audio only, streaming")
         compose.runOnIdle { vm.openSwitch() }
         waitUntil { vm.switch.value != null }
         check("Switch recording")
@@ -241,11 +251,7 @@ class LibraryLargeTextTest {
         waitUntil { vm.switch.value?.chooser != null }
         check("Where should it start?")
         compose.runOnIdle { vm.choose(StartAt.Part(2)) }
-        waitUntil { vm.switch.value == null && vm.state.value?.partNumber == 2 }
-        check("The player, another recording")
-        val alice = FakeCatalog.WORKS.first { it.id == "w-alice" }
-        compose.runOnIdle { library.open(alice.recordings[0], alice.summary) }
-        waitUntil { vm.state.value?.readsAlong == true }
-        check("The player, read-along ready without its text in this build")
+        waitUntil { vm.switch.value == null }
+        check("The player after the switch")
     }
 }

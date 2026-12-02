@@ -13,10 +13,10 @@ class BackStackTest {
 
     @Test fun forwardAndBack() {
         val stack = BackStack()
-        stack.open(Screen.Book)
+        stack.open(Screen.Work)
         stack.open(Screen.Player)
         stack.open(Screen.Reader)
-        assertEquals(listOf(Screen.Home, Screen.Book, Screen.Player, Screen.Reader), stack.entries)
+        assertEquals(listOf(Screen.Home, Screen.Work, Screen.Player, Screen.Reader), stack.entries)
         assertTrue(stack.back())
         assertEquals(Screen.Player, stack.current)
         assertTrue(stack.back())
@@ -48,14 +48,14 @@ class BackStackTest {
 
     @Test fun homeIsAlwaysTheRoot() {
         val stack = BackStack()
-        stack.open(Screen.Book)
+        stack.open(Screen.Work)
         stack.open(Screen.Home)
         assertEquals(listOf(Screen.Home), stack.entries)
     }
 
     @Test fun survivesBeingSavedAndRestored() {
         val stack = BackStack()
-        stack.open(Screen.Book)
+        stack.open(Screen.Work)
         stack.open(Screen.Reader)
         val restored = BackStack.restore(stack.save())
         assertEquals(stack.entries, restored.entries)

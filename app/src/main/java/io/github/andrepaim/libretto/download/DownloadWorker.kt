@@ -35,7 +35,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import io.github.andrepaim.libretto.recordings.RecordingInfo
 import java.util.concurrent.TimeUnit
+
+/** What the download notification says. */
+object DownloadNotification {
+    /**
+     * The recording being downloaded ([id]), as its title and readers ("Crocodile · Read by Reader
+     * A"), so that two recordings of one work are told apart; null when none is, or it is not on [shelf].
+     */
+    fun name(id: String?, shelf: List<RecordingInfo>): String? {
+        val info = shelf.firstOrNull { it.id == id } ?: return null
+        return listOfNotNull(info.title, Format.readBy(info.readers)).joinToString(" · ")
+    }
+}
 
 /**
  * Hands the download queue to WorkManager, which runs [DownloadWorker] when the network allows,
@@ -87,14 +100,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val library = AppLibrary.get(applicationContext)
         val queue = library.queue
-        promote(DownloadState.Checking)
+        promote(DownloadState.Checking, null)
         val outcome = coroutineScope {
             val notifier = launch {
                 queue.current.collectLatest { id ->
                     val downloads = id?.let { queue.engineOf(it) } ?: return@collectLatest
+                    val name = DownloadNotification.name(id, library.library.shelf.value.map { it.recording })
                     downloads.state.collect { state ->
                         if (state is DownloadState.Downloading) {
-                            promote(state)
+                            promote(state, name)
                             delay(1_000) // at most one notification update a second
                         }
                     }
@@ -113,11 +127,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(DownloadState.Checking)
+    override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(DownloadState.Checking, null)
 
-    private suspend fun promote(state: DownloadState) {
+    private suspend fun promote(state: DownloadState, name: String?) {
         try {
-            setForeground(foregroundInfo(state))
+            setForeground(foregroundInfo(state, name))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -126,7 +140,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private fun foregroundInfo(state: DownloadState): ForegroundInfo {
+    /** [name]: the recording being downloaded ([DownloadNotification.name]), the title when known. */
+    private fun foregroundInfo(state: DownloadState, name: String?): ForegroundInfo {
         val context = applicationContext
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
@@ -139,7 +154,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         )
         val builder = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(context.getString(R.string.download_notification_title))
+            .setContentTitle(name ?: context.getString(R.string.download_notification_title))
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

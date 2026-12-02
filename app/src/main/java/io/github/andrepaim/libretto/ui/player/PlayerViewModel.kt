@@ -54,12 +54,12 @@ sealed interface PlayerUiState {
         /** The current part as the phone has it (null before the files were looked at). */
         val part: PartDownload? = null,
         /**
-         * What the recording offers, when the library says (library/); null for the build's own
-         * book, which is read-along ready. Without read-along there is no Read along and no
-         * companion, and the player says why.
+         * What the recording offers when it is not read-along ready (an audio-only recording);
+         * null for a prepared one. Without read-along there is no Read along and no companion,
+         * and the player says why.
          */
         val offers: Offers? = null,
-        /** The audio comes by streaming (a recording of the library not downloaded): "Streaming". */
+        /** The current part is played from its address, not from the phone: "Streaming". */
         val streaming: Boolean = false,
         /** The work has other recordings: the overflow menu offers Switch recording. */
         val canSwitch: Boolean = false,
@@ -81,7 +81,7 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
 
     private data class Extras(val issue: PlaybackIssue?, val skipped: SkippedNotice?, val skipNotices: Boolean, val sleep: SleepStatus?, val notice: Notice?)
 
-    val state: StateFlow<PlayerUiState> = combine(snapshots(books, player, positions), extras, books.parts) { s, x, parts ->
+    val state: StateFlow<PlayerUiState> = combine(snapshots(books, player, positions), extras, books.parts, books.streaming) { s, x, parts, streams ->
         when (val b = s.book) {
             BookState.Loading -> PlayerUiState.Loading
             BookState.NoBook, is BookState.Unreadable -> PlayerUiState.NoBook
@@ -108,6 +108,8 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
                     sleep = x.sleep,
                     notice = x.notice,
                     part = parts.getOrNull(index),
+                    offers = Offers.AUDIO_ONLY.takeIf { b.book.readAlong == ReadAlong.AUDIO_ONLY },
+                    streaming = index in streams,
                 )
             }
         }

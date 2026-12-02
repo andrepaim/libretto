@@ -60,17 +60,6 @@
 
     <!-- Book page -->
     <string name="recordings_count">Recordings · %1$d</string>
-    <string name="librivox_recording">LibriVox recording</string>
-    <string name="one_reader">one reader</string>
-    <string name="readers_count">%1$d readers</string>
-    <string name="parts_count">%1$d parts</string>
-    <string name="one_part">1 part</string>
-    <string name="not_downloaded">Not downloaded · %1$s</string>
-    <string name="downloading">Downloading part %1$d of %2$d</string>
-    <string name="downloading_checked">Downloading part %1$d of %2$d · %3$s checked</string>
-    <string name="parts_checked_one">part 1</string>
-    <string name="parts_checked_many">parts 1 to %1$d</string>
-    <string name="on_this_phone_size">On this phone · %1$s</string>
     <string name="download_failed">Download failed: %1$s</string>
 
     <!-- Player -->
@@ -116,12 +105,6 @@
     <string name="contents_your_place">Your place</string>
 
     <!-- Download states on the book page (download/AudioDownloads, data/Seams.kt DownloadState) -->
-    <string name="download_checking">Checking the audio on this phone…</string>
-    <string name="download_waiting_wifi">Waiting for Wi-Fi · %1$s of %2$s</string>
-    <string name="download_waiting_network">Waiting for a network · %1$s of %2$s</string>
-    <string name="download_waiting_start">Starting the download…</string>
-    <string name="download_paused">Paused · %1$d of %2$d parts on this phone</string>
-    <string name="download_partly">%1$d of %2$d parts on this phone</string>
     <string name="download_pause_action">Pause</string>
     <string name="download_continue">Continue download</string>
     <string name="download_try_again">Try again</string>
@@ -129,8 +112,6 @@
     <string name="delete_audio">Delete audio</string>
     <string name="use_mobile_data">Use mobile data</string>
     <string name="wait_for_wifi">Wait for Wi-Fi</string>
-    <string name="mobile_data_title">Download on mobile data?</string>
-    <string name="mobile_data_body">This phone is on mobile data, and the audio still to download is %1$s. Libretto asks once for this book; on Wi-Fi it downloads by itself.</string>
     <string name="delete_audio_title">Delete the audio?</string>
     <string name="delete_audio_body">The book\'s audio (%1$s) is deleted from this phone. Your place is kept; to listen again, download the audio again.</string>
     <string name="cancel_download_title">Cancel the download?</string>

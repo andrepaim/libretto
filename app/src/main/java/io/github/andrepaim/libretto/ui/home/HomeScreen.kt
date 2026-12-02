@@ -16,10 +16,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import io.github.andrepaim.libretto.library.ShelfKind
+import io.github.andrepaim.libretto.library.Offers
+import io.github.andrepaim.libretto.ui.library.LibraryWords
+import io.github.andrepaim.libretto.ui.library.OfferLabels
 import io.github.andrepaim.libretto.ui.shelves.HomeLibrary
-import io.github.andrepaim.libretto.ui.shelves.OpenedContinueCard
-import io.github.andrepaim.libretto.ui.shelves.OpenedMiniPlayer
 import io.github.andrepaim.libretto.ui.shelves.catalogShelf
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -56,9 +56,10 @@ import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.theme.ReadingType
 
 /**
- * Home (design/mockups/screens/home.html, "Home, with a book in progress"): the Continue card when
- * there is a place to resume, the one book on a shelf, and the mini player. No navigation bar:
- * this build has no search and no library of books.
+ * Home (design/mockups/screens/home.html, "Home, with a book in progress"): the Continue card of the
+ * recording open in the player (the one played last) when there is a place to resume, the
+ * catalog's shelves, the mini player and the bottom bar. Without [library] (a one-book build), the
+ * one book on a shelf and no navigation bar. [onOpenBook] opens the open recording's book page.
  */
 @Composable
 fun HomeScreen(
@@ -70,20 +71,17 @@ fun HomeScreen(
     onTogglePlay: () -> Unit,
     onDismissTrouble: () -> Unit = {},
     onPause: () -> Unit = onTogglePlay,
-    /** The catalog's shelves, the library's recording open in the player, and the bottom bar; none in a one-book build. */
+    /** The catalog's shelves and the bottom bar; none in a one-book build. */
     library: HomeLibrary? = null,
     list: LazyListState = rememberLazyListState(),
 ) {
     val c = Libretto.colors
     val ask = rememberNotificationAsk()
-    val opened = library?.opened
     Column(Modifier.fillMaxSize().background(c.bg).testTag("home")) {
         TopBar(title = null, navigation = {
             Text(stringResource(R.string.app_name), style = ReadingType.wordmark, modifier = Modifier.padding(start = 12.dp))
         })
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
-            // A recording of the library opened after the build's book: Continue is that one (one place to resume).
-            if (opened != null) item { OpenedContinueCard(opened, library) }
             when (state) {
                 HomeUiState.Loading -> Unit
                 HomeUiState.NoBook -> item {
@@ -95,25 +93,18 @@ fun HomeScreen(
                 is HomeUiState.Ready -> {
                     // A stored place that could not be read is said once, plainly.
                     state.trouble?.let { trouble -> item { TroubleCard(trouble, onDismissTrouble) } }
-                    if (state.resume != null && opened == null) {
-                        item { ContinueCard(state.book, state.readBy, state.resume, state.buttons, onOpenBook, { ask(onResume) }, onRead, onPause) }
+                    if (state.resume != null) {
+                        item { ContinueCard(state.book, state.readBy, state.resume, state.buttons, state.offers, onOpenBook, { ask(onResume) }, onRead, onPause) }
                     }
-                    if (library == null || library.shelves.none { it.kind == ShelfKind.READ_ALONG_READY }) item { Shelf(state.book, onOpenBook) }
+                    if (library == null) item { Shelf(state.book, onOpenBook) }
                 }
             }
-            if (library != null) {
-                val book = (state as? HomeUiState.Ready)?.book
-                for (shelf in library.shelves) {
-                    // The build's own book leads the read-along shelf.
-                    val leading: (@Composable () -> Unit)? = if (shelf.kind == ShelfKind.READ_ALONG_READY && book != null) ({ BookTile(book, onOpenBook) }) else null
-                    catalogShelf(shelf, library, leading)
-                }
-            }
+            // The build's own recording is on the catalog's read-along shelf, under its work.
+            if (library != null) for (shelf in library.shelves) catalogShelf(shelf, library, null)
             item { Spacer(Modifier.height(16.dp)) }
         }
         val mini = (state as? HomeUiState.Ready)?.mini
         when {
-            opened != null -> OpenedMiniPlayer(opened, library.onOpenPlayer, library.onToggleOpened)
             mini != null -> MiniPlayerBar((state as HomeUiState.Ready).book, mini, onOpenPlayer, onTogglePlay, navigationBars = library == null)
             library == null -> Spacer(Modifier.navigationBarsPadding())
         }
@@ -123,7 +114,7 @@ fun HomeScreen(
 
 @Composable
 private fun ContinueCard(
-    book: BookCard, readBy: String?, resume: Resume, buttons: List<CardButton>,
+    book: BookCard, readBy: String?, resume: Resume, buttons: List<CardButton>, offers: Offers?,
     onOpenBook: () -> Unit, onResume: () -> Unit, onRead: () -> Unit, onPause: () -> Unit,
 ) {
     val c = Libretto.colors
@@ -148,6 +139,12 @@ private fun ContinueCard(
                     placeLines(resume).forEachIndexed { i, line ->
                         Text(line, style = if (i == 0) bold else MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 3.dp))
                     }
+                }
+                // An audio-only recording (walk-through 4, step 9): its label, and a line that says why there is no Read.
+                if (offers != null) {
+                    OfferLabels(offers.labels, Modifier.padding(top = 6.dp))
+                    val why = if (offers.audioOnly) stringResource(R.string.continue_audio_only) else LibraryWords.offerNote(offers)
+                    if (why != null) Text(why, style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(top = 4.dp).testTag("continue-why"))
                 }
             }
         }

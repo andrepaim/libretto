@@ -8,6 +8,7 @@ import io.github.andrepaim.libretto.data.PlaceTrouble
 import io.github.andrepaim.libretto.data.Player
 import io.github.andrepaim.libretto.data.PositionStore
 import io.github.andrepaim.libretto.data.ReadAlong
+import io.github.andrepaim.libretto.library.Offers
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.MiniPlayer
 import io.github.andrepaim.libretto.ui.Resume
@@ -36,8 +37,13 @@ sealed interface HomeUiState {
         val mini: MiniPlayer?,
         /** A stored place that could not be read or written, said once until dismissed. */
         val trouble: PlaceTrouble? = null,
+        /**
+         * What the recording offers when it is not read-along ready (an audio-only recording of the
+         * library): the card then has no Read and says why. Null for a read-along recording.
+         */
+        val offers: Offers? = null,
         /** The Continue card's buttons, main first ([continueButtons]); none without the card. */
-        val buttons: List<CardButton> = continueButtons(resume, playing = false),
+        val buttons: List<CardButton> = continueButtons(resume, playing = false, readable = offers == null),
     ) : HomeUiState
 }
 
@@ -47,10 +53,12 @@ enum class CardButton { RESUME, CONTINUE_LISTENING, CONTINUE_READING, READ, PAUS
 /**
  * The Continue card's buttons for [resume] (position-rules.md P1 to P3): the main button, then the
  * other place's button, or Read beside Resume (P1). While the book is [playing] there is nothing to
- * resume, so the button that would start the audio pauses it; the reading button stays.
+ * resume, so the button that would start the audio pauses it; the reading button stays. A
+ * recording that is not [readable] (audio only) has no reading button.
  */
-fun continueButtons(resume: Resume?, playing: Boolean): List<CardButton> {
+fun continueButtons(resume: Resume?, playing: Boolean, readable: Boolean = true): List<CardButton> {
     resume ?: return emptyList()
+    if (!readable) return listOf(if (playing) CardButton.PAUSE else if (resume.listening != null && resume.reading != null) CardButton.CONTINUE_LISTENING else CardButton.RESUME)
     fun of(b: ResumeButton) = when (b) {
         ResumeButton.RESUME -> if (playing) CardButton.PAUSE else CardButton.RESUME
         ResumeButton.CONTINUE_LISTENING -> if (playing) CardButton.PAUSE else CardButton.CONTINUE_LISTENING
@@ -67,13 +75,15 @@ class HomeViewModel(books: BookRepository, private val player: Player, private v
             BookState.NoBook -> HomeUiState.NoBook
             is BookState.Unreadable -> HomeUiState.Unreadable(b.reason)
             is BookState.Ready -> resume(s.position, s.rulesBook ?: b.book.withoutTimings()).let { resume ->
+                val offers = Offers.AUDIO_ONLY.takeIf { b.book.readAlong == ReadAlong.AUDIO_ONLY }
                 HomeUiState.Ready(
                     book = BookCard(b.book.librivoxId, b.book.title, b.book.author, b.book.readAlong == ReadAlong.READY),
                     readBy = Format.readBy(b.book.readers),
                     resume = resume,
                     mini = miniPlayer(s.player, s.position),
                     trouble = trouble,
-                    buttons = continueButtons(resume, playing = s.player.isPlaying),
+                    offers = offers,
+                    buttons = continueButtons(resume, playing = s.player.isPlaying, readable = offers == null),
                 )
             }
         }

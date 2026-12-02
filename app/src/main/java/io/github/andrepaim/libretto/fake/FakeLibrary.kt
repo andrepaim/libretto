@@ -6,8 +6,6 @@ import io.github.andrepaim.libretto.library.Library
 import io.github.andrepaim.libretto.library.ListeningPlace
 import io.github.andrepaim.libretto.library.RecordingSummary
 import io.github.andrepaim.libretto.library.ShelfEntry
-import io.github.andrepaim.libretto.library.StandInPlayer
-import io.github.andrepaim.libretto.library.StandInState
 import io.github.andrepaim.libretto.library.StartAt
 import io.github.andrepaim.libretto.library.Storage
 import io.github.andrepaim.libretto.library.WorkSummary
@@ -18,13 +16,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * A made-up shelf over [FakeCatalog]'s recordings: downloads that write nothing and take
- * [stepMs] a part, the total they would take on the phone, and a [standIn] player that moves the
- * opened recording's place one second a second. With [seeded], it starts with a recording in each
+ * A made-up shelf over [FakeCatalog]'s recordings, for the tests of the screens: downloads that
+ * write nothing and take [stepMs] a part, the total they would take on the phone, and an opened
+ * recording that nothing plays. With [seeded], it starts with a recording in each
  * state My books shows (downloaded and in progress, part downloaded, streaming, finished, with two
  * places, audio only, a failed download).
  */
@@ -60,11 +57,7 @@ class FakeLibrary(
 
     override fun remove(recordingId: String) {
         downloads.remove(recordingId)?.cancel()
-        if (_opened.value == recordingId) {
-            standIn.pause()
-            _opened.value = null
-            standIn.unload()
-        }
+        if (_opened.value == recordingId) _opened.value = null
         edit { list -> list.filterNot { it.recording.id == recordingId } }
     }
 
@@ -104,9 +97,18 @@ class FakeLibrary(
         change(recordingId) { it.copy(audio = AudioOnPhone.Streams, bytesOnPhone = 0) }
     }
 
+    override fun cancelDownload(recordingId: String) = pauseDownload(recordingId)
+
+    /** The answers given to the mobile-data question, in order. */
+    val mobileDataAnswers = mutableListOf<Pair<String, Boolean>>()
+
+    override fun answerMobileData(recordingId: String, allow: Boolean) {
+        mobileDataAnswers += recordingId to allow
+    }
+
+    /** Opens it, in name only: nothing plays a made-up recording. Its place is where it starts. */
     override fun open(recording: RecordingSummary, work: WorkSummary, start: StartAt) {
         add(recording, work)
-        if (_opened.value != recording.id) standIn.pause()
         change(recording.id) { e ->
             val place = when (start) {
                 StartAt.Resume -> e.listening ?: ListeningPlace(1, recording.partTitles.firstOrNull(), 0)
@@ -116,86 +118,6 @@ class FakeLibrary(
         }
         edit { list -> list.sortedByDescending { it.lastOpenedAt } }
         _opened.value = recording.id
-        standIn.load(entry(recording.id)!!)
-    }
-
-    override val standIn = FakeStandIn()
-
-    /** Plays nothing: the opened recording's place moves one second a second while it "plays". */
-    inner class FakeStandIn : StandInPlayer {
-        private val _state = MutableStateFlow<StandInState?>(null)
-        override val state: StateFlow<StandInState?> = _state.asStateFlow()
-        private var ticking: Job? = null
-
-        internal fun load(e: ShelfEntry) {
-            val place = e.listening ?: ListeningPlace(1, null, 0)
-            _state.value = StandInState(e.recording.id, place.part, place.ms, isPlaying = false)
-        }
-
-        internal fun unload() {
-            _state.value = null
-        }
-
-        override fun togglePlay() {
-            val s = _state.value ?: return
-            if (s.isPlaying) pause() else {
-                val r = entry(s.recordingId)?.recording ?: return
-                // At the very end, Play starts the book again.
-                val restart = s.part == r.partCount && s.ms >= (r.partDurationsMs.lastOrNull() ?: 0)
-                set(if (restart) s.copy(part = 1, ms = 0, isPlaying = true) else s.copy(isPlaying = true))
-                ticking?.cancel()
-                ticking = scope.launch {
-                    while (isActive) {
-                        delay(1_000)
-                        val now = _state.value ?: break
-                        if (!now.isPlaying) break
-                        seek(now.part, now.ms + 1_000, playing = true)
-                    }
-                }
-            }
-        }
-
-        override fun pause() {
-            ticking?.cancel()
-            _state.value?.let { set(it.copy(isPlaying = false)) }
-        }
-
-        override fun seekBy(deltaMs: Long) {
-            val s = _state.value ?: return
-            seek(s.part, s.ms + deltaMs, s.isPlaying)
-        }
-
-        override fun seekTo(fraction: Float) {
-            val s = _state.value ?: return
-            val r = entry(s.recordingId)?.recording ?: return
-            seek(s.part, ((r.partDurationsMs.getOrNull(s.part - 1) ?: 0) * fraction.coerceIn(0f, 1f)).toLong(), s.isPlaying)
-        }
-
-        /** Across part boundaries; at the end of the last part the recording is finished and stops. */
-        private fun seek(part: Int, ms: Long, playing: Boolean) {
-            val s = _state.value ?: return
-            val r = entry(s.recordingId)?.recording ?: return
-            var p = part
-            var at = ms
-            while (at < 0 && p > 1) { p--; at += r.partDurationsMs[p - 1] }
-            at = at.coerceAtLeast(0)
-            while (p < r.partCount && at >= r.partDurationsMs[p - 1]) { at -= r.partDurationsMs[p - 1]; p++ }
-            val end = r.partDurationsMs.getOrElse(p - 1) { 0 }
-            val finished = p == r.partCount && at >= end
-            if (finished) {
-                at = end
-                ticking?.cancel()
-            }
-            set(StandInState(s.recordingId, p, at, playing && !finished), finished)
-        }
-
-        private fun set(s: StandInState, finished: Boolean = false) {
-            _state.value = s
-            change(s.recordingId) { e ->
-                val place = ListeningPlace(s.part, e.recording.partTitles.getOrNull(s.part - 1), s.ms)
-                e.copy(listening = place, bookPositionMs = bookPosition(e.recording, place), finished = finished || (e.finished && !s.isPlaying))
-            }
-        }
     }
 
     private fun edit(f: (List<ShelfEntry>) -> List<ShelfEntry>) {
@@ -222,6 +144,7 @@ class FakeLibrary(
             is AudioOnPhone.Waiting -> audio.partsDone
             is AudioOnPhone.Paused -> audio.partsDone
             is AudioOnPhone.Failed -> audio.partsDone
+            is AudioOnPhone.AskMobileData -> audio.partsDone
             else -> 0
         }
 

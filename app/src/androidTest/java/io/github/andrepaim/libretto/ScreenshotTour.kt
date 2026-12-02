@@ -5,6 +5,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -55,7 +57,7 @@ class ScreenshotTour {
 
         TestContainers.install(pack)
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.waitUntilAtLeastOneExists(hasTestTag("shelf-book"), WAIT)
+            compose.waitUntilAtLeastOneExists(hasTestTag("tile-w-crocodile"), WAIT)
             shoot("home-first")
         }
 
@@ -63,15 +65,15 @@ class ScreenshotTour {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.waitUntilAtLeastOneExists(hasTestTag("mini-player"), WAIT)
             shoot("home")
-            compose.onNodeWithTag("shelf-book").performClick()
-            compose.waitUntilAtLeastOneExists(hasTestTag("recording"), WAIT)
+            compose.onNodeWithTag("tile-w-crocodile").performClick()
+            compose.waitUntilAtLeastOneExists(hasTestTag("work"), WAIT)
             shoot("book")
-            compose.onNodeWithText("Download").performClick()
+            compose.onAllNodesWithText("Download").onFirst().performClick()
             compose.waitUntilAtLeastOneExists(hasText("Downloading part 2", substring = true), WAIT)
             shoot("book-downloading")
             compose.waitUntilAtLeastOneExists(hasText("On this phone", substring = true), WAIT)
             shoot("book-downloaded")
-            compose.onNodeWithText("Resume").performClick()
+            compose.onNodeWithTag("work-primary").performClick()
             compose.waitUntilAtLeastOneExists(hasTestTag("player"), WAIT)
             shoot("player")
             compose.onNodeWithText("Read along").performClick()

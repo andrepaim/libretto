@@ -19,6 +19,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import io.github.andrepaim.libretto.data.ReadAlong
+import io.github.andrepaim.libretto.data.RulesBook
+import libretto.core.Position
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
@@ -40,6 +43,16 @@ fun interface PackSource {
             }
         }
     }
+}
+
+/**
+ * How the place of a recording being opened is set, from the place of the recording open before
+ * ([from], null when none was) and its own stored place ([stored]), with [to] the recording as the
+ * position rules see it: switching to another recording of the same work (position-rules.md
+ * P31 to P35), or the start of a part the person chose (P32). The result is stored under it.
+ */
+fun interface Arrival {
+    fun place(from: Position?, stored: Position?, to: RulesBook, now: Long): Position
 }
 
 /**
@@ -105,6 +118,12 @@ class RecordingLibrary(
             _opened.value = o
             _loaded.value = true
         }
+    }
+
+    /** The build's own prepared recording, as the shelf describes it; null when the build has none. */
+    suspend fun bundledInfo(): RecordingInfo? {
+        val ready = bundled() as? BookState.Ready ?: return null
+        return ready.installed?.let(RecordingInfo::of) ?: fromBook(ready.book)
     }
 
     /** The build's recording on the shelf, added the first time and its description kept up to date. */
@@ -173,7 +192,7 @@ class RecordingLibrary(
         combine(d.state, d.parts, places.of(e.id).position) { state, parts, place ->
             ShelfItem(
                 e.recording, e.addedAt, e.lastPlayedAt, e.finished, state, parts.sumOf { it.bytesOnPhone },
-                Progress.of(e.recording, place?.audio, e.finished), isOpen,
+                Progress.of(e.recording, place?.audio, e.finished), isOpen, place,
             )
         }
     }
@@ -192,19 +211,43 @@ class RecordingLibrary(
         }
     }
 
-    override fun open(id: String) {
-        if (_opened.value?.id == id) return
+    override fun open(id: String) = open(id, null)
+
+    /**
+     * Opens [id] as [open] does; with [arrival], its place is first set from the place of the
+     * recording open now and stored under [id] (switching recordings, or a part chosen to start at).
+     */
+    fun open(id: String, arrival: Arrival?) {
+        val from = _opened.value?.id
+        if (from == id) return
         // The place of the recording open now is taken from the player at once, before anything changes.
-        beforeSwitch(_opened.value?.id)
+        beforeSwitch(from)
         scope.launch {
             switching.withLock {
                 _loaded.first { it }
                 val o = resolve(id) ?: return@withLock
+                if (arrival != null) arrive(o, from, arrival)
                 shelfStore.update { it.copy(open = id) }
                 _openBook.value = o.book
                 _opened.value = o
             }
         }
+    }
+
+    private suspend fun arrive(o: OpenRecording, from: String?, arrival: Arrival) {
+        val source = from?.let { places.of(it) }?.also { s -> s.loaded.first { it } }?.position?.value
+        o.positions.loaded.first { it }
+        val rules = rulesOf(o) ?: return
+        o.positions.save(arrival.place(source, o.positions.position.value, rules, clock()))
+    }
+
+    /** [o] as the position rules see it now: its timing map when prepared, its parts on the phone. */
+    private suspend fun rulesOf(o: OpenRecording): RulesBook? {
+        o.downloads.state.first { it != DownloadState.Checking }
+        val onPhone = o.downloads.onPhone.value
+        val ready = o.book as? BookState.Ready ?: return null
+        return ready.installed?.rules(onPhone)
+            ?: if (ready.book.readAlong == ReadAlong.AUDIO_ONLY) o.info.rules(onPhone) else ready.book.withoutTimings()
     }
 
     override fun remove(id: String) {

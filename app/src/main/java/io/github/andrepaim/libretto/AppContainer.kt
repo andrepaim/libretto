@@ -42,7 +42,9 @@ import io.github.andrepaim.libretto.recordings.PositionStores
 import io.github.andrepaim.libretto.recordings.RecordingLibrary
 import io.github.andrepaim.libretto.playback.AudiobookPlayer
 import io.github.andrepaim.libretto.playback.PlaybackIssue
+import io.github.andrepaim.libretto.playback.PartSource
 import io.github.andrepaim.libretto.playback.Recording
+import io.github.andrepaim.libretto.recordings.ShelfLibrary
 import io.github.andrepaim.libretto.playback.ServicePlayer
 import io.github.andrepaim.libretto.playback.StreamWiring
 import kotlinx.coroutines.currentCoroutineContext
@@ -110,9 +112,9 @@ interface AppContainer {
  * changes (a part checked, the audio deleted), so a part becomes playable and linked without a
  * restart; when another recording is opened, the player is loaded with that one at its own place.
  *
- * In the app ([forApp]) these are the real ones ([AppLibrary], the [ServicePlayer]); the other
- * constructor makes a library of the one recording of a [BookSource] over the stand-ins of fake/,
- * as the tests and the first builds had it.
+ * In the app ([forApp]) these are the real ones ([AppLibrary], the [ServicePlayer], the screens'
+ * shelf over them, [ShelfLibrary]); the other constructor makes a library of the one recording of
+ * a [BookSource] over the stand-ins of fake/, as the tests and the first builds had it.
  */
 class DefaultAppContainer(
     override val recordings: RecordingLibrary,
@@ -127,9 +129,16 @@ class DefaultAppContainer(
      * stand-in of fake/ by default (it sends nothing anywhere), [AppCompanion] in the app.
      */
     companion: (AppContainer, CoroutineScope) -> ReadingCompanion = { c, s -> CompanionPlace.standIn(c.books, c.positions, s) },
-    /** The catalog and the shelf the screens of Phase 4 are built against: fake/'s made-up ones until they are joined. */
-    catalog: (CoroutineScope) -> Catalog = { FakeCatalog(it) },
-    library: (CoroutineScope) -> Library = { FakeLibrary(it, seeded = true) },
+    /**
+     * The catalog the screens of Phase 4 search: fake/'s made-up one until the catalog on the phone
+     * is joined; in the app, with the build's own recording in it ([CATALOG_WITH_BUNDLED]).
+     */
+    catalog: (DefaultAppContainer, CoroutineScope) -> Catalog = { _, s -> FakeCatalog(s) },
+    /**
+     * The shelf as the screens of Phase 4 see it: fake/'s made-up one by default, for the tests of
+     * the screens; the real one over [recordings] and the catalog in the app ([SHELF]).
+     */
+    library: (DefaultAppContainer, CoroutineScope) -> Library = { _, s -> FakeLibrary(s, seeded = true) },
 ) : AppContainer {
     /**
      * One recording, the one of [source], with its place in [positions] and its download in
@@ -147,8 +156,8 @@ class DefaultAppContainer(
         account: () -> Account = { FakeAccount() },
         ai: () -> AiGateway = { FakeGateway() },
         companion: (AppContainer, CoroutineScope) -> ReadingCompanion = { c, s -> CompanionPlace.standIn(c.books, c.positions, s) },
-        catalog: (CoroutineScope) -> Catalog = { FakeCatalog(it) },
-        library: (CoroutineScope) -> Library = { FakeLibrary(it, seeded = true) },
+        catalog: (DefaultAppContainer, CoroutineScope) -> Catalog = { _, s -> FakeCatalog(s) },
+        library: (DefaultAppContainer, CoroutineScope) -> Library = { _, s -> FakeLibrary(s, seeded = true) },
     ) : this(single(source, scope, positions, downloads, clock), scope, player, clock, settings, account, ai, companion, catalog, library)
 
     override val account: Account by lazy(account)
@@ -164,8 +173,8 @@ class DefaultAppContainer(
     /** Made on first use only, when the person opens the companion; nothing of it runs before. */
     override val companion: ReadingCompanion by lazy { companion(this, scope) }
 
-    override val catalog: Catalog by lazy { catalog(scope) }
-    override val library: Library by lazy { library(scope) }
+    override val catalog: Catalog by lazy { catalog(this, scope) }
+    override val library: Library by lazy { library(this, scope) }
 
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
     val started = CompletableDeferred<AudioPlace?>()
@@ -235,6 +244,8 @@ class DefaultAppContainer(
             val recording = if (installed != null) Recording.of(installed, onPhone, downloads::pathOf, streaming)
             else Recording.of(info.librivoxId, info.title, info.author, info.files, null, locate = { i, _ -> downloads.pathOf(i)?.let(::File) }, streaming = streaming)
             given.value = recording
+            // The player and the Continue card say "Streaming" for a part played from its address.
+            openBook.streams(recording.files.indices.filter { recording.files[it].source is PartSource.Stream }.toSet())
             val now = installed?.linked(onPhone) ?: emptySet()
             val before = linked
             if (before == null) {
@@ -263,6 +274,12 @@ class DefaultAppContainer(
                 clock = clock,
             )
 
+        /** The screens' shelf over the container's [recordings] and [catalog]: the app's ([ShelfLibrary]). */
+        val SHELF: (DefaultAppContainer, CoroutineScope) -> Library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog) }
+
+        /** fake/'s made-up catalog with the build's own prepared recording in it, until the catalog on the phone is joined. */
+        val CATALOG_WITH_BUNDLED: (DefaultAppContainer, CoroutineScope) -> Catalog = { c, s -> FakeCatalog(s, bundled = { c.recordings.bundledInfo() }) }
+
         fun forApp(context: Context): DefaultAppContainer {
             val app = context.applicationContext
             val library = AppLibrary.get(app)
@@ -277,6 +294,8 @@ class DefaultAppContainer(
                 account = { chatGpt },
                 ai = { ChatGptGateway(chatGpt.session, aiSettings) },
                 companion = AppCompanion.factory(File(app.filesDir, AppCompanion.DIR), Dispatchers.IO, report = { Log.w("Libretto", it) }),
+                catalog = CATALOG_WITH_BUNDLED,
+                library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog, freeBytes = { app.filesDir.usableSpace }) },
             )
         }
     }

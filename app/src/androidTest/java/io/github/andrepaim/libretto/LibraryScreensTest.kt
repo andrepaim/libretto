@@ -40,9 +40,15 @@ class LibraryScreensTest {
 
     private val wait = 20_000L
 
-    private fun launch(seeded: Boolean = true, body: (ActivityScenario<MainActivity>) -> Unit) {
+    /**
+     * With [real], the app's own shelf over the recordings below the screens and the made-up catalog
+     * with the pack's recording in it, as the app has them: what is opened plays in the app's player.
+     * Otherwise fake/'s made-up shelf ([seeded] with every state My books shows), which plays nothing.
+     */
+    private fun launch(seeded: Boolean = true, real: Boolean = false, body: (ActivityScenario<MainActivity>) -> Unit) {
         // Searches answer after 0.3 s and a part downloads in 1.5 s, so each state is seen.
-        TestContainers.install(TestContainers.tinyPack, catalog = { FakeCatalog(it, searchDelayMs = 300) }, library = { FakeLibrary(it, seeded = seeded) })
+        if (real) TestContainers.install(TestContainers.tinyPack)
+        else TestContainers.install(TestContainers.tinyPack, catalog = { _, s -> FakeCatalog(s, searchDelayMs = 300) }, library = { _, s -> FakeLibrary(s, seeded = seeded) })
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.waitUntilAtLeastOneExists(hasTestTag("home"), wait)
             body(scenario)
@@ -91,14 +97,13 @@ class LibraryScreensTest {
 
     @Test fun aShelfsSeeAllOpensItsSearch() = launch {
         compose.onNodeWithTag("home").assertIsDisplayed()
-        compose.onNode(hasTestTag("shelf-book")).assertIsDisplayed()
         compose.onNode(hasContentDescription("See all: Short reads under 2 hours")).performScrollTo().performClick()
         waitForTag("search")
         compose.onNode(hasText("Under 2 h") and isSelected()).assertIsDisplayed()
         waitForTag("result-w-crocodile")
     }
 
-    @Test fun anAudioOnlyRecordingPlaysWithoutReadAlongOrTheCompanionAndSaysWhy() = launch { scenario ->
+    @Test fun anAudioOnlyRecordingPlaysWithoutReadAlongOrTheCompanionAndSaysWhy() = launch(real = true) { scenario ->
         search("white nights")
         waitForTag("result-w-white-nights")
         compose.onNodeWithTag("result-w-white-nights").performClick()
@@ -115,17 +120,14 @@ class LibraryScreensTest {
         compose.onNodeWithText("Audio only: this recording has no text or transcript yet, so nothing follows the voice and the companion is off.").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Read along").assertCountEquals(0)
         compose.onAllNodesWithTag("companion-spark").assertCountEquals(0)
-        compose.onNodeWithText("Streaming").assertExists()
+        // It is the app's own player: the made-up recording is open in it.
+        compose.onNodeWithText("White Nights").assertExists()
         // The whole book's progress line is there for any recording.
         compose.onNode(hasText("Whole book", substring = true)).assertExists()
         scenario.pressBack()
         waitForTag("work")
         scenario.pressBack()
         waitForTag("search")
-        compose.onNodeWithTag("nav-Home").performClick()
-        waitForTag("continue-opened")
-        compose.onNodeWithText("Audio only: nothing to read along with yet.").assertIsDisplayed()
-        compose.onNodeWithText("Resume").assertIsDisplayed()
     }
 
     @Test fun myBooksSortsTheShelfAndDeletingTheAudioGivesTheSpaceBack() = launch {
@@ -150,13 +152,11 @@ class LibraryScreensTest {
         waitForTag("my-books-empty")
     }
 
-    @Test fun switchingToARecordingWithoutTimingsAsksWhereItStarts() = launch { scenario ->
+    @Test fun switchingToARecordingWithoutTimingsAsksWhereItStarts() = launch(real = true) { scenario ->
         search("alice")
         waitForTag("result-w-alice")
         compose.onNodeWithTag("result-w-alice").performClick()
         waitForTag("work")
-        // Reader A has a place on the seeded shelf: Resume.
-        compose.onNodeWithText("Resume").assertIsDisplayed()
         compose.onNodeWithTag("work-primary").performClick()
         waitForTag("player")
         compose.onNodeWithTag("player-more").performClick()
@@ -170,8 +170,8 @@ class LibraryScreensTest {
         compose.waitUntil(wait) { compose.onAllNodesWithTag("start-chooser").fetchSemanticsNodes().isEmpty() }
         waitFor("read by Reader B")
         compose.onNodeWithText("Chapter 2: The Pool of Tears").assertIsDisplayed()
-        // The labels are Reader B's own.
-        compose.onAllNodesWithTag("label-TRANSCRIPT").onFirst().assertExists()
+        // The labels are Reader B's own on this phone: no prepared edition, audio only.
+        compose.onAllNodesWithTag("label-AUDIO_ONLY").onFirst().assertExists()
         scenario.pressBack()
         waitForTag("work")
         compose.onNodeWithTag("work-place").assertExists()

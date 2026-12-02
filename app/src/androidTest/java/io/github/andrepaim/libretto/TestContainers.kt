@@ -4,6 +4,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.andrepaim.libretto.data.AssetPackFiles
 import io.github.andrepaim.libretto.data.BookSource
+import io.github.andrepaim.libretto.data.BookState
+import io.github.andrepaim.libretto.data.BundledPack
+import io.github.andrepaim.libretto.recordings.InMemoryPositionStores
+import io.github.andrepaim.libretto.recordings.InMemoryShelfStore
+import io.github.andrepaim.libretto.recordings.PackSource
+import io.github.andrepaim.libretto.recordings.RecordingLibrary
 import io.github.andrepaim.libretto.data.PackFiles
 import android.util.Log
 import io.github.andrepaim.libretto.ai.AccountState
@@ -83,17 +89,38 @@ object TestContainers {
         onPhone: List<LocalFile?> = emptyList(),
         realCompanion: Boolean = false,
         gateway: FakeGateway = standInGateway(),
-        /** The made-up catalog and shelf of fake/ the screens of Phase 4 are drawn from. */
-        catalog: (CoroutineScope) -> Catalog = { FakeCatalog(it) },
-        library: (CoroutineScope) -> Library = { FakeLibrary(it, seeded = true) },
+        /**
+         * The catalog the screens search: by default fake/'s made-up one with the pack's recording
+         * in it, as the app has it ([DefaultAppContainer.CATALOG_WITH_BUNDLED]).
+         */
+        catalog: (DefaultAppContainer, CoroutineScope) -> Catalog = DefaultAppContainer.CATALOG_WITH_BUNDLED,
+        /**
+         * The screens' shelf: by default the app's own over the recordings below ([DefaultAppContainer.SHELF]);
+         * [FakeLibrary] for a test of the shelf's made-up states.
+         */
+        library: (DefaultAppContainer, CoroutineScope) -> Library = DefaultAppContainer.SHELF,
     ): DefaultAppContainer {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val standIn: (AppContainer, CoroutineScope) -> ReadingCompanion = { c, s -> CompanionPlace.standIn(c.books, c.positions, s) }
         if (realCompanion) companionDir.deleteRecursively()
+        val source = BookSource.once(files, Dispatchers.IO)
+        val book = BundledPack.load(files) as? BookState.Ready
+        // The recordings below the screens: the pack's with [position], [onPhone] and its files' sizes;
+        // any other with no place, and a pretended download of nothing.
+        val places = InMemoryPositionStores(book?.book?.librivoxId?.let { mapOf(it to InMemoryPositionStore(position)) } ?: emptyMap())
+        val recordings = RecordingLibrary(
+            scope = scope,
+            shelfStore = InMemoryShelfStore(),
+            places = places,
+            packs = PackSource.bundled { source.load() },
+            bundled = { source.load() },
+            downloadsFor = { id, _ ->
+                if (id == book?.book?.librivoxId) SimulatedDownloads(scope, stepMs = downloadStepMs, onPhone = onPhone, files = book.book.files)
+                else SimulatedDownloads(scope, stepMs = downloadStepMs)
+            },
+        )
         val container = DefaultAppContainer(
-            BookSource.once(files, Dispatchers.IO), scope,
-            positions = InMemoryPositionStore(position),
-            downloads = SimulatedDownloads(scope, stepMs = downloadStepMs, onPhone = onPhone),
+            recordings, scope,
             account = { if (realCompanion) FakeAccount(AccountState.SignedIn(FakeAccount.MODELS)) else FakeAccount() },
             ai = { gateway },
             companion = if (realCompanion) AppCompanion.factory(companionDir, Dispatchers.IO, report = { Log.w("Libretto", it) }) else standIn,

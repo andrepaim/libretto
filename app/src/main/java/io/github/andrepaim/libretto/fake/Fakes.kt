@@ -311,7 +311,8 @@ class InMemorySettings(skipNotices: Boolean = true) : Settings {
  * Pretends to download the book, one file per [stepMs] in [chunks] steps each, so that the book
  * page's download states can be seen. It writes nothing, so nothing is on the phone and no file
  * is linked (read-along waits for the real download, P21), unless a test says what is with
- * [onPhone].
+ * [onPhone]. The library starts a download without naming the files (it knows them itself):
+ * then it pretends to download [files].
  */
 class SimulatedDownloads(
     private val scope: CoroutineScope,
@@ -319,6 +320,7 @@ class SimulatedDownloads(
     private val chunks: Int = 4,
     initial: DownloadState = DownloadState.NotDownloaded,
     onPhone: List<LocalFile?> = emptyList(),
+    private val files: List<AudioFile> = emptyList(),
 ) : Downloads {
     private val _state = MutableStateFlow(initial)
     override val state: StateFlow<DownloadState> = _state.asStateFlow()
@@ -335,6 +337,7 @@ class SimulatedDownloads(
 
     override fun start(files: List<AudioFile>) {
         if (job?.isActive == true || _state.value == DownloadState.Downloaded) return
+        @Suppress("NAME_SHADOWING") val files = files.ifEmpty { this.files }
         job = scope.launch {
             val total = files.sumOf { it.sizeBytes }
             var done = 0L

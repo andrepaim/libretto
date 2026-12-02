@@ -34,12 +34,8 @@ data class RecordingInfo(
     val language: String? = null,
     /** A prepared edition for this recording is on the phone: it opens with read-along. */
     val prepared: Boolean = false,
-    /**
-     * The catalog's key for the work this recording reads, when known, so that the screens can
-     * offer the other recordings of the same work on the shelf (position-rules.md section I). Not
-     * a key of any store: the catalog's grouping may change, the LibriVox id does not.
-     */
-    val work: String? = null,
+    // No catalog `work` id or `rank` is kept here: both can change between catalog rebuilds
+    // (formats.md). The work a recording belongs to is looked up in the catalog when it is shown.
 ) {
     val durationMs: Long get() = parts.sumOf { it.durationMs }
 
