@@ -152,7 +152,11 @@ class ReaderTest {
         val layout = layoutOf(block)!!
         val top = block.boundsInRoot.top + layout.getLineTop(layout.getLineForOffset(42)) - viewport.top
         val bottom = block.boundsInRoot.top + layout.getLineBottom(layout.getLineForOffset(layout.layoutInput.text.length - 1)) - viewport.top
-        assertTrue("sentence 5 at $top to $bottom of ${viewport.height}", top >= -1f && top <= viewport.height / 3f + 1f)
+        // The tiny text ends a few lines after sentence 5, so the list may reach its end before the
+        // sentence reaches the top third: then it is as high as it can go.
+        val range = compose.onNodeWithTag("reader-text").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
+        val atEnd = range.value() >= range.maxValue() - 1f
+        assertTrue("sentence 5 at $top to $bottom of ${viewport.height}, list at end: $atEnd", top >= -1f && (top <= viewport.height / 3f + 1f || (atEnd && bottom <= viewport.height)))
         assertTrue("sentence 5 lit", (r.vm.lit.value.sentence) == 5)
     }
 
