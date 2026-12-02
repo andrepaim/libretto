@@ -83,7 +83,7 @@ class SavingPlayer(
             ruled = null
         }
         val passive = point.reason == PlayerSaveReason.BACKGROUND || point.reason == PlayerSaveReason.SERVICE_STOPPED
-        if (passive && !point.isPlaying && point.place == lastFromPlayer) return
+        if (passive && !point.isPlaying && lastFromPlayer?.let { sameSpot(point.place, it) } == true) return
         val now = positions.position.value ?: Position()
         val event = when (point.reason) {
             PlayerSaveReason.PAUSE -> PositionRules.ListenEvent.PAUSE
