@@ -584,6 +584,15 @@ Built on the one-book app of Phase 2, before the catalog, because it is one of t
 
 **Check:** alpha 2. Later-chapter facts are planted in a test book. Nothing the app adds to a request (book text, earlier conversation, stored recaps) contains them, including after going back to an earlier chapter with an older conversation. What the user types is checked separately, since the user can type anything. What appears on screen while an answer is still arriving is checked the same way. Declined sign-in, an exhausted allowance and no network each leave listening and reading working. Separately, on three famous books, how often the model reveals later events from its own knowledge is measured and reported, and the wording in the app matches what was found.
 
+**Built (2 December 2026).** Alpha 2 is ready for this check and has not yet been on a phone. No real sign-in has been made and no request has been sent to OpenAI: everything below ran against stand-ins for the account and the model.
+
+- On a made-up book of six chapters with thirteen planted facts (`testdata/companion/`), nothing the app adds to a request holds a later fact: for each of the four features, with the place at each of the 61 sentences, with recaps and conversation stored at a later place and read back after a restart, and after going back to an earlier chapter with an older conversation. This is tested in `core/` and again through the whole app.
+- What the screen is given while an answer arrives comes only from the final request, never from a recap being built. A passage or a name past the place sends nothing.
+- With a declined sign-in, the allowance used up, and no network, the player still plays, the reader still opens and the place is still saved. Starting the app and playing the book never makes the account, the gateway or the companion's files.
+- On the Android 15 emulator, the ten device test classes pass (44 tests), among them the real companion on the installed book over a stand-in model.
+
+Not done: the measurement on three famous books of how often the model reveals later events from its own knowledge, which needs a real account. Not yet tried anywhere: the real sign-in and the return from the browser, real answers and real errors, the keyboard over the question box, "Who is this?" on a name by hand. Reports of an answer are kept on the phone and sent nowhere until the endpoint of Phase 7 exists; the screen says so.
+
 ### Phase 4: Catalog and full player (large)
 
 - The rights rule is decided and applied before the catalog is published.
