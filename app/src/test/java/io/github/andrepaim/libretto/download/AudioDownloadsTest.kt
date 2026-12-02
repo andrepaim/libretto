@@ -1,9 +1,7 @@
 package io.github.andrepaim.libretto.download
 
 import io.github.andrepaim.libretto.data.AudioFile
-import io.github.andrepaim.libretto.data.Book
 import io.github.andrepaim.libretto.data.DownloadState
-import io.github.andrepaim.libretto.data.ReadAlong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,13 +38,9 @@ class AudioDownloadsTest {
     private val pack = Fixtures.pack()
     private var network: NetworkAccess? = NetworkAccess(blocked = false, metered = false)
 
-    private val book = Book(
-        librivoxId = 90001, title = "Lantern", author = null, readers = emptyList(),
-        files = listOf(
-            AudioFile(Fixtures.NAMES[0], "Chapter 1", Fixtures.first.size.toLong(), "", 1000),
-            AudioFile(Fixtures.NAMES[1], "Chapter 2", Fixtures.second.size.toLong(), "", 1000),
-        ),
-        readAlong = ReadAlong.READY, chapters = emptyList(),
+    private val book = listOf(
+        AudioFile(Fixtures.NAMES[0], "Chapter 1", Fixtures.first.size.toLong(), "", 1000),
+        AudioFile(Fixtures.NAMES[1], "Chapter 2", Fixtures.second.size.toLong(), "", 1000),
     )
 
     @Before
@@ -108,6 +102,8 @@ class AudioDownloadsTest {
         assertArrayEquals(Fixtures.first, AudioStore(root).file(pack, 0).readBytes())
         assertArrayEquals(Fixtures.second, AudioStore(root).file(pack, 1).readBytes())
         assertEquals(listOf(FileState.VERIFIED, FileState.VERIFIED), d.detail.value.files.map { it.state })
+        // What the seam tells the rest of the app: each part's checksum and size, so both are linked.
+        assertEquals(pack.recording.files.map { libretto.core.LocalFile(it.sha1, it.size) }, d.onPhone.value)
     }
 
     @Test

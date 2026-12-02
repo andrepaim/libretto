@@ -5,6 +5,12 @@
   "name": "libretto_tools.pack",
   "version": "0.1.0"
  },
+ "work": {
+  "title": "Alice’s Adventures in Wonderland",
+  "authors": [
+   "Lewis Carroll"
+  ]
+ },
  "recording": {
   "librivox_id": 9001,
   "ia_identifier": "alice_fixture_librivox",
@@ -98,7 +104,7 @@
    },
    {
     "id": 1,
-    "title": "CHAPTER II. The Pool of Tears",
+    "title": null,
     "start": 674,
     "end": 963,
     "level": 1
@@ -268,13 +274,37 @@
     ]
    }
   ],
-  "unread": "anything"
+  "unread": [
+   [
+    0,
+    3
+   ],
+   [
+    7,
+    7
+   ],
+   [
+    13,
+    13
+   ]
+  ]
  },
  "review": {
   "reviewed": true,
   "checklist": "1",
   "reviewed_at": "2026-12-01T12:00:00+00:00",
   "minutes": 3.5,
-  "problems": []
+  "problems": [],
+  "verdict": "accepted",
+  "record_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "refused_skips": [
+   {
+    "file": "a.mp3",
+    "start_ms": 55000,
+    "end_ms": 60000,
+    "kind": "closing"
+   }
+  ],
+  "restored": []
  }
 }

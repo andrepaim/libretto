@@ -1,6 +1,6 @@
 package io.github.andrepaim.libretto.download
 
-import io.github.andrepaim.libretto.data.Book
+import io.github.andrepaim.libretto.data.AudioFile
 import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.data.Downloads
 import kotlinx.coroutines.CompletableDeferred
@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import libretto.core.Fit
+import libretto.core.LocalFile
 import libretto.core.PackFit
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -82,6 +83,8 @@ data class BookDownload(
     val fit: PackFit.Verdict? = null,
     /** The linked files: downloaded and verified. */
     val linked: Set<Int> = emptySet(),
+    /** Per part, in listening order: the checksum and size of the finished file on the phone, or null. */
+    val onPhone: List<LocalFile?> = emptyList(),
 ) {
     val bytesTotal: Long get() = files.sumOf { it.sizeBytes }
     val filesDone: Int get() = files.count { it.state == FileState.VERIFIED }
@@ -129,6 +132,8 @@ class AudioDownloads(
     val detail: StateFlow<BookDownload> = _detail.asStateFlow()
     private val _state = MutableStateFlow<DownloadState>(DownloadState.NotDownloaded)
     override val state: StateFlow<DownloadState> = _state.asStateFlow()
+    private val _onPhone = MutableStateFlow<List<LocalFile?>>(emptyList())
+    override val onPhone: StateFlow<List<LocalFile?>> = _onPhone.asStateFlow()
 
     private val recording = CompletableDeferred<RecordingSource>()
     @Volatile private var known: RecordingSource? = null
@@ -157,7 +162,8 @@ class AudioDownloads(
         }
     }
 
-    override fun start(book: Book) {
+    /** The parts come from the bundled list ([source]), which also has their addresses; [files] is not needed. */
+    override fun start(files: List<AudioFile>) {
         if (_detail.value.checking) {
             scope.launch {
                 _detail.first { !it.checking }
@@ -239,8 +245,10 @@ class AudioDownloads(
                 if (on is OnPhone.Present) withContext(Dispatchers.IO) { store.discard(s.pack, i) }
                 setFile(i, FileState.DOWNLOADING, (on as? OnPhone.Partial)?.bytes ?: 0)
                 try {
-                    transfer.fetch(s.pack, remote, store) { bytes -> setFile(i, FileState.DOWNLOADING, bytes) }
+                    val local = transfer.fetch(s.pack, remote, store) { bytes -> setFile(i, FileState.DOWNLOADING, bytes) }
                     setFile(i, FileState.VERIFIED, remote.size)
+                    // Linked at once, so the part can be read along while the next one downloads.
+                    publish { d -> d.copy(onPhone = List(d.files.size) { n -> if (n == i) local else d.onPhone.getOrNull(n) }) }
                 } catch (f: DownloadFailure) {
                     failures[i] = f
                     if (f is DownloadFailure.NotTheAudio || f is DownloadFailure.Unavailable) continue
@@ -299,10 +307,11 @@ class AudioDownloads(
         val files: List<FileDownload>?,
         val fit: PackFit.Verdict?,
         val linked: Set<Int>,
+        val onPhone: List<LocalFile?> = emptyList(),
     )
 
     private fun BookDownload.with(look: Look): BookDownload =
-        copy(checking = false, refusal = look.refusal, files = look.files ?: files, fit = look.fit, linked = look.linked)
+        copy(checking = false, refusal = look.refusal, files = look.files ?: files, fit = look.fit, linked = look.linked, onPhone = look.onPhone)
 
     /** The files as the phone has them now (on an IO thread), with the last run's failures for files it does not have. */
     private fun look(): Look {
@@ -330,8 +339,9 @@ class AudioDownloads(
                 )
             }
         }
-        val fit = Fit.recording(s.pack, s.list.librivoxId, inventory.map { (it as? OnPhone.Present)?.local })
-        return Look(null, files, fit.verdict, fit.linked)
+        val onPhone = inventory.map { (it as? OnPhone.Present)?.local }
+        val fit = Fit.recording(s.pack, s.list.librivoxId, onPhone)
+        return Look(null, files, fit.verdict, fit.linked, onPhone)
     }
 
     private fun refusalWords(s: RecordingSource.Ready, fit: PackFit): String {
@@ -350,5 +360,6 @@ class AudioDownloads(
         val d = transform(_detail.value)
         _detail.value = d
         _state.value = d.toState()
+        _onPhone.value = d.onPhone
     }
 }

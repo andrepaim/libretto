@@ -3,17 +3,21 @@ package io.github.andrepaim.libretto
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.andrepaim.libretto.data.AssetPackFiles
-import io.github.andrepaim.libretto.data.AudioPlace
 import io.github.andrepaim.libretto.data.PackFiles
-import io.github.andrepaim.libretto.data.PlaceKind
-import io.github.andrepaim.libretto.data.Position
-import io.github.andrepaim.libretto.data.SetBy
-import io.github.andrepaim.libretto.data.TextPlace
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
 import io.github.andrepaim.libretto.fake.SimulatedDownloads
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import libretto.core.AudioPlace
+import libretto.core.EditionVersion
+import libretto.core.LastSet
+import libretto.core.LocalFile
+import libretto.core.Position
+import libretto.core.Quote
+import libretto.core.SetBy
+import libretto.core.TextPlace
+import libretto.core.Which
 
 /** Containers for the instrumented tests, set on the application before the activity starts. */
 object TestContainers {
@@ -28,21 +32,29 @@ object TestContainers {
         override fun read(name: String): String? = null
     }
 
-    /** Part 1 at 1:41, with the opening words of the sentence there. */
-    fun place(quote: String? = "“Each evening it burned a little brighter.”") = Position(
-        audio = AudioPlace(fileIndex = 0, fileSha1 = "0".repeat(40), positionMs = 101_000),
-        text = quote?.let { TextPlace("0".repeat(64), "0.3.0", 4, it) },
-        lastSet = PlaceKind.AUDIO,
-        setBy = SetBy.LISTENING,
-        setAtMillis = 0,
+    /** The tiny pack's two audio files, as if downloaded and checked: with them, its files are linked. */
+    val tinyOnPhone = listOf(
+        LocalFile("fe05bcdcdc4928012781a5f1a2a77cbb5398e106", 1_200_000),
+        LocalFile("ad782ecdac770fc6eb9a62e44f90873fb97fb26b", 800_000),
     )
 
-    fun install(files: PackFiles, position: Position? = null, downloadStepMs: Long = 250): DefaultAppContainer {
+    /** Part 1 at 1:41 of the tiny pack, with a sentence of its text ("Each evening it burned a little brighter."). */
+    fun place(withText: Boolean = true) = Position(
+        recording = "90001",
+        audio = AudioPlace("90001", 0, tinyOnPhone[0].sha1, 101_000),
+        text = if (!withText) null else TextPlace(
+            EditionVersion("126ee8e273d5f1a1fbd8d4417a5caaa338ba8c9a78c68b986cc609ac70c5f91b", "0.3.0"), 4,
+            Quote("", "Each evening it burned a little brighter", ""), null,
+        ),
+        lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0),
+    )
+
+    fun install(files: PackFiles, position: Position? = null, downloadStepMs: Long = 250, onPhone: List<LocalFile?> = emptyList()): DefaultAppContainer {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val container = DefaultAppContainer(
             files, scope,
             positions = InMemoryPositionStore(position),
-            downloads = SimulatedDownloads(scope, stepMs = downloadStepMs),
+            downloads = SimulatedDownloads(scope, stepMs = downloadStepMs, onPhone = onPhone),
         )
         ApplicationProvider.getApplicationContext<LibrettoApplication>().container = container
         return container

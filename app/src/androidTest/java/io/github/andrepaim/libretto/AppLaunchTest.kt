@@ -33,11 +33,22 @@ class AppLaunchTest {
     }
 
     @Test fun withAPlaceHomeShowsTheContinueCardAndTheMiniPlayer() {
-        TestContainers.install(TestContainers.tinyPack, TestContainers.place())
+        // position-rules.md P1: the files are linked, so the audio place and the text place are one.
+        TestContainers.install(TestContainers.tinyPack, TestContainers.place(), onPhone = TestContainers.tinyOnPhone)
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.waitUntilAtLeastOneExists(hasText("Part 1 · 1:41"), 10_000)
             compose.onNodeWithText("Resume").assertIsDisplayed()
             compose.onNodeWithTag("mini-player").assertIsDisplayed()
+        }
+    }
+
+    @Test fun beforeTheDownloadTheContinueCardShowsBothPlaces() {
+        // P2: nothing is on the phone, so the two places cannot be converted; listening was set last.
+        TestContainers.install(TestContainers.tinyPack, TestContainers.place())
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntilAtLeastOneExists(hasText("Listening: Part 1 · 1:41"), 10_000)
+            compose.onNodeWithText("Continue listening").assertIsDisplayed()
+            compose.onNodeWithText("Continue reading").assertIsDisplayed()
         }
     }
 

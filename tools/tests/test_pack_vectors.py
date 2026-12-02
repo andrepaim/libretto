@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from libretto_tools.pack_validate import validate_pack
+from libretto_tools.pack_validate import PackJsonError, loads_pack, validate_pack
 
 VECTORS = Path(__file__).resolve().parents[2] / "testdata" / "pack"
 
@@ -80,6 +80,23 @@ CODES = [
     ("reviewed_at", r"^`review\.reviewed_at` must be "),
     ("minutes", r"^`review\.minutes` is "),
     ("not_reviewed", r"^The pack is marked as not reviewed"),
+    ("included_text_not_unicode", r"^`text\.text` holds a lone surrogate"),
+    ("gutenberg_id", r"^`text\.gutenberg_id` is "),
+    ("timing_config", r"^`timing\.config` must be "),
+    ("unread", r"^`timing\.unread` "),
+    ("file_state", r"^Timing file '.*': `state` is "),
+    ("skip_kind", r"^In '.*', skip \d+: `kind` is "),
+    ("block_kind", r"^Block \S+: `kind` is "),
+    ("chapter_title", r"^Chapter \S+ has no `title`"),
+    ("chapter_level", r"^Chapter \S+: `level` is "),
+    ("sentence_words", r"^Sentence \S+: `first_word` and `last_word` are "),
+    ("notice_type", r"^`text\.notices` item \d+ is "),
+    ("review_problems", r"^`review\.problems` must be "),
+    ("verdict", r"^`review\.verdict` is "),
+    ("record_sha256", r"^`review\.record_sha256` is "),
+    ("refused_skips", r"^`review\.refused_skips` "),
+    ("restored", r"^`review\.restored` "),
+    ("work", r"^`work` must hold "),
 ]
 
 
@@ -92,8 +109,8 @@ def code_of(problem: str) -> str:
 
 def problems_of(path: Path, allow_unreviewed: bool) -> list[str]:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        value = loads_pack(path.read_bytes())
+    except PackJsonError:
         return ["not_json"]
     return sorted(code_of(p) for p in validate_pack(value, allow_unreviewed=allow_unreviewed))
 

@@ -5,6 +5,12 @@
   "name": "libretto_tools.pack",
   "version": "0.1.0"
  },
+ "work": {
+  "title": "Alice’s Adventures in Wonderland",
+  "authors": [
+   "Lewis Carroll"
+  ]
+ },
  "recording": {
   "librivox_id": 9001,
   "ia_identifier": "alice_fixture_librivox",
@@ -92,4 +98,10 @@
    {
     "id": 0,
     "title": "CHAPTER I. Down the Rabbit-Hole",
-   
+    "start": 0,
+    "end": 672,
+    "level": 1
+   },
+   {
+    "id": 1,
+    "titl

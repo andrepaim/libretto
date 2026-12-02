@@ -1,12 +1,14 @@
 package io.github.andrepaim.libretto.data
 
+import libretto.core.Work
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** Finding the pack that came with the build, and reading what the screens show of it. */
+/** Finding the pack that came with the build, reading it through core, and what the screens show of it. */
 class BundledPackTest {
     private val resources = File(requireNotNull(javaClass.classLoader!!.getResource("pack")).toURI()).parentFile
 
@@ -19,15 +21,18 @@ class BundledPackTest {
     private val tinyPack = File(resources, "pack/90001.edition-pack.json").readText()
     private val tinyRecording = File(resources, "pack/recording.json").readText()
 
+    private fun ready(state: BookState) = (state as? BookState.Ready) ?: error("not ready: $state")
+    private fun reason(state: BookState) = (state as? BookState.Unreadable)?.reason ?: error("not refused: $state")
+
     @Test fun noPackMeansNoBook() {
         assertEquals(BookState.NoBook, BundledPack.load(assets()))
         assertEquals(BookState.NoBook, BundledPack.load(assets("recording.json" to tinyRecording)))
     }
 
     @Test fun theTinyPackGivesItsTitleAuthorAndFiles() {
-        val book = (BundledPack.load(assets("90001.edition-pack.json" to tinyPack, "recording.json" to tinyRecording)) as BookState.Ready).book
-        assertEquals(90001L, book.librivoxId)
-        // The text's own title, the one top-level chapter that spans the included text, in title case.
+        val book = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack, "recording.json" to tinyRecording))).book
+        assertEquals("90001", book.librivoxId)
+        // The pack names no work: the text's own title, the one top-level chapter that spans the included text, in title case.
         assertEquals("The Lantern", book.title)
         assertEquals("Ada Example", book.author)
         assertEquals(listOf("Reader A"), book.readers)
@@ -37,54 +42,116 @@ class BundledPackTest {
         assertEquals(listOf(1_200_000L, 800_000L), book.files.map { it.sizeBytes })
         assertEquals(listOf(150_000L, 95_000L), book.files.map { it.durationMs })
         assertEquals(40, book.files[0].sha1.length)
+        assertEquals(
+            listOf(
+                "https://www.archive.org/download/lantern_example_librivox/lantern_01_example_64kb.mp3",
+                "https://www.archive.org/download/lantern_example_librivox/lantern_02_example_64kb.mp3",
+            ),
+            book.files.map { it.url },
+        )
         assertEquals(245_000L, book.durationMs)
         assertEquals(2_000_000L, book.sizeBytes)
         assertEquals(listOf("THE LANTERN", "I", "II"), book.chapters.map { it.title })
         assertEquals(listOf(1, 2, 2), book.chapters.map { it.level })
     }
 
+    @Test fun theInstalledBookHoldsTheValidatedPackItsTimingsAndItsText() {
+        val state = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack, "recording.json" to tinyRecording)))
+        val installed = state.installed
+        assertNotNull(installed)
+        installed!!
+        assertEquals("90001", installed.recording)
+        assertEquals(state.book, installed.info)
+        assertEquals("The Lantern", installed.title)
+        assertEquals("Ada Example", installed.author)
+        assertEquals(2, installed.timeline.fileCount)
+        assertEquals(installed.pack.recording.files.map { it.sha1 }, installed.files.map { it.sha1 })
+        assertNotNull(installed.edition)
+        assertEquals("The lantern hung by the door.", installed.edition!!.included.sentenceText(2))
+        assertEquals(libretto.core.SentenceTime(0, 32_000, 37_000), installed.timeline.timeOf(2))
+    }
+
+    @Test fun aPackThatNamesItsWorkGivesItsTitleAndAuthors() {
+        val pack = tinyPack.replaceFirst("\"version\": 1,", "\"version\": 1, \"work\": {\"title\": \"Lantern Light\", \"authors\": [\"Ada Example\", \"Bo Other\"]},")
+        val state = ready(BundledPack.load(assets("90001.edition-pack.json" to pack, "recording.json" to tinyRecording)))
+        assertEquals(Work("Lantern Light", listOf("Ada Example", "Bo Other")), state.installed!!.pack.work)
+        assertEquals("Lantern Light", state.book.title)
+        assertEquals("Ada Example and Bo Other", state.book.author)
+    }
+
     @Test fun withoutItsRecordingThePackStillGivesTheBook() {
-        val book = (BundledPack.load(assets("90001.edition-pack.json" to tinyPack)) as BookState.Ready).book
+        val book = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack))).book
         assertEquals("The Lantern", book.title)
         assertEquals(emptyList<String>(), book.readers)
         assertEquals(listOf(null, null), book.files.map { it.title })
+        assertEquals(listOf(null, null), book.files.map { it.url })
     }
 
-    @Test fun aPackForInspectionIsNotReadAlongReady() {
+    @Test fun aPackForInspectionIsRefusedWithCoresReason() {
+        // position-rules.md, "Timing map": only a checked pack is installed.
         val pack = tinyPack.replace("\"reviewed\": true", "\"reviewed\": false")
-        val book = (BundledPack.load(assets("90001.edition-pack.json" to pack)) as BookState.Ready).book
-        assertEquals(ReadAlong.NOT_CHECKED, book.readAlong)
+        val why = reason(BundledPack.load(assets("90001.edition-pack.json" to pack)))
+        assertTrue(why, why.startsWith("90001.edition-pack.json cannot be installed: "))
+        assertTrue(why, why.contains("The pack is marked as not reviewed"))
     }
 
     @Test fun aPackThatIsNotJsonSaysWhy() {
-        val state = BundledPack.load(assets("90001.edition-pack.json" to "{ not json"))
-        assertTrue(state.toString(), state is BookState.Unreadable)
-        assertTrue((state as BookState.Unreadable).reason.contains("90001.edition-pack.json"))
+        val why = reason(BundledPack.load(assets("90001.edition-pack.json" to "{ not json")))
+        assertTrue(why, why.contains("90001.edition-pack.json") && why.contains("not valid JSON"))
     }
 
     @Test fun anUnknownFormatIsRefused() {
-        val state = BundledPack.load(assets("90001.edition-pack.json" to tinyPack.replaceFirst("\"format\": 1", "\"format\": 2")))
-        assertTrue(state.toString(), (state as BookState.Unreadable).reason.contains("format 2"))
+        val why = reason(BundledPack.load(assets("90001.edition-pack.json" to tinyPack.replaceFirst("\"format\": 1", "\"format\": 2"))))
+        assertTrue(why, why.contains("Unknown format 2"))
+    }
+
+    @Test fun aPackWithManyProblemsNamesTheFirstAndCountsTheRest() {
+        val damaged = tinyPack.replace("\"duration_ms\": 150000", "\"duration_ms\": 0").replace("\"duration_ms\": 95000", "\"duration_ms\": -1")
+            .replaceFirst("\"importer\": \"0.3.0\"", "\"importer\": \"\"").replaceFirst("\"minutes\": 3.5", "\"minutes\": -1")
+        val why = reason(BundledPack.load(assets("90001.edition-pack.json" to damaged)))
+        assertTrue(why, why.contains("lantern_01_example_64kb.mp3") && why.endsWith(" And 1 more problem."))
+    }
+
+    @Test fun aDamagedRecordingJsonIsIgnored() {
+        val book = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack, "recording.json" to "{ not json"))).book
+        assertEquals(emptyList<String>(), book.readers)
     }
 
     @Test fun twoPacksAreRefused() {
-        val state = BundledPack.load(assets("1.edition-pack.json" to tinyPack, "2.edition-pack.json" to tinyPack))
-        assertTrue(state.toString(), (state as BookState.Unreadable).reason.contains("2 prepared editions"))
+        val why = reason(BundledPack.load(assets("1.edition-pack.json" to tinyPack, "2.edition-pack.json" to tinyPack)))
+        assertTrue(why, why.contains("2 prepared editions"))
     }
 
     @Test fun titleFallsBackToTheRecordingAndThenToItsNumber() {
-        // Two top-level chapters: the text has no single title of its own.
+        // Three top-level chapters: the text has no single title of its own.
         val twoStories = tinyPack.replace("\"level\": 2", "\"level\": 1")
-        val withRecording = (BundledPack.load(assets("a.edition-pack.json" to twoStories, "recording.json" to tinyRecording)) as BookState.Ready).book
+        val withRecording = ready(BundledPack.load(assets("a.edition-pack.json" to twoStories, "recording.json" to tinyRecording))).book
         assertEquals("Lantern", withRecording.title)
-        val alone = (BundledPack.load(assets("a.edition-pack.json" to twoStories)) as BookState.Ready).book
+        val versioned = tinyRecording.replace("\"title\": \"Lantern\"", "\"title\": \"Lantern (Version 2)\"")
+        assertEquals("Lantern", ready(BundledPack.load(assets("a.edition-pack.json" to twoStories, "recording.json" to versioned))).book.title)
+        val alone = ready(BundledPack.load(assets("a.edition-pack.json" to twoStories))).book
         assertEquals("LibriVox recording 90001", alone.title)
     }
 
     @Test fun authorIsAbsentWhenNoNoticeNamesIt() {
         val pack = tinyPack.replace("End of the Project Gutenberg EBook of The Lantern, by Ada Example", "End of the book")
-        val book = (BundledPack.load(assets("a.edition-pack.json" to pack)) as BookState.Ready).book
-        assertNull(book.author)
+        assertNull(ready(BundledPack.load(assets("a.edition-pack.json" to pack))).book.author)
+    }
+
+    @Test fun thePhase0PacksInstallWhenTheyArePresent() {
+        // data/ is never committed; with LIBRETTO_DATA set (or data/ in this checkout) the three real
+        // packs are installed as the app would install them, beside their recording.json.
+        val data = System.getenv("LIBRETTO_DATA")?.let { File(it) } ?: File(System.getProperty("libretto.repoRoot"), "data")
+        val found = listOf("11117", "16158", "4139").map { File(data, "recordings/$it") }.filter { File(it, "pack").isDirectory }
+        org.junit.Assume.assumeTrue("no prepared editions in data/", found.isNotEmpty())
+        for (folder in found) {
+            val id = folder.name
+            val pack = File(folder, "pack/$id.edition-pack.json").readText()
+            val state = ready(BundledPack.load(assets("$id.edition-pack.json" to pack, "recording.json" to File(folder, "recording.json").readText())))
+            assertEquals(id, state.installed!!.recording)
+            assertTrue(state.book.files.all { it.url != null && it.title != null })
+            println("BundledPackTest: $id installs as '${state.book.title}' by ${state.book.author}, ${state.book.files.size} files")
+        }
     }
 
     @Test fun titleCase() {
@@ -94,5 +161,12 @@ class BundledPackTest {
         // A title already in mixed case is the author's spelling and stays.
         assertEquals("Tip Manufactures a Pumpkinhead", BundledPack.titleCase("Tip Manufactures a Pumpkinhead"))
         assertEquals("Mr. Bennet’s Daughters", BundledPack.titleCase("MR. BENNET’S DAUGHTERS"))
+    }
+
+    @Test fun authorsAreJoinedAsTheMockupsWriteThem() {
+        assertEquals(null, BundledPack.authors(emptyList()))
+        assertEquals("A", BundledPack.authors(listOf("A")))
+        assertEquals("A and B", BundledPack.authors(listOf("A", "B")))
+        assertEquals("A, B and C", BundledPack.authors(listOf("A", "B", "C")))
     }
 }

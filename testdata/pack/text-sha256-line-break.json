@@ -1,9 +1,15 @@
 {
- "format": 1.0,
+ "format": 1,
  "version": 1,
  "tool": {
   "name": "libretto_tools.pack",
   "version": "0.1.0"
+ },
+ "work": {
+  "title": "Alice’s Adventures in Wonderland",
+  "authors": [
+   "Lewis Carroll"
+  ]
  },
  "recording": {
   "librivox_id": 9001,
@@ -36,7 +42,7 @@
   "source_url": "https://aleph.pglaf.org/1/11/11-0.txt",
   "source_sha256": "abababababababababababababababababababababababababababababababab",
   "importer": "0.3.0",
-  "text_sha256": "a8f2dac1eea47cb5a879b16de9a5b28b91f588e8754f86d01775b0f8a0013f0d",
+  "text_sha256": "a8f2dac1eea47cb5a879b16de9a5b28b91f588e8754f86d01775b0f8a0013f0d\n",
   "gutenberg_id": 11,
   "sentence_count": 14,
   "included": true,
@@ -288,6 +294,17 @@
   "checklist": "1",
   "reviewed_at": "2026-12-01T12:00:00+00:00",
   "minutes": 3.5,
-  "problems": []
+  "problems": [],
+  "verdict": "accepted",
+  "record_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "refused_skips": [
+   {
+    "file": "a.mp3",
+    "start_ms": 55000,
+    "end_ms": 60000,
+    "kind": "closing"
+   }
+  ],
+  "restored": []
  }
 }

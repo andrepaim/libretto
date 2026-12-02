@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 /** The one book as a cover: what Home's shelf and the covers on other screens show. */
-data class BookCard(val librivoxId: Long, val title: String, val author: String?, val readAlongReady: Boolean)
+data class BookCard(val librivoxId: String, val title: String, val author: String?, val readAlongReady: Boolean)
 
 sealed interface HomeUiState {
     data object Loading : HomeUiState
@@ -29,7 +29,7 @@ sealed interface HomeUiState {
     data class Ready(
         val book: BookCard,
         val readBy: String?,
-        /** The Continue card, or none when there is no place yet (position-rules.md P3). */
+        /** The Continue card (position-rules.md P1 to P3), or none when there is no place yet (P3). */
         val resume: Resume?,
         val mini: MiniPlayer?,
     ) : HomeUiState
@@ -44,13 +44,13 @@ class HomeViewModel(books: BookRepository, private val player: Player, positions
             is BookState.Ready -> HomeUiState.Ready(
                 book = BookCard(b.book.librivoxId, b.book.title, b.book.author, b.book.readAlong == ReadAlong.READY),
                 readBy = Format.readBy(b.book.readers),
-                resume = s.position?.resume(),
+                resume = resume(s.position, s.rulesBook ?: b.book.withoutTimings()),
                 mini = miniPlayer(s.player, s.position),
             )
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeUiState.Loading)
 
-    /** The Continue card's Resume: plays from the place; the screen then opens the player. */
+    /** The Continue card's Resume and Continue listening: play from the audio place; the screen then opens the player. */
     fun resume() = player.play()
 
     fun togglePlay() = if (player.state.value.isPlaying) player.pause() else player.play()

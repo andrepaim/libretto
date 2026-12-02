@@ -62,7 +62,8 @@ data class LibrettoColors(
     }
 
     /** The cover tile of a recording: fixed per recording, so its cover never changes colour. */
-    fun tile(librivoxId: Long): Color = tiles[Math.floorMod(librivoxId, tiles.size.toLong()).toInt()]
+    fun tile(librivoxId: String): Color =
+        tiles[Math.floorMod(librivoxId.toLongOrNull() ?: librivoxId.hashCode().toLong(), tiles.size.toLong()).toInt()]
 }
 
 object LibrettoPalette {

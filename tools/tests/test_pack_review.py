@@ -10,6 +10,7 @@ from libretto_tools import pack
 from libretto_tools.pack import PackError, build_from_review, validate_pack
 from libretto_tools.web_check import CheckStore
 
+from test_pack import write_catalog
 from test_web_check import CONFIG, answer_everything, write_book
 
 
@@ -18,6 +19,7 @@ def data(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     write_book(data_dir)
     monkeypatch.setenv("LIBRETTO_DATA", str(data_dir))
+    write_catalog(monkeypatch)
     return data_dir
 
 

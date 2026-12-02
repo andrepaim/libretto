@@ -1,0 +1,67 @@
+package io.github.andrepaim.libretto.data
+
+import libretto.core.AudioFileState
+import libretto.core.EditionText
+import libretto.core.Fit
+import libretto.core.LocalFile
+import libretto.core.Pack
+import libretto.core.PackFit
+import libretto.core.Timeline
+
+/** core's [libretto.core.Book] under the name the app uses for it: the context the position rules decide in. */
+typealias RulesBook = libretto.core.Book
+
+/**
+ * The one installed book: the prepared edition that came with the build, read and validated by
+ * core's `PackReader`, with everything the rest of the app needs of it. Immutable; built once,
+ * off the main thread, by [BundledPack].
+ *
+ * For the download: [files] lists the recording's audio files in listening order, each with the
+ * address LibriVox gives (from the bundled `recording.json`), its size and the SHA-1 the timings
+ * were made from. A file counts as linked (position-rules.md, "Linked file") only once the bytes on
+ * the phone have that checksum; [fit] and [linked] say which do, given what is on the phone.
+ *
+ * For playback and the rules: [rules] is core's [RulesBook] for what is on the phone now, which
+ * every `PositionRules` call takes.
+ */
+class InstalledBook(
+    /** The validated pack. */
+    val pack: Pack,
+    /** The pack's timing lookups. */
+    val timeline: Timeline,
+    /** The pack's text, or null when the pack does not include it. */
+    val edition: EditionText?,
+    /** What the screens show: title, author, readers, the files with their addresses, chapters. */
+    val info: BookInfo,
+) {
+    /** The LibriVox id, as core has it. */
+    val recording: String get() = pack.recording.librivoxId
+    val title: String get() = info.title
+    val author: String? get() = info.author
+
+    /** The recording's audio files in listening order: name, URL (or null), size, SHA-1, duration. */
+    val files: List<AudioFile> get() = info.files
+
+    /**
+     * The pack against the files on the phone: [onPhone] in listening order, the checked digest of
+     * each downloaded file (`Checksums.Sink` while it is written), or null where none is there yet.
+     */
+    fun fit(onPhone: List<LocalFile?>): PackFit = Fit.recording(pack, recording, onPhone.padded())
+
+    /** The indexes of the linked files, given what is on the phone. */
+    fun linked(onPhone: List<LocalFile?>): Set<Int> = fit(onPhone).linked
+
+    /** The book as the position rules see it, given what is on the phone. */
+    fun rules(onPhone: List<LocalFile?>): RulesBook {
+        val local = onPhone.padded()
+        // A file not on the phone is streamed: its checksum is the one the recording lists.
+        return RulesBook(
+            recording,
+            files.mapIndexed { i, f -> AudioFileState(sha1 = local[i]?.sha1 ?: f.sha1, downloaded = local[i] != null) },
+            timeline,
+            edition,
+        )
+    }
+
+    private fun List<LocalFile?>.padded(): List<LocalFile?> = List(files.size) { getOrNull(it) }
+}

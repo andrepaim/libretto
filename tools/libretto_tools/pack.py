@@ -1,6 +1,6 @@
 """Build and validate prepared editions, docs/formats.md section 5.
 
-    python -m libretto_tools.pack build <librivox_id> --timing <config> --review [<record.json>]
+    python -m libretto_tools.pack build <librivox_id> --timing <config> --review [<record.json>] [--catalog <date>]
     python -m libretto_tools.pack build <librivox_id> --timing <config> [--review] --force   (for inspection)
     python -m libretto_tools.pack validate <file> [--allow-unreviewed]
 
@@ -21,15 +21,16 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
 from . import paths
-from .pack_validate import FORMAT, validate_pack
+from .pack_validate import FORMAT, PackJsonError, loads_pack, validate_pack
 from .text16 import length16, slice16
 
 __all__ = ["PackError", "build_pack", "build_from_review", "record_checksum", "included_text", "validate_pack",
-           "timing_acceptance", "main"]
+           "timing_acceptance", "work_of", "catalog_record", "main"]
 
 TOOL_NAME = "libretto_tools.pack"
 
@@ -63,6 +64,34 @@ def timing_acceptance(timing: dict) -> tuple[bool, list[str]]:
         reasons = value.get("reasons") or reasons
         value = value.get("accepted", value.get("value"))
     return value is True, [str(r) for r in reasons]
+
+
+# LibriVox names a second recording of a work "Title (Version 2)"; that names the recording, not the work.
+_VERSION_MARKER = re.compile(r"\s*\(version\s+\d+\)\s*$", re.IGNORECASE)
+
+
+def work_of(recording: dict, record: dict) -> dict:
+    """The work a pack names (formats.md section 5, ``work``): its title, from ``recording.json``
+    (LibriVox's title of the recording, as fetched; the catalog record's when that has none) without
+    LibriVox's "(Version 2)", and its authors, from the catalog record (``catalog.normalise``), each
+    as "first last"."""
+    title = " ".join(str(recording.get("title") or record.get("title") or "").split())
+    authors = [" ".join(f"{a.get('first_name') or ''} {a.get('last_name') or ''}".split()) for a in record.get("authors") or []]
+    return {"title": _VERSION_MARKER.sub("", title), "authors": [a for a in authors if a]}
+
+
+def catalog_record(librivox_id, date: str | None = None) -> tuple[dict | None, str]:
+    """The catalog record of recording ``librivox_id`` in catalog copy ``date`` (the latest copy
+    when None), and that date. The copy is checked against its manifest as it is read."""
+    from . import catalog
+
+    try:
+        date = date or catalog.latest_date()
+        copy = catalog.load(catalog.catalog_dir(date))
+    except catalog.CatalogError as error:
+        raise PackError([f"The work's title and authors come from a catalog copy, and it cannot be read: {error}."]) from None
+    wanted = int(librivox_id)
+    return next((r for r in copy.records if r["id"] == wanted), None), date
 
 
 def _strong_etag(etag):
@@ -152,6 +181,7 @@ def build_pack(
     restored=(),
     review_extra: dict | None = None,
     not_reviewed_because: list[str] | None = None,
+    work: dict | None = None,
 ) -> dict:
     """The prepared edition for ``timing``, or ``PackError``.
 
@@ -165,7 +195,8 @@ def build_pack(
     ``restored`` are ``{"file", "id", "start_ms", "end_ms"}`` of sentences the timing left out and the
     checklist restored (docs/checklist.md); they are placed in the pack and taken out of ``unread``.
     ``review_extra`` is merged into the ``review`` section, and ``not_reviewed_because`` replaces the
-    generic reason a pack is not reviewed.
+    generic reason a pack is not reviewed. ``work`` (``work_of``) names the work; without it the pack
+    has no ``work`` and the app falls back on what it can find in the text.
     """
     fatal: list[str] = []
     review_problems: list[str] = []
@@ -291,6 +322,7 @@ def build_pack(
         "format": FORMAT,
         "version": version,
         "tool": {"name": TOOL_NAME, "version": tool_version()},
+        **({"work": work} if work is not None else {}),
         "recording": {
             "librivox_id": recording.get("librivox_id"),
             "ia_identifier": recording.get("ia_identifier"),
@@ -322,6 +354,12 @@ def build_pack(
             ),
             "minutes": minutes,
             "problems": review_problems,
+            # With no review record these say so; build_from_review gives the record's own.
+            "verdict": None,
+            "record_sha256": None,
+            "refused_skips": [],
+            "restored": [{"file": r.get("file"), "id": r.get("id"), "start_ms": r.get("start_ms"),
+                          "end_ms": r.get("end_ms")} for r in restored],
             **(review_extra or {}),
         },
     }
@@ -446,6 +484,21 @@ def _build(args) -> int:
     elif not args.force:
         raise PackError(["A reviewed pack is built from the check's review record: give --review "
                          "(or --force for a pack for inspection)."])
+    work, missing = None, None
+    try:
+        found, date = catalog_record(args.librivox_id, args.catalog)
+        if found is None:
+            missing = (f"The catalog copy {date} has no record of recording {args.librivox_id}, so the pack cannot "
+                       "name its work (title and authors). Make a newer copy (python -m libretto_tools.catalog) or "
+                       "choose one with --catalog DATE.")
+        else:
+            work = work_of(recording, found)
+    except PackError as error:
+        missing = error.problems[0]
+    if missing:
+        if not args.force:
+            raise PackError([missing])
+        print(f"Note: {missing} Built for inspection without `work`.")
     result = build_from_review(
         edition,
         recording,
@@ -455,6 +508,7 @@ def _build(args) -> int:
         force=args.force,
         version=args.version,
         include_text=not args.no_text,
+        work=work,
     )
     out = Path(args.out) if args.out else folder / "pack" / f"{args.librivox_id}.edition-pack.json"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -472,11 +526,11 @@ def _build(args) -> int:
 def _validate(args) -> int:
     path = Path(args.file)
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = loads_pack(path.read_bytes())
     except FileNotFoundError:
         print(f"{path}: no such file.")
         return 1
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+    except PackJsonError as error:
         print(f"{path}: not valid JSON ({error}). The file is damaged or not a prepared edition.")
         return 1
     problems = validate_pack(value, allow_unreviewed=args.allow_unreviewed)
@@ -508,6 +562,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     build.add_argument("--version", type=int, default=1, help="pack version (default 1)")
     build.add_argument("--edition", help="edition.json (default: from the timing's gutenberg_id)")
+    build.add_argument("--catalog", metavar="DATE", help="the catalog copy that gives the work's authors "
+                       "(default: the latest in catalog/)")
     build.add_argument("--out", help="output path (default: recordings/<id>/pack/<id>.edition-pack.json)")
     build.add_argument("--no-text", action="store_true", help="leave the book text out of the pack")
     build.add_argument(

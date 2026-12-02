@@ -48,7 +48,7 @@ class EditionText(val version: EditionVersion, val included: IncludedText) {
         return lo
     }
 
-    fun chapterOf(sentence: Int): ChapterRef? = included.chapterOfSentence(sentence)?.let { c -> c.title?.let { ChapterRef(it, c.level) } }
+    fun chapterOf(sentence: Int): ChapterRef? = included.chapterOfSentence(sentence)?.let { c -> ChapterRef(c.title, c.level) }
 
     /**
      * The quote of sentence [sentence]: its first twelve words, with the twelve words before them

@@ -8,6 +8,8 @@
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="resume">Resume</string>
+    <string name="continue_listening">Continue listening</string>
+    <string name="continue_reading">Continue reading</string>
     <string name="read">Read</string>
     <string name="download">Download</string>
     <string name="read_along">Read along</string>
@@ -37,6 +39,8 @@
     <!-- Places -->
     <string name="part_at">Part %1$d · %2$s</string>
     <string name="your_place">Your place:</string>
+    <string name="listening_at">Listening: %1$s</string>
+    <string name="reading_at">Reading: %1$s</string>
 
     <!-- Book page -->
     <string name="recordings_count">Recordings · %1$d</string>

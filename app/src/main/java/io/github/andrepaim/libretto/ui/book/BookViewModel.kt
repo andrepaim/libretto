@@ -45,7 +45,7 @@ class BookViewModel(private val books: BookRepository, private val player: Playe
             BookState.Loading -> BookUiState.Loading
             BookState.NoBook, is BookState.Unreadable -> BookUiState.NoBook
             is BookState.Ready -> {
-                val resume = s.position?.resume()
+                val resume = resume(s.position, s.rulesBook ?: b.book.withoutTimings())
                 BookUiState.Ready(
                     book = BookCard(b.book.librivoxId, b.book.title, b.book.author, b.book.readAlong == ReadAlong.READY),
                     readers = b.book.readers,
@@ -58,7 +58,8 @@ class BookViewModel(private val books: BookRepository, private val player: Playe
                     resume = resume,
                     primary = when (s.download) {
                         DownloadState.NotDownloaded, is DownloadState.Failed -> PrimaryAction.DOWNLOAD
-                        is DownloadState.Downloading, DownloadState.Downloaded -> if (resume != null) PrimaryAction.RESUME else PrimaryAction.PLAY
+                        // Resume plays from the audio place; with none, Play (P3).
+                        is DownloadState.Downloading, DownloadState.Downloaded -> if (resume?.listening != null) PrimaryAction.RESUME else PrimaryAction.PLAY
                     },
                 )
             }
