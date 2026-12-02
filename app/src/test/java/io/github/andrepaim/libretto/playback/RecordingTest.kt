@@ -22,12 +22,43 @@ class RecordingTest {
 
     @Test fun aPartIsOnThePhoneStreamedFromItsAddressOrWaitingForItsDownload() {
         val withUrls = files.mapIndexed { i, f -> f.copy(url = "https://example.invalid/$i.mp3") }
+        // Without streaming conditions (the tests' and first builds' containers) nothing streams.
         val waiting = Recording.of("90001", "The Lantern", null, withUrls, timeline, locate = { i, _ -> if (i == 0) File("/books/0.mp3") else null })
         assertEquals(listOf(PartSource.OnPhone("/books/0.mp3"), PartSource.Waiting), waiting.files.map { it.source })
-        // Streaming, when it comes, is a policy given to Recording.of; a streamed part is never linked.
-        val streamed = Recording.of("90001", "The Lantern", null, withUrls, timeline, locate = { _, _ -> null }, stream = { it == 1 })
-        assertEquals(listOf(PartSource.Waiting, PartSource.Stream("https://example.invalid/1.mp3")), streamed.files.map { it.source })
+        assertEquals(listOf(PartPlay.ON_PHONE, PartPlay.WAITS_FOR_DOWNLOAD), waiting.files.map { it.play })
+        // On Wi-Fi a part not on the phone streams (StreamRule); a streamed part is never linked and skips nothing.
+        val wifi = StreamConditions(NetworkKind.WIFI, mobileDataAllowed = false)
+        val streamed = Recording.of("90001", "The Lantern", null, withUrls, timeline, locate = { i, _ -> if (i == 0) File("/books/0.mp3") else null }, streaming = wifi)
+        assertEquals(listOf(PartSource.OnPhone("/books/0.mp3"), PartSource.Stream("https://example.invalid/1.mp3")), streamed.files.map { it.source })
+        assertEquals(listOf(PartPlay.ON_PHONE, PartPlay.STREAMED), streamed.files.map { it.play })
         assertFalse(streamed.files[1].linked)
+        assertEquals(emptyList<SkipRange>(), streamed.files[1].skips)
+        // On mobile data without the person's answer, and with no network, it waits, saying for what.
+        val mobile = Recording.of("90001", "The Lantern", null, withUrls, timeline, locate = { _, _ -> null }, streaming = StreamConditions(NetworkKind.MOBILE_DATA, false))
+        assertEquals(listOf(PartSource.Waiting, PartSource.Waiting), mobile.files.map { it.source })
+        assertEquals(listOf(PartPlay.WAITS_FOR_WIFI, PartPlay.WAITS_FOR_WIFI), mobile.files.map { it.play })
+        val offline = Recording.of("90001", "The Lantern", null, withUrls, timeline, locate = { _, _ -> null }, streaming = StreamConditions(NetworkKind.NONE, true))
+        assertEquals(listOf(PartPlay.WAITS_FOR_NETWORK, PartPlay.WAITS_FOR_NETWORK), offline.files.map { it.play })
+        // A part without an address waits for its download, whatever the network.
+        val noUrl = Recording.of("90001", "The Lantern", null, files, timeline, locate = { _, _ -> null }, streaming = wifi)
+        assertEquals(listOf(PartPlay.WAITS_FOR_DOWNLOAD, PartPlay.WAITS_FOR_DOWNLOAD), noUrl.files.map { it.play })
+        // A plain-HTTP Archive address is streamed over HTTPS.
+        val http = Recording.of("90001", "The Lantern", null, files.map { it.copy(url = "http://archive.org/download/x/${it.name}") }, timeline, locate = { _, _ -> null }, streaming = wifi)
+        assertEquals("https://archive.org/download/x/${files[0].name}", http.files[0].streamUrl)
+    }
+
+    @Test fun fromTheInstalledBookAPartNotOnThePhoneStreamsWhenTheConditionsAllow() {
+        val installed = (io.github.andrepaim.libretto.data.BundledPack.load(object : io.github.andrepaim.libretto.data.PackFiles {
+            override fun list() = resources.list()!!.toList()
+            override fun read(name: String) = File(resources, name).takeIf { it.isFile }?.readText()
+        }) as io.github.andrepaim.libretto.data.BookState.Ready).installed!!
+        val sha = pack.recording.files.map { it.sha1 }
+        val onPhone = listOf(libretto.core.LocalFile(sha[0], 1_200_000), null)
+        val r = Recording.of(installed, onPhone, { i -> "/audio/$i.mp3" }, StreamConditions(NetworkKind.WIFI, false))
+        assertEquals(listOf(PartPlay.ON_PHONE, PartPlay.STREAMED), r.files.map { it.play })
+        assertEquals(listOf(true, false), r.files.map { it.linked })
+        assertTrue(r.files[1].streamUrl!!.startsWith("https://"))
+        assertEquals(StreamAddress.of(installed.info.files[1].url), r.files[1].streamUrl)
     }
 
     @Test fun aFileOnThePhoneWithTimingsIsLinkedAndCarriesItsSkips() {

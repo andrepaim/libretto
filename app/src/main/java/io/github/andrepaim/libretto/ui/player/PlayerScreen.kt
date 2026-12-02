@@ -311,11 +311,14 @@ private fun IssueLine(state: PlayerUiState.Ready, actions: PlayerActions) {
         is PlaybackIssue.CannotDecode -> stringResource(R.string.issue_cannot_decode, issue.file + 1)
         is PlaybackIssue.CannotPlay -> stringResource(R.string.issue_cannot_play, issue.file + 1, issue.errorCode)
         PlaybackIssue.RecordingEnded -> stringResource(R.string.issue_ended)
+        is PlaybackIssue.StreamWaits -> stringResource(if (issue.wifi) R.string.issue_stream_wifi else R.string.issue_stream_no_network, issue.file + 1)
+        is PlaybackIssue.StreamFailed ->
+            if (issue.httpCode != null) stringResource(R.string.issue_stream_answered, issue.file + 1, issue.httpCode) else stringResource(R.string.issue_stream_unreachable, issue.file + 1)
     }
     if (issueText != null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).testTag("issue"), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(issueText, style = MaterialTheme.typography.bodySmall, color = if (issue == PlaybackIssue.RecordingEnded) c.muted else c.error)
-            if (issue is PlaybackIssue.FileMissing && !state.downloading) TextAction(stringResource(R.string.download_part), actions.onDownload)
+            if ((issue is PlaybackIssue.FileMissing || issue is PlaybackIssue.StreamFailed) && !state.downloading) TextAction(stringResource(R.string.download_part), actions.onDownload)
         }
     }
     val notice = state.notice

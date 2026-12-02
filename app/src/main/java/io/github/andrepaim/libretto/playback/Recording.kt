@@ -43,13 +43,16 @@ data class Recording(
             locate: (index: Int, file: AudioFile) -> File?,
             linked: (index: Int) -> Boolean = { true },
             /**
-             * Whether part i, when it is not on the phone, is played straight from its address.
-             * Never in this build: such a part waits for its download. Streaming plugs in here.
+             * What the network and the person allow now ([StreamRule]): a part that is not on the
+             * phone is streamed from its address, or waits saying for what. Null: nothing streams,
+             * every such part waits for its download (the tests' and first builds' containers).
              */
-            stream: (index: Int) -> Boolean = { false },
+            streaming: StreamConditions? = null,
         ): Recording {
             val playable = files.mapIndexed { i, f ->
                 val path = locate(i, f)?.absolutePath
+                val address = StreamAddress.of(f.url)
+                val play = StreamRule.decide(onPhone = path != null, address = address, conditions = streaming)
                 val isLinked = path != null && timeline != null && timeline.hasTiming(i) && timeline.sha1Of(i) == f.sha1 && linked(i)
                 RecordingFile(
                     path = path,
@@ -58,7 +61,8 @@ data class Recording(
                     durationMs = f.durationMs,
                     linked = isLinked,
                     skips = if (isLinked) timeline!!.skipsOf(i).map { SkipRange(it.startMs, it.endMs, it.kind) } else emptyList(),
-                    streamUrl = f.url?.takeIf { path == null && it.isNotEmpty() && stream(i) },
+                    streamUrl = address.takeIf { play == PartPlay.STREAMED },
+                    waits = if (play.waits) play else PartPlay.WAITS_FOR_DOWNLOAD,
                 )
             }
             val ends = timeline?.let { ChapterEnds.of(it.pack, it) } ?: emptyList()
@@ -72,12 +76,16 @@ data class Recording(
          * linked only when its bytes have the pack's checksum (`InstalledBook.linked`); a file whose
          * bytes differ plays as audio only (P23).
          */
-        fun of(book: InstalledBook, onPhone: List<LocalFile?>, pathOf: (Int) -> String?): Recording {
+        fun of(book: InstalledBook, onPhone: List<LocalFile?>, pathOf: (Int) -> String?): Recording = of(book, onPhone, pathOf, null)
+
+        /** As above, with what the network and the person allow now ([StreamRule]); null: nothing streams. */
+        fun of(book: InstalledBook, onPhone: List<LocalFile?>, pathOf: (Int) -> String?, streaming: StreamConditions?): Recording {
             val linked = book.linked(onPhone)
             return of(
                 book.recording, book.title, book.author, book.files, book.timeline,
                 locate = { i, _ -> if (onPhone.getOrNull(i) != null) pathOf(i)?.let(::File) else null },
                 linked = { it in linked },
+                streaming = streaming,
             )
         }
     }
@@ -95,11 +103,20 @@ data class RecordingFile(
     val linked: Boolean,
     /** The checked skips of the file, in time order; empty when it is not linked. */
     val skips: List<SkipRange>,
-    /** The address it is played from while it is not on the phone, when it is streamed; null: it waits for its download. */
+    /** The address it is played from while it is not on the phone, when it is streamed; null: it waits. */
     val streamUrl: String? = null,
+    /** What it waits for when it is neither on the phone nor streamed: one of the [PartPlay.waits] values. */
+    val waits: PartPlay = PartPlay.WAITS_FOR_DOWNLOAD,
 ) {
     /** Where the player takes this part from now. */
     val source: PartSource get() = path?.let { PartSource.OnPhone(it) } ?: streamUrl?.let { PartSource.Stream(it) } ?: PartSource.Waiting
+
+    /** How it is played now, as the screens are told ([PartPlay]). */
+    val play: PartPlay get() = when {
+        path != null -> PartPlay.ON_PHONE
+        streamUrl != null -> PartPlay.STREAMED
+        else -> waits
+    }
 }
 
 /**
@@ -111,9 +128,9 @@ sealed interface PartSource {
     /** On the phone: its file. */
     data class OnPhone(val path: String) : PartSource
 
-    /** Played straight from LibriVox's address. Not produced in this build; the player already plays it. */
+    /** Played straight from its address ([StreamRule]), as audio only. */
     data class Stream(val url: String) : PartSource
 
-    /** Not on the phone and not streamed: waiting for its download. */
+    /** Not on the phone and not streamed now: waiting for its download, a network or Wi-Fi ([RecordingFile.waits]). */
     data object Waiting : PartSource
 }

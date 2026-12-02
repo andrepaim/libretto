@@ -62,6 +62,11 @@ class StreamRuleTest {
         for (p in PartPlay.entries.filter { it != PartPlay.STREAMED }) assertFalse(StreamRule.downloadsWhileStreaming(prepared = true, p))
     }
 
+    @Test fun aRefusalIsNotAskedAgainButABusyOrSlowArchiveIs() {
+        for (code in listOf(400, 403, 404, 410, 416)) assertTrue("$code", StreamRetry.isFinal(code))
+        for (code in listOf(408, 429, 500, 502, 503, 504, 200, 206, 302)) assertFalse("$code", StreamRetry.isFinal(code))
+    }
+
     @Test fun anArchiveAddressIsAlwaysAskedOverHttps() {
         assertEquals("https://archive.org/download/a/b.mp3", StreamAddress.of("http://archive.org/download/a/b.mp3"))
         assertEquals("https://www.archive.org/download/a/b.mp3", StreamAddress.of("http://www.archive.org/download/a/b.mp3"))
