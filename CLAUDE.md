@@ -31,6 +31,7 @@ git submodule update --init third_party/whisper.cpp && tools/scripts/build_whisp
 # App (also: export ANDROID_HOME=$HOME/.local/share/distillpod-tools/sdk)
 ./gradlew :app:testDebugUnitTest :build-logic:test
 LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json ./gradlew :app:assembleDebug   # without it: no book
+LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json LIBRETTO_CATALOG=data/published/2026-11-30 ./gradlew :app:assembleDebug   # alpha 3: the book and the catalog of every recording; without LIBRETTO_CATALOG: no catalog
 ANDROID_SERIAL=emulator-<port> ./gradlew :app:connectedDebugAndroidTest   # emulators only; see app/README.md
 ```
 

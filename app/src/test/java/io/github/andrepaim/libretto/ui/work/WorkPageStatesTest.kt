@@ -48,6 +48,24 @@ class WorkPageStatesTest {
         assertEquals(listOf(RecordingAction.DELETE_AUDIO, r), actionsFor(entry(AudioOnPhone.Downloaded)))
     }
 
+    @Test fun aRecordingThatCannotStreamSaysSoAndOffersNoDownloadThatWouldFail() {
+        val unlisted = entry(AudioOnPhone.Streams).copy(listed = false, canStream = false)
+        assertEquals("No longer in the catalog · not downloaded, so it cannot play", LibraryWords.audioLine(unlisted))
+        assertEquals(listOf(RecordingAction.REMOVE), actionsFor(unlisted))
+        val partly = entry(AudioOnPhone.Paused(2, 12, 20, 100)).copy(listed = false, canStream = false)
+        assertEquals("No longer in the catalog · 2 of 12 parts on this phone; the others cannot play", LibraryWords.audioLine(partly))
+        assertEquals(listOf(RecordingAction.DELETE_AUDIO, RecordingAction.REMOVE), actionsFor(partly))
+        val whole = entry(AudioOnPhone.Downloaded).copy(listed = false, canStream = false)
+        assertEquals("No longer in the catalog · On this phone · 41 MB", LibraryWords.audioLine(whole.copy(bytesOnPhone = 41_000_000)))
+        // Listed, but where its files are is not known: it cannot stream or download.
+        val noAddress = entry(AudioOnPhone.Streams).copy(canStream = false)
+        assertEquals("Not downloaded · where its files are is not known, so it cannot stream", LibraryWords.audioLine(noAddress))
+        assertEquals(listOf(RecordingAction.REMOVE), actionsFor(noAddress))
+        // One that streams says so.
+        assertEquals("Not downloaded · streams", LibraryWords.audioLine(entry(AudioOnPhone.Streams)))
+        assertEquals("Streams · 2 of 12 parts downloaded", LibraryWords.audioLine(entry(AudioOnPhone.Paused(2, 12, 20, 100))))
+    }
+
     @Test fun eachDownloadStateIsWorded() {
         assertEquals("Looking at what is on this phone", LibraryWords.audioLine(AudioOnPhone.Checking, 0))
         assertEquals("On mobile data: download 9.6 MB now?", LibraryWords.audioLine(AudioOnPhone.AskMobileData(9_600_000, 0, 12), 0))

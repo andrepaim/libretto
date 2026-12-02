@@ -70,6 +70,31 @@ object LibraryWords {
         is AudioOnPhone.Failed -> "Download stopped: " + problem(audio.problem) + partsDone(audio.partsDone, audio.partCount)
     }
 
+    /**
+     * The audio line of a shelf entry: [audioLine], unless its parts cannot stream (no longer in
+     * the catalog, or their addresses not known); then it says what plays and what cannot.
+     */
+    fun audioLine(e: ShelfEntry): String {
+        if (e.canStream) return audioLine(e.audio, e.bytesOnPhone)
+        val done = when (val a = e.audio) {
+            is AudioOnPhone.Paused -> a.partsDone to a.partCount
+            is AudioOnPhone.Failed -> a.partsDone to a.partCount
+            is AudioOnPhone.Downloading -> a.partsDone to a.partCount
+            is AudioOnPhone.Waiting -> a.partsDone to a.partCount
+            is AudioOnPhone.AskMobileData -> a.partsDone to a.partCount
+            else -> null
+        }
+        val some = done != null && done.first > 0
+        val what = when {
+            e.audio == AudioOnPhone.Downloaded || e.audio == AudioOnPhone.Checking -> audioLine(e.audio, e.bytesOnPhone)
+            some && !e.listed -> "${done!!.first} of ${done.second} parts on this phone; the others cannot play"
+            some -> "${done!!.first} of ${done.second} parts on this phone; where the others are is not known"
+            !e.listed -> "not downloaded, so it cannot play"
+            else -> "Not downloaded · where its files are is not known, so it cannot stream"
+        }
+        return if (!e.listed) "No longer in the catalog · $what" else what
+    }
+
     fun problem(p: AudioProblem): String = when (p) {
         AudioProblem.CONNECTION -> "the connection broke"
         AudioProblem.NO_SPACE -> "the phone is full"

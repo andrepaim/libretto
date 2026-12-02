@@ -42,6 +42,12 @@ data class RecordingInfo(
     /** The sum of the parts' sizes, counting only those whose size is known. */
     val knownSizeBytes: Long get() = parts.sumOf { it.sizeBytes ?: 0 }
 
+    /** Every part's address is known: what is not on the phone can stream and download. */
+    val addressed: Boolean get() = parts.isNotEmpty() && parts.all { it.url.isNotBlank() }
+
+    /** The same recording with no part's address: what a recording no longer listed is given to download from. */
+    fun withoutAddresses(): RecordingInfo = copy(parts = parts.map { it.copy(url = "") })
+
     /** "A", "A and B", "A, B and C"; null when no author is named. */
     val author: String? get() = BundledPack.authors(authors)
 

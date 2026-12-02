@@ -3,9 +3,9 @@ package io.github.andrepaim.libretto.library
 import kotlinx.coroutines.flow.StateFlow
 
 // The catalog as the screens need it (design/mockups/screens/search.html, home.html, book.html;
-// proposal.md section 6 "Find", section 7 "What each recording offers"). Until the catalog on the
-// phone (built by the desktop job) is joined, it is the made-up catalog of fake/ (FakeCatalog),
-// which in the app also lists the build's own prepared recording.
+// proposal.md section 6 "Find", section 7 "What each recording offers"). In the app it is
+// catalog/PhoneCatalog, over the catalog on the phone (docs/formats.md sections 15 and 16); the
+// made-up catalog of fake/ (FakeCatalog) stands in for it in the tests of the screens.
 
 /** A label of a recording (proposal.md section 7), in the order the screens show them. */
 enum class Label { READ_ALONG_READY, TEXT_AVAILABLE, TRANSCRIPT, AUDIO_ONLY }
@@ -63,7 +63,7 @@ private const val HOUR = 3_600_000L
 
 /** The filters of the search screen. Null and false mean "any". */
 data class Filters(
-    /** An ISO 639-1 code, as [FilterChoices.languages] gives them. */
+    /** A language's code, as [FilterChoices.languages] gives them. */
     val language: String? = null,
     /** A work matches when one of its recordings is this long. */
     val length: LengthBucket? = null,
@@ -87,7 +87,10 @@ data class SearchQuery(val text: String = "", val filters: Filters = Filters(), 
     val isBlank: Boolean get() = text.isBlank() && filters.isEmpty && !everything
 }
 
-/** A language the catalog has recordings in: its code and its name in English ("German"). */
+/**
+ * A language the catalog has recordings in: its code and its name in English ("German"). The
+ * phone's catalog names languages as LibriVox does, and its code is that name.
+ */
 data class Language(val code: String, val name: String)
 
 /** What the filter sheet offers: only what the catalog has. */
@@ -111,7 +114,7 @@ data class WorkSummary(
     val author: String?,
     /** The name a tile and a result line use ("Dostoevsky"). */
     val authorShort: String?,
-    /** ISO 639-1. */
+    /** The language's code ([Language.code]). */
     val language: String,
     val recordingCount: Int,
     /** The shortest and the longest of its recordings. */
@@ -173,6 +176,13 @@ sealed interface CatalogSource {
 
     /** A full catalog downloaded and checked, of [builtOn] (ISO date, "2026-12-01"). */
     data class Full(val builtOn: String) : CatalogSource
+
+    /**
+     * No catalog on the phone: the build carries none (a build without `LIBRETTO_CATALOG`), or what
+     * it carries could not be taken in. Search finds nothing; the shelf and the build's own book
+     * are there all the same.
+     */
+    data object None : CatalogSource
 }
 
 sealed interface Refresh {
@@ -185,7 +195,18 @@ sealed interface Refresh {
 
 enum class RefreshProblem { NO_NETWORK, SERVICE, DAMAGED }
 
-data class CatalogState(val source: CatalogSource, val works: Int, val recordings: Int, val refresh: Refresh = Refresh.Idle)
+/**
+ * The catalog in use. [refresh] is also a catalog being taken in that came with the app, and a
+ * take-in that failed. [refreshable]: an address to refresh from is configured, so the screens
+ * offer Refresh; without one a newer catalog comes only with a newer version of the app.
+ */
+data class CatalogState(
+    val source: CatalogSource,
+    val works: Int,
+    val recordings: Int,
+    val refresh: Refresh = Refresh.Idle,
+    val refreshable: Boolean = true,
+)
 
 /**
  * The catalog on the phone. Search runs on the phone and never blocks the screen: [search] is
@@ -206,6 +227,9 @@ interface Catalog {
      */
     suspend fun search(query: SearchQuery): List<WorkSummary>
 
+    /** How many works [query] finds in all ([search] may list only the first of them): the filter sheet's "Show 12 results". */
+    suspend fun count(query: SearchQuery): Int = search(query).size
+
     /** The work and its recordings; null when the catalog no longer has it. */
     suspend fun work(id: String): WorkDetail?
 
@@ -224,6 +248,17 @@ interface Catalog {
      */
     suspend fun recording(recordingId: String): io.github.andrepaim.libretto.recordings.RecordingInfo?
 
-    /** Downloads a newer catalog, checks it and switches to it in one step; a failure changes nothing. */
+    /**
+     * False when recording [recordingId] is no longer listed (docs/formats.md section 15,
+     * "Recordings that disappear"): the catalog in use lists every recording and not this one. Its
+     * shelf entry stays, plays what is downloaded and does not stream. True otherwise, also when the
+     * catalog in use is too small to tell.
+     */
+    suspend fun listed(recordingId: String): Boolean = true
+
+    /** What the catalog in use takes on the phone, or null when not known. */
+    suspend fun bytesOnPhone(): Long? = null
+
+    /** Downloads a newer catalog, checks it and switches to it in one step; a failure changes nothing. Does nothing unless [CatalogState.refreshable]. */
     fun refresh()
 }

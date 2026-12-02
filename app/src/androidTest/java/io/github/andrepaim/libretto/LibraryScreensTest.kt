@@ -136,7 +136,7 @@ class LibraryScreensTest {
         compose.onNodeWithText("Listening: Reader D · Letter 2 · 4:10").assertExists()
         compose.onNodeWithTag("tab-DOWNLOADED").performClick()
         waitForTag("storage")
-        compose.onNode(hasText("Libretto holds", substring = true)).assertIsDisplayed()
+        compose.onNode(hasText("Downloaded audio:", substring = true)).assertIsDisplayed()
         val carol = FakeCatalog.WORKS.first { it.id == "w-christmas-carol" }.recordings[0].id
         compose.onNodeWithTag("shelf-row-$carol").assertIsDisplayed()
         compose.onAllNodesWithText("Delete audio").onFirst().performClick()

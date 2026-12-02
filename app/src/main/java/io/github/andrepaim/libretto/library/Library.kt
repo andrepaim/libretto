@@ -69,14 +69,25 @@ data class ShelfEntry(
     val finished: Boolean = false,
     /** When it was last played or opened (wall clock), 0 never; the shelf is ordered by it. */
     val lastOpenedAt: Long = 0,
+    /**
+     * False when the catalog no longer lists it (docs/formats.md section 15): it stays here, plays
+     * what is downloaded, and neither streams nor downloads.
+     */
+    val listed: Boolean = true,
+    /** A part not on the phone can stream: it is listed and every part's address is known. */
+    val canStream: Boolean = true,
 ) {
     val started: Boolean get() = listening != null || reading != null
     val inProgress: Boolean get() = started && !finished
     val leftMs: Long get() = (recording.durationMs - bookPositionMs).coerceAtLeast(0)
 }
 
-/** What Libretto holds on the phone, for storage management. */
-data class Storage(val totalBytes: Long, val freeBytes: Long? = null)
+/**
+ * What Libretto holds on the phone, for storage management: [totalBytes] is the downloaded audio
+ * of every recording (finished parts and the one under way), what Delete audio gives back;
+ * [catalogBytes] the catalog on the phone, when known; [freeBytes] the space left on the phone.
+ */
+data class Storage(val totalBytes: Long, val freeBytes: Long? = null, val catalogBytes: Long? = null)
 
 /** Where an opened recording starts (position-rules.md P32: the person picks a part when nothing carries over). */
 sealed interface StartAt {
@@ -91,7 +102,7 @@ interface Library {
     /** The person's recordings, most recently opened first. */
     val shelf: StateFlow<List<ShelfEntry>>
 
-    /** What Libretto holds on the phone in all: audio, catalog, prepared editions. */
+    /** What Libretto holds on the phone: the downloaded audio, and the catalog on a line of its own. */
     val storage: StateFlow<Storage>
 
     /** The id of the recording open in the player, or null. One at a time. */
@@ -118,11 +129,13 @@ interface Library {
     fun deleteAudio(recordingId: String)
 
     /**
-     * Opens [recording] in the player, paused, at its own stored place, or at [start]: the one
-     * recording the player has. Puts it on the shelf if it is not there. When the recording open
-     * before is another recording of the same [work], this is switching recordings
-     * (position-rules.md P31 to P35): the place is worked out from the one open before. The screen
-     * then shows the player.
+     * Opens [recording] in the player, at its own stored place, or at [start]: the one recording
+     * the player has. Puts it on the shelf if it is not there. When the recording open before is
+     * another recording of the same [work], this is switching recordings (position-rules.md P31 to
+     * P35): the place is worked out from the one open before. A part chosen for the recording
+     * already open moves it there (P32). It waits paused unless [play] (the work page's Play and
+     * Resume), which plays it through the rules once the player has it. The screen then shows the
+     * player.
      */
-    fun open(recording: RecordingSummary, work: WorkSummary, start: StartAt = StartAt.Resume)
+    fun open(recording: RecordingSummary, work: WorkSummary, start: StartAt = StartAt.Resume, play: Boolean = false)
 }

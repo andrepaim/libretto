@@ -57,7 +57,9 @@ class ShelfViewModelsTest {
         val downloaded = vm.state.value.rows
         assertEquals("largest first", downloaded.map { it.entry.bytesOnPhone }.sortedDescending(), downloaded.map { it.entry.bytesOnPhone })
         assertTrue(downloaded.all { it.entry.bytesOnPhone > 0 })
-        assertEquals(FakeLibrary.BASE_BYTES + downloaded.sumOf { it.entry.bytesOnPhone }, vm.state.value.storage.totalBytes)
+        // The storage line counts the downloaded audio; the catalog is a line of its own.
+        assertEquals(downloaded.sumOf { it.entry.bytesOnPhone }, vm.state.value.storage.totalBytes)
+        assertEquals(FakeLibrary.BASE_BYTES, vm.state.value.storage.catalogBytes)
     }
 
     @Test fun deletingTheAudioInMyBooksGivesTheSpaceBack() = runTest {

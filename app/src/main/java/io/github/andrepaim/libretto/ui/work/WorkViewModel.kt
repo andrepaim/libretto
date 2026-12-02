@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -32,6 +34,19 @@ enum class RecordingAction {
 /** The actions for a recording with [entry] on the shelf (null: not on it). */
 fun actionsFor(entry: ShelfEntry?): List<RecordingAction> {
     entry ?: return listOf(RecordingAction.ADD, RecordingAction.DOWNLOAD)
+    // Without the parts' addresses (no longer listed, or never known) a download can only fail.
+    if (!entry.canStream) {
+        val some = when (val a = entry.audio) {
+            is AudioOnPhone.Paused -> a.partsDone > 0
+            is AudioOnPhone.Failed -> a.partsDone > 0
+            is AudioOnPhone.Downloading -> a.partsDone > 0
+            is AudioOnPhone.Waiting -> a.partsDone > 0
+            is AudioOnPhone.AskMobileData -> a.partsDone > 0
+            AudioOnPhone.Downloaded -> true
+            AudioOnPhone.Checking, AudioOnPhone.Streams -> false
+        }
+        return listOfNotNull(RecordingAction.DELETE_AUDIO.takeIf { some }, RecordingAction.REMOVE)
+    }
     val download = when (val a = entry.audio) {
         AudioOnPhone.Checking -> emptyList()
         AudioOnPhone.Streams -> listOf(RecordingAction.DOWNLOAD)
@@ -118,7 +133,9 @@ class WorkViewModel(private val catalog: Catalog, private val library: Library) 
     private val chosen = MutableStateFlow<String?>(null)
     private val chooser = MutableStateFlow<StartChooser?>(null)
 
-    private val detail = workId.flatMapLatest { id -> if (id == null) flowOf<Loaded?>(null) else flow<Loaded?> { emit(Loaded(id, catalog.work(id) ?: fromShelf(id))) } }
+    /** The work, looked up again when the catalog changes over (the full catalog taken in, a refresh). */
+    private val detail = combine(workId, catalog.state.map { it.source to it.recordings }.distinctUntilChanged(), ::Pair)
+        .flatMapLatest { (id, _) -> if (id == null) flowOf<Loaded?>(null) else flow<Loaded?> { emit(Loaded(id, catalog.work(id) ?: fromShelf(id))) } }
 
     /** A work the catalog does not have (a shelf entry's recording it no longer lists): its entries alone. */
     private fun fromShelf(id: String): WorkDetail? {
@@ -169,7 +186,7 @@ class WorkViewModel(private val catalog: Catalog, private val library: Library) 
     }
 
     /**
-     * Play or Resume the chosen recording. True when it is open in the player now; false when the
+     * Play or Resume the chosen recording: it is opened and plays. True when it is open in the player now; false when the
      * person must first choose where it starts (P32: it has no place of its own and no timings,
      * and the work's place is in another recording).
      */
@@ -183,7 +200,7 @@ class WorkViewModel(private val catalog: Catalog, private val library: Library) 
             chooser.value = chooserFor(r, reading)
             return false
         }
-        library.open(r, s.work.summary)
+        library.open(r, s.work.summary, play = true)
         return true
     }
 
@@ -195,12 +212,12 @@ class WorkViewModel(private val catalog: Catalog, private val library: Library) 
         return true
     }
 
-    /** The chooser's answer: the recording opens at [start]; the screen then shows the player. */
+    /** The chooser's answer: the recording opens at [start] and plays (it was asked for by Play); the screen then shows the player. */
     fun choose(start: StartAt) {
         val s = state.value as? WorkUiState.Ready ?: return
         val r = chooser.value?.recording ?: return
         chooser.value = null
-        library.open(r, s.work.summary, start)
+        library.open(r, s.work.summary, start, play = true)
     }
 
     fun dismissChooser() {

@@ -211,7 +211,7 @@ private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, onAction: (Re
                 Text(LibraryWords.recordingLine(row.recording), style = MaterialTheme.typography.bodySmall, color = c.muted)
                 OfferLabels(row.labels, Modifier.padding(top = 4.dp))
                 row.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(top = 6.dp)) }
-                row.entry?.let { e -> AudioLine(e.audio, e.bytesOnPhone) }
+                row.entry?.let { e -> AudioLine(e.audio, e.bytesOnPhone, text = LibraryWords.audioLine(e)) }
             }
         }
         RecordingActions(row, onAction)
@@ -229,7 +229,7 @@ private fun Radio(on: Boolean) {
 
 /** "On this phone · 41 MB", the download under way with its progress, a problem. */
 @Composable
-fun AudioLine(audio: AudioOnPhone, bytesOnPhone: Long, modifier: Modifier = Modifier) {
+fun AudioLine(audio: AudioOnPhone, bytesOnPhone: Long, modifier: Modifier = Modifier, text: String = LibraryWords.audioLine(audio, bytesOnPhone)) {
     val c = Libretto.colors
     val color = when (audio) {
         AudioOnPhone.Downloaded -> c.success
@@ -240,7 +240,7 @@ fun AudioLine(audio: AudioOnPhone, bytesOnPhone: Long, modifier: Modifier = Modi
     Column(modifier.padding(top = 6.dp).testTag("audio-line")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SpriteIcon(if (audio == AudioOnPhone.Downloaded) R.drawable.ic_check else R.drawable.ic_download, null, size = 16.dp, tint = color)
-            Text(LibraryWords.audioLine(audio, bytesOnPhone), style = MaterialTheme.typography.bodySmall, color = color)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = color)
         }
         val progress = when (audio) {
             is AudioOnPhone.Downloading -> audio.bytesDone to audio.bytesTotal

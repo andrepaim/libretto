@@ -69,6 +69,20 @@ class SearchViewModelTest {
         assertEquals(listOf("White Nights"), (r.ui.results as Results.Found).works.map { it.title })
     }
 
+    @Test fun whenTheCatalogChangesOverTheSearchRunsAgainAndTheQueryStays() = runTest {
+        val r = rig()
+        r.vm.setText("dostoevsky")
+        settle()
+        assertTrue(r.ui.results is Results.Found)
+        val before = r.catalog.searches.size
+        r.catalog.refresh()
+        settle()
+        assertEquals("dostoevsky", r.ui.text)
+        assertEquals("searched again in the new catalog", before + 1, r.catalog.searches.size)
+        assertEquals(SearchQuery("dostoevsky"), r.catalog.searches.last())
+        assertTrue(r.ui.results is Results.Found)
+    }
+
     @Test fun nothingFoundIsItsOwnState() = runTest {
         val r = rig()
         r.vm.setText("espronceda")
@@ -125,6 +139,23 @@ class SearchViewModelTest {
         r.vm.setText("alice")
         settle()
         assertTrue((r.ui.results as Results.Found).works.all { it.offers.readAlong })
+    }
+
+    @Test fun withNoAddressToRefreshFromTheLineOffersNoRefreshAndSaysWhatHappensInstead() {
+        fun note(refresh: Refresh, refreshable: Boolean) = catalogNote(io.github.andrepaim.libretto.library.CatalogState(io.github.andrepaim.libretto.library.CatalogSource.Bundled, 3, 3, refresh, refreshable))
+        val idle = note(Refresh.Idle, refreshable = false)
+        assertEquals(io.github.andrepaim.libretto.R.string.catalog_comes_with_app, idle.text)
+        assertEquals(null, idle.action)
+        val takingIn = note(Refresh.Refreshing, refreshable = false)
+        assertEquals(io.github.andrepaim.libretto.R.string.catalog_taking_in, takingIn.text)
+        assertEquals(null, takingIn.action)
+        val failed = note(Refresh.Failed(RefreshProblem.DAMAGED), refreshable = false)
+        assertEquals(io.github.andrepaim.libretto.R.string.catalog_take_in_failed, failed.text)
+        assertEquals(null, failed.action)
+        assertTrue(failed.error)
+        // With an address, Refresh and Try again are offered.
+        assertEquals(io.github.andrepaim.libretto.R.string.catalog_refresh, note(Refresh.Idle, refreshable = true).action)
+        assertEquals(io.github.andrepaim.libretto.R.string.try_again, note(Refresh.Failed(RefreshProblem.SERVICE), refreshable = true).action)
     }
 
     @Test fun theCatalogsStateIsShownAndAFailedRefreshChangesNothing() = runTest {

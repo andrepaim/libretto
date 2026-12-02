@@ -111,6 +111,7 @@
     <string name="download_cancel">Cancel download</string>
     <string name="delete_audio">Delete audio</string>
     <string name="use_mobile_data">Use mobile data</string>
+    <string name="use_mobile_data_for_book">Use mobile data for this book</string>
     <string name="wait_for_wifi">Wait for Wi-Fi</string>
     <string name="delete_audio_title">Delete the audio?</string>
     <string name="delete_audio_body">The book\'s audio (%1$s) is deleted from this phone. Your place is kept; to listen again, download the audio again.</string>

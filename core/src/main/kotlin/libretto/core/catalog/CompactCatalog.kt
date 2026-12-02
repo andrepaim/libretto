@@ -218,6 +218,7 @@ class CompactCatalog private constructor(private val file: File, private val buf
         return WorkResult(
             this.ids[lead], title, authors, languageNames[langs[lead]], ids, workStart[w + 1] - workStart[w], shortest, longest,
             Offers(f and READ_ALONG != 0, f and TRANSCRIPT != 0, f and TEXT != 0),
+            workRecordingId = this.ids[workMembers[workStart[w]]],
         )
     }
 

@@ -52,6 +52,12 @@ class ShelfLibrary(
     private val catalog: Catalog,
     /** The space left on the phone, for My books' storage line; null when not known. */
     private val freeBytes: () -> Long? = { null },
+    /**
+     * Called once a recording is open, when there is more to do than open it: start at [part]
+     * (counted from 1) of the recording that was already open (P32), and play it once the player
+     * has it ([play]). The container's [io.github.andrepaim.libretto.DefaultAppContainer.afterOpen].
+     */
+    private val afterOpen: (id: String, part: Int?, play: Boolean) -> Unit = { _, _, _ -> },
 ) : Library {
     /** The catalog's work of each recording on the shelf, by LibriVox id; null: the catalog does not have it. */
     private val works = MutableStateFlow<Map<String, WorkDetail?>>(emptyMap())
@@ -76,13 +82,14 @@ class ShelfLibrary(
         }
     }
 
-    override val shelf: StateFlow<List<ShelfEntry>> = combine(recordings.shelf, works) { items, known ->
+    override val shelf: StateFlow<List<ShelfEntry>> = combine(recordings.shelf, works, recordings.unlisted) { items, known, unlisted ->
         // The recording open in the player first, then the one played (or added) last.
         items.sortedWith(compareByDescending<ShelfItem> { it.open }.thenByDescending { maxOf(it.lastPlayedAt ?: 0, it.addedAt) })
-            .map { entry(it, known[it.recording.id]) }
+            .map { entry(it, known[it.recording.id], listed = it.recording.id !in unlisted) }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    override val storage: StateFlow<Storage> = recordings.storage.map { Storage(it.totalBytes, freeBytes()) }
+    override val storage: StateFlow<Storage> = combine(recordings.storage, catalog.state.map { it.source to it.recordings }.distinctUntilChanged(), ::Pair)
+        .map { (audio, _) -> Storage(audio.totalBytes, freeBytes(), catalog.bytesOnPhone()) }
         .stateIn(scope, SharingStarted.Eagerly, Storage(0, null))
 
     override val opened: StateFlow<String?> = recordings.open
@@ -117,11 +124,15 @@ class ShelfLibrary(
 
     override fun deleteAudio(recordingId: String) = run { recordings.deleteAudio(recordingId) }
 
-    override fun open(recording: RecordingSummary, work: WorkSummary, start: StartAt) = run {
+    override fun open(recording: RecordingSummary, work: WorkSummary, start: StartAt, play: Boolean) = run {
         val id = recording.id
         if (!ensure(id)) return@run
         val current = recordings.open.value
-        if (current == id) return@run
+        if (current == id) {
+            val part = (start as? StartAt.Part)?.part
+            if (part != null || play) afterOpen(id, part, play)
+            return@run
+        }
         val switching = current != null && !work.id.startsWith(LONE) && workIdOf(current) == work.id
         val arrival = when {
             switching -> switchTo(start)
@@ -131,6 +142,7 @@ class ShelfLibrary(
         recordings.open(id, arrival)
         // The next action sees this recording open.
         recordings.opened.first { it?.id == id }
+        if (play) afterOpen(id, null, true)
     }
 
     private suspend fun workIdOf(recordingId: String): String? =
@@ -158,8 +170,8 @@ class ShelfLibrary(
             PositionRules.chooseSection(stored ?: Position(recording = to.recording), to, file, now).position
         }
 
-        /** The shelf's entry for [item], of [work] (the catalog's, or null when it does not have it). */
-        fun entry(item: ShelfItem, work: WorkDetail?): ShelfEntry {
+        /** The shelf's entry for [item], of [work] (the catalog's, or null when it does not have it); [listed]: the catalog still lists it. */
+        fun entry(item: ShelfItem, work: WorkDetail?, listed: Boolean = true): ShelfEntry {
             val info = item.recording
             val w = work?.summary ?: lone(info)
             val inCatalog = work?.recordings?.firstOrNull { it.id == info.id }
@@ -177,6 +189,8 @@ class ShelfLibrary(
                 bookPositionMs = item.progress.positionMs,
                 finished = item.finished,
                 lastOpenedAt = maxOf(item.lastPlayedAt ?: 0, item.addedAt),
+                listed = listed,
+                canStream = listed && info.addressed,
             )
         }
 
