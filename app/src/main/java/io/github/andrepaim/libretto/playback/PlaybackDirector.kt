@@ -340,6 +340,9 @@ internal class PlaybackDirector(
         if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && checkMissing()) {
             val wasPlaying = exo.playWhenReady
             exo.pause()
+            // The player let go of the part before; it waits at the start of this one, which it does not open.
+            unprepare()
+            exo.seekTo(exo.currentMediaItemIndex, 0)
             // Playback went on into a part still downloading: it goes on when the part is checked.
             if (wasPlaying && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 playWhenAvailable = true
@@ -551,7 +554,7 @@ internal class PlaybackDirector(
 
         /** The notification and the lock screen: the book's title, and the part with the author. */
         fun mediaItem(rec: Recording, index: Int, file: RecordingFile): MediaItem {
-            val uri = file.path?.let { Uri.fromFile(File(it)) } ?: Uri.parse("file:///libretto-not-downloaded/${rec.id}/$index")
+            val uri = file.path?.let { Uri.fromFile(File(it)) } ?: MissingPart.uri(rec.id, index, file.durationMs)
             val metadata = MediaMetadata.Builder()
                 .setTitle(rec.title)
                 .setArtist(listOfNotNull(file.title, rec.author).joinToString(" · "))

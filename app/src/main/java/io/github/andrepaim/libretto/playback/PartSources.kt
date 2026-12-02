@@ -1,0 +1,54 @@
+package io.github.andrepaim.libretto.playback
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.core.net.toUri
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SilenceMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
+
+/**
+ * Where the player's media come from. A part that is on the phone is its file. A part that is not
+ * is a placeholder media item ([MissingPart]) that keeps its place in the playlist; the player is
+ * never asked to play it (PlaybackDirector), but it does read ahead into the next part while the
+ * current one plays, and a placeholder pointing at a file that is not there failed there: a
+ * "Playback error" near the end of the part before it, or a player stuck buffering in the part's
+ * last seconds. So a placeholder is silence of the part's length, which opens at once and never fails.
+ */
+@OptIn(UnstableApi::class)
+internal class PartSources(private val files: MediaSource.Factory) : MediaSource.Factory by files {
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val ms = MissingPart.durationMsOf(mediaItem) ?: return files.createMediaSource(mediaItem)
+        return SilenceMediaSource(ms.coerceAtLeast(1) * 1_000).apply { updateMediaItem(mediaItem) }
+    }
+
+    companion object {
+        /**
+         * The player's sources in the app. MP3 seeking is exact: the extractor builds an index of the
+         * frames it has read ([Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING]).
+         */
+        fun of(context: Context): PartSources {
+            val extractors = DefaultExtractorsFactory().setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+            return PartSources(DefaultMediaSourceFactory(context, extractors))
+        }
+    }
+}
+
+/** The placeholder of a part that is not on the phone: an address that names no file, with the part's length. */
+internal object MissingPart {
+    private const val PREFIX = "file:///libretto-not-downloaded/"
+
+    fun uri(recordingId: String, index: Int, durationMs: Long): Uri = "$PREFIX$recordingId/$index?ms=$durationMs".toUri()
+
+    /** The length of the part [item] stands for, or null when it is a file. */
+    fun durationMsOf(item: MediaItem): Long? {
+        val uri = item.localConfiguration?.uri ?: return null
+        if (!uri.toString().startsWith(PREFIX)) return null
+        return uri.getQueryParameter("ms")?.toLongOrNull() ?: 1
+    }
+}

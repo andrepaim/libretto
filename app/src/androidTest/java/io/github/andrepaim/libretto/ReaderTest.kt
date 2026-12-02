@@ -82,6 +82,7 @@ class ReaderTest {
         fontScale: Float? = null,
         dark: Boolean = false,
         playing: Boolean = false,
+        speed: Float = 1f,
         settings: io.github.andrepaim.libretto.data.Settings = io.github.andrepaim.libretto.fake.InMemorySettings(),
         opened: MutableList<String> = mutableListOf(),
     ): Rig {
@@ -89,6 +90,7 @@ class ReaderTest {
         compose.waitUntil(10_000) { (r.vm.state.value as? ReaderUiState.Ready)?.text != null }
         val installed = (r.books.book.value as io.github.andrepaim.libretto.data.BookState.Ready).installed!!
         r.player.load(installed.files, AudioPlace(installed.recording, 0, installed.files[0].sha1, ms))
+        r.player.setSpeed(speed)
         if (playing) r.player.play()
         compose.setContent {
             val density = LocalDensity.current
@@ -144,7 +146,8 @@ class ReaderTest {
         // Alpha 1 opened with the lit sentence at the bottom edge until the next sentence lit
         // (about 10 s), when follow brought it up. Sentence 5 starts at offset 42 of block 3, which
         // at twice the font size is below the first screen; it is lit from 50 s to 55 s.
-        val r = rig(ms = 50_200, fontScale = 2f, playing = true)
+        // At a tenth of the speed sentence 5 stays lit for 48 s of the clock, however slow the device.
+        val r = rig(ms = 50_200, fontScale = 2f, playing = true, speed = 0.1f)
         compose.waitUntil(3_000) { (r.vm.state.value as? ReaderUiState.Ready)?.scroll == null }
         compose.waitForIdle()
         val viewport = compose.onNodeWithTag("reader-text").fetchSemanticsNode().boundsInRoot
@@ -152,7 +155,11 @@ class ReaderTest {
         val layout = layoutOf(block)!!
         val top = block.boundsInRoot.top + layout.getLineTop(layout.getLineForOffset(42)) - viewport.top
         val bottom = block.boundsInRoot.top + layout.getLineBottom(layout.getLineForOffset(layout.layoutInput.text.length - 1)) - viewport.top
-        assertTrue("sentence 5 at $top to $bottom of ${viewport.height}", top >= -1f && top <= viewport.height / 3f + 1f)
+        // The tiny text ends a few lines after sentence 5, so the list may reach its end before the
+        // sentence reaches the top third: then it is as high as it can go.
+        val range = compose.onNodeWithTag("reader-text").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
+        val atEnd = range.value() >= range.maxValue() - 1f
+        assertTrue("sentence 5 at $top to $bottom of ${viewport.height}, list at end: $atEnd", top >= -1f && (top <= viewport.height / 3f + 1f || (atEnd && bottom <= viewport.height)))
         assertTrue("sentence 5 lit", (r.vm.lit.value.sentence) == 5)
     }
 

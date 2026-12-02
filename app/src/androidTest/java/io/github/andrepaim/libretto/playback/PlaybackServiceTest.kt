@@ -163,6 +163,81 @@ class PlaybackServiceTest {
         }
     }
 
+    /**
+     * Playback runs on into a part that is not on the phone: the part playing is heard to its end,
+     * the next one's placeholder is never opened (no error, none logged), and the player waits at
+     * the start of the missing part for its download (P21, P22).
+     */
+    @Test fun playingOnIntoAPartNotOnThePhoneFinishesThePartAndWaits() = runBlocking(Dispatchers.Main) {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val first = File(dir, "first-present.wav").also { writeTone(it, 8_000, 440.0) }
+        val recording = Recording(
+            id = "run-on-test", title = "One Tone", author = null,
+            files = listOf(
+                RecordingFile(first.path, "Part 1", "1".repeat(40), 8_000, linked = false, skips = emptyList()),
+                RecordingFile(null, "Part 2", "2".repeat(40), 3_000, linked = false, skips = emptyList()),
+            ),
+        )
+        // The player as the service makes it, with its sources.
+        val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context, PartSources.of(context)).build()
+        val errors = mutableListOf<androidx.media3.common.PlaybackException>()
+        exo.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { errors += error }
+        })
+        val ownHub = PlaybackHub()
+        val director = PlaybackDirector(exo, ownHub, scope)
+        try {
+            // Long enough a part that the player is ready with it alone (2.5 s buffered), as with a real part.
+            director.load(recording, FilePoint(0, 1_000))
+            withTimeout(30_000) { while (exo.playbackState != androidx.media3.common.Player.STATE_READY) delay(50) }
+            director.play()
+            var heardTo = 0L
+            withTimeout(90_000) {
+                while (!(exo.currentMediaItemIndex == 1 || errors.isNotEmpty())) {
+                    heardTo = maxOf(heardTo, exo.currentPosition)
+                    delay(20)
+                }
+            }
+            delay(1_000)
+            assertEquals("errors while playing on", emptyList<androidx.media3.common.PlaybackException>(), errors)
+            assertEquals(null, exo.playerError)
+            assertTrue("the first part heard to near its end, not $heardTo ms", heardTo >= 7_700)
+            assertEquals(1, exo.currentMediaItemIndex)
+            assertEquals(PlaybackIssue.FileMissing(1, playsWhenDownloaded = true), ownHub.issue.value)
+            assertEquals(false, ownHub.state.value.isPlaying)
+        } finally {
+            director.release()
+            exo.release()
+        }
+    }
+
+    /**
+     * A place in the last seconds of a part whose next part is not on the phone: the player gets
+     * ready there. With a placeholder that failed to open it stayed buffering, waiting for a next
+     * part that never came, and Play played nothing.
+     */
+    @Test fun aPlaceInAPartsLastSecondsBeforeAMissingPartIsReady() = runBlocking(Dispatchers.Main) {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val first = File(dir, "short-present.wav").also { writeTone(it, 3_000, 440.0) }
+        val recording = Recording(
+            id = "last-seconds-test", title = "One Tone", author = null,
+            files = listOf(
+                RecordingFile(first.path, "Part 1", "1".repeat(40), 3_000, linked = false, skips = emptyList()),
+                RecordingFile(null, "Part 2", "2".repeat(40), 3_000, linked = false, skips = emptyList()),
+            ),
+        )
+        val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context, PartSources.of(context)).build()
+        val director = PlaybackDirector(exo, PlaybackHub(), scope)
+        try {
+            director.load(recording, FilePoint(0, 1_000))
+            withTimeout(30_000) { while (exo.playbackState != androidx.media3.common.Player.STATE_READY) delay(50) }
+            assertEquals(null, exo.playerError)
+        } finally {
+            director.release()
+            exo.release()
+        }
+    }
+
     /** A mono 16-bit PCM WAV of a sine tone, [ms] long at 22,050 Hz. */
     private fun writeTone(file: File, ms: Int, hz: Double) {
         val rate = 22_050
