@@ -610,6 +610,7 @@ Not done: the measurement on three famous books of how often the model reveals l
 - No diagnostics are built in.
 - Cancel during a download keeps the parts already downloaded and checked. "Not now" on the companion's consent is remembered until the person asks for the companion again.
 - The measurement that decides the catalog's shape is made on a desktop and on the emulator first. The figures for the S22 are taken when the owner allows a run on the phone, and the shape is confirmed then.
+- The time limits the check asks to be set at the start, for the catalog of every recording on the S22: a search shows its results within 200 milliseconds of the last key, with or without accents in the name; a new catalog is taken in within 60 seconds, in the background, while the old one stays in use; the app opens no slower than alpha 2, and search is ready within one second of opening.
 - The scheduled job that publishes the catalog is written last, after the rights rule is decided. Until then alpha 3 carries its catalog inside the build, as alpha 1 carried its book.
 
 ### Phase 5: Reading and the prepared set (medium)
