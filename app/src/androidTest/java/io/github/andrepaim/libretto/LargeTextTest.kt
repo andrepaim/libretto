@@ -180,12 +180,38 @@ class LargeTextTest {
     }
 
     @Test fun reader() {
+        // The tiny pack's text, linked, paused with a sentence lit; the pill, the chip and Move my place here all showing.
+        val installed = (io.github.andrepaim.libretto.data.BundledPack.load(TestContainers.tinyPack) as io.github.andrepaim.libretto.data.BookState.Ready).installed!!
+        val text = io.github.andrepaim.libretto.reader.ReaderText(installed.edition!!, installed.rules(TestContainers.tinyOnPhone).map)
+        val lit = mutableStateOf(io.github.andrepaim.libretto.reader.LitView(sentence = 4, linked = true))
         show {
             ReaderScreen(
-                ReaderUiState.Ready("The Crocodile", "I", "THE CROCODILE", 1, 4, 101_000, 1_947_000, isPlaying = false),
-                onBack = {}, onTogglePlay = {}, onBack15 = {}, onForward30 = {}, onPreviousPart = {}, onNextPart = {},
+                ReaderUiState.Ready(
+                    "The Lantern", text, io.github.andrepaim.libretto.ui.reader.ReadAlongMode.LINKED, DownloadState.Downloaded,
+                    partNumber = 1, partCount = 2, positionMs = 44_000, partDurationMs = 150_000, isPlaying = false,
+                    pill = libretto.core.Pill.BACK_TO_YOUR_PLACE, offerMoveHere = true,
+                    chip = io.github.andrepaim.libretto.ui.reader.ChipView(io.github.andrepaim.libretto.ui.reader.ReaderChip.Moved(1, 101_000, "I"), undo = true),
+                ),
+                lit, NoReaderActions, onBack = {},
             )
         }
         checkControls("Reader")
+    }
+
+    @Test fun readerWaitingForTheAudio() {
+        // P21: the banner over the text and the dock of three buttons.
+        val installed = (io.github.andrepaim.libretto.data.BundledPack.load(TestContainers.tinyPack) as io.github.andrepaim.libretto.data.BookState.Ready).installed!!
+        val text = io.github.andrepaim.libretto.reader.ReaderText(installed.edition!!, installed.rules(emptyList()).map)
+        val lit = mutableStateOf(io.github.andrepaim.libretto.reader.LitView(waiting = true))
+        show {
+            ReaderScreen(
+                ReaderUiState.Ready(
+                    "The Lantern", text, io.github.andrepaim.libretto.ui.reader.ReadAlongMode.WAITING, DownloadState.Downloading(0, 2, 300_000, 2_000_000),
+                    partNumber = 1, partCount = 2, positionMs = 40_000, partDurationMs = 150_000, isPlaying = true,
+                ),
+                lit, NoReaderActions, onBack = {},
+            )
+        }
+        checkControls("Reader, waiting for the audio")
     }
 }

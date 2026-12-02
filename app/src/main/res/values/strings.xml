@@ -67,8 +67,37 @@
     <string name="status_downloading">Downloading · %1$s of %2$s</string>
 
     <!-- Reader -->
-    <string name="reader_text_pending">The text of the book appears here in the next build, with the sentence being read lit.</string>
     <string name="part_of">%1$s · %2$s of %3$s</string>
+    <string name="reader_part">Part %1$d</string>
+    <string name="reader_at_of">%1$s of %2$s</string>
+    <string name="reader_paused_at">paused at %1$s</string>
+    <string name="reader_audio_only">audio only</string>
+    <string name="previous_sentence">Previous sentence</string>
+    <string name="next_sentence">Next sentence</string>
+    <string name="back_to_the_voice">Back to the voice</string>
+    <string name="back_to_your_place">Back to your place</string>
+    <string name="move_my_place_here">Move my place here</string>
+    <string name="mark_my_place_here">Mark my place here</string>
+    <string name="without_playing">Without playing</string>
+    <string name="play_from_here">Play from here</string>
+    <string name="undo">Undo</string>
+    <string name="moved_from_part">Moved from Part %1$d, %2$s</string>
+    <string name="moved_from_chapter">Moved from %1$s</string>
+    <string name="moved">Playing from here</string>
+    <string name="your_place_is">Your place is %1$s</string>
+    <string name="your_place_marked">Your place is here</string>
+    <string name="your_place_short">Your place</string>
+    <string name="not_read_aloud">Not read aloud</string>
+    <string name="marker_notice">LibriVox notice</string>
+    <string name="marker_closing">End of chapter · not in the text</string>
+    <string name="marker_not_in_text">Not in the text</string>
+    <string name="reader_waiting">Read-along starts when this part has downloaded.</string>
+    <string name="reader_waiting_progress">Read-along starts when this part has downloaded · %1$s of %2$s</string>
+    <string name="reader_no_timings">This recording has no sentence timings for this text. The text keeps its own place; the audio keeps another.</string>
+    <string name="reader_untimed_part">This part of the recording has no sentence timings. The text keeps its own place.</string>
+    <string name="reader_no_text">This edition came without the book’s text, so there is nothing to read here. The recording plays as audio only.</string>
+    <string name="contents_fine">Choosing a chapter here moves the page only. To play from a chapter, use the player’s chapter list.</string>
+    <string name="contents_your_place">Your place</string>
 
     <!-- Download notification (download/DownloadWorker.kt) -->
     <string name="download_channel">Downloads</string>

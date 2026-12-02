@@ -1,117 +1,504 @@
 package io.github.andrepaim.libretto.ui.reader
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.andrepaim.libretto.R
+import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.reader.Follow
+import io.github.andrepaim.libretto.reader.LitView
+import io.github.andrepaim.libretto.reader.ReaderText
+import io.github.andrepaim.libretto.reader.ReadingLine
+import io.github.andrepaim.libretto.reader.VisibleBlock
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.components.IconBtn
 import io.github.andrepaim.libretto.ui.components.PlayButton
 import io.github.andrepaim.libretto.ui.components.ProgressLine
 import io.github.andrepaim.libretto.ui.components.SkipButton
-import io.github.andrepaim.libretto.ui.components.TopBar
+import io.github.andrepaim.libretto.ui.components.SpriteIcon
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.theme.ReadingType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
+import libretto.core.Pill
 
 /**
- * The reader (design/mockups/screens/reader.html and read-along.html): one scrolling column of the
- * book's text between the chapter's top bar and the dock. The text and the lit band arrive with
- * the next step; the column holds the chapter's heading and a line saying so.
+ * The reader (design/mockups/screens/reader.html and read-along.html): the book's text in one
+ * scrolling column, laid out lazily block by block, between the chapter's top bar and the dock.
+ *
+ * The column is a [LazyColumn] of the text's blocks: only the blocks on screen (and the next one
+ * or two) are composed and measured, so a whole novel costs what a screenful costs, and a jump to
+ * a far chapter measures nothing in between. The lit sentence arrives as [lit], apart from
+ * [state], and is read inside each block, so a new sentence redraws the one or two blocks it
+ * touches, not the screen.
  */
 @Composable
-fun ReaderScreen(
-    state: ReaderUiState,
-    onBack: () -> Unit,
-    onTogglePlay: () -> Unit,
-    onBack15: () -> Unit,
-    onForward30: () -> Unit,
-    onPreviousPart: () -> Unit,
-    onNextPart: () -> Unit,
-) {
+fun ReaderScreen(state: ReaderUiState, lit: State<LitView>, actions: ReaderActions, onBack: () -> Unit) {
     val c = Libretto.colors
     val ready = state as? ReaderUiState.Ready
+    val listState = rememberLazyListState()
+    val geometry = remember { BlockGeometry() }
+    val list = remember { arrayOfNulls<LayoutCoordinates>(1) }
+
+    DisposableEffect(Unit) {
+        actions.opened()
+        onDispose { actions.left() }
+    }
+    // P14: home, the screen going off and the app going away also leave the reader.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { actions.left() }
+
     Column(Modifier.fillMaxSize().background(c.readBg).testTag("reader")) {
-        TopBar(
-            title = ready?.chapterTitle ?: ready?.bookTitle,
-            subtitle = ready?.bookTitle?.takeIf { ready.chapterTitle != null },
-            small = true,
-            navigation = { IconBtn(R.drawable.ic_back, stringResource(R.string.back), onBack) },
-            actions = {
-                IconBtn(R.drawable.ic_textsize, stringResource(R.string.text_size), {})
-                IconBtn(R.drawable.ic_more, stringResource(R.string.more), {})
-            },
-        )
+        val text = ready?.text
+        val banner = ready != null && ready.readAlong != ReadAlongMode.LINKED
+        val offset = if (banner) 1 else 0
+        val chapter by remember(text, offset) {
+            derivedStateOf { text?.chapterOf((listState.firstVisibleItemIndex - offset).coerceAtLeast(0))?.title }
+        }
+        AnimatedVisibility(visible = ready?.controlsVisible != false) {
+            ReaderTopBar(
+                title = chapter ?: ready?.bookTitle,
+                subtitle = ready?.bookTitle?.takeIf { chapter != null },
+                onBack = onBack,
+                onContents = if (text != null && text.contents.isNotEmpty()) actions::openContents else null,
+            )
+        }
         if (ready == null) return@Column
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp)) {
-            item {
-                Column(Modifier.padding(top = 8.dp, bottom = 18.dp)) {
-                    if (ready.partOf != null) Text(ready.partOf.uppercase(), style = ReadingType.chapterNumber, color = c.readMuted)
-                    if (ready.chapterTitle != null) {
-                        Text(ready.chapterTitle, style = ReadingType.chapterTitle, color = c.readText, modifier = Modifier.padding(top = 4.dp))
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().onPlaced { list[0] = it }.testTag("reader-text"),
+                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 24.dp),
+            ) {
+                if (banner) item(key = "banner") { Banner(ready) }
+                if (text != null) {
+                    items(count = text.blockCount, key = { text.blockId(it) }, contentType = { text.kind(it) }) { block ->
+                        DisposableEffect(block) { onDispose { geometry.forget(block) } }
+                        BookBlock(text, block, lit, ready.place, geometry, actions::tap, actions::longPress)
                     }
                 }
             }
-            item { Text(stringResource(R.string.reader_text_pending), style = ReadingType.book, color = c.readMuted) }
+            Floating(ready, actions, Modifier.align(Alignment.BottomCenter))
         }
-        Dock(ready, onTogglePlay, onBack15, onForward30, onPreviousPart, onNextPart)
+        AnimatedVisibility(visible = ready.controlsVisible) { Dock(ready, actions) }
+
+        if (text != null) {
+            ViewEffects(ready, text, lit, listState, geometry, list, offset, actions)
+            ready.menu?.let { SentenceSheet(it, actions) }
+            if (ready.contentsOpen) ContentsSheet(text, ready, actions)
+        }
     }
 }
 
-/** The reading dock: progress in the part, where the audio is, and the transport. */
+/** Where a block's text and a sentence in it are in the list's viewport, from the layouts the blocks keep. */
+private class Placer(val text: ReaderText, val listState: LazyListState, val geometry: BlockGeometry, val list: Array<LayoutCoordinates?>, val offset: Int) {
+    val viewport: Float get() = listState.layoutInfo.viewportSize.height.toFloat()
+
+    fun blockTop(block: Int): Float? {
+        val l = list[0]?.takeIf { it.isAttached } ?: return null
+        val t = geometry.coordinates[block]?.takeIf { it.isAttached } ?: return null
+        return l.localPositionOf(t, Offset.Zero).y
+    }
+
+    fun visible(): List<VisibleBlock> = listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+        val b = item.index - offset
+        if (b < 0) return@mapNotNull null
+        val top = blockTop(b) ?: return@mapNotNull null
+        val h = geometry.layouts[b]?.size?.height?.toFloat() ?: return@mapNotNull null
+        VisibleBlock(b, top, h)
+    }
+
+    /** The span of [sentence] in the viewport, or null when its block is not laid out. */
+    fun sentence(sentence: Int): Pair<Float, Float>? {
+        val b = text.blockOf(sentence)
+        if (b < 0) return null
+        val top = blockTop(b) ?: return null
+        val range = text.sentenceRange(sentence) ?: return null
+        val (a, z) = geometry.span(b, range) ?: return null
+        return top + a to top + z
+    }
+
+    fun lineTop(block: Int, sentence: Int): Float? {
+        val range = text.sentenceRange(sentence) ?: return null
+        return geometry.span(block, range)?.first
+    }
+
+    /** Brings [sentence] to [y] of the viewport: a glide when it is near, a jump when it is not composed. */
+    suspend fun bring(sentence: Int, y: (Float) -> Float, animate: Boolean) {
+        var span = sentence(sentence)
+        if (span == null) {
+            val b = text.blockOf(sentence)
+            if (b < 0) return
+            listState.scrollToItem(b + offset)
+            withFrameNanos { }
+            span = sentence(sentence) ?: return
+            listState.scrollBy(span.first - y(viewport))
+            return
+        }
+        val delta = span.first - y(viewport)
+        if (kotlin.math.abs(delta) < 1f) return
+        if (animate) listState.animateScrollBy(delta, tween(Follow.GLIDE_MS)) else listState.scrollBy(delta)
+    }
+}
+
+/** Follow, the scroll requests, a scroll by hand, and what the view tells the view model. */
 @Composable
-private fun Dock(
-    state: ReaderUiState.Ready,
-    onTogglePlay: () -> Unit,
-    onBack15: () -> Unit,
-    onForward30: () -> Unit,
-    onPreviousPart: () -> Unit,
-    onNextPart: () -> Unit,
+private fun ViewEffects(
+    ready: ReaderUiState.Ready,
+    text: ReaderText,
+    lit: State<LitView>,
+    listState: LazyListState,
+    geometry: BlockGeometry,
+    list: Array<LayoutCoordinates?>,
+    offset: Int,
+    actions: ReaderActions,
 ) {
+    val placer = remember(text, offset) { Placer(text, listState, geometry, list, offset) }
+
+    // P8: a drag by the person, and nothing else, is a scroll by hand.
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.filterIsInstance<DragInteraction.Start>().collect { actions.scrolledByHand() }
+    }
+
+    // The view model's moves of the view: opening (P14), the contents (P9), the pills (P8, P15).
+    val request = ready.scroll
+    LaunchedEffect(request?.serial, placer) {
+        val r = request ?: return@LaunchedEffect
+        withFrameNanos { } // the first layout of a newly opened reader
+        val y: (Float) -> Float = if (r.target.anchor == Anchor.TOP_THIRD) Follow::bandTop else { _ -> 1f }
+        placer.bring(r.target.sentence, y, animate = placer.sentence(r.target.sentence) != null)
+        actions.scrollDone(r.serial)
+    }
+
+    // P15: follow the lit sentence, moving only when it leaves the reading band.
+    val sentence = lit.value.sentence
+    LaunchedEffect(ready.following, sentence, placer) {
+        if (!ready.following || sentence == null) return@LaunchedEffect
+        withFrameNanos { }
+        while (true) {
+            val span = placer.sentence(sentence)
+            if (span == null) {
+                placer.bring(sentence, Follow::bandTop, animate = false)
+                return@LaunchedEffect
+            }
+            val (top, bottom) = span
+            val h = placer.viewport
+            val tall = bottom - top > h * 2f / 3f
+            val spoken = if (!tall) 0f else spokenFraction(text, sentence, actions)
+            val d = Follow.scrollBy(h, top, bottom, spoken)
+            if (d != null) listState.animateScrollBy(d, if (tall) tween(Follow.TALL_STEP_MS.toInt(), easing = LinearEasing) else tween(Follow.GLIDE_MS))
+            if (!tall) return@LaunchedEffect
+            delay(Follow.TALL_STEP_MS)
+        }
+    }
+
+    // What the view shows, for the reading line (P13, P14), the pill and "Move my place here" (P8).
+    val place = ready.place?.sentence
+    LaunchedEffect(placer, place) {
+        snapshotFlow { listState.layoutInfo }
+            .map {
+                val visible = placer.visible()
+                val h = placer.viewport
+                val reading = ReadingLine.find(visible, text, placer::lineTop)
+                val onScreen = place != null && placer.sentence(place)?.let { (a, z) -> ReadingLine.onScreen(a, z, h) } == true
+                val away = ReadingLine.screensAway(place?.let { text.blockOf(it) }?.takeIf { it >= 0 } ?: 0, visible, h)
+                ReaderViewport(reading, onScreen, away)
+            }
+            .distinctUntilChanged()
+            .collect { actions.viewMoved(it) }
+    }
+}
+
+/** How much of [sentence] has been spoken, 0 to 1, by the playhead now. */
+private fun spokenFraction(text: ReaderText, sentence: Int, actions: ReaderActions): Float {
+    val t = text.timeOf(sentence) ?: return 0f
+    val head = actions.playheadNow() ?: return 0f
+    if (head.file != t.file || t.endMs <= t.startMs) return 0f
+    return ((head.ms - t.startMs).toFloat() / (t.endMs - t.startMs)).coerceIn(0f, 1f)
+}
+
+/** The reader's top bar: back, the chapter at the reading line (which opens the contents), and the book's title under it. */
+@Composable
+private fun ReaderTopBar(title: String?, subtitle: String?, onBack: () -> Unit, onContents: (() -> Unit)?) {
     val c = Libretto.colors
+    val large = Libretto.largeText
+    val contents = stringResource(R.string.contents)
+    Row(
+        Modifier.fillMaxWidth().background(c.readBg).statusBarsPadding().heightIn(min = 64.dp).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        IconBtn(R.drawable.ic_back, stringResource(R.string.back), onBack)
+        Column(
+            Modifier.weight(1f).heightIn(min = 48.dp)
+                .then(if (onContents != null) Modifier.clickable(role = Role.Button, onClick = onContents).semantics { contentDescription = contents } else Modifier)
+                .padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            if (title != null) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = c.text, maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (subtitle != null && !large) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        IconBtn(R.drawable.ic_textsize, stringResource(R.string.text_size), {})
+        IconBtn(R.drawable.ic_more, stringResource(R.string.more), {})
+    }
+}
+
+/** The line at the top of the text when read-along is not on: waiting for the download (P21), or no timings. */
+@Composable
+private fun Banner(state: ReaderUiState.Ready) {
+    val c = Libretto.colors
+    val download = state.download as? DownloadState.Downloading
+    val words = when (state.readAlong) {
+        ReadAlongMode.WAITING ->
+            if (download != null) stringResource(R.string.reader_waiting_progress, Format.megabytes(download.bytesDone), Format.megabytes(download.bytesTotal))
+            else stringResource(R.string.reader_waiting)
+        ReadAlongMode.UNTIMED_PART -> stringResource(R.string.reader_untimed_part)
+        ReadAlongMode.NO_TIMINGS -> stringResource(R.string.reader_no_timings)
+        ReadAlongMode.NO_TEXT -> stringResource(R.string.reader_no_text)
+        ReadAlongMode.LINKED -> return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp).background(c.s2, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp).testTag("banner"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SpriteIcon(if (state.readAlong == ReadAlongMode.WAITING) R.drawable.ic_download else R.drawable.ic_info, null, size = 18.dp, tint = c.accent)
+        Column(Modifier.weight(1f)) {
+            Text(words, style = MaterialTheme.typography.bodySmall, color = c.text)
+            if (download != null && state.readAlong == ReadAlongMode.WAITING) {
+                ProgressLine(if (download.bytesTotal > 0) download.bytesDone.toFloat() / download.bytesTotal else 0f, Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+}
+
+/** The pill (P8, P15) and the Undo chip (P10, P12, P13), floating just above the dock. */
+@Composable
+private fun Floating(state: ReaderUiState.Ready, actions: ReaderActions, modifier: Modifier) {
+    val c = Libretto.colors
+    Column(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        state.chip?.let { chip ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.inverse, RoundedCornerShape(12.dp)).padding(start = 16.dp, end = 4.dp).testTag("chip"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(chipWords(chip.chip), style = MaterialTheme.typography.bodyMedium, color = c.onInverse, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+                if (chip.undo) {
+                    TextButton(onClick = actions::undo, modifier = Modifier.heightIn(min = 48.dp), colors = ButtonDefaults.textButtonColors(contentColor = c.inverseAccent)) {
+                        Text(stringResource(R.string.undo), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+        state.pill?.let { pill ->
+            val voice = pill == Pill.BACK_TO_THE_VOICE
+            Box(
+                Modifier.heightIn(min = 48.dp)
+                    .background(if (voice) c.accentContainer else c.s3, RoundedCornerShape(24.dp))
+                    .clickable(role = Role.Button, onClick = if (voice) actions::backToTheVoice else actions::backToYourPlace)
+                    .padding(horizontal = 16.dp)
+                    .testTag("pill"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(if (voice) R.string.back_to_the_voice else R.string.back_to_your_place),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (voice) c.onAccentContainer else c.text,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun chipWords(chip: ReaderChip): String = when (chip) {
+    is ReaderChip.Moved -> when {
+        chip.fromPart != null && chip.fromMs != null -> stringResource(R.string.moved_from_part, chip.fromPart, Format.clock(chip.fromMs))
+        chip.fromChapter != null -> stringResource(R.string.moved_from_chapter, chip.fromChapter)
+        else -> stringResource(R.string.moved)
+    }
+    is ReaderChip.PlaceMarked -> chip.chapter?.let { stringResource(R.string.your_place_is, it) } ?: stringResource(R.string.your_place_marked)
+}
+
+/** The reading dock: progress in the part, where the audio is, Move my place here, and the transport. */
+@Composable
+private fun Dock(state: ReaderUiState.Ready, actions: ReaderActions) {
+    val c = Libretto.colors
+    val linked = state.readAlong == ReadAlongMode.LINKED
     Box(Modifier.fillMaxWidth().background(c.s1).testTag("dock")) {
         ProgressLine(if (state.partDurationMs > 0) state.positionMs.toFloat() / state.partDurationMs else 0f)
         Column(Modifier.navigationBarsPadding().padding(start = 8.dp, end = 8.dp, bottom = 4.dp)) {
-            Row(Modifier.heightIn(min = 48.dp).padding(start = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 10.dp, top = 4.dp),
+                verticalArrangement = Arrangement.Center,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                val part = stringResource(R.string.reader_part, state.partNumber)
+                val at = if (state.isPlaying) stringResource(R.string.reader_at_of, Format.clock(state.positionMs), Format.clock(state.partDurationMs))
+                else stringResource(R.string.reader_paused_at, Format.clock(state.positionMs))
+                val audioOnly = state.readAlong == ReadAlongMode.WAITING
                 Text(
                     buildAnnotatedString {
-                        withStyle(SpanStyle(color = c.text, fontWeight = FontWeight.SemiBold)) { append("Part ${state.partNumber}") }
-                        append(" · " + Format.clock(state.positionMs) + " of " + Format.clock(state.partDurationMs))
+                        withStyle(SpanStyle(color = c.text, fontWeight = FontWeight.SemiBold)) { append(part) }
+                        append(" · $at")
+                        if (audioOnly) append(" · " + stringResource(R.string.reader_audio_only))
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = c.muted,
+                    modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                 )
+                if (state.offerMoveHere) {
+                    TextButton(onClick = actions::moveMyPlaceHere, modifier = Modifier.heightIn(min = 48.dp), colors = ButtonDefaults.textButtonColors(contentColor = c.accent)) {
+                        SpriteIcon(R.drawable.ic_pin, null, size = 18.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.move_my_place_here), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
             Row(
                 Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = if (linked) Arrangement.SpaceBetween else Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
             ) {
-                SkipButton(forward = false, onClick = onBack15)
-                IconBtn(R.drawable.ic_prev_s, stringResource(R.string.previous_part), onPreviousPart)
-                PlayButton(state.isPlaying, onTogglePlay)
-                IconBtn(R.drawable.ic_next_s, stringResource(R.string.next_part), onNextPart)
-                SkipButton(forward = true, onClick = onForward30)
+                SkipButton(forward = false, onClick = actions::back15)
+                if (linked) IconBtn(R.drawable.ic_prev_s, stringResource(R.string.previous_sentence), actions::previousSentence)
+                PlayButton(state.isPlaying, actions::togglePlay)
+                if (linked) IconBtn(R.drawable.ic_next_s, stringResource(R.string.next_sentence), actions::nextSentence)
+                SkipButton(forward = true, onClick = actions::forward30)
             }
+        }
+    }
+}
+
+/** P13: the long-press menu on a sentence. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SentenceSheet(menu: SentenceMenu, actions: ReaderActions) {
+    val c = Libretto.colors
+    ModalBottomSheet(onDismissRequest = actions::dismissMenu, containerColor = c.s2) {
+        Text(
+            "“" + menu.opening + "”",
+            style = ReadingType.quote.copy(fontSize = MaterialTheme.typography.titleSmall.fontSize, lineHeight = MaterialTheme.typography.titleSmall.lineHeight),
+            color = c.text,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        )
+        Column(Modifier.padding(bottom = 16.dp).navigationBarsPadding()) {
+            for (a in menu.actions) {
+                when (a) {
+                    SentenceAction.PLAY_FROM_HERE -> SheetRow(R.drawable.ic_play, stringResource(R.string.play_from_here), null) { actions.playFrom(menu.sentence) }
+                    SentenceAction.MARK_MY_PLACE -> SheetRow(R.drawable.ic_pin, stringResource(R.string.mark_my_place_here), stringResource(R.string.without_playing)) { actions.markPlace(menu.sentence) }
+                }
+            }
+        }
+    }
+}
+
+/** P9: the contents; a chapter chosen moves the view only. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ContentsSheet(text: ReaderText, state: ReaderUiState.Ready, actions: ReaderActions) {
+    val c = Libretto.colors
+    val placeChapter = state.place?.sentence?.let { text.blockOf(it) }?.takeIf { it >= 0 }?.let { text.chapterOf(it)?.id }
+    ModalBottomSheet(onDismissRequest = actions::closeContents, containerColor = c.s2) {
+        Text(stringResource(R.string.contents), style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(text.contents.size) { i ->
+                val entry = text.contents[i]
+                val indent = ((entry.chapter.level - 1).coerceAtLeast(0) * 16).dp
+                SheetRow(
+                    if (entry.chapter.id == placeChapter) R.drawable.ic_pin else R.drawable.ic_book,
+                    entry.chapter.title,
+                    if (entry.chapter.id == placeChapter) stringResource(R.string.contents_your_place) else null,
+                    Modifier.padding(start = indent),
+                ) { actions.chooseChapter(i) }
+            }
+            item {
+                Text(
+                    stringResource(R.string.contents_fine),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.muted,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).navigationBarsPadding(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetRow(icon: Int, title: String, sub: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = Libretto.colors
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        SpriteIcon(icon, null, tint = c.muted)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = c.text)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = c.muted)
         }
     }
 }

@@ -5,6 +5,7 @@ import libretto.core.BlockKind
 import libretto.core.Chapter
 import libretto.core.EditionText
 import libretto.core.EditionVersion
+import libretto.core.SentenceTime
 import libretto.core.Timeline
 
 /**
@@ -93,6 +94,9 @@ class ReaderText(val edition: EditionText, private val map: Timeline?) {
         }
         return sentences.id(byBlock[found])
     }
+
+    /** When [sentence] is spoken, for following a sentence taller than the screen at the pace it is read. */
+    fun timeOf(sentence: Int): SentenceTime? = map?.timeOf(sentence)
 
     /** A sentence of the text with no time in the recording's timing map (P17); never with no map. */
     fun neverReadAloud(sentence: Int): Boolean = map != null && !map.isTimed(sentence)

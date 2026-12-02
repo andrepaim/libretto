@@ -136,6 +136,15 @@ class ViewModelsTest {
         assertEquals(MiniPlayer(partNumber = 1, isPlaying = false, progress = 101_000f / 1_947_000f), state.mini)
     }
 
+    @Test fun aReaderLeftWithoutAPlaceDoesNotPutTheBookOnTheMiniPlayer() {
+        // Leaving the reader stores its view place (P14), a view setting: still no place (P3), and nothing was played.
+        val viewOnly = Position(views = mapOf(libretto.core.ViewKey.Edition(EditionVersion("c".repeat(64), "0.3.0")) to libretto.core.ViewPlace(7, 0)))
+        ready(viewOnly)
+        val state = HomeViewModel(books, player, positions).state.value as HomeUiState.Ready
+        assertNull(state.resume)
+        assertNull(state.mini)
+    }
+
     // The Continue card follows PositionRules.resumeView (position-rules.md P1 to P3).
 
     /** The tiny pack of the tests, installed, with [onPhone] files downloaded and checked. */
@@ -314,20 +323,19 @@ class ViewModelsTest {
 
     // ------------------------------------------------------------------ Reader
 
-    @Test fun readerShowsTheChapterAndTheDock() {
+    @Test fun readerShowsTheDockAndSaysWhenThereIsNoText() {
+        // A book made up without a pack has no text to show: the reader says so, with the dock.
+        // The reader on a real pack is tested in ui/reader/ReaderViewModelTest.
         ready(place)
         val vm = ReaderViewModel(books, player, positions)
         val state = vm.state.value as ReaderUiState.Ready
         assertEquals("The Crocodile", state.bookTitle)
-        assertEquals("I", state.chapterTitle)
-        assertEquals("THE CROCODILE", state.partOf)
+        assertNull(state.text)
+        assertEquals(io.github.andrepaim.libretto.ui.reader.ReadAlongMode.NO_TEXT, state.readAlong)
         assertEquals(1, state.partNumber)
+        assertEquals(2, state.partCount)
         assertEquals(101_000L, state.positionMs)
-        vm.nextPart()
-        assertEquals(2, (vm.state.value as ReaderUiState.Ready).partNumber)
-        vm.previousPart()
-        assertEquals(1, (vm.state.value as ReaderUiState.Ready).partNumber)
-        vm.previousPart()
-        assertEquals(1, (vm.state.value as ReaderUiState.Ready).partNumber)
+        vm.forward30()
+        assertEquals(131_000L, (vm.state.value as ReaderUiState.Ready).positionMs)
     }
 }
