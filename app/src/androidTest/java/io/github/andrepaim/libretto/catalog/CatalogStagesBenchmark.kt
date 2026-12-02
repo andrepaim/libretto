@@ -1,0 +1,83 @@
+package io.github.andrepaim.libretto.catalog
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import libretto.core.catalog.CatalogJson
+import libretto.core.catalog.CatalogKeeper
+import libretto.core.catalog.CatalogReader
+import libretto.core.catalog.CompactCatalog
+import libretto.core.catalog.TakeInResult
+import libretto.importer.Norm
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.zip.Deflater
+
+/**
+ * Times the stages of taking the bundled catalog of every recording in, one at a time (the
+ * desktop twin is core's `CatalogStagesBenchmark`): reading the asset, parsing and checking, the
+ * words of the index, each recording's packed JSON, the whole build from memory, the build from the
+ * asset, opening, and the keeper's whole take-in as the app runs it, at normal and at the lowest
+ * thread priority. Meant for a build with a cut-down catalog (`LIBRETTO_CATALOG`), so that a round
+ * takes minutes; skipped without one. Logcat tag `LibrettoBench`.
+ */
+@RunWith(AndroidJUnit4::class)
+class CatalogStagesBenchmark : CatalogBenchmarkBase() {
+    @Test fun stages() {
+        requireCatalog()
+        val dir = workDir()
+        try {
+            val (bytes, tRead) = timed { catalogAsset()!!.use { it.readBytes() } }
+            say("read the asset whole, ${bytes.size} bytes: ${ms(tRead)} ms")
+            var n = 0
+            val (_, tCheck) = timed { CatalogReader.read(ByteArrayInputStream(bytes), { n++ }) }
+            say("parse+check from memory, $n recordings: ${ms(tCheck)} ms; ${heapMb()}")
+            var words = 0
+            val (_, tWords) = timed {
+                CatalogReader.read(ByteArrayInputStream(bytes), { r ->
+                    words += Norm.words(r.title + " " + r.authors.joinToString(" ") { it.firstName + " " + it.lastName }).size
+                    words += Norm.words(r.description).size
+                })
+            }
+            say("parse+check+words ($words words): ${ms(tWords)} ms")
+            val deflater = Deflater()
+            val chunk = ByteArray(16 * 1024)
+            var packed = 0L
+            val (_, tPack) = timed {
+                CatalogReader.read(ByteArrayInputStream(bytes), { r ->
+                    deflater.reset(); deflater.setInput(CatalogJson.recording(r).toByteArray()); deflater.finish()
+                    while (!deflater.finished()) packed += deflater.deflate(chunk)
+                })
+            }
+            deflater.end()
+            say("parse+check+pack ($packed bytes): ${ms(tPack)} ms")
+            val file = File(dir, "c.lbcat")
+            val (_, tBuild) = timed { CompactCatalog.build(ByteArrayInputStream(bytes), file) }
+            say("build from memory: ${ms(tBuild)} ms, ${file.length()} bytes; ${heapMb()}")
+            val (_, tAsset) = timed { catalogAsset()!!.use { CompactCatalog.build(it, file) } }
+            say("build from the asset, unbuffered: ${ms(tAsset)} ms")
+            val (_, tOpen) = timed { CompactCatalog.open(file) }
+            say("open: ${ms(tOpen)} ms")
+            for (priority in listOf(Thread.NORM_PRIORITY, Thread.MIN_PRIORITY)) {
+                val keeper = CatalogKeeper(File(dir, "keeper-$priority"))
+                val (r, t) = timed { atPriority(priority) { keeper.takeIn { catalogAsset()!! } } }
+                check(r is TakeInResult.Taken) { "$r" }
+                say("keeper take-in from the asset at thread priority $priority: ${ms(t)} ms")
+            }
+        } finally {
+            dir.deleteRecursively()
+            save("CatalogStagesBenchmark")
+        }
+    }
+
+    private fun <T> atPriority(priority: Int, block: () -> T): T {
+        val thread = Thread.currentThread()
+        val before = thread.priority
+        thread.priority = priority
+        try {
+            return block()
+        } finally {
+            thread.priority = before
+        }
+    }
+}
