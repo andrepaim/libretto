@@ -1,7 +1,9 @@
 package io.github.andrepaim.libretto.playback
 
 import android.content.Context
+import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import io.github.andrepaim.libretto.MainActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +88,10 @@ class PlaybackServiceTest {
         assertEquals(0, hub.state.value.fileIndex)
         assertEquals(2_500L, hub.state.value.positionMs)
 
-        // Play: the state says playing, and the position moves on, into the second file.
+        // Play: the state says playing, and the position moves on, into the second file. Android 15
+        // gives audio focus only to an app the person can see ("blocked by hardening" otherwise),
+        // so the app's activity is opened first, as it is when someone presses Play.
+        val activity = ActivityScenario.launch(MainActivity::class.java)
         p.play()
         withTimeout(90_000) {
             while (!(hub.state.value.isPlaying && hub.state.value.fileIndex == 1)) delay(50)
@@ -101,6 +106,7 @@ class PlaybackServiceTest {
             }
         }
         assertEquals(false, hub.state.value.isPlaying)
+        activity.close()
     }
 
     /** A mono 16-bit PCM WAV of a sine tone, [ms] long at 22,050 Hz. */
