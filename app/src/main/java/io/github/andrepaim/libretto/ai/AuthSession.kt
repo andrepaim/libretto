@@ -1,5 +1,7 @@
 // Copied from DistillPod's app/src/main/java/dev/distillpod/android/AuthSession.kt at commit
-// 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only). Changes: the package.
+// 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only). Changes: the package; a missing plan
+// scope and a failed token request throw their own types (PlanUsageNotAuthorized,
+// AccountServerError), subtypes of the ones thrown before, so that AiProblem can tell them apart.
 package io.github.andrepaim.libretto.ai
 import com.nimbusds.jose.jwk.JWKSet
 import okhttp3.FormBody
@@ -13,6 +15,10 @@ import java.net.UnknownHostException
 
 /** The token endpoint refused the authorization code (OAuth `invalid_grant`): it expired, was used or does not match. */
 class AuthorizationCodeRejected : IllegalStateException("The sign-in code expired or was rejected")
+/** The tokens came without `chatgpt.tokens.use.direct`: the account did not allow plan use by this app. */
+class PlanUsageNotAuthorized : IllegalArgumentException("ChatGPT plan usage was not authorized")
+/** The token endpoint answered [status] (anything but a refused grant). */
+class AccountServerError(val status: Int) : IllegalStateException("Account connection failed ($status)")
 
 /** All credential mutation and refresh is serialized within the app process. */
 class AuthSession(private val read: () -> String?, private val write: (String?) -> Unit,
@@ -34,11 +40,11 @@ class AuthSession(private val read: () -> String?, private val write: (String?) 
         pending = current
         try {
             val response = current.tokens ?: codeTokens(attempt, callback).also {
-                    require(it.optString("scope").split(' ').contains("chatgpt.tokens.use.direct")) { "ChatGPT plan usage was not authorized" }
+                    if (!it.optString("scope").split(' ').contains("chatgpt.tokens.use.direct")) throw PlanUsageNotAuthorized()
                     it.put("expires_at", clock() + it.getLong("expires_in") * 1000)
                     current.tokens = it
                 }
-            require(response.optString("scope").split(' ').contains("chatgpt.tokens.use.direct")) { "ChatGPT plan usage was not authorized" }
+            if (!response.optString("scope").split(' ').contains("chatgpt.tokens.use.direct")) throw PlanUsageNotAuthorized()
             val keysRequest = Request.Builder().url(authBase.resolve(".well-known/jwks.json")!!).build()
             val keys = http.newCall(keysRequest).execute().use { r -> check(r.isSuccessful); JWKSet.parse(r.body!!.string()) }
             val identity = verifyIdentity(response.getString("id_token"), keys, callback.clientId, attempt.nonce)
@@ -127,7 +133,7 @@ class AuthSession(private val read: () -> String?, private val write: (String?) 
         if (!r.isSuccessful) {
             val error = runCatching { JSONObject(response).optString("error") }.getOrDefault("")
             if (r.code in 400..499 && error == "invalid_grant") throw InvalidGrant()
-            throw IllegalStateException("Account connection failed (${r.code})")
+            throw AccountServerError(r.code)
         }
         JSONObject(response)
     }

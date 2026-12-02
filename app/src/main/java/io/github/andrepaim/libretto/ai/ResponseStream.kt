@@ -1,7 +1,11 @@
 // Copied from DistillPod's app/src/main/java/dev/distillpod/android/ResponseStream.kt at commit
-// 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only). Changes: the package.
+// 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only). Changes: the package; a reply that failed
+// or broke off throws AiResponseFailed, a subtype of the IllegalStateException thrown before.
 package io.github.andrepaim.libretto.ai
 import org.json.JSONObject
+
+/** The reply failed on the service's side, or ended before it was complete. */
+class AiResponseFailed(message: String = "Response did not complete") : IllegalStateException(message)
 
 class ResponseStream {
     private val text = StringBuilder()
@@ -22,9 +26,9 @@ class ResponseStream {
                     ?: event.optJSONObject("error")?.optString("code") ?: event.optString("code")
                 if (code in listOf("subscription_sharing_usage_limit_exceeded", "subscription_sharing_usage_unavailable", "insufficient_quota")) throw QuotaExceeded()
                 if (code == "rate_limit_exceeded") throw AiRateLimited()
-                error("Response did not complete")
+                throw AiResponseFailed()
             }
         }
     }
-    fun result(): String { check(completed && !failed) { "Response stream interrupted" }; return text.toString() }
+    fun result(): String { if (!completed || failed) throw AiResponseFailed("Response stream interrupted"); return text.toString() }
 }
