@@ -45,7 +45,7 @@ sealed interface MenuContent {
     data class Features(val limit: Limit, val account: AccountState.SignedIn) : MenuContent
 }
 
-enum class OffWhy { NOT_NOW, DECLINED, NO_ACCESS, NO_NETWORK, SERVICE_BUSY }
+enum class OffWhy { NOT_NOW, DECLINED, NO_ACCESS, NO_NETWORK, SERVICE_BUSY, FAILED }
 
 /** The sheet's content for [state]; [consentAgain]: the person asked to sign in from "The companion is off". */
 fun menuContent(state: CompanionState, consentAgain: Boolean = false): MenuContent {
@@ -62,6 +62,7 @@ fun menuContent(state: CompanionState, consentAgain: Boolean = false): MenuConte
                     SignInProblem.NO_ACCESS -> OffWhy.NO_ACCESS
                     SignInProblem.NO_NETWORK -> OffWhy.NO_NETWORK
                     SignInProblem.SERVICE_BUSY -> OffWhy.SERVICE_BUSY
+                    SignInProblem.FAILED -> OffWhy.FAILED
                 },
             )
             state.declined -> MenuContent.Off(OffWhy.NOT_NOW)
@@ -179,9 +180,10 @@ class CompanionViewModel(
         u.copy(sheet = m.copy(content = menuContent(current, consentAgain)))
     }
 
-    fun continueWithChatGpt() {
+    /** [browser]: the screen's, for OpenAI's page. */
+    fun continueWithChatGpt(browser: (url: String) -> Unit) {
         consentAgain = false
-        companion().signIn()
+        companion().signIn(browser)
         refreshMenu()
     }
 
@@ -208,12 +210,12 @@ class CompanionViewModel(
         refreshMenu()
     }
 
-    fun manageUsage() = companion().manageUsage()
+    fun manageUsage(browser: (url: String) -> Unit) = companion().manageUsage(browser)
 
     /** "Continue with ChatGPT" under an answer that needs the sign-in renewed: signs in, then asks again. */
-    fun reconnect() {
+    fun reconnect(browser: (url: String) -> Unit) {
         waiting = again
-        companion().signIn()
+        companion().signIn(browser)
     }
 
     // --- the pages ---------------------------------------------------------------------------------

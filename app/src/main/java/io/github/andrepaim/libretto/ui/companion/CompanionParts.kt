@@ -233,6 +233,25 @@ internal fun AnswerBody(
     }
 }
 
+/**
+ * Opens an address in the person's browser, from this screen's activity so that Back returns to
+ * Libretto: OpenAI's sign-in page and "Manage usage". Nothing happens on a phone without a browser.
+ */
+@Composable
+internal fun rememberBrowser(): (String) -> Unit {
+    val context = LocalContext.current
+    return androidx.compose.runtime.remember(context) {
+        { url: String ->
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+            if (context !is android.app.Activity) intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(intent)
+            } catch (_: android.content.ActivityNotFoundException) {
+            }
+        }
+    }
+}
+
 /** What an answer's problem and its passage-past-the-place offer can do. */
 internal class AnswerActions(
     val tryAgain: () -> Unit,
@@ -259,6 +278,7 @@ internal fun ProblemBlock(problem: Problem, actions: AnswerActions) {
         Problem.ServiceBusy -> stringResource(R.string.co_problem_busy) to stringResource(R.string.co_problem_busy_body)
         Problem.NeedsReconnecting -> stringResource(R.string.co_problem_reconnect) to stringResource(R.string.reconnect_body)
         Problem.NoAccess -> stringResource(R.string.co_problem_no_access) to stringResource(R.string.co_problem_no_access_body)
+        Problem.Failed -> stringResource(R.string.co_problem_failed) to stringResource(R.string.co_problem_failed_body)
     }
     Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag("problem"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall, color = c.text)
@@ -266,7 +286,7 @@ internal fun ProblemBlock(problem: Problem, actions: AnswerActions) {
         Row(Modifier.padding(top = 4.dp)) {
             when (problem) {
                 is Problem.AllowanceUsedUp -> TextAction(stringResource(R.string.co_manage_usage), actions.manageUsage)
-                Problem.NoNetwork, Problem.ServiceBusy -> CompanionButton(stringResource(R.string.co_try_again), ButtonKind.Tonal, actions.tryAgain)
+                Problem.NoNetwork, Problem.ServiceBusy, Problem.Failed -> CompanionButton(stringResource(R.string.co_try_again), ButtonKind.Tonal, actions.tryAgain)
                 Problem.NeedsReconnecting -> CompanionButton(stringResource(R.string.continue_with_chatgpt), ButtonKind.Filled, actions.reconnect)
                 Problem.NoAccess -> Unit
             }

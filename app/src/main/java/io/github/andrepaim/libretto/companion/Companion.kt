@@ -23,11 +23,13 @@ interface ReadingCompanion {
     val state: StateFlow<CompanionState>
 
     /**
-     * After Libretto's own consent ("Continue with ChatGPT"): starts ChatGPT's sign-in. The
-     * account goes to [AccountState.SigningIn], then [AccountState.SignedIn] or back to
-     * [AccountState.SignedOut] with the problem. Also "Reconnect".
+     * After Libretto's own consent ("Continue with ChatGPT"): starts ChatGPT's sign-in, opening
+     * OpenAI's page with [browser] (the screen's: it opens an address in the person's browser,
+     * from the activity, so that Back returns to Libretto; ai/'s `Browser`). The account goes to
+     * [AccountState.SigningIn], then [AccountState.SignedIn] or back to [AccountState.SignedOut]
+     * with the problem. Also "Reconnect".
      */
-    fun signIn()
+    fun signIn(browser: (url: String) -> Unit)
 
     /** Stops a sign-in under way; the account goes back to signed out, with no problem. */
     fun cancelSignIn()
@@ -37,8 +39,8 @@ interface ReadingCompanion {
 
     fun signOut()
 
-    /** OpenAI's "Manage usage" link, shown with "Using ChatGPT plan" (phase0-desk-checks.md section 2). */
-    fun manageUsage()
+    /** OpenAI's "Manage usage" link, shown with "Using ChatGPT plan" (phase0-desk-checks.md section 2), opened with [browser]. */
+    fun manageUsage(browser: (url: String) -> Unit)
 
     /** The story so far: a recap up to the limit. */
     fun storySoFar(): Flow<Answer>
@@ -149,6 +151,9 @@ enum class SignInProblem {
     NO_ACCESS,
     NO_NETWORK,
     SERVICE_BUSY,
+
+    /** Anything else. */
+    FAILED,
 }
 
 /** One state of an answer as it arrives. */
@@ -177,6 +182,9 @@ sealed interface Problem {
 
     /** The account cannot be used for this. */
     data object NoAccess : Problem
+
+    /** Anything else: trying again may help. */
+    data object Failed : Problem
 }
 
 /** An answer as the companion knows it, for a report. Opaque to the screens. */

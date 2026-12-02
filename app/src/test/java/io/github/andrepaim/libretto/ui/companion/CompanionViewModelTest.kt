@@ -52,6 +52,8 @@ class CompanionViewModelTest {
 
     @After fun tearDown() = Dispatchers.resetMain()
 
+    private val browser: (String) -> Unit = {}
+
     private val Rig.menu get() = (ui.sheet as CompanionSheet.Menu).content
 
     @Test fun nothingOfTheCompanionIsMadeBeforeItIsOpened() = runTest {
@@ -86,7 +88,7 @@ class CompanionViewModelTest {
         assertEquals(MenuContent.Consent, r.menu)
 
         r.fake.script.signIn = SignInProblem.DECLINED
-        r.vm.continueWithChatGpt()
+        r.vm.continueWithChatGpt(browser)
         runCurrent()
         assertEquals(MenuContent.SigningIn, r.menu)
         settle()
@@ -94,14 +96,20 @@ class CompanionViewModelTest {
 
         r.fake.script.signIn = SignInProblem.NO_NETWORK
         r.vm.signInAgain()
-        r.vm.continueWithChatGpt()
+        r.vm.continueWithChatGpt(browser)
         settle()
         assertEquals(MenuContent.Off(OffWhy.NO_NETWORK), r.menu)
+
+        r.fake.script.signIn = SignInProblem.FAILED
+        r.vm.signInAgain()
+        r.vm.continueWithChatGpt(browser)
+        settle()
+        assertEquals(MenuContent.Off(OffWhy.FAILED), r.menu)
 
         r.fake.script.signIn = null
         r.fake.script.usingPlan = false
         r.vm.signInAgain()
-        r.vm.continueWithChatGpt()
+        r.vm.continueWithChatGpt(browser)
         settle()
         assertEquals(MenuContent.Features(place, AccountState.SignedIn(usingPlan = false)), r.menu)
 
@@ -238,7 +246,7 @@ class CompanionViewModelTest {
         r.vm.whoIs(sentence = 3, name = "White Rabbit", move = {})
         settle()
         assertEquals(MenuContent.Consent, r.menu)
-        r.vm.continueWithChatGpt()
+        r.vm.continueWithChatGpt(browser)
         settle()
         assertTrue((r.ui.sheet as CompanionSheet.WhoIs).answer is Answer.Done)
     }
@@ -305,7 +313,7 @@ class CompanionViewModelTest {
         settle()
         assertEquals(Answer.Failed(Problem.NeedsReconnecting), (r.ui.page as CompanionPage.StorySoFar).answer)
         r.fake.script.problem = null
-        r.vm.reconnect()
+        r.vm.reconnect(browser)
         settle()
         assertTrue("asked again once signed in", (r.ui.page as CompanionPage.StorySoFar).answer is Answer.Done)
         r.fake.script.problem = Problem.NeedsReconnecting

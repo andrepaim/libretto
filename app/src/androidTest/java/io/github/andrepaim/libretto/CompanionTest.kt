@@ -156,6 +156,7 @@ class CompanionTest {
             Problem.ServiceBusy to "ChatGPT is busy.",
             Problem.AllowanceUsedUp(null) to "Your ChatGPT allowance is used up.",
             Problem.NoAccess to "This ChatGPT account cannot be used with the companion.",
+            Problem.Failed to "Something went wrong.",
         )) {
             r.fake.script.problem = problem
             compose.runOnIdle { r.vm.openStorySoFar() }

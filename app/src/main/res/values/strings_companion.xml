@@ -34,6 +34,7 @@
     <string name="consent_asks">What you ask</string>
     <string name="consent_asks_sub">And the answers you ask about</string>
     <string name="consent_nothing_else">Nothing else: not your other books, not your listening history. Listening and reading never need an account.</string>
+    <string name="consent_no_charge">Libretto charges nothing. What you ask counts toward your ChatGPT plan’s limits.</string>
     <string name="continue_with_chatgpt">Continue with ChatGPT</string>
     <string name="co_not_now">Not now</string>
     <string name="signing_in">Signing in with ChatGPT</string>
@@ -47,6 +48,7 @@
     <string name="off_no_access">This ChatGPT account cannot be used with the companion.</string>
     <string name="off_no_network">The sign-in needs the internet, and there is no connection.</string>
     <string name="off_busy">ChatGPT was busy and the sign-in did not finish.</string>
+    <string name="off_failed">The sign-in did not finish.</string>
     <string name="reconnect_title">Reconnect your ChatGPT account</string>
     <string name="reconnect_body">The sign-in has to be renewed before the companion can answer. Listening and reading work as before.</string>
 
@@ -75,6 +77,8 @@
     <string name="co_problem_busy_body">Try again in a moment.</string>
     <string name="co_problem_reconnect">Your ChatGPT sign-in has to be renewed.</string>
     <string name="co_problem_no_access">This ChatGPT account cannot be used with the companion.</string>
+    <string name="co_problem_failed">Something went wrong.</string>
+    <string name="co_problem_failed_body">The answer did not come. Trying again may help.</string>
     <string name="co_problem_no_access_body">The companion needs a ChatGPT plan that allows its use in other apps.</string>
 
     <string name="past_place_title">This passage is past your place.</string>

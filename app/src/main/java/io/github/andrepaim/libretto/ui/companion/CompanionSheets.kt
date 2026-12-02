@@ -52,6 +52,7 @@ internal fun CompanionSheets(ui: CompanionUiState, vm: CompanionViewModel, onOpe
     val report = ui.report
     if (sheet == null && report == null) return
     val c = Libretto.colors
+    val browser = rememberBrowser()
     ModalBottomSheet(
         onDismissRequest = { vm.closeReport(); vm.closeSheet() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -59,10 +60,10 @@ internal fun CompanionSheets(ui: CompanionUiState, vm: CompanionViewModel, onOpe
         contentColor = c.text,
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 20.dp).navigationBarsPadding().testTag("companion-sheet")) {
-            val actions = AnswerActions(vm::tryAgain, vm::reconnect, vm::manageUsage, vm::movePlaceHere)
+            val actions = AnswerActions(vm::tryAgain, { vm.reconnect(browser) }, { vm.manageUsage(browser) }, vm::movePlaceHere)
             when {
                 report != null -> ReportContent(report, vm)
-                sheet is CompanionSheet.Menu -> MenuSheet(sheet, vm, onOpenReader)
+                sheet is CompanionSheet.Menu -> MenuSheet(sheet, vm, onOpenReader, browser)
                 sheet is CompanionSheet.WhoIs -> WhoIsSheet(sheet, vm, actions)
                 sheet is CompanionSheet.Explain -> ExplainSheet(sheet, vm, actions)
             }
@@ -71,20 +72,20 @@ internal fun CompanionSheets(ui: CompanionUiState, vm: CompanionViewModel, onOpe
 }
 
 @Composable
-private fun MenuSheet(sheet: CompanionSheet.Menu, vm: CompanionViewModel, onOpenReader: () -> Unit) {
+private fun MenuSheet(sheet: CompanionSheet.Menu, vm: CompanionViewModel, onOpenReader: () -> Unit, browser: (String) -> Unit) {
     when (val m = sheet.content) {
-        is MenuContent.Features -> FeaturesContent(m, sheet.from, vm, onOpenReader)
-        MenuContent.Consent -> ConsentContent(vm)
+        is MenuContent.Features -> FeaturesContent(m, sheet.from, vm, onOpenReader, browser)
+        MenuContent.Consent -> ConsentContent(vm, browser)
         MenuContent.SigningIn -> SigningInContent(vm)
         is MenuContent.Off -> OffContent(m.why, vm)
-        MenuContent.Reconnect -> ReconnectContent(vm)
+        MenuContent.Reconnect -> ReconnectContent(vm, browser)
         is MenuContent.NoPlace -> NoPlaceContent(m.why)
     }
 }
 
 /** co-1: the limit, the four features, the promise and the account. */
 @Composable
-private fun FeaturesContent(m: MenuContent.Features, from: Origin, vm: CompanionViewModel, onOpenReader: () -> Unit) {
+private fun FeaturesContent(m: MenuContent.Features, from: Origin, vm: CompanionViewModel, onOpenReader: () -> Unit, browser: (String) -> Unit) {
     val c = Libretto.colors
     // In the reader the person long-presses the text; from the player these lead to it.
     val toText = { vm.closeSheet(); if (from == Origin.PLAYER) onOpenReader() }
@@ -103,7 +104,7 @@ private fun FeaturesContent(m: MenuContent.Features, from: Origin, vm: Companion
         if (m.account.usingPlan) {
             // OpenAI's wording (phase0-desk-checks.md section 2): "Using ChatGPT plan" with "Manage usage".
             Text(stringResource(R.string.companion_plan), style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(horizontal = 12.dp))
-            TextAction(stringResource(R.string.co_manage_usage), vm::manageUsage)
+            TextAction(stringResource(R.string.co_manage_usage), { vm.manageUsage(browser) })
         } else {
             Text(stringResource(R.string.companion_account), style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(horizontal = 12.dp))
         }
@@ -113,7 +114,7 @@ private fun FeaturesContent(m: MenuContent.Features, from: Origin, vm: Companion
 
 /** co-6: Libretto's own consent, before ChatGPT's sign-in. */
 @Composable
-private fun ConsentContent(vm: CompanionViewModel) {
+private fun ConsentContent(vm: CompanionViewModel, browser: (String) -> Unit) {
     SheetTitle(stringResource(R.string.consent_title))
     Fine(stringResource(R.string.consent_sends), Modifier.padding(bottom = 4.dp))
     Group(
@@ -123,8 +124,10 @@ private fun ConsentContent(vm: CompanionViewModel) {
         ),
     )
     Fine(stringResource(R.string.consent_nothing_else), Modifier.padding(top = 6.dp))
+    // OpenAI: "Distinguish ChatGPT plan usage from your app's own subscription or charges".
+    Fine(stringResource(R.string.consent_no_charge))
     Column(Modifier.padding(horizontal = 20.dp).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        CompanionButton(stringResource(R.string.continue_with_chatgpt), ButtonKind.Filled, vm::continueWithChatGpt, Modifier.fillMaxWidth())
+        CompanionButton(stringResource(R.string.continue_with_chatgpt), ButtonKind.Filled, { vm.continueWithChatGpt(browser) }, Modifier.fillMaxWidth())
         CompanionButton(stringResource(R.string.co_not_now), ButtonKind.Text, vm::notNow, Modifier.fillMaxWidth())
     }
 }
@@ -153,6 +156,7 @@ private fun OffContent(why: OffWhy, vm: CompanionViewModel) {
             OffWhy.NO_ACCESS -> R.string.off_no_access
             OffWhy.NO_NETWORK -> R.string.off_no_network
             OffWhy.SERVICE_BUSY -> R.string.off_busy
+            OffWhy.FAILED -> R.string.off_failed
         }
         if (cause != null) Text(stringResource(cause), style = MaterialTheme.typography.bodyMedium, color = c.text)
         Text(stringResource(R.string.companion_off_body), style = MaterialTheme.typography.bodySmall, color = c.muted)
@@ -161,13 +165,13 @@ private fun OffContent(why: OffWhy, vm: CompanionViewModel) {
 }
 
 @Composable
-private fun ReconnectContent(vm: CompanionViewModel) {
+private fun ReconnectContent(vm: CompanionViewModel, browser: (String) -> Unit) {
     val c = Libretto.colors
     SheetTitle(stringResource(R.string.companion))
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.reconnect_title), style = AnswerType, color = c.text)
         Text(stringResource(R.string.reconnect_body), style = MaterialTheme.typography.bodySmall, color = c.muted)
-        CompanionButton(stringResource(R.string.continue_with_chatgpt), ButtonKind.Filled, vm::continueWithChatGpt, Modifier.padding(top = 6.dp).fillMaxWidth())
+        CompanionButton(stringResource(R.string.continue_with_chatgpt), ButtonKind.Filled, { vm.continueWithChatGpt(browser) }, Modifier.padding(top = 6.dp).fillMaxWidth())
     }
     Row(Modifier.padding(horizontal = 8.dp)) { TextAction(stringResource(R.string.co_sign_out), vm::signOut) }
 }

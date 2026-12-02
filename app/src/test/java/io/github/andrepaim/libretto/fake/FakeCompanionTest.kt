@@ -48,7 +48,7 @@ class FakeCompanionTest {
 
     @Test fun aProblemEndsTheAnswer() = runTest {
         val fake = FakeCompanion(backgroundScope, MutableStateFlow(place), signedIn = true)
-        for (problem in listOf(Problem.AllowanceUsedUp(123L), Problem.NoNetwork, Problem.ServiceBusy, Problem.NoAccess)) {
+        for (problem in listOf(Problem.AllowanceUsedUp(123L), Problem.NoNetwork, Problem.ServiceBusy, Problem.NoAccess, Problem.Failed)) {
             fake.script.problem = problem
             assertEquals(listOf(Answer.Waiting, Answer.Failed(problem)), fake.storySoFar().toList())
         }
@@ -88,6 +88,10 @@ class FakeCompanionTest {
         assertEquals("An answer to: Why does Alice keep changing size?", fake.conversation.value.single().answer)
     }
 
+    /** The fake never opens a page: no request to OpenAI, ever. */
+    private val opened = mutableListOf<String>()
+    private val browser: (String) -> Unit = { opened += it }
+
     @Test fun signingInEndsAsTheScriptSays() = runTest {
         val fake = FakeCompanion(backgroundScope, MutableStateFlow(place))
         settle()
@@ -97,20 +101,23 @@ class FakeCompanionTest {
         assertEquals(Availability.NOT_NOW, fake.state.value.availability)
 
         fake.script.signIn = SignInProblem.DECLINED
-        fake.signIn()
+        fake.signIn(browser)
         runCurrent()
         assertEquals(AccountState.SigningIn, fake.state.value.account)
         settle()
         assertEquals(Availability.SIGN_IN_DECLINED, fake.state.value.availability)
 
         fake.script.signIn = null
-        fake.signIn()
+        fake.signIn(browser)
         settle()
         assertEquals(AccountState.SignedIn(usingPlan = true), fake.state.value.account)
         assertFalse(fake.state.value.declined)
+        fake.manageUsage(browser)
+        assertEquals(1, fake.manageUsageOpened)
         fake.signOut()
         settle()
         assertEquals(AccountState.SignedOut(), fake.state.value.account)
+        assertTrue("the fake opens nothing", opened.isEmpty())
     }
 
     @Test fun theLimitFollowsThePlace() = runTest {

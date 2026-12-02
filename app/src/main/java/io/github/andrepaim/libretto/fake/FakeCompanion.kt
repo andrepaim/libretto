@@ -93,7 +93,8 @@ class FakeCompanion(
 
     override val conversation: StateFlow<List<Exchange>> = _conversation.asStateFlow()
 
-    override fun signIn() {
+    /** Opens nothing: the fake never visits OpenAI. */
+    override fun signIn(browser: (url: String) -> Unit) {
         signing?.cancel()
         account.value = AccountState.SigningIn
         if (script.holdSignIn) return
@@ -126,7 +127,8 @@ class FakeCompanion(
         _conversation.value = emptyList()
     }
 
-    override fun manageUsage() {
+    /** Counts, and opens nothing. */
+    override fun manageUsage(browser: (url: String) -> Unit) {
         manageUsageOpened++
     }
 

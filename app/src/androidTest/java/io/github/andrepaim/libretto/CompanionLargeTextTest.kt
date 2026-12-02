@@ -141,14 +141,14 @@ class CompanionLargeTextTest {
         compose.runOnIdle { r.vm.open(Origin.READER) }
         check("Consent")
         r.fake.script.holdSignIn = true
-        compose.runOnIdle { r.vm.continueWithChatGpt() }
+        compose.runOnIdle { r.vm.continueWithChatGpt {} }
         check("Signing in")
         r.fake.script.signIn = SignInProblem.DECLINED
         compose.runOnIdle { r.fake.finishSignIn() }
         check("Off, declined")
         r.fake.script.holdSignIn = false
         r.fake.script.signIn = null
-        compose.runOnIdle { r.vm.signInAgain(); r.vm.continueWithChatGpt() }
+        compose.runOnIdle { r.vm.signInAgain(); r.vm.continueWithChatGpt {} }
         waitUntil { (r.vm.state.value.sheet as? CompanionSheet.Menu)?.content is io.github.andrepaim.libretto.ui.companion.MenuContent.Features }
         check("The four features")
         r.fake.script.problem = Problem.NeedsReconnecting

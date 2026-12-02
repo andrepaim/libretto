@@ -50,7 +50,8 @@ import io.github.andrepaim.libretto.ui.theme.Libretto
 @Composable
 internal fun CompanionPageView(page: CompanionPage, ui: CompanionUiState, vm: CompanionViewModel) {
     val c = Libretto.colors
-    val actions = AnswerActions(vm::tryAgain, vm::reconnect, vm::manageUsage, vm::movePlaceHere)
+    val browser = rememberBrowser()
+    val actions = AnswerActions(vm::tryAgain, { vm.reconnect(browser) }, { vm.manageUsage(browser) }, vm::movePlaceHere)
     Column(
         Modifier.fillMaxSize().background(c.bg)
             // The screen underneath gets no touch through the page.
