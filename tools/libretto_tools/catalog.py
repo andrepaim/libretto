@@ -306,6 +306,8 @@ class CatalogCopy:
     records: list[dict]
     downloads: dict[str, int]
     archive_items: dict[str, dict] = field(default_factory=dict)
+    # The catalog service's records as it gave them, in the same order as `records`.
+    raw_records: list[dict] = field(default_factory=list)
 
     @property
     def downloads_read_at(self) -> str:
@@ -330,7 +332,7 @@ def load(folder: Path | str) -> CatalogCopy:
             raise CatalogError(f"{entry['path']} does not have the SHA-256 the manifest states")
         return data
 
-    records, last = [], None
+    records, raws, last = [], [], None
     for entry in manifest["librivox"]["pages"]:
         data = body(entry)
         if entry["status"] != 200:
@@ -341,6 +343,7 @@ def load(folder: Path | str) -> CatalogCopy:
                 raise CatalogError(f"record {rec['id']} after {last}: the listing is out of order or repeats")
             last = rec["id"]
             records.append(rec)
+            raws.append(raw)
     downloads, items = {}, {}
     for entry in manifest["archive"]["pages"]:
         for item in json.loads(body(entry))["items"]:
@@ -350,7 +353,7 @@ def load(folder: Path | str) -> CatalogCopy:
             items[ident] = item
             downloads[ident] = _int(item.get("downloads")) or 0
     return CatalogCopy(folder, manifest["date"], hashlib.sha256(manifest_bytes).hexdigest(), manifest,
-                       records, downloads, items)
+                       records, downloads, items, raws)
 
 
 def latest_date() -> str:
