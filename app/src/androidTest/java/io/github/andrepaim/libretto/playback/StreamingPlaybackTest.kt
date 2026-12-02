@@ -3,9 +3,13 @@ package io.github.andrepaim.libretto.playback
 import android.content.Context
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.andrepaim.libretto.MainActivity
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -265,6 +269,47 @@ class StreamingPlaybackTest {
         waitFor("stopped at the part's end", timeoutMs = 120_000) { !player.playWhenReady }
         val s = hub.state.value
         assertTrue("at the end of part 1: $s", s.bookPositionMs in 5_500L..6_500L)
+    }
+
+    /**
+     * Through the playback service, as the app plays (its media session drives the notification and
+     * the lock screen): a streamed recording is sought, played and paused, and each move saves the
+     * place, as for a downloaded one.
+     */
+    @Test fun aStreamedRecordingPlaysThroughTheServiceAndItsPlaceIsSaved() = runBlocking {
+        archive.put("/one.mp3", mp3(seconds = 120))
+        val recording = recording(stream("/one.mp3", 120_000))
+        val shared = PlaybackHub.shared
+        val saves = Channel<SavePoint>(Channel.UNLIMITED)
+        val collecting = scope.launch { shared.saves.collect { saves.send(it) } }
+        suspend fun saved(reason: SaveReason, check: (SavePoint) -> Boolean): SavePoint = withTimeout(90_000) {
+            var s: SavePoint
+            do s = saves.receive() while (!(s.reason == reason && check(s)))
+            s
+        }
+        // What the notification and the lock screen show comes from the media item: the same for a stream.
+        val item = PlaybackDirector.mediaItem(recording, 0, recording.files[0])
+        assertEquals(archive.url("/one.mp3"), item.localConfiguration?.uri.toString())
+        assertEquals("Silence", item.mediaMetadata.title.toString())
+        val p = ServicePlayer(context, { recording })
+        io.github.andrepaim.libretto.TestContainers.install(io.github.andrepaim.libretto.TestContainers.noPack)
+        val activity = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            p.load(recording, null)
+            p.seekTo(0, 60_000)
+            saved(SaveReason.SEEK) { it.place.file == 0 && it.place.ms == 60_000L }
+            p.play()
+            withTimeout(90_000) { while (!(shared.state.value.isPlaying && shared.state.value.positionMs > 61_000)) delay(50) }
+            assertEquals(listOf(PartPlay.STREAMED), shared.state.value.parts)
+            p.pause()
+            val paused = saved(SaveReason.PAUSE) { true }
+            assertTrue("the place saved where it paused: ${paused.place}", paused.place.file == 0 && paused.place.ms > 61_000)
+        } finally {
+            p.pause()
+            p.release()
+            collecting.cancel()
+            activity.close()
+        }
     }
 
     // The rig
