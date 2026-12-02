@@ -44,6 +44,10 @@ import io.github.andrepaim.libretto.playback.AudiobookPlayer
 import io.github.andrepaim.libretto.playback.PlaybackIssue
 import io.github.andrepaim.libretto.playback.Recording
 import io.github.andrepaim.libretto.playback.ServicePlayer
+import io.github.andrepaim.libretto.playback.StreamWiring
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -224,9 +228,13 @@ class DefaultAppContainer(
         }
         val start = place?.audio?.takeIf { it.recording == info.librivoxId && it.file in info.files.indices }
         var linked: Set<Int>? = null
-        downloads.onPhone.collect { onPhone ->
-            val recording = if (installed != null) Recording.of(installed, onPhone, downloads::pathOf)
-            else Recording.of(info.librivoxId, info.title, info.author, info.files, null, locate = { i, _ -> downloads.pathOf(i)?.let(::File) })
+        // Streaming (playback/StreamRule): each part not on the phone streams or waits, as the network and the person allow.
+        val given = MutableStateFlow<Recording?>(null)
+        if (installed != null) CoroutineScope(currentCoroutineContext()).launch { StreamWiring.downloadWhileStreaming(player.state, given, downloads.state) { openBook.startDownload() } }
+        combine(downloads.onPhone, StreamWiring.conditions(downloads), ::Pair).collect { (onPhone, streaming) ->
+            val recording = if (installed != null) Recording.of(installed, onPhone, downloads::pathOf, streaming)
+            else Recording.of(info.librivoxId, info.title, info.author, info.files, null, locate = { i, _ -> downloads.pathOf(i)?.let(::File) }, streaming = streaming)
+            given.value = recording
             val now = installed?.linked(onPhone) ?: emptySet()
             val before = linked
             if (before == null) {
