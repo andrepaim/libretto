@@ -2,6 +2,11 @@ package io.github.andrepaim.libretto
 
 import android.content.Context
 import android.util.Log
+import io.github.andrepaim.libretto.ai.Account
+import io.github.andrepaim.libretto.ai.AiGateway
+import io.github.andrepaim.libretto.ai.AiSettingsFile
+import io.github.andrepaim.libretto.ai.ChatGptAccount
+import io.github.andrepaim.libretto.ai.ChatGptGateway
 import io.github.andrepaim.libretto.companion.CompanionPlace
 import io.github.andrepaim.libretto.companion.ReadingCompanion
 import io.github.andrepaim.libretto.data.AppBook
@@ -19,6 +24,8 @@ import io.github.andrepaim.libretto.data.SavePoints
 import io.github.andrepaim.libretto.data.SavingPlayer
 import io.github.andrepaim.libretto.data.Settings
 import io.github.andrepaim.libretto.download.AppDownloads
+import io.github.andrepaim.libretto.fake.FakeAccount
+import io.github.andrepaim.libretto.fake.FakeGateway
 import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
 import io.github.andrepaim.libretto.fake.InMemorySettings
@@ -50,6 +57,12 @@ interface AppContainer {
     val positions: PositionStore
     /** Asks the player for a save point; the activity calls it when the app goes to the background. */
     val savePoints: SavePoints
+    /** The person's ChatGPT account (ai/). Made on first use; listening and reading never wait for it. */
+    val account: Account
+    /** Requests to the AI on that account (ai/). Made on first use. */
+    val ai: AiGateway
+    /** The person's settings: the reader's text sheet, and the skipping of notices. */
+    val settings: Settings
 
     /** The AI companion; made the first time it is asked for, when the person opens it. */
     val companion: ReadingCompanion
@@ -72,8 +85,12 @@ class DefaultAppContainer(
     downloads: Downloads = SimulatedDownloads(scope),
     @Suppress("UNUSED_PARAMETER") io: CoroutineDispatcher = Dispatchers.IO,
     clock: () -> Long = System::currentTimeMillis,
-    settings: Settings = InMemorySettings(),
+    override val settings: Settings = InMemorySettings(),
+    account: () -> Account = { FakeAccount() },
+    ai: () -> AiGateway = { FakeGateway() },
 ) : AppContainer {
+    override val account: Account by lazy(account)
+    override val ai: AiGateway by lazy(ai)
     private val saving: SavingPlayer
     override val books: BundledBookRepository = BundledBookRepository(source, downloads, scope, stopPlayback = { this.player.pause() })
     override val player: Player
@@ -138,6 +155,8 @@ class DefaultAppContainer(
             val app = context.applicationContext
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             val positions = FilePositionStore(File(app.filesDir, POSITION_FILE), Dispatchers.IO, scope, report = { Log.w("Libretto", it) })
+            val aiSettings by lazy { AiSettingsFile(ChatGptAccount.settingsFile(app)) }
+            val chatGpt by lazy { ChatGptAccount.forApp(app, aiSettings) }
             return DefaultAppContainer(
                 source = AppBook.source(app),
                 scope = scope,
@@ -145,6 +164,8 @@ class DefaultAppContainer(
                 player = ServicePlayer(app),
                 downloads = AppDownloads.get(app),
                 settings = FileSettings(File(app.filesDir, SETTINGS_FILE), Dispatchers.IO, scope),
+                account = { chatGpt },
+                ai = { ChatGptGateway(chatGpt.session, aiSettings) },
             )
         }
     }

@@ -92,13 +92,14 @@ class ReaderViewModelTest {
         playing: Boolean = false,
         position: Position? = null,
         repository: ((InstalledBook) -> BookRepository)? = null,
+        followVoice: kotlinx.coroutines.flow.StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(true),
     ): Rig {
         val installed = TestPacks.installed(pack)
         val books = repository?.invoke(installed)
             ?: BundledBookRepository(io.github.andrepaim.libretto.data.BookSource.once(folder(pack), dispatcher), SimulatedDownloads(backgroundScope, onPhone = TestPacks.onPhone(installed, linked)), backgroundScope)
         val player = Recording()
         val positions = InMemoryPositionStore(position)
-        val vm = ReaderViewModel(books, player, positions, wallClock = { wall0 + testScheduler.currentTime }, ticks = { testScheduler.currentTime })
+        val vm = ReaderViewModel(books, player, positions, wallClock = { wall0 + testScheduler.currentTime }, ticks = { testScheduler.currentTime }, followVoice = followVoice)
         runCurrent()
         player.fake.load(installed.files, AudioPlace(installed.recording, file, installed.files[file].sha1, ms))
         if (playing) player.fake.play()
@@ -442,6 +443,26 @@ class ReaderViewModelTest {
         r.vm.backToYourPlace()
         runCurrent()
         assertEquals(ScrollTarget(2, Anchor.TOP_THIRD), r.ui.scroll?.target)
+        done(r)
+    }
+
+    @Test fun withFollowTheVoiceOffThePageDoesNotMoveWithTheVoice() = runTest(dispatcher) {
+        // The text sheet's "Follow the voice" (reader.html): off, follow never turns on; the pill can still bring the voice back into view.
+        val follow = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val rules = TestPacks.rules(TestPacks.lantern, 2)
+        val r = rig(playing = true, position = listened(TestPacks.lantern, rules, 0, 21_000), followVoice = follow)
+        r.vm.opened()
+        runCurrent()
+        assertFalse(r.ui.following)
+        assertEquals(Pill.BACK_TO_THE_VOICE, r.ui.pill)
+        r.vm.backToTheVoice()
+        runCurrent()
+        assertFalse(r.ui.following)
+        assertEquals(ScrollTarget(0, Anchor.TOP_THIRD), r.ui.scroll?.target) // the lit sentence, at 21 s
+        // Turned on again: the page follows from now on.
+        follow.value = true
+        runCurrent()
+        assertTrue(r.ui.following)
         done(r)
     }
 

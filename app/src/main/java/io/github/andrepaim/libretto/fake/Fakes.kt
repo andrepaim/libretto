@@ -280,6 +280,24 @@ class InMemorySettings(skipNotices: Boolean = true) : Settings {
     override fun setSkipNotices(on: Boolean) {
         _skipNotices.value = on
     }
+
+    private val _readerTextSize = MutableStateFlow(io.github.andrepaim.libretto.data.ReaderTextSize.DEFAULT)
+    override val readerTextSize: StateFlow<Int> = _readerTextSize.asStateFlow()
+    override fun setReaderTextSize(step: Int) {
+        _readerTextSize.value = io.github.andrepaim.libretto.data.ReaderTextSize.clamp(step)
+    }
+
+    private val _theme = MutableStateFlow(io.github.andrepaim.libretto.data.ThemeChoice.SYSTEM)
+    override val theme: StateFlow<io.github.andrepaim.libretto.data.ThemeChoice> = _theme.asStateFlow()
+    override fun setTheme(choice: io.github.andrepaim.libretto.data.ThemeChoice) {
+        _theme.value = choice
+    }
+
+    private val _followVoice = MutableStateFlow(true)
+    override val followVoice: StateFlow<Boolean> = _followVoice.asStateFlow()
+    override fun setFollowVoice(on: Boolean) {
+        _followVoice.value = on
+    }
 }
 
 /**

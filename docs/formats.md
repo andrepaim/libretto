@@ -403,13 +403,35 @@ testrun/<run>/report.md                        the written result
 | `information` | One entry per information configuration, as in `routes` |
 | `ran_as_fixed`, `not_as_fixed` | False, with the reasons, when any timing of the two routes or their controls was not made as fixed: rule step 1, "the tools did not run as fixed" |
 
-`sealed.json`: `{ "run", "batch", "sealed_at", "commit", "works" }`. `seal` is refused until every work is produced and every produced work has a finished review record (7) of the prepared route's timing whose `timing.sha256` is the checksum of that file and of what `produce` recorded, begun after `fixed_at` and with the fixed checklist, and while any work of the batch has labels. Each entry of `works`: `verdict` (`"accepted"` or `"rejected"`; a work whose tools failed is rejected), `reasons`, `tool_failed`, `error`, `review` (`{ "path", "sha256", "record_sha256", "minutes", "counted_ms", "audio_ms", "started_at", "finished_at" }`), `timing`, `pack` (accepted works only), `phone_timing`, `information` (by name), `controls` (the routes' `report.json`), `recording`, `edition` (the `edition.json` the work was checked and is scored on), each `{ "path", "sha256" }` with `path` relative to the data directory, and `audio_ms`, the length of all the recording's audio files. An accepted check whose pack the validator refuses makes the work rejected. `decide` refuses to go on when any of these files no longer has its checksum.
+`sealed.json`: `{ "run", "batch", "sealed_at", "commit", "works" }`. `seal` is refused until every work is produced and every produced work has a finished review record (7) of the prepared route's timing whose `timing.sha256` is the checksum of that file and of what `produce` recorded, begun after `fixed_at` and with the fixed checklist, while any work of the batch has labels, and while an accepted work has no record in the catalog copy (8) its pack names its `work` from: the copy the run's list was chosen from (`catalog.date` of `fixed.json`), or for a rehearsal the latest. The packs under `packs/` name their `work` (5) as `pack build` does. Each entry of `works`: `verdict` (`"accepted"` or `"rejected"`; a work whose tools failed is rejected), `reasons`, `tool_failed`, `error`, `review` (`{ "path", "sha256", "record_sha256", "minutes", "counted_ms", "audio_ms", "started_at", "finished_at" }`), `timing`, `pack` (accepted works only), `phone_timing`, `information` (by name), `controls` (the routes' `report.json`), `recording`, `edition` (the `edition.json` the work was checked and is scored on), each `{ "path", "sha256" }` with `path` relative to the data directory, and `audio_ms`, the length of all the recording's audio files. An accepted check whose pack the validator refuses makes the work rejected. `decide` refuses to go on when any of these files no longer has its checksum.
 
 **The label guard.** The labelling tool (`web_labels.LabelStore`) refuses to start or change the labels of a recording that a run lists (one not abandoned) until that work's batch is sealed, and refuses to start them with a seed other than the run's; the page's list of recordings says why such a work is held. A recording that belongs to no run is not affected.
 
 `decide/batch.json` is the batch file `score decide` reads (`score.load_batch`): `test`, `reserve` (null until the rule said extend), `phone` (the six test works), `controls` and `phone_controls` (`"<librivox_id> <control>": passed`), `tools_ran_as_fixed`, `attempt`, `thresholds`. Each work is `{ "report", "work", "accepted", "checking_minutes", "audio_hours" }` with the score report's path relative to `decide/`, or, for a work that has no edition to label, `{ "work", "accepted": false, "labellable": false, "marked": 0, "hits": 0 }`. `checking_minutes` is the review record's `counted_ms` over 60,000 (every work, rejected ones included); `audio_hours` is the recording's whole length for an accepted work and 0 otherwise. `marked` and `hits` are given only when the pilot's limit on sentences passed over cuts the main list short. The prepared route is scored from the sealed pack of an accepted work and from the timing of a rejected one (no placement at all when the tools failed); the phone route and the information configurations from their timings.
 
 `decision.json`: `{ "run", "attempts" }`, one entry each time the rule is applied: `{ "attempt", "batches", "decided_at", "batch", "batch_sha256", "decision", "conditions", "notes", "not_as_fixed", "scores" }`. `decision` is `score_rule.decide`'s result, `conditions` every condition of the rule with its value (`{ "step", "condition", "work", "value", "passes" }`). After `extend` the next entry adds the reserve; after `not_decided` the next is attempt 2; any other outcome is final.
+
+## 14. Companion stores, on the phone
+
+Not under `data/`: the app keeps these files in its own storage, one of each per installation, written by core's `RecapsJson` and `ConversationJson` (package `libretto.core.companion`) and read back all or nothing (a file that is damaged, of another version or of the other kind is refused with a reason, never half read). Compact JSON, UTF-8, without the top-level `format` of the files above: the version is the value of the first key. In both, `edition` is `{ "text_sha256", "importer" }`, the edition version as position-rules.md names it, and sentence numbers are the edition's sentence identifiers (1).
+
+**Recaps**: `{ "libretto_recaps": 1, "recaps": [...] }`, in a fixed order (edition, kind, `from`, `to`), so the same recaps always give the same text.
+
+| Field | Meaning |
+|---|---|
+| `edition` | The edition version the recap was made from. A recap is used only for the same version |
+| `kind` | `"part"`: a recap of one piece of the text (a chapter, or part of a chapter too long for one request), made from that text alone. `"story"`: a recap of the story from the first sentence of the text to `to`, folded from earlier recaps |
+| `from`, `to` | The first and last sentence the recap covers, `from` ≤ `to`. `to` is the place the recap stops at: it is used only where the companion's limit is at or after `to` |
+| `text` | The model's recap |
+
+**Conversation**: `{ "libretto_conversation": 1, "turns": [...] }`, the turns of "Ask about the book" in the order they were made.
+
+| Field | Meaning |
+|---|---|
+| `edition` | The edition version the turn was made in |
+| `limit` | The sentence at the place when the turn was made, the companion's limit then. A turn is added to a later request only when that request's limit is at or after it |
+| `question`, `answer` | What the person asked, and the whole answer |
+| `at` | When the answer was complete, in milliseconds since 1970 |
 
 ## Commands
 
@@ -456,7 +478,7 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.testrun fix --run <name> --kind test --testset <testset.json> --confirmed <date> --search-limit-s <s> --max-passed-over <n> --other-text <librivox_id>=<gutenberg_id> ... [--checklist 1\|2]` (a rehearsal: `--kind rehearsal --work <id> ...`) | (8), (9), the code | `fixed.json` (13) |
 | `python -m libretto_tools.testrun produce --run <name> [--batch test\|reserve] [--retry <id>]` | as `prepare` and `controls` | (1) to (4), the controls, `produce/` (13) |
 | `python -m libretto_tools.testrun status --run <name>` | (13), (6), (7) | prints where each work stands and the next step |
-| `python -m libretto_tools.testrun seal --run <name> [--batch test\|reserve]` | (1), (2), (4), (7) | (5) under `packs/`, `sealed.json` (13) |
+| `python -m libretto_tools.testrun seal --run <name> [--batch test\|reserve]` | (1), (2), (4), (7), (8) | (5) under `packs/`, `sealed.json` (13) |
 | `python -m libretto_tools.testrun decide --run <name>` and `report --run <name>` | (1), (4) to (7), (13) | `decide/`, `decision.json`, `report.md` (13) |
 | `python -m libretto_tools.testrun abandon --run <name> --reason <text>` | (13) | `abandoned.json` |
 | `python -m libretto_tools.testrun_standin check\|label <librivox_id> ...` (`check ... --checklist 2` asks for a version) | rehearsals only: a program in the person's place, through the web server | (7), (6) |

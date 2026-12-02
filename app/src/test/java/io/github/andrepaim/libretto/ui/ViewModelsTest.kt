@@ -13,6 +13,7 @@ import io.github.andrepaim.libretto.fake.InMemoryPositionStore
 import io.github.andrepaim.libretto.ui.book.BookUiState
 import io.github.andrepaim.libretto.ui.book.BookViewModel
 import io.github.andrepaim.libretto.ui.book.PrimaryAction
+import io.github.andrepaim.libretto.ui.home.CardButton
 import io.github.andrepaim.libretto.ui.home.HomeUiState
 import io.github.andrepaim.libretto.ui.home.HomeViewModel
 import io.github.andrepaim.libretto.ui.player.PlayerUiState
@@ -237,6 +238,41 @@ class ViewModelsTest {
         assertEquals(true, (home.state.value as HomeUiState.Ready).mini?.isPlaying)
         home.togglePlay()
         assertFalse(player.state.value.isPlaying)
+    }
+
+    // The Continue card's buttons in each state: never started (no card, P3), paused (P1 to P3), playing.
+
+    @Test fun neverStartedThereIsNoContinueCardAndSoNoButtons() {
+        ready()
+        val state = HomeViewModel(books, player, positions).state.value as HomeUiState.Ready
+        assertEquals(emptyList<CardButton>(), state.buttons)
+    }
+
+    @Test fun pausedTheCardOffersResumeAndRead() {
+        val (info, rules) = installed(onPhone = 2)
+        val state = homeWith(info, rules, lantern(45_000, 4, rules))
+        assertEquals(listOf(CardButton.RESUME, CardButton.READ), state.buttons)
+    }
+
+    @Test fun playingTheCardOffersPauseNotResume() {
+        // Nothing waits to be resumed while the book plays: the listening button pauses it.
+        val (info, rules) = installed(onPhone = 2)
+        homeWith(info, rules, lantern(45_000, 4, rules))
+        val home = HomeViewModel(books, player, positions)
+        home.resume()
+        assertEquals(listOf(CardButton.PAUSE, CardButton.READ), (home.state.value as HomeUiState.Ready).buttons)
+        home.pause()
+        assertFalse(player.state.value.isPlaying)
+        assertEquals(listOf(CardButton.RESUME, CardButton.READ), (home.state.value as HomeUiState.Ready).buttons)
+    }
+
+    @Test fun playingWithTwoPlacesTheListeningButtonPausesAndTheReadingOneStays() {
+        val (info, rules) = installed(onPhone = 0)
+        homeWith(info, rules, lantern(45_000, 4, rules))
+        val home = HomeViewModel(books, player, positions)
+        assertEquals(listOf(CardButton.CONTINUE_LISTENING, CardButton.CONTINUE_READING), (home.state.value as HomeUiState.Ready).buttons)
+        home.resume()
+        assertEquals(listOf(CardButton.PAUSE, CardButton.CONTINUE_READING), (home.state.value as HomeUiState.Ready).buttons)
     }
 
     // ------------------------------------------------------------------ Book page

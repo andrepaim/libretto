@@ -92,6 +92,11 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
+    // The ChatGPT sign-in (ai/), DistillPod's version: checks the signature and claims of the
+    // identity token against OpenAI's published keys before a connection is saved.
+    implementation("com.nimbusds:nimbus-jose-jwt:10.0.1")
+    // org.json is part of Android; the JVM tests of ai/ need a real copy (tests only, does not ship).
+    testImplementation("org.json:json:20240303")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")

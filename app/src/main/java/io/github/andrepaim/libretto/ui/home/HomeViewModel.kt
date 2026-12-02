@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import libretto.core.ResumeButton
 
 /** The one book as a cover: what Home's shelf and the covers on other screens show. */
 data class BookCard(val librivoxId: String, val title: String, val author: String?, val readAlongReady: Boolean)
@@ -35,7 +36,28 @@ sealed interface HomeUiState {
         val mini: MiniPlayer?,
         /** A stored place that could not be read or written, said once until dismissed. */
         val trouble: PlaceTrouble? = null,
+        /** The Continue card's buttons, main first ([continueButtons]); none without the card. */
+        val buttons: List<CardButton> = continueButtons(resume, playing = false),
     ) : HomeUiState
+}
+
+/** A button of the Continue card. */
+enum class CardButton { RESUME, CONTINUE_LISTENING, CONTINUE_READING, READ, PAUSE }
+
+/**
+ * The Continue card's buttons for [resume] (position-rules.md P1 to P3): the main button, then the
+ * other place's button, or Read beside Resume (P1). While the book is [playing] there is nothing to
+ * resume, so the button that would start the audio pauses it; the reading button stays.
+ */
+fun continueButtons(resume: Resume?, playing: Boolean): List<CardButton> {
+    resume ?: return emptyList()
+    fun of(b: ResumeButton) = when (b) {
+        ResumeButton.RESUME -> if (playing) CardButton.PAUSE else CardButton.RESUME
+        ResumeButton.CONTINUE_LISTENING -> if (playing) CardButton.PAUSE else CardButton.CONTINUE_LISTENING
+        ResumeButton.CONTINUE_READING -> CardButton.CONTINUE_READING
+    }
+    val second = resume.second?.let(::of) ?: CardButton.READ.takeIf { resume.onePlace }
+    return listOfNotNull(of(resume.main), second)
 }
 
 class HomeViewModel(books: BookRepository, private val player: Player, private val positions: PositionStore) : ViewModel() {
@@ -44,13 +66,16 @@ class HomeViewModel(books: BookRepository, private val player: Player, private v
             BookState.Loading -> HomeUiState.Loading
             BookState.NoBook -> HomeUiState.NoBook
             is BookState.Unreadable -> HomeUiState.Unreadable(b.reason)
-            is BookState.Ready -> HomeUiState.Ready(
-                book = BookCard(b.book.librivoxId, b.book.title, b.book.author, b.book.readAlong == ReadAlong.READY),
-                readBy = Format.readBy(b.book.readers),
-                resume = resume(s.position, s.rulesBook ?: b.book.withoutTimings()),
-                mini = miniPlayer(s.player, s.position),
-                trouble = trouble,
-            )
+            is BookState.Ready -> resume(s.position, s.rulesBook ?: b.book.withoutTimings()).let { resume ->
+                HomeUiState.Ready(
+                    book = BookCard(b.book.librivoxId, b.book.title, b.book.author, b.book.readAlong == ReadAlong.READY),
+                    readBy = Format.readBy(b.book.readers),
+                    resume = resume,
+                    mini = miniPlayer(s.player, s.position),
+                    trouble = trouble,
+                    buttons = continueButtons(resume, playing = s.player.isPlaying),
+                )
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeUiState.Loading)
 
@@ -59,6 +84,9 @@ class HomeViewModel(books: BookRepository, private val player: Player, private v
      * the position rules (P17, P18, P24, P25); the screen then opens the player.
      */
     fun resume() = player.play()
+
+    /** The Continue card's Pause, while the book plays. */
+    fun pause() = player.pause()
 
     /** Home has said that the stored place could not be read. */
     fun dismissTrouble() = positions.dismissTrouble()

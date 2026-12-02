@@ -33,12 +33,9 @@ import io.github.andrepaim.libretto.ui.components.TextAction
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.MiniPlayer
 import io.github.andrepaim.libretto.ui.Resume
-import io.github.andrepaim.libretto.ui.icon
-import io.github.andrepaim.libretto.ui.label
 import io.github.andrepaim.libretto.ui.listeningText
 import io.github.andrepaim.libretto.ui.placeLines
 import io.github.andrepaim.libretto.ui.rememberNotificationAsk
-import libretto.core.ResumeButton
 import io.github.andrepaim.libretto.ui.components.ActionButton
 import io.github.andrepaim.libretto.ui.components.ActionKind
 import io.github.andrepaim.libretto.ui.components.ActionRow
@@ -65,6 +62,7 @@ fun HomeScreen(
     onOpenPlayer: () -> Unit,
     onTogglePlay: () -> Unit,
     onDismissTrouble: () -> Unit = {},
+    onPause: () -> Unit = onTogglePlay,
 ) {
     val c = Libretto.colors
     val ask = rememberNotificationAsk()
@@ -85,7 +83,7 @@ fun HomeScreen(
                     // A stored place that could not be read is said once, plainly.
                     state.trouble?.let { trouble -> item { TroubleCard(trouble, onDismissTrouble) } }
                     if (state.resume != null) {
-                        item { ContinueCard(state.book, state.readBy, state.resume, onOpenBook, { ask(onResume) }, onRead) }
+                        item { ContinueCard(state.book, state.readBy, state.resume, state.buttons, onOpenBook, { ask(onResume) }, onRead, onPause) }
                     }
                     item { Shelf(state.book, onOpenBook) }
                 }
@@ -99,7 +97,10 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ContinueCard(book: BookCard, readBy: String?, resume: Resume, onOpenBook: () -> Unit, onResume: () -> Unit, onRead: () -> Unit) {
+private fun ContinueCard(
+    book: BookCard, readBy: String?, resume: Resume, buttons: List<CardButton>,
+    onOpenBook: () -> Unit, onResume: () -> Unit, onRead: () -> Unit, onPause: () -> Unit,
+) {
     val c = Libretto.colors
     Column(
         Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.s1).padding(14.dp),
@@ -125,13 +126,16 @@ private fun ContinueCard(book: BookCard, readBy: String?, resume: Resume, onOpen
                 }
             }
         }
-        fun action(b: ResumeButton) = if (b == ResumeButton.CONTINUE_READING) onRead else onResume
         ActionRow(Modifier.padding(top = 12.dp)) { m ->
-            ActionButton(stringResource(resume.main.label()), resume.main.icon(), ActionKind.Filled, action(resume.main), m)
-            val second = resume.second
-            when {
-                second != null -> ActionButton(stringResource(second.label()), second.icon(), ActionKind.Neutral, action(second), m)
-                resume.onePlace -> ActionButton(stringResource(R.string.read), R.drawable.ic_book, ActionKind.Neutral, onRead, m)
+            buttons.forEachIndexed { i, b ->
+                val (label, icon, action) = when (b) {
+                    CardButton.RESUME -> Triple(R.string.resume, R.drawable.ic_play, onResume)
+                    CardButton.CONTINUE_LISTENING -> Triple(R.string.continue_listening, R.drawable.ic_play, onResume)
+                    CardButton.CONTINUE_READING -> Triple(R.string.continue_reading, R.drawable.ic_book, onRead)
+                    CardButton.READ -> Triple(R.string.read, R.drawable.ic_book, onRead)
+                    CardButton.PAUSE -> Triple(R.string.pause, R.drawable.ic_pause, onPause)
+                }
+                ActionButton(stringResource(label), icon, if (i == 0) ActionKind.Filled else ActionKind.Neutral, action, m)
             }
         }
     }
@@ -190,7 +194,8 @@ private fun Shelf(book: BookCard, onOpenBook: () -> Unit) {
             Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Shelf, ready = book.readAlongReady)
             Text(book.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             if (book.author != null) {
-                Text(book.author, style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Whole, on as many lines as it needs: one line of a 104 dp tile cuts "Fyodor Dostoyevsky".
+                Text(book.author, style = MaterialTheme.typography.bodySmall, color = c.muted)
             }
         }
     }

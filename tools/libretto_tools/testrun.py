@@ -867,6 +867,9 @@ def seal(run: str, batch: str = "test", *, tools: Tools, data_dir: Path | None =
     timing_name = fixed["routes"]["prepared"]["timing"]
     missing, unfinished, problems = [], [], []
     records = {}
+    named = {}  # librivox_id -> the pack's `work` (formats.md section 5), named as `pack build` names it
+    # A test run names its works from the catalog copy its list was chosen from; a rehearsal from the latest.
+    catalog_date = (fixed.get("catalog") or {}).get("date")
     for w in works:
         lid = w["librivox_id"]
         record = _read_or_none(folder / "produce" / f"{lid}.json")
@@ -893,6 +896,18 @@ def seal(run: str, batch: str = "test", *, tools: Tools, data_dir: Path | None =
         if review.get("checklist") != fixed["checking"]["checklist"]:
             problems.append(f"{lid}: checked with checklist {review.get('checklist')}, the run fixed checklist "
                             f"{fixed['checking']['checklist']}")
+        if review.get("verdict") == "accepted":
+            try:
+                found, date = pack_module.catalog_record(lid, catalog_date)
+            except pack_module.PackError as error:
+                problems.append(f"{lid}: {error.problems[0]}")
+                continue
+            if found is None:
+                problems.append(f"{lid}: the catalog copy {date} has no record of it, so its pack cannot name its "
+                                "work (title and authors)")
+                continue
+            recording = _read_or_none(data / "recordings" / str(lid) / "recording.json") or {}
+            named[lid] = pack_module.work_of(recording, found)
     if missing:
         raise TestRunError("these works have not been produced: " + ", ".join(missing)
                            + f" (python -m libretto_tools.testrun produce --run {run} --batch {batch})")
@@ -933,7 +948,7 @@ def seal(run: str, batch: str = "test", *, tools: Tools, data_dir: Path | None =
                 edition_path = data / "texts" / str((timing.get("edition") or {}).get("gutenberg_id")) / "edition.json"
                 try:
                     built = pack_module.build_from_review(_read(edition_path), recording, timing, review,
-                                                          timing_sha256=sha256_file(timing_path))
+                                                          timing_sha256=sha256_file(timing_path), work=named[lid])
                     refused = pack_module.validate_pack(built)
                 except pack_module.PackError as error:
                     refused = error.problems

@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
@@ -146,6 +147,38 @@ class LargeTextTest {
     @Test fun homeWithoutABook() {
         show { HomeScreen(HomeUiState.NoBook, {}, {}, {}, {}, {}) }
         checkControls("Home without a book")
+    }
+
+    @Test fun theAuthorUnderTheShelfCoverIsWhole() {
+        // Alpha 1 cut it to "Fyodor Dostoye…" at the default text size. Light and dark, default and largest text.
+        var fontScale by mutableStateOf(1f)
+        var dark by mutableStateOf(false)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = fontScale)) {
+                LibrettoTheme(dark = dark) {
+                    HomeScreen(
+                        HomeUiState.Ready(card, "Read by Reader A", resume, MiniPlayer(1, false, 0.1f)),
+                        onOpenBook = {}, onResume = {}, onRead = {}, onOpenPlayer = {}, onTogglePlay = {},
+                    )
+                }
+            }
+        }
+        val problems = mutableListOf<String>()
+        for ((scale, inDark) in listOf(1f to false, 1f to true, 2f to false, 2f to true)) {
+            fontScale = scale
+            dark = inDark
+            compose.waitForIdle()
+            val nodes = compose.onAllNodes(hasText(card.author!!), useUnmergedTree = true).fetchSemanticsNodes()
+            if (nodes.isEmpty()) problems += "font scale $scale, dark $inDark: the author is not shown"
+            for (node in nodes) {
+                val layout = layoutOf(node) ?: continue
+                if ((0 until layout.lineCount).any { layout.isLineEllipsized(it) } || layout.didOverflowHeight) {
+                    problems += "font scale $scale, dark $inDark: the author is cut (${layout.lineCount} lines)"
+                }
+            }
+        }
+        assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }
 
     @Test fun bookPageInEachDownloadState() {

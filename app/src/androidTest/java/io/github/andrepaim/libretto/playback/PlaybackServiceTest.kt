@@ -111,6 +111,58 @@ class PlaybackServiceTest {
         activity.close()
     }
 
+    /**
+     * A part not on the phone yet is never opened: alpha 1 handed the player its placeholder at
+     * start, and the player logged a "Playback error" for a file it could not find. The person
+     * sees the same either way: the part needs downloading, and nothing plays.
+     */
+    @Test fun aPartNotOnThePhoneIsNotOpened() = runBlocking(Dispatchers.Main) {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val second = File(dir, "present.wav").also { writeTone(it, 3_000, 660.0) }
+        val recording = Recording(
+            id = "missing-test", title = "One Tone", author = null,
+            files = listOf(
+                RecordingFile(null, "Part 1", "1".repeat(40), 3_000, linked = false, skips = emptyList()),
+                RecordingFile(second.path, "Part 2", "2".repeat(40), 3_000, linked = false, skips = emptyList()),
+            ),
+        )
+        val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+        val ownHub = PlaybackHub()
+        val director = PlaybackDirector(exo, ownHub, scope)
+        try {
+            // At start, at the part that is not there.
+            director.load(recording, FilePoint(0, 0))
+            delay(1_500)
+            assertEquals(null, exo.playerError)
+            assertEquals(PlaybackIssue.FileMissing(0), ownHub.issue.value)
+            assertEquals(true, ownHub.state.value.loaded)
+            // Play waits for the download.
+            director.play()
+            delay(500)
+            assertEquals(null, exo.playerError)
+            assertEquals(PlaybackIssue.FileMissing(0, playsWhenDownloaded = true), ownHub.issue.value)
+            assertEquals(false, ownHub.state.value.isPlaying)
+            // The part that is there opens and is ready.
+            director.chooseFile(1)
+            withTimeout(30_000) { while (exo.playbackState != androidx.media3.common.Player.STATE_READY) delay(50) }
+            assertEquals(null, ownHub.issue.value)
+            // And back to the one that is not: still no error, the same issue as before.
+            director.chooseFile(0)
+            delay(1_500)
+            assertEquals(null, exo.playerError)
+            assertEquals(PlaybackIssue.FileMissing(0), ownHub.issue.value)
+            assertEquals(0, ownHub.state.value.fileIndex)
+            // The part arrives: it opens where the player waited.
+            director.update(recording.copy(files = listOf(recording.files[0].copy(path = second.path), recording.files[1])))
+            withTimeout(30_000) { while (exo.playbackState != androidx.media3.common.Player.STATE_READY) delay(50) }
+            assertEquals(null, exo.playerError)
+            assertEquals(null, ownHub.issue.value)
+        } finally {
+            director.release()
+            exo.release()
+        }
+    }
+
     /** A mono 16-bit PCM WAV of a sine tone, [ms] long at 22,050 Hz. */
     private fun writeTone(file: File, ms: Int, hz: Double) {
         val rate = 22_050

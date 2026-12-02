@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from libretto_tools import match, testrun, testrun_standin, web_labels
+import support_catalog
+from libretto_tools import catalog, match, testrun, testrun_standin, web_labels
 from libretto_tools.score_rule import Thresholds
 from support_web import small_book
 
@@ -129,7 +130,19 @@ def data(tmp_path, monkeypatch):
         for f in recording["files"]:
             f["size"] = 1_000_000
         path.write_text(json.dumps(recording), encoding="utf-8")
+    write_catalog(monkeypatch, [support_catalog.book(lid, f"Book {lid}", author=("Ann", f"Author{lid}", "", ""))
+                                for lid in (11, 12, 13, 14)])
     return tmp_path
+
+
+def write_catalog(monkeypatch, books, date="2026-11-30"):
+    """A catalog copy (formats.md section 8) in $LIBRETTO_DATA, made through the catalog tool itself
+    from invented answers: the pack of a sealed work names its work from it."""
+    monkeypatch.setattr(catalog.time, "sleep", lambda s: None)
+    items = [{"identifier": b["url_iarchive"].rsplit("/", 1)[1], "downloads": 10} for b in books]
+    http = support_catalog.CatalogHttp(books, items=items, scrape_count=100)
+    catalog.copy_librivox(date, http=http, page_size=100)
+    catalog.copy_downloads(date, http=http)
 
 
 def fix_rehearsal(tools, run="r1", works=(11, 12, 13, 14), reserve=(), **extra):
@@ -378,6 +391,25 @@ def test_seal_fixes_the_accepted_files_by_their_checksums(data):
     assert work["audio_ms"] == sum(d for _, d in FILES)
     with pytest.raises(testrun.TestRunError, match="sealed"):
         testrun.seal("r1", tools=tools)
+
+
+def test_a_sealed_pack_names_its_work_as_pack_build_does(data):
+    # formats.md section 5, `work`: the title from recording.json, the authors from the catalog copy.
+    tools = produced(data)
+    check_all(data)
+    testrun.seal("r1", tools=tools)
+    built = json.loads((data / "testrun" / "r1" / "test" / "packs" / "11.edition-pack.json").read_text())
+    title = json.loads((data / "recordings" / "11" / "recording.json").read_text())["title"]
+    assert built["work"] == {"title": title, "authors": ["Ann Author11"]}
+
+
+def test_seal_is_refused_when_the_catalog_copy_does_not_name_a_work(data, monkeypatch):
+    tools = produced(data)
+    check_all(data)
+    write_catalog(monkeypatch, [support_catalog.book(11, "Book 11")], date="2026-12-01")
+    with pytest.raises(testrun.TestRunError, match=r"12.*catalog copy 2026-12-01"):
+        testrun.seal("r1", tools=tools)
+    assert not (data / "testrun" / "r1" / "test" / "sealed.json").exists()
 
 
 def test_seal_refuses_labels_made_before_it(data):
