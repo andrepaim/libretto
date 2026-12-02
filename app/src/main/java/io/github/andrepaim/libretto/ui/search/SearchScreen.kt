@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -232,7 +233,7 @@ private fun Searching() {
 @Composable
 private fun Count(n: Int) {
     Text(
-        if (n == 1) stringResource(R.string.result_one) else stringResource(R.string.results_count, n),
+        pluralStringResource(R.plurals.results_count, n, n),
         style = MaterialTheme.typography.bodySmall, color = Libretto.colors.muted,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     )
@@ -244,8 +245,8 @@ fun CatalogLine(state: CatalogState, onRefresh: () -> Unit) {
     val c = Libretto.colors
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp).testTag("catalog-state")) {
         val what = when (val s = state.source) {
-            CatalogSource.Bundled -> stringResource(R.string.catalog_bundled, state.works)
-            is CatalogSource.Full -> stringResource(R.string.catalog_full, date(s.builtOn), state.works)
+            CatalogSource.Bundled -> pluralStringResource(R.plurals.catalog_bundled, state.works, state.works)
+            is CatalogSource.Full -> pluralStringResource(R.plurals.catalog_full, state.works, state.works, date(s.builtOn))
         }
         Text(what, style = MaterialTheme.typography.bodySmall, color = c.muted)
         when (val r = state.refresh) {
@@ -320,8 +321,7 @@ private fun FilterSheetView(state: SearchUiState, sheet: FilterSheet, actions: S
             val label = when {
                 count == null -> stringResource(R.string.counting)
                 count == 0 -> stringResource(R.string.show_no_results)
-                count == 1 -> stringResource(R.string.show_one_result)
-                else -> stringResource(R.string.show_results, count)
+                else -> pluralStringResource(R.plurals.show_results, count, count)
             }
             Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp)) {
                 ActionButton(label, null, ActionKind.Filled, actions.onApply, Modifier.fillMaxWidth().testTag("apply-filters"), enabled = count != null && count > 0)

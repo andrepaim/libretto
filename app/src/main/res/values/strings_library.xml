@@ -6,7 +6,6 @@
     <string name="nav_home">Home</string>
     <string name="nav_search">Search</string>
     <string name="nav_my_books">My books</string>
-    <string name="settings">Settings</string>
 
     <!-- Search -->
     <string name="search_title">Search</string>
@@ -21,11 +20,19 @@
     <string name="no_results_body">No book matches “%1$s” with these filters. Try fewer words, or remove a filter.</string>
     <string name="no_results_filters">No book matches these filters.</string>
     <string name="clear_filters">Clear filters</string>
+    <plurals name="results_count">
+        <item quantity="one">%1$d book</item>
+        <item quantity="other">%1$d books</item>
+    </plurals>
+    <plurals name="catalog_bundled">
+        <item quantity="one">Catalog: the small one that came with the app, %1$d book.</item>
+        <item quantity="other">Catalog: the small one that came with the app, %1$d books.</item>
+    </plurals>
+    <plurals name="catalog_full">
+        <item quantity="one">Catalog of %2$s, %1$d book.</item>
+        <item quantity="other">Catalog of %2$s, %1$d books.</item>
+    </plurals>
     <string name="searched_offline">Searched on this phone, offline. A work shows the best its recordings offer; each recording has its own label.</string>
-    <string name="results_count">%1$d books</string>
-    <string name="result_one">1 book</string>
-    <string name="catalog_bundled">Catalog: the small one that came with the app, %1$d books.</string>
-    <string name="catalog_full">Catalog of %1$s, %2$d books.</string>
     <string name="catalog_refresh">Refresh</string>
     <string name="catalog_refreshing">Refreshing the catalog…</string>
     <string name="catalog_failed">The catalog could not be refreshed: %1$s. Nothing changed; the catalog you had is still used.</string>
@@ -44,8 +51,10 @@
     <string name="filter_read_along_sub">The book’s text follows the voice</string>
     <string name="filter_transcript">Has a transcript</string>
     <string name="filter_transcript_sub">Text made from the audio follows the voice</string>
-    <string name="show_results">Show %1$d results</string>
-    <string name="show_one_result">Show 1 result</string>
+    <plurals name="show_results">
+        <item quantity="one">Show %1$d result</item>
+        <item quantity="other">Show %1$d results</item>
+    </plurals>
     <string name="show_no_results">No results</string>
     <string name="counting">Counting…</string>
     <string name="length_under_2">Under 2 h</string>
@@ -68,8 +77,6 @@
     <string name="label_text_body">The book’s text can be read by eye. It keeps its own place; it does not follow this recording.</string>
     <string name="label_transcript_body">Text made from the audio follows the voice phrase by phrase. Names and old words may be misspelled.</string>
     <string name="label_audio_body">Listening only, for now.</string>
-    <string name="chosen_recording">%1$s, chosen</string>
-    <string name="choose_recording">%1$s: choose this recording</string>
     <string name="add_to_my_books">Add to My books</string>
     <string name="remove_from_my_books">Remove from My books</string>
     <string name="remove_title">Remove from My books?</string>
@@ -80,7 +87,6 @@
     <string name="chooser_title">Where should %1$s start?</string>
     <string name="chooser_reading_place">Your reading place: %1$s</string>
     <string name="chooser_beginning">From the beginning</string>
-    <string name="chooser_librivox_title">LibriVox’s title for this part</string>
     <string name="chooser_note">Libretto does not guess which part holds your place: these titles were not checked against the text.</string>
 
     <!-- My books -->
