@@ -24,6 +24,10 @@ import io.github.andrepaim.libretto.ui.book.BookScreen
 import io.github.andrepaim.libretto.ui.book.BookUiState
 import io.github.andrepaim.libretto.ui.book.PrimaryAction
 import io.github.andrepaim.libretto.ui.book.BookViewModel
+import io.github.andrepaim.libretto.ui.companion.CompanionHost
+import io.github.andrepaim.libretto.ui.companion.CompanionViewModel
+import io.github.andrepaim.libretto.ui.companion.Origin
+import io.github.andrepaim.libretto.ui.companion.ReaderCompanion
 import io.github.andrepaim.libretto.ui.home.HomeScreen
 import io.github.andrepaim.libretto.ui.home.HomeViewModel
 import io.github.andrepaim.libretto.ui.nav.BackStack
@@ -42,11 +46,14 @@ fun LibrettoApp(container: AppContainer) {
         initializer { BookViewModel(container.books, container.player, container.positions) }
         initializer { PlayerViewModel(container.books, container.player, container.positions) }
         initializer { ReaderViewModel(container.books, container.player, container.positions, followVoice = container.settings.followVoice) }
+        // The companion is asked for only when the person first opens it.
+        initializer { CompanionViewModel({ container.companion }) }
     }
     val home: HomeViewModel = viewModel(factory = factory)
     val book: BookViewModel = viewModel(factory = factory)
     val player: PlayerViewModel = viewModel(factory = factory)
     val reader: ReaderViewModel = viewModel(factory = factory)
+    val companion: CompanionViewModel = viewModel(factory = factory)
 
     var saved by rememberSaveable { mutableStateOf(BackStack().save()) }
     val stack = BackStack.restore(saved)
@@ -77,6 +84,7 @@ fun LibrettoApp(container: AppContainer) {
     }
 
     LibrettoTheme(dark = dark) {
+        CompanionHost(companion, onOpenReader = { open(Screen.Reader) }) {
         AnimatedContent(targetState = stack.current, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { screen ->
             when (screen) {
                 Screen.Home -> HomeScreen(
@@ -110,6 +118,7 @@ fun LibrettoApp(container: AppContainer) {
                     onSeek = player::seekToFraction,
                     onReadAlong = { open(Screen.Reader) },
                     actions = player.actions,
+                    onCompanion = { companion.open(Origin.PLAYER) },
                 )
                 Screen.Reader -> ReaderScreen(
                     state = reader.state.collectAsStateWithLifecycle().value,
@@ -119,8 +128,10 @@ fun LibrettoApp(container: AppContainer) {
                     settings = container.settings,
                     onOpenPlayer = { open(Screen.Player) },
                     onOpenBook = { open(Screen.Book) },
+                    companion = ReaderCompanion.of(companion),
                 )
             }
+        }
         }
     }
 }

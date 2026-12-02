@@ -7,6 +7,8 @@ import io.github.andrepaim.libretto.ai.AiGateway
 import io.github.andrepaim.libretto.ai.AiSettingsFile
 import io.github.andrepaim.libretto.ai.ChatGptAccount
 import io.github.andrepaim.libretto.ai.ChatGptGateway
+import io.github.andrepaim.libretto.companion.CompanionPlace
+import io.github.andrepaim.libretto.companion.ReadingCompanion
 import io.github.andrepaim.libretto.data.AppBook
 import io.github.andrepaim.libretto.data.BookRepository
 import io.github.andrepaim.libretto.data.BookSource
@@ -61,6 +63,9 @@ interface AppContainer {
     val ai: AiGateway
     /** The person's settings: the reader's text sheet, and the skipping of notices. */
     val settings: Settings
+
+    /** The AI companion; made the first time it is asked for, when the person opens it. */
+    val companion: ReadingCompanion
 }
 
 /**
@@ -90,6 +95,12 @@ class DefaultAppContainer(
     override val books: BundledBookRepository = BundledBookRepository(source, downloads, scope, stopPlayback = { this.player.pause() })
     override val player: Player
     override val savePoints: SavePoints
+
+    /**
+     * Until the engine exists, the stand-in of fake/, which sends nothing anywhere, limited by the
+     * stored text place. Made on first use only (companion/CompanionPlace.kt).
+     */
+    override val companion: ReadingCompanion by lazy { CompanionPlace.standIn(books, positions, scope) }
 
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
     val started = CompletableDeferred<AudioPlace?>()

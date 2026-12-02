@@ -1,0 +1,327 @@
+package io.github.andrepaim.libretto.ui.companion
+
+import io.github.andrepaim.libretto.companion.AccountState
+import io.github.andrepaim.libretto.companion.Answer
+import io.github.andrepaim.libretto.companion.Feature
+import io.github.andrepaim.libretto.companion.Limit
+import io.github.andrepaim.libretto.companion.NoPlace
+import io.github.andrepaim.libretto.companion.Problem
+import io.github.andrepaim.libretto.companion.ReportReason
+import io.github.andrepaim.libretto.companion.SignInProblem
+import io.github.andrepaim.libretto.fake.FakeCompanion
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The companion's screens as their view model sees them, fed by the fake. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CompanionViewModelTest {
+    private val place = Limit.TextPlace(sentence = 40, chapter = "Chapter II", opening = "Curiouser and curiouser!")
+
+    private class Rig(scope: CoroutineScope, limit: Limit?, signedIn: Boolean, languages: List<String>) {
+        val limits = MutableStateFlow(limit)
+        val fake = FakeCompanion(scope, limits, noPlace = NoPlace.NOT_STARTED, signedIn = signedIn, bookTitle = "Alice’s Adventures in Wonderland")
+        var made = 0
+        val vm = CompanionViewModel({ made++; fake }, languages = { languages })
+        val ui get() = vm.state.value
+    }
+
+    private fun TestScope.rig(limit: Limit? = place, signedIn: Boolean = true, languages: List<String> = listOf("en")): Rig {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        return Rig(backgroundScope, limit, signedIn, languages)
+    }
+
+    /** Runs what is due, and [ms] of answers arriving. */
+    private fun TestScope.settle(ms: Long = 60_000) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    @After fun tearDown() = Dispatchers.resetMain()
+
+    private val browser: (String) -> Unit = {}
+
+    private val Rig.menu get() = (ui.sheet as CompanionSheet.Menu).content
+
+    @Test fun nothingOfTheCompanionIsMadeBeforeItIsOpened() = runTest {
+        val r = rig()
+        settle()
+        assertEquals(0, r.made)
+        assertNull(r.ui.sheet)
+        r.vm.open(Origin.READER)
+        settle()
+        assertEquals(1, r.made)
+        assertEquals(MenuContent.Features(place, AccountState.SignedIn(usingPlan = true)), r.menu)
+        assertTrue(r.fake.requests.isEmpty())
+    }
+
+    @Test fun theSheetSaysWhatTheCompanionCanDoNow() = runTest {
+        val r = rig(limit = null, signedIn = false)
+        r.vm.open(Origin.PLAYER)
+        settle()
+        assertEquals(MenuContent.NoPlace(NoPlace.NOT_STARTED), r.menu)
+
+        r.limits.value = place
+        settle()
+        assertEquals(MenuContent.Consent, r.menu) // the first time: Libretto's own consent
+        r.vm.notNow()
+        settle()
+        assertEquals(MenuContent.Off(OffWhy.NOT_NOW), r.menu)
+        r.vm.closeSheet()
+        r.vm.open(Origin.READER)
+        settle()
+        assertEquals(MenuContent.Off(OffWhy.NOT_NOW), r.menu) // remembered
+        r.vm.signInAgain()
+        assertEquals(MenuContent.Consent, r.menu)
+
+        r.fake.script.signIn = SignInProblem.DECLINED
+        r.vm.continueWithChatGpt(browser)
+        runCurrent()
+        assertEquals(MenuContent.SigningIn, r.menu)
+        settle()
+        assertEquals(MenuContent.Off(OffWhy.DECLINED), r.menu)
+
+        r.fake.script.signIn = SignInProblem.NO_NETWORK
+        r.vm.signInAgain()
+        r.vm.continueWithChatGpt(browser)
+        settle()
+        assertEquals(MenuContent.Off(OffWhy.NO_NETWORK), r.menu)
+
+        r.fake.script.signIn = SignInProblem.FAILED
+        r.vm.signInAgain()
+        r.vm.continueWithChatGpt(browser)
+        settle()
+        assertEquals(MenuContent.Off(OffWhy.FAILED), r.menu)
+
+        r.fake.script.signIn = null
+        r.fake.script.usingPlan = false
+        r.vm.signInAgain()
+        r.vm.continueWithChatGpt(browser)
+        settle()
+        assertEquals(MenuContent.Features(place, AccountState.SignedIn(usingPlan = false)), r.menu)
+
+        r.vm.signOut()
+        settle()
+        assertEquals(MenuContent.Consent, r.menu)
+    }
+
+    @Test fun theStorySoFarShowsThePartialAnswerAsItArrives() = runTest {
+        val r = rig()
+        r.fake.script.storySoFar = "Alice, bored on a riverbank, sees a White Rabbit with a waistcoat and a watch."
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openStorySoFar()
+        runCurrent()
+        assertNull("the sheet gives way to the page", r.ui.sheet)
+        val page = { r.ui.page as CompanionPage.StorySoFar }
+        assertEquals(Answer.Waiting, page().answer)
+        assertEquals(place, page().limit)
+        settle(250)
+        val partial = page().answer as Answer.Arriving
+        assertTrue(partial.text, partial.text.isNotEmpty() && partial.text.length < 70)
+        settle()
+        assertEquals("Alice, bored on a riverbank, sees a White Rabbit with a waistcoat and a watch.", (page().answer as Answer.Done).text)
+        r.vm.closePage()
+        assertNull(r.ui.page)
+    }
+
+    @Test fun aProblemIsNamedAndTryAgainAsksAgain() = runTest {
+        val r = rig()
+        r.vm.open(Origin.READER)
+        settle()
+        r.fake.script.problem = Problem.AllowanceUsedUp(null)
+        r.vm.openStorySoFar()
+        settle()
+        assertEquals(Answer.Failed(Problem.AllowanceUsedUp(null)), (r.ui.page as CompanionPage.StorySoFar).answer)
+        r.fake.script.problem = null
+        r.vm.tryAgain()
+        settle()
+        assertTrue((r.ui.page as CompanionPage.StorySoFar).answer is Answer.Done)
+        assertEquals(listOf("storySoFar", "storySoFar"), r.fake.requests)
+    }
+
+    @Test fun leavingAPageStopsItsRequest() = runTest {
+        val r = rig()
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openAsk()
+        r.vm.setDraft("Why does Alice keep changing size?")
+        r.vm.send()
+        settle(250)
+        r.vm.closePage()
+        settle()
+        assertTrue("an answer left part-way is not kept", r.fake.conversation.value.isEmpty())
+    }
+
+    @Test fun askKeepsTheConversation() = runTest {
+        val r = rig()
+        r.fake.script.ask = { q -> "So far, because of what she drinks and eats. ($q)" }
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openAsk()
+        val page = { r.ui.page as CompanionPage.Ask }
+        assertTrue(page().turns.isEmpty())
+        r.vm.setDraft("  ")
+        r.vm.send()
+        assertTrue("nothing to send", r.fake.requests.isEmpty())
+        r.vm.setDraft("Why does Alice keep changing size?")
+        r.vm.send()
+        runCurrent()
+        assertEquals("", page().draft)
+        assertEquals("Why does Alice keep changing size?", page().turns.single().question)
+        settle()
+        assertTrue(page().turns.single().answer is Answer.Done)
+        r.vm.setDraft("And the key?")
+        r.vm.send()
+        settle()
+        assertEquals(listOf("Why does Alice keep changing size?", "And the key?"), page().turns.map { it.question })
+        // Opened again: the kept exchanges are shown once.
+        r.vm.closePage()
+        r.vm.openAsk()
+        assertEquals(listOf("Why does Alice keep changing size?", "And the key?"), page().turns.map { it.question })
+        assertTrue(page().turns.all { it.answer is Answer.Done })
+    }
+
+    @Test fun whoIsThisAnswersInASheetAndAskMoreOpensTheConversation() = runTest {
+        val r = rig()
+        r.vm.whoIs(sentence = 3, name = "White Rabbit", move = {})
+        settle()
+        val sheet = r.ui.sheet as CompanionSheet.WhoIs
+        assertEquals("White Rabbit", sheet.name)
+        assertEquals(place, sheet.limit)
+        assertTrue(sheet.answer is Answer.Done)
+        r.vm.askMore()
+        assertNull(r.ui.sheet)
+        assertTrue((r.ui.page as CompanionPage.Ask).draft.contains("White Rabbit"))
+    }
+
+    @Test fun aPassagePastThePlaceOffersToMoveThePlaceThere() = runTest {
+        val r = rig()
+        var moved = 0
+        r.vm.explain(sentence = 52, passage = "And she went on planning to herself how she would manage it.", move = {
+            moved++
+            r.limits.value = Limit.TextPlace(52, "Chapter II", "And she went on planning")
+        })
+        settle()
+        assertEquals(Answer.PastYourPlace, (r.ui.sheet as CompanionSheet.Explain).answer)
+        assertTrue("nothing was sent", r.fake.requests.isEmpty())
+        r.vm.movePlaceHere()
+        settle()
+        assertEquals(1, moved)
+        val sheet = r.ui.sheet as CompanionSheet.Explain
+        assertTrue(sheet.answer is Answer.Done)
+        assertEquals(Limit.TextPlace(52, "Chapter II", "And she went on planning"), sheet.limit)
+        assertEquals(listOf("explain 52 en"), r.fake.requests)
+    }
+
+    @Test fun explainIsInEnglishOrThePhonesLanguage() = runTest {
+        val r = rig(languages = listOf("en", "pt-BR"))
+        r.vm.explain(sentence = 40, passage = "“Curiouser and curiouser!” cried Alice", move = {})
+        settle()
+        val sheet = { r.ui.sheet as CompanionSheet.Explain }
+        assertEquals(listOf("en", "pt-BR"), sheet().languages)
+        assertEquals("en", sheet().language)
+        r.vm.chooseLanguage("pt-BR")
+        settle()
+        assertEquals("pt-BR", sheet().language)
+        assertTrue((sheet().answer as Answer.Done).text.startsWith("Esta"))
+        assertEquals(listOf("explain 40 en", "explain 40 pt-BR"), r.fake.requests)
+    }
+
+    @Test fun aPassageAskedBeforeSignInIsAnsweredOnceSignedIn() = runTest {
+        val r = rig(signedIn = false)
+        r.vm.whoIs(sentence = 3, name = "White Rabbit", move = {})
+        settle()
+        assertEquals(MenuContent.Consent, r.menu)
+        r.vm.continueWithChatGpt(browser)
+        settle()
+        assertTrue((r.ui.sheet as CompanionSheet.WhoIs).answer is Answer.Done)
+    }
+
+    @Test fun aReportIsKeptOnThePhone() = runTest {
+        val r = rig()
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openStorySoFar()
+        settle()
+        val done = (r.ui.page as CompanionPage.StorySoFar).answer as Answer.Done
+        r.vm.report(done.ref, Feature.STORY_SO_FAR)
+        assertEquals(ReportSheet(done.ref, Feature.STORY_SO_FAR), r.ui.report)
+        r.vm.saveReport()
+        settle()
+        assertTrue("a reason is needed first", r.fake.reports.isEmpty())
+        r.vm.chooseReason(ReportReason.GIVES_AWAY_LATER)
+        r.vm.setNote("It says who wins.")
+        r.vm.saveReport()
+        settle()
+        assertEquals(ReportSaved.KEPT, r.ui.report?.saved)
+        assertEquals(ReportReason.GIVES_AWAY_LATER, r.fake.reports.single().reason)
+        assertEquals("It says who wins.", r.fake.reports.single().note)
+        r.vm.closeReport()
+        assertNull(r.ui.report)
+        assertTrue("the page stays", r.ui.page is CompanionPage.StorySoFar)
+    }
+
+    @Test fun dismissingAReportOverAPageLeavesThePageWorking() = runTest {
+        val r = rig()
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openStorySoFar()
+        settle()
+        val done = (r.ui.page as CompanionPage.StorySoFar).answer as Answer.Done
+        r.vm.report(done.ref, Feature.STORY_SO_FAR)
+        // The sheet is swiped away: the screen closes the report and any sheet.
+        r.vm.closeReport()
+        r.vm.closeSheet()
+        r.vm.tryAgain()
+        settle()
+        assertEquals("Try again still asks", listOf("storySoFar", "storySoFar"), r.fake.requests)
+    }
+
+    @Test fun aReportThatCannotBeKeptSaysSo() = runTest {
+        val r = rig()
+        r.fake.script.keepsReports = false
+        r.vm.whoIs(sentence = 3, name = "White Rabbit", move = {})
+        settle()
+        val done = (r.ui.sheet as CompanionSheet.WhoIs).answer as Answer.Done
+        r.vm.report(done.ref, Feature.WHO_IS)
+        r.vm.chooseReason(ReportReason.WRONG)
+        r.vm.saveReport()
+        settle()
+        assertEquals(ReportSaved.NOT_KEPT, r.ui.report?.saved)
+    }
+
+    @Test fun reconnectingIsOfferedWhenTheSignInHasToBeRenewed() = runTest {
+        val r = rig()
+        r.vm.open(Origin.READER)
+        settle()
+        r.fake.script.problem = Problem.NeedsReconnecting
+        r.vm.openStorySoFar()
+        settle()
+        assertEquals(Answer.Failed(Problem.NeedsReconnecting), (r.ui.page as CompanionPage.StorySoFar).answer)
+        r.fake.script.problem = null
+        r.vm.reconnect(browser)
+        settle()
+        assertTrue("asked again once signed in", (r.ui.page as CompanionPage.StorySoFar).answer is Answer.Done)
+        r.fake.script.problem = Problem.NeedsReconnecting
+        r.vm.tryAgain()
+        settle()
+        r.vm.closePage()
+        r.vm.open(Origin.READER)
+        settle()
+        assertEquals(MenuContent.Reconnect, r.menu)
+    }
+}

@@ -1,0 +1,383 @@
+package io.github.andrepaim.libretto.ui.companion
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.andrepaim.libretto.companion.AccountState
+import io.github.andrepaim.libretto.companion.Answer
+import io.github.andrepaim.libretto.companion.AnswerRef
+import io.github.andrepaim.libretto.companion.AnswerReport
+import io.github.andrepaim.libretto.companion.Availability
+import io.github.andrepaim.libretto.companion.ReadingCompanion
+import io.github.andrepaim.libretto.companion.CompanionState
+import io.github.andrepaim.libretto.companion.Feature
+import io.github.andrepaim.libretto.companion.Limit
+import io.github.andrepaim.libretto.companion.NoPlace
+import io.github.andrepaim.libretto.companion.ReportReason
+import io.github.andrepaim.libretto.companion.SignInProblem
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+
+/** Where the companion was opened from: in the player, "Who is this?" and "Explain" lead to the text. */
+enum class Origin { READER, PLAYER }
+
+/** What the companion sheet shows, from the companion's state (design/mockups/screens/companion.html). */
+sealed interface MenuContent {
+    /** P36: off for this recording. */
+    data class NoPlace(val why: io.github.andrepaim.libretto.companion.NoPlace) : MenuContent
+
+    /** Libretto's own consent, before ChatGPT's sign-in: what is sent, Continue with ChatGPT, Not now. */
+    data object Consent : MenuContent
+    data object SigningIn : MenuContent
+
+    /** "The companion is off." and why; Sign in leads back to the consent. */
+    data class Off(val why: OffWhy) : MenuContent
+    data object Reconnect : MenuContent
+
+    /** The four features under the limit, and the account line. */
+    data class Features(val limit: Limit, val account: AccountState.SignedIn) : MenuContent
+}
+
+enum class OffWhy { NOT_NOW, DECLINED, NO_ACCESS, NO_NETWORK, SERVICE_BUSY, FAILED }
+
+/** The sheet's content for [state]; [consentAgain]: the person asked to sign in from "The companion is off". */
+fun menuContent(state: CompanionState, consentAgain: Boolean = false): MenuContent {
+    val limit = state.limit ?: return MenuContent.NoPlace(state.noPlace)
+    return when (val a = state.account) {
+        is AccountState.SignedIn -> MenuContent.Features(limit, a)
+        AccountState.SigningIn -> MenuContent.SigningIn
+        AccountState.NeedsReconnecting -> MenuContent.Reconnect
+        is AccountState.SignedOut -> when {
+            consentAgain -> MenuContent.Consent
+            a.problem != null -> MenuContent.Off(
+                when (a.problem) {
+                    SignInProblem.DECLINED -> OffWhy.DECLINED
+                    SignInProblem.NO_ACCESS -> OffWhy.NO_ACCESS
+                    SignInProblem.NO_NETWORK -> OffWhy.NO_NETWORK
+                    SignInProblem.SERVICE_BUSY -> OffWhy.SERVICE_BUSY
+                    SignInProblem.FAILED -> OffWhy.FAILED
+                },
+            )
+            state.declined -> MenuContent.Off(OffWhy.NOT_NOW)
+            else -> MenuContent.Consent
+        }
+    }
+}
+
+sealed interface CompanionSheet {
+    data class Menu(val from: Origin, val content: MenuContent) : CompanionSheet
+
+    /** Who is this? [limit]: what the answer stops at. */
+    data class WhoIs(val name: String, val sentence: Int, val limit: Limit?, val answer: Answer) : CompanionSheet
+
+    /** Explain this passage, in [language], one of [languages] (BCP 47 tags; English first). */
+    data class Explain(
+        val sentence: Int,
+        val passage: String,
+        val limit: Limit?,
+        val language: String,
+        val languages: List<String>,
+        val answer: Answer,
+    ) : CompanionSheet
+}
+
+/** The full-screen answers. */
+sealed interface CompanionPage {
+    data class StorySoFar(val limit: Limit?, val answer: Answer) : CompanionPage
+
+    /** [turns]: the kept exchanges, then those of this visit, the last perhaps still arriving. */
+    data class Ask(val limit: Limit?, val turns: List<Turn>, val draft: String) : CompanionPage
+}
+
+data class Turn(val question: String, val answer: Answer)
+
+enum class ReportSaved { KEPT, NOT_KEPT }
+
+/** The report sheet: what is wrong, an optional note; [saved] once the companion has taken it. */
+data class ReportSheet(
+    val ref: AnswerRef,
+    val feature: Feature,
+    val reason: ReportReason? = null,
+    val note: String = "",
+    val saved: ReportSaved? = null,
+)
+
+data class CompanionUiState(
+    /** Null until the companion is first opened. */
+    val companion: CompanionState? = null,
+    val sheet: CompanionSheet? = null,
+    val page: CompanionPage? = null,
+    /** Over the sheet or the page that showed the answer. */
+    val report: ReportSheet? = null,
+)
+
+/**
+ * The companion's sheets and pages. [provide] gives the companion, and is called the first time
+ * the person opens it (✦, or a companion row of the long-press menu), never before: until then this
+ * view model holds nothing and runs nothing. [languages] are the languages "Explain" offers.
+ */
+class CompanionViewModel(
+    private val provide: () -> ReadingCompanion,
+    private val languages: () -> List<String> = ::phoneLanguages,
+) : ViewModel() {
+    private val _state = MutableStateFlow(CompanionUiState())
+    val state: StateFlow<CompanionUiState> = _state.asStateFlow()
+
+    private var companion: ReadingCompanion? = null
+    private var consentAgain = false
+    private var request: Job? = null
+
+    /** The request to run again by "Try again". */
+    private var again: (() -> Unit)? = null
+
+    /** A passage asked about before the companion was on: asked once it is. */
+    private var waiting: (() -> Unit)? = null
+
+    /** What "Move my place here" does for the passage on the sheet. */
+    private var move: (() -> Unit)? = null
+
+    private fun companion(): ReadingCompanion = companion ?: provide().also { c ->
+        companion = c
+        viewModelScope.launch {
+            c.state.collect { s ->
+                _state.update { u ->
+                    val sheet = (u.sheet as? CompanionSheet.Menu)?.copy(content = menuContent(s, consentAgain)) ?: u.sheet
+                    u.copy(companion = s, sheet = sheet)
+                }
+                if (s.availability == Availability.ON) waiting?.let { w -> waiting = null; w() }
+            }
+        }
+    }
+
+    private val current: CompanionState get() = companion().state.value
+
+    // --- the sheet ---------------------------------------------------------------------------------
+
+    fun open(from: Origin) {
+        val c = companion()
+        consentAgain = false
+        _state.update { it.copy(sheet = CompanionSheet.Menu(from, menuContent(c.state.value)), companion = c.state.value) }
+    }
+
+    fun closeSheet() {
+        // A sheet's own answer stops with it; a page's goes on under a report or the menu.
+        val sheet = _state.value.sheet
+        if (sheet is CompanionSheet.WhoIs || sheet is CompanionSheet.Explain) stop()
+        waiting = null
+        move = null
+        _state.update { it.copy(sheet = null) }
+    }
+
+    private fun refreshMenu() = _state.update { u ->
+        val m = u.sheet as? CompanionSheet.Menu ?: return@update u
+        u.copy(sheet = m.copy(content = menuContent(current, consentAgain)))
+    }
+
+    /** [browser]: the screen's, for OpenAI's page. */
+    fun continueWithChatGpt(browser: (url: String) -> Unit) {
+        consentAgain = false
+        companion().signIn(browser)
+        refreshMenu()
+    }
+
+    fun notNow() {
+        consentAgain = false
+        waiting = null
+        companion().notNow()
+        refreshMenu()
+    }
+
+    /** "Sign in" where the companion is off: Libretto's consent again. */
+    fun signInAgain() {
+        consentAgain = true
+        refreshMenu()
+    }
+
+    fun cancelSignIn() {
+        companion().cancelSignIn()
+        refreshMenu()
+    }
+
+    fun signOut() {
+        companion().signOut()
+        refreshMenu()
+    }
+
+    fun manageUsage(browser: (url: String) -> Unit) = companion().manageUsage(browser)
+
+    /** "Continue with ChatGPT" under an answer that needs the sign-in renewed: signs in, then asks again. */
+    fun reconnect(browser: (url: String) -> Unit) {
+        waiting = again
+        companion().signIn(browser)
+    }
+
+    // --- the pages ---------------------------------------------------------------------------------
+
+    fun openStorySoFar() {
+        val c = companion()
+        val limit = c.state.value.limit
+        _state.update { it.copy(sheet = null, page = CompanionPage.StorySoFar(limit, Answer.Waiting)) }
+        fun ask() {
+            run(c.storySoFar()) { a -> _state.update { u -> (u.page as? CompanionPage.StorySoFar)?.let { u.copy(page = it.copy(answer = a)) } ?: u } }
+        }
+        again = ::ask
+        ask()
+    }
+
+    fun openAsk(draft: String = "") {
+        val c = companion()
+        stop()
+        val kept = c.conversation.value.map { Turn(it.question, Answer.Done(it.answer, it.ref)) }
+        _state.update { it.copy(sheet = null, page = CompanionPage.Ask(c.state.value.limit, kept, draft)) }
+    }
+
+    fun closePage() {
+        stop()
+        _state.update { it.copy(page = null, report = null) }
+    }
+
+    fun setDraft(text: String) = _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(draft = text)) } ?: u }
+
+    fun send() {
+        val page = _state.value.page as? CompanionPage.Ask ?: return
+        val question = page.draft.trim()
+        if (question.isEmpty() || page.turns.lastOrNull()?.answer.let { it is Answer.Waiting || it is Answer.Preparing || it is Answer.Arriving }) return
+        val c = companion()
+        val index = page.turns.size
+        _state.update { it.copy(page = page.copy(turns = page.turns + Turn(question, Answer.Waiting), draft = "")) }
+        fun ask() {
+            run(c.ask(question)) { a ->
+                _state.update { u ->
+                    val p = u.page as? CompanionPage.Ask ?: return@update u
+                    if (index !in p.turns.indices) return@update u
+                    u.copy(page = p.copy(limit = c.state.value.limit, turns = p.turns.toMutableList().also { it[index] = Turn(question, a) }))
+                }
+            }
+        }
+        again = ::ask
+        ask()
+    }
+
+    /** "Ask more" under Who is this?: the conversation, with a question about the name to send or change. */
+    fun askMore() {
+        val name = (_state.value.sheet as? CompanionSheet.WhoIs)?.name ?: return
+        move = null
+        openAsk(draft = "Tell me more about $name.")
+    }
+
+    // --- the long-press menu's passages ------------------------------------------------------------
+
+    /** Who is this? on [name] in [sentence]; [move] marks the place at [sentence], for a passage past it. */
+    fun whoIs(sentence: Int, name: String, move: () -> Unit) {
+        passage(move) {
+            val c = companion()
+            _state.update { it.copy(sheet = CompanionSheet.WhoIs(name, sentence, c.state.value.limit, Answer.Waiting)) }
+            run(c.whoIs(name, sentence)) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
+        }
+    }
+
+    /** Explain this passage: [sentence], whose words are [passage]. */
+    fun explain(sentence: Int, passage: String, move: () -> Unit) {
+        val choices = languages()
+        val language = (_state.value.sheet as? CompanionSheet.Explain)?.takeIf { it.sentence == sentence }?.language ?: choices.first()
+        passage(move) { explainIn(sentence, passage, language, choices) }
+    }
+
+    private fun explainIn(sentence: Int, passage: String, language: String, choices: List<String>) {
+        val c = companion()
+        _state.update { it.copy(sheet = CompanionSheet.Explain(sentence, passage, c.state.value.limit, language, choices, Answer.Waiting)) }
+        run(c.explain(sentence, language)) { a -> _state.update { u -> (u.sheet as? CompanionSheet.Explain)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
+    }
+
+    fun chooseLanguage(language: String) {
+        val s = _state.value.sheet as? CompanionSheet.Explain ?: return
+        if (language == s.language || language !in s.languages) return
+        val ask = { explainIn(s.sentence, s.passage, language, s.languages) }
+        again = ask
+        ask()
+    }
+
+    private fun passage(move: () -> Unit, ask: () -> Unit) {
+        val c = companion()
+        this.move = move
+        again = ask
+        if (c.state.value.availability == Availability.ON) {
+            ask()
+        } else {
+            // The sheet says why first (consent, off, no place); the passage is asked once it is on.
+            waiting = ask
+            open(Origin.READER)
+            if (c.state.value.limit == null) waiting = null
+        }
+    }
+
+    /** "Move my place here", for a passage past the place: the place moves, then the passage is asked again. */
+    fun movePlaceHere() {
+        val m = move ?: return
+        val ask = again ?: return
+        val before = current.limit
+        m()
+        viewModelScope.launch {
+            withTimeoutOrNull(MOVE_WAIT_MS) { companion().state.first { it.limit != before } }
+            ask()
+        }
+    }
+
+    fun tryAgain() {
+        again?.invoke()
+    }
+
+    // --- reporting ---------------------------------------------------------------------------------
+
+    fun report(ref: AnswerRef, feature: Feature) = _state.update { it.copy(report = ReportSheet(ref, feature)) }
+
+    fun chooseReason(reason: ReportReason) = _state.update { u -> u.report?.let { u.copy(report = it.copy(reason = reason)) } ?: u }
+
+    fun setNote(note: String) = _state.update { u -> u.report?.let { u.copy(report = it.copy(note = note)) } ?: u }
+
+    fun saveReport() {
+        val r = _state.value.report ?: return
+        val reason = r.reason ?: return
+        if (r.saved == ReportSaved.KEPT) return
+        viewModelScope.launch {
+            val kept = runCatching { companion().report(AnswerReport(r.ref, r.feature, reason, r.note.trim())) }.getOrDefault(false)
+            _state.update { u -> u.report?.let { u.copy(report = it.copy(saved = if (kept) ReportSaved.KEPT else ReportSaved.NOT_KEPT)) } ?: u }
+        }
+    }
+
+    fun closeReport() = _state.update { it.copy(report = null) }
+
+    // ---------------------------------------------------------------------------------------------
+
+    private fun run(answers: Flow<Answer>, show: (Answer) -> Unit) {
+        request?.cancel()
+        request = viewModelScope.launch { answers.collect(show) }
+    }
+
+    private fun stop() {
+        request?.cancel()
+        request = null
+        again = null
+    }
+
+    companion object {
+        /** How long "Move my place here" waits for the place to be stored before asking again. */
+        const val MOVE_WAIT_MS = 3_000L
+    }
+}
+
+/**
+ * "English or your language": English, and the phone's language (Android's default locale: the
+ * first of the phone's languages, or the one chosen for Libretto) when it is not English.
+ */
+fun phoneLanguages(): List<String> {
+    val phone = Locale.getDefault()
+    return if (phone.language.isEmpty() || phone.language == "en") listOf("en") else listOf("en", phone.toLanguageTag())
+}
