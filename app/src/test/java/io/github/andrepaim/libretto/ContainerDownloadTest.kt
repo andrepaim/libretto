@@ -58,7 +58,8 @@ class ContainerDownloadTest {
     private val main = Executors.newSingleThreadExecutor { Thread(it, "main") }
     private val mainDispatcher = main.asCoroutineDispatcher()
     private val scopes = mutableListOf<CoroutineScope>()
-    private var reads = 0
+    /** Counted on the IO thread that reads, looked at on the test's: an atomic, not a plain Int. */
+    private val reads = java.util.concurrent.atomic.AtomicInteger()
 
     @Before fun setUp() {
         archive = TestArchive()
@@ -79,7 +80,7 @@ class ContainerDownloadTest {
             "recording.json" to Fixtures.recordingJson(listOf(archive.url("/a.mp3"), archive.url("/b.mp3")), librivoxId = librivoxId),
         )
         override fun list() = files.keys.toList()
-        override fun read(name: String) = files[name].also { reads++ }
+        override fun read(name: String) = files[name].also { reads.incrementAndGet() }
     }
 
     private class Rig(val container: DefaultAppContainer, val player: FakePlayer, val downloads: AudioDownloads, val positions: InMemoryPositionStore)
@@ -150,9 +151,12 @@ class ContainerDownloadTest {
 
     @Test fun theBundledFilesAreReadOnceForTheScreensAndTheDownload() {
         val r = rig()
-        until("settled") { r.container.books.download.value != DownloadState.Checking }
-        assertEquals("the pack and recording.json, once each", 2, reads)
-        assertNotNull(r.container.books.installed.value)
+        // Both readers of the bundled files are done: the download has looked at the phone (it read
+        // them for its addresses), and the screens have the installed book. Neither waits for the
+        // other, so the test waits for both rather than taking one for the other.
+        until("settled") { r.container.books.download.value != DownloadState.Checking && r.container.books.installed.value != null }
+        assertEquals("the pack and recording.json, once each", 2, reads.get())
+        assertNotNull(onMain { r.container.books.installed.value })
     }
 
     @Test fun aPackThatDoesNotFitTheListedAudioIsRefusedBeforeAnyRequest() {
