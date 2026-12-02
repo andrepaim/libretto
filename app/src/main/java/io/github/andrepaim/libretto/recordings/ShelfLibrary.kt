@@ -88,7 +88,8 @@ class ShelfLibrary(
             .map { entry(it, known[it.recording.id], listed = it.recording.id !in unlisted) }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    override val storage: StateFlow<Storage> = recordings.storage.map { Storage(it.totalBytes, freeBytes()) }
+    override val storage: StateFlow<Storage> = combine(recordings.storage, catalog.state.map { it.source to it.recordings }.distinctUntilChanged(), ::Pair)
+        .map { (audio, _) -> Storage(audio.totalBytes, freeBytes(), catalog.bytesOnPhone()) }
         .stateIn(scope, SharingStarted.Eagerly, Storage(0, null))
 
     override val opened: StateFlow<String?> = recordings.open

@@ -52,6 +52,11 @@ class ViewModelsTest {
         override fun startDownload() {
             downloadsStarted++
         }
+        val mobileData = mutableListOf<Boolean>()
+        override fun answerMobileData(allow: Boolean) {
+            mobileData += allow
+        }
+        override val streaming = MutableStateFlow<Set<Int>>(emptySet())
     }
 
     private val book = BookInfo(
@@ -287,6 +292,29 @@ class ViewModelsTest {
         assertEquals(116_000L, (vm.state.value as PlayerUiState.Ready).positionMs)
         vm.seekToFraction(0.5f)
         assertEquals(973_500L, (vm.state.value as PlayerUiState.Ready).positionMs)
+    }
+
+    @Test fun aPartWaitingForWifiOffersMobileDataForThisBookAndAStreamedPreparedPartSaysWhenReadAlongStarts() {
+        ready(place)
+        val parts = MutableStateFlow(player.state.value.copy(parts = listOf(io.github.andrepaim.libretto.playback.PartPlay.WAITS_FOR_WIFI, io.github.andrepaim.libretto.playback.PartPlay.STREAMED)))
+        val withParts = object : io.github.andrepaim.libretto.data.Player by player {
+            override val state = parts
+        }
+        val vm = PlayerViewModel(books, withParts, positions)
+        val waiting = vm.state.value as PlayerUiState.Ready
+        assertTrue(waiting.waitsForWifi)
+        assertFalse(waiting.readAlongWaits)
+        vm.useMobileData()
+        assertEquals(listOf(true), books.mobileData)
+
+        parts.value = parts.value.copy(fileIndex = 1)
+        books.streaming.value = setOf(1)
+        val streamed = vm.state.value as PlayerUiState.Ready
+        assertFalse(streamed.waitsForWifi)
+        assertTrue("a prepared recording's streamed part: read-along starts when it has downloaded", streamed.readAlongWaits)
+        // An audio-only recording has no read-along to wait for.
+        books.book.value = BookState.Ready(book.copy(readAlong = ReadAlong.AUDIO_ONLY))
+        assertFalse((vm.state.value as PlayerUiState.Ready).readAlongWaits)
     }
 
     @Test fun aPartWithoutASectionTitleIsCalledByItsNumber() {

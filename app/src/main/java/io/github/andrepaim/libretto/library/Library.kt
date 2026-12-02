@@ -82,8 +82,12 @@ data class ShelfEntry(
     val leftMs: Long get() = (recording.durationMs - bookPositionMs).coerceAtLeast(0)
 }
 
-/** What Libretto holds on the phone, for storage management. */
-data class Storage(val totalBytes: Long, val freeBytes: Long? = null)
+/**
+ * What Libretto holds on the phone, for storage management: [totalBytes] is the downloaded audio
+ * of every recording (finished parts and the one under way), what Delete audio gives back;
+ * [catalogBytes] the catalog on the phone, when known; [freeBytes] the space left on the phone.
+ */
+data class Storage(val totalBytes: Long, val freeBytes: Long? = null, val catalogBytes: Long? = null)
 
 /** Where an opened recording starts (position-rules.md P32: the person picks a part when nothing carries over). */
 sealed interface StartAt {
@@ -98,7 +102,7 @@ interface Library {
     /** The person's recordings, most recently opened first. */
     val shelf: StateFlow<List<ShelfEntry>>
 
-    /** What Libretto holds on the phone in all: audio, catalog, prepared editions. */
+    /** What Libretto holds on the phone: the downloaded audio, and the catalog on a line of its own. */
     val storage: StateFlow<Storage>
 
     /** The id of the recording open in the player, or null. One at a time. */

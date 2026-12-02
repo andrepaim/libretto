@@ -22,6 +22,16 @@ val bundleLicences = tasks.register<BundleFilesTask>("bundleLicences") {
     outputDir.set(layout.buildDirectory.dir("generated/libretto/licence-assets"))
 }
 
+// The shared made-up catalogs of testdata/catalog/, as assets of the instrumented tests' own APK
+// (test-catalog/one-file/catalog.json and test-catalog/prepared/catalog.json).
+val testCatalogs = listOf("one-file", "prepared").map { shape ->
+    tasks.register<BundleFilesTask>("bundleTestCatalog-$shape") {
+        files.from(rootProject.file("testdata/catalog/$shape/catalog.json"))
+        folder.set("test-catalog/$shape")
+        outputDir.set(layout.buildDirectory.dir("generated/libretto/test-catalog-$shape"))
+    }
+}
+
 android {
     namespace = "io.github.andrepaim.libretto"
     compileSdk = 36
@@ -61,6 +71,7 @@ androidComponents {
         variant.sources.assets?.addGeneratedSourceDirectory(tasks.named<BundlePackTask>("bundlePack"), BundlePackTask::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(bundleLicences, BundleFilesTask::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(tasks.named<BundleCatalogTask>("bundleCatalog"), BundleCatalogTask::outputDir)
+        for (t in testCatalogs) variant.androidTest?.sources?.assets?.addGeneratedSourceDirectory(t, BundleFilesTask::outputDir)
     }
 }
 

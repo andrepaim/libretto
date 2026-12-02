@@ -11,6 +11,7 @@ import io.github.andrepaim.libretto.data.Player
 import io.github.andrepaim.libretto.data.PositionStore
 import io.github.andrepaim.libretto.data.ReadAlong
 import io.github.andrepaim.libretto.library.Offers
+import io.github.andrepaim.libretto.playback.PartPlay
 import io.github.andrepaim.libretto.playback.PlaybackIssue
 import io.github.andrepaim.libretto.playback.SkippedNotice
 import io.github.andrepaim.libretto.playback.SleepStatus
@@ -63,6 +64,14 @@ sealed interface PlayerUiState {
         val streaming: Boolean = false,
         /** The work has other recordings: the overflow menu offers Switch recording. */
         val canSwitch: Boolean = false,
+        /**
+         * The current part would stream and waits for Wi-Fi: mobile data is not allowed for this
+         * recording. The player offers "Use mobile data for this book" (the one answer per
+         * recording that downloads ask for too, position-rules.md confirm 13).
+         */
+        val waitsForWifi: Boolean = false,
+        /** A prepared recording's current part is streamed: read-along starts when it has downloaded (P21). */
+        val readAlongWaits: Boolean = false,
     ) : PlayerUiState {
         /** Read along and the companion are offered: the build's book, or a recording with read-along. */
         val readsAlong: Boolean get() = offers?.readAlong ?: true
@@ -110,6 +119,9 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
                     part = parts.getOrNull(index),
                     offers = Offers.AUDIO_ONLY.takeIf { b.book.readAlong == ReadAlong.AUDIO_ONLY },
                     streaming = index in streams,
+                    waitsForWifi = p.parts.getOrNull(index) == PartPlay.WAITS_FOR_WIFI ||
+                        (x.issue as? PlaybackIssue.StreamWaits)?.let { it.wifi && it.file == index } == true,
+                    readAlongWaits = b.book.readAlong == ReadAlong.READY && (index in streams || p.parts.getOrNull(index) == PartPlay.STREAMED),
                 )
             }
         }
@@ -139,11 +151,15 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
     /** "Download" on a part that is not on the phone: the whole book's download, which fetches what is missing. */
     fun download() = books.startDownload()
 
+    /** "Use mobile data for this book", where a part waits for Wi-Fi: the recording's mobile-data answer, yes. */
+    fun useMobileData() = books.answerMobileData(true)
+
     /** What the screen's sheet, notices and issue line call. */
     val actions = PlayerActions(
         onSpeed = ::setSpeed, onSkipNotices = ::setSkipNotices, onPlaySkipped = ::playSkipped,
         onPlayLastReadAloud = ::playLastReadAloud, onDismissNotice = ::dismissNotice,
         onSleepAfter = ::sleepAfter, onSleepAtEndOfChapter = ::sleepAtEndOfChapter,
         onExtendSleep = ::extendSleep, onCancelSleep = ::cancelSleep, onDownload = ::download,
+        onUseMobileData = ::useMobileData,
     )
 }

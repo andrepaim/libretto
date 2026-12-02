@@ -3,6 +3,11 @@ package io.github.andrepaim.libretto
 import android.content.Context
 import android.util.Log
 import io.github.andrepaim.libretto.ai.Account
+import io.github.andrepaim.libretto.catalog.AppCatalog
+import io.github.andrepaim.libretto.catalog.AssetCatalogs
+import io.github.andrepaim.libretto.catalog.BundledCatalogs
+import io.github.andrepaim.libretto.catalog.PhoneCatalog
+import libretto.core.catalog.CatalogKeeper
 import io.github.andrepaim.libretto.ai.AiGateway
 import io.github.andrepaim.libretto.ai.AiSettingsFile
 import io.github.andrepaim.libretto.ai.ChatGptAccount
@@ -306,6 +311,9 @@ class DefaultAppContainer(
     companion object {
         const val SETTINGS_FILE = "settings.properties"
 
+        /** The phone's catalog, in the app's files (docs/formats.md section 16). */
+        const val CATALOG_DIR = "catalog"
+
         /** How long Play waits for the player to have the recording just opened. */
         const val AFTER_OPEN_WAIT_MS = 60_000L
 
@@ -324,7 +332,29 @@ class DefaultAppContainer(
         /** The screens' shelf over the container's [recordings] and [catalog]: the app's ([ShelfLibrary]). */
         val SHELF: (DefaultAppContainer, CoroutineScope) -> Library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog, afterOpen = c::afterOpen) }
 
-        /** fake/'s made-up catalog with the build's own prepared recording in it, until the catalog on the phone is joined. */
+        /**
+         * The catalog on the phone (catalog/): the one kept in [keeper], opened at once; on the first
+         * launch the small bundled catalog is taken in first, then the catalog of every recording
+         * the build carries, in the background ([AppCatalog]). Parts stream and download from
+         * [archive] (the Internet Archive's download address; a local server in tests). The prepared
+         * recordings on this phone: the build's own.
+         */
+        fun catalogOnPhone(
+            keeper: CatalogKeeper,
+            bundled: BundledCatalogs,
+            archive: String = libretto.core.catalog.AudioFile.ARCHIVE_DOWNLOAD,
+        ): (DefaultAppContainer, CoroutineScope) -> Catalog = { c, s ->
+            val kept = AppCatalog(keeper, bundled, s)
+            kept.start()
+            PhoneCatalog(
+                kept.catalog, kept.status, s,
+                prepared = { setOfNotNull(c.recordings.bundledInfo()?.id) },
+                archive = archive,
+                bytes = { keeper.dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } },
+            )
+        }
+
+        /** fake/'s made-up catalog with the build's own prepared recording in it: for the tests of the screens. */
         val CATALOG_WITH_BUNDLED: (DefaultAppContainer, CoroutineScope) -> Catalog = { c, s -> FakeCatalog(s, bundled = { c.recordings.bundledInfo() }) }
 
         fun forApp(context: Context): DefaultAppContainer {
@@ -341,7 +371,7 @@ class DefaultAppContainer(
                 account = { chatGpt },
                 ai = { ChatGptGateway(chatGpt.session, aiSettings) },
                 companion = AppCompanion.factory(File(app.filesDir, AppCompanion.DIR), Dispatchers.IO, report = { Log.w("Libretto", it) }),
-                catalog = CATALOG_WITH_BUNDLED,
+                catalog = catalogOnPhone(CatalogKeeper(File(app.filesDir, CATALOG_DIR)), AssetCatalogs(app.assets)),
                 library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog, freeBytes = { app.filesDir.usableSpace }, afterOpen = c::afterOpen) },
             )
         }

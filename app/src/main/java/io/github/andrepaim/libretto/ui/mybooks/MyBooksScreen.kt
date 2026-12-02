@@ -158,7 +158,7 @@ private fun FilterBar(text: String, onFilter: (String?) -> Unit) {
     }
 }
 
-/** "Libretto holds 312 MB on this phone", with what is free. */
+/** "Downloaded audio: 312 MB on this phone", the catalog's size on its own line, and what is free. */
 @Composable
 private fun StorageHead(state: MyBooksUiState) {
     val c = Libretto.colors
@@ -168,6 +168,7 @@ private fun StorageHead(state: MyBooksUiState) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(stringResource(R.string.storage_total, Format.megabytes(state.storage.totalBytes)), style = MaterialTheme.typography.titleSmall)
+        state.storage.catalogBytes?.takeIf { it > 0 }?.let { Text(stringResource(R.string.storage_catalog, Format.megabytes(it)), style = MaterialTheme.typography.bodySmall, color = c.muted) }
         state.storage.freeBytes?.let { Text(stringResource(R.string.storage_free, gigabytes(it)), style = MaterialTheme.typography.bodySmall, color = c.muted) }
     }
 }

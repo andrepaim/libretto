@@ -91,6 +91,7 @@ class PlayerActions(
     val onExtendSleep: () -> Unit = {},
     val onCancelSleep: () -> Unit = {},
     val onDownload: () -> Unit = {},
+    val onUseMobileData: () -> Unit = {},
 )
 
 /**
@@ -319,6 +320,13 @@ private fun IssueLine(state: PlayerUiState.Ready, actions: PlayerActions) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).testTag("issue"), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(issueText, style = MaterialTheme.typography.bodySmall, color = if (issue == PlaybackIssue.RecordingEnded) c.muted else c.error)
             if ((issue is PlaybackIssue.FileMissing || issue is PlaybackIssue.StreamFailed) && !state.downloading) TextAction(stringResource(R.string.download_part), actions.onDownload)
+            if (state.waitsForWifi) TextAction(stringResource(R.string.use_mobile_data_for_book), actions.onUseMobileData, modifier = Modifier.testTag("use-mobile-data"))
+        }
+    } else if (state.waitsForWifi) {
+        // Paused on a part that would stream: it says so before Play is pressed.
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).testTag("issue"), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.issue_stream_wifi, state.partNumber), style = MaterialTheme.typography.bodySmall, color = c.muted)
+            TextAction(stringResource(R.string.use_mobile_data_for_book), actions.onUseMobileData, modifier = Modifier.testTag("use-mobile-data"))
         }
     }
     val notice = state.notice
@@ -356,6 +364,13 @@ private fun StatusLine(state: PlayerUiState.Ready, actions: PlayerActions) {
         val skipped = state.skipped
         if (state.streaming) {
             Text(stringResource(R.string.streaming), style = small, color = c.muted, modifier = center)
+            if (state.readAlongWaits) {
+                val d = state.download as? DownloadState.Downloading
+                val part = state.part?.takeIf { d != null && it.sizeBytes > 0 }
+                val words = if (d != null) stringResource(R.string.reader_waiting_progress, Format.megabytes(part?.bytesOnPhone ?: d.bytesDone), Format.megabytes(part?.sizeBytes ?: d.bytesTotal))
+                else stringResource(R.string.reader_waiting)
+                Text(" · $words", style = small, color = c.muted, modifier = center.testTag("read-along-waits"))
+            }
         } else when (val d = state.download) {
             is DownloadState.Downloading -> Text(
                 stringResource(R.string.status_downloading, Format.megabytes(d.bytesDone), Format.megabytes(d.bytesTotal)),
