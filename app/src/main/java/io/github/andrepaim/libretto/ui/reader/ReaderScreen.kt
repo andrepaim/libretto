@@ -151,7 +151,9 @@ fun ReaderScreen(state: ReaderUiState, lit: State<LitView>, actions: ReaderActio
 private class Placer(val text: ReaderText, val listState: LazyListState, val geometry: BlockGeometry, val list: Array<LayoutCoordinates?>, val offset: Int) {
     val viewport: Float get() = listState.layoutInfo.viewportSize.height.toFloat()
 
+    /** The top of [block]'s text in the viewport, for a block the list placed in its last layout (a block kept for later has stale coordinates). */
     fun blockTop(block: Int): Float? {
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == block + offset }) return null
         val l = list[0]?.takeIf { it.isAttached } ?: return null
         val t = geometry.coordinates[block]?.takeIf { it.isAttached } ?: return null
         return l.localPositionOf(t, Offset.Zero).y
@@ -187,7 +189,7 @@ private class Placer(val text: ReaderText, val listState: LazyListState, val geo
             val b = text.blockOf(sentence)
             if (b < 0) return
             listState.scrollToItem(b + offset)
-            withFrameNanos { }
+            awaitLayout()
             span = sentence(sentence) ?: return
             listState.scrollBy(span.first - y(viewport))
             return
@@ -196,6 +198,15 @@ private class Placer(val text: ReaderText, val listState: LazyListState, val geo
         if (kotlin.math.abs(delta) < 1f) return
         if (animate) listState.animateScrollBy(delta, tween(Follow.GLIDE_MS)) else listState.scrollBy(delta)
     }
+}
+
+/**
+ * Waits until a frame has been laid out: a frame callback runs before that frame's layout, so the
+ * second one comes after the layout that a scroll or a first composition asked for.
+ */
+private suspend fun awaitLayout() {
+    withFrameNanos { }
+    withFrameNanos { }
 }
 
 /** Follow, the scroll requests, a scroll by hand, and what the view tells the view model. */
@@ -221,7 +232,7 @@ private fun ViewEffects(
     val request = ready.scroll
     LaunchedEffect(request?.serial, placer) {
         val r = request ?: return@LaunchedEffect
-        withFrameNanos { } // the first layout of a newly opened reader
+        awaitLayout() // the first layout of a newly opened reader
         val y: (Float) -> Float = if (r.target.anchor == Anchor.TOP_THIRD) Follow::bandTop else { _ -> 1f }
         placer.bring(r.target.sentence, y, animate = placer.sentence(r.target.sentence) != null)
         actions.scrollDone(r.serial)

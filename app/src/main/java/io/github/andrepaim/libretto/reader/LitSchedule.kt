@@ -77,7 +77,13 @@ object LitSchedule {
 
     fun step(book: RulesBook?, sample: PlayerSample, now: Long): Step {
         val state = sample.state
-        if (book == null || !state.loaded) return Step(LitView(file = state.fileIndex), null, null)
+        if (book == null) return Step(LitView(file = state.fileIndex), null, null)
+        if (!state.loaded) {
+            // Nothing plays yet: nothing is lit, but the screen can already tell a linked file from one that waits.
+            val f = state.fileIndex
+            val linked = book.linked(f)
+            return Step(LitView(file = f, linked = linked, waiting = !linked && book.map?.hasTiming(f) == true), null, null)
+        }
         val head = sample.playheadAt(now)
         val view = view(book, head)
         val next = if (state.isPlaying) nextChange(book, head, view, state.fileDurationsMs) else null

@@ -101,9 +101,11 @@ class LitScheduleTest {
 
     @Test fun withoutABookOrAPlaylistNothingIsLit() {
         assertEquals(LitView(), LitSchedule.step(null, sample(0, 21_000), 1_000).view)
+        // Before the player has its playlist nothing is lit, but whether its first file is linked is known.
         val notLoaded = LitSchedule.step(linked, PlayerSample(PlayerState(), 0), 1_000)
-        assertEquals(LitView(), notLoaded.view)
+        assertEquals(LitView(linked = true), notLoaded.view)
         assertNull(notLoaded.wakeAt)
+        assertEquals(LitView(waiting = true), LitSchedule.step(TestPacks.rules(lantern, linked = 0), PlayerSample(PlayerState(), 0), 1_000).view)
     }
 
     // The bell pack: sentences that abut, a 3 s gap and a closing notice.
