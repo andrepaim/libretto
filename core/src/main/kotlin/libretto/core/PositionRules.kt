@@ -232,7 +232,7 @@ object PositionRules {
         if (a != null) {
             val changed = when {
                 a.file >= book.files.size -> recordingChanged(p, book, now) // P25
-                book.sha1Of(a.file).let { it != null && it != a.sha1 } -> audioFileChanged(p, book, now) // P24
+                a.sha1.isNotEmpty() && book.sha1Of(a.file).let { !it.isNullOrEmpty() && it != a.sha1 } -> audioFileChanged(p, book, now) // P24
                 else -> null
             }
             if (changed != null) { q = changed.position; notice = changed.notice }
@@ -316,10 +316,15 @@ object PositionRules {
 
     // --- F. The audio file changed ---------------------------------------------------------------
 
-    /** P24: the file of the audio place now has another checksum; the millisecond is not used. */
+    /**
+     * P24: the file of the audio place now has another checksum; the millisecond is not used. A
+     * place saved while the file's checksum was not known (an empty [AudioPlace.sha1]: a stream
+     * the catalog gives no checksum for) cannot be shown to have changed, and is kept.
+     */
     fun audioFileChanged(p: Position, book: Book, now: Long): Outcome {
         val a = p.audio ?: return Outcome(p)
-        val sha = book.sha1Of(a.file) ?: return Outcome(p)
+        if (a.sha1.isEmpty()) return Outcome(p)
+        val sha = book.sha1Of(a.file)?.takeIf { it.isNotEmpty() } ?: return Outcome(p)
         if (sha == a.sha1) return Outcome(p)
         val t = p.text
         val viaText = if (book.linked(a.file) && book.mapsText(t)) book.audioOf(t!!) else null
