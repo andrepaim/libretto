@@ -1,6 +1,6 @@
 # The Libretto app
 
-The Android app of Phase 2 (docs/proposal.md, section 11): one prepared book on the phone. This is the scaffold: Home, the book page, the player and the reader as the approved mockups draw them (`design/mockups/`), fed by view models over a few interfaces (`data/Seams.kt`). The book is the bundled prepared edition, read and validated by the `core` module, and the place is core's `Position`, kept in app storage across restarts. Download and playback are still fakes: nothing plays and nothing is downloaded yet.
+The Android app of Phase 2 (docs/proposal.md, section 11): one prepared book on the phone. Home, the book page, the player and the reader as the approved mockups draw them (`design/mockups/`), fed by view models over a few interfaces (`data/Seams.kt`). The book is the bundled prepared edition, read and validated by the `core` module; its audio is downloaded from the addresses in the bundled `recording.json`, each file checked against the pack's SHA-1 (`download/`); it plays in a Media3 service with the lock screen, headset and notification controls (`playback/`); and the place is core's `Position`, kept in app storage across restarts. There is no streaming: a part plays once it is on the phone.
 
 Kotlin, Jetpack Compose and Material 3; Android 10 (API 29) and later, target API 35. Application ID `io.github.andrepaim.libretto`. GPL-3.0-only, like the rest of the repository; see `LICENSE` and `THIRD_PARTY_NOTICES.md` at the root.
 
@@ -26,18 +26,26 @@ LIBRETTO_PACK=/home/andrepaim/src/libretto/data/recordings/11117/pack/11117.edit
 
 The `bundlePack` task (`gradle/build-logic`) copies it to `app/build/generated/libretto/pack-assets/pack/`, which becomes the app's `assets/pack/`. When the pack sits in the data layout, the recording's `recording.json` two folders up is copied beside it, for the readers' names and the parts' titles. A relative path is read from the repository root. The property wins over the environment variable. Without either, the build succeeds and Home says that no book is installed; a path that is not a `*.edition-pack.json` file fails the build. Nothing is ever written to `data/` or to the source tree.
 
-At start the app reads the pack once, off the main thread, with core's `PackReader` (`data/BundledPack.kt`). A pack that is not valid, or not reviewed (built with `--force` for inspection), is not installed: Home says why, in core's words. The installed book (`data/InstalledBook.kt`) holds the validated `Pack`, its `Timeline` and `EditionText`, and the recording's files with their addresses from `recording.json`. The title and author are the pack's `work` (docs/formats.md section 5); a pack built before `work` existed falls back on the included text's own top-level chapter (*The Crocodile*), else LibriVox's title from `recording.json`, and on the source's closing notice for the author.
+At start the app reads the pack and `recording.json` once per process, off the main thread, with core's `PackReader` and JSON reader (`data/BundledPack.kt`, `BookSource`, `AppBook`): the screens and the download, also in the download worker's fresh process, take the same `InstalledBook`. A pack that does not fit the listed audio (another recording, another number of files, no file in common) is refused before any request. A pack that is not valid, or not reviewed (built with `--force` for inspection), is not installed: Home says why, in core's words. The installed book (`data/InstalledBook.kt`) holds the validated `Pack`, its `Timeline` and `EditionText`, and the recording's files with their addresses from `recording.json`. The title and author are the pack's `work` (docs/formats.md section 5); a pack built before `work` existed falls back on the included text's own top-level chapter (*The Crocodile*), else LibriVox's title from `recording.json`, and on the source's closing notice for the author.
+
+### The download
+
+`download/AudioDownloads` downloads the parts one at a time, in order, resuming a partial file with `Range`/`If-Range`, and links a part only when its bytes have the pack's checksum; WorkManager runs it in the background (`DownloadWorker`). On Wi-Fi it starts by itself; on mobile data the book page asks once per book (position-rules.md, confirm 13). The seam's `DownloadState` is `Checking` (at launch, never shown as "Download"), `NotDownloaded`, `Downloading`, `Waiting` (for Wi-Fi, a network, or Android), `AskMobileData`, `Downloaded`, `Partly` (some parts checked, the rest not: paused or stopped by a problem, P23) and `Failed`; a problem is `DownloadProblem` data (whether trying again can help, which parts), worded from `strings.xml`. `BookRepository.parts` gives each part's state. The book page offers Pause, Continue, Try again, Cancel and Delete audio (both with a confirmation) as each state allows. Android 13+ asks for the notification permission the first time a download or playback needs it; declining stops neither.
+
+### Playback
+
+`playback/ServicePlayer` drives `PlaybackService` (Media3) through its own session commands. The container (`AppContainer.kt`) gives it a `Recording` built from the installed book and what the downloader has on the phone (`Recording.of(installed, onPhone, pathOf)`), and a new one (`update`, without stopping playback) whenever a part is checked or the audio deleted, so a part becomes playable and linked without a restart; a part waited for plays as soon as it is checked. Deleting the audio pauses playback first. A headset's play after the process died resumes at the stored place (`MediaButtonReceiver`, `onPlaybackResumption`). The player screen shows a part that is not on the phone (with Download), one that cannot be decoded, the end of the book, the checked notice skipped with Play it, what the rules said at Play (P17, P18, P24, P25), the sleep timer, and the speed, sleep and notices sheet; "Skip checked LibriVox notices" is stored in `files/settings.properties`.
 
 ### The stored place
 
-The place is core's `Position`, encoded by `PositionCodec`, in `files/position.json` (`data/FilePositionStore.kt`): read once at start, written on the IO dispatcher to a temporary file that is flushed and renamed over the old one. A file that cannot be used (damaged, torn, another version) is refused: the app starts with no place, says so once in the log (`Libretto`), and keeps the file as `position.json.refused`.
+The place is core's `Position`, encoded by `PositionCodec`, in `files/position.json` (`data/FilePositionStore.kt`): read once at start, written on the IO dispatcher to a temporary file that is flushed and renamed over the old one. A file that cannot be used (damaged, torn, another version) is refused: the app starts with no place, says so once on Home and in the log (`Libretto`), and keeps the file as `position.json.refused`.
 
-The save points of position-rules.md P4 all go through `data/SavingPlayer.kt`, the player the screens use, each through `PositionRules.listen`: a pause, a seek and a part chosen (from the screens), a change of part while playing and every 10 seconds of playback (from the player's state, so any player that reports its state while playing gets them; the fake never plays), and going to the background (`MainActivity.onStop`). Nothing is saved before something was played or moved. At start the place is reopened by `PositionRules.reopen` (P16) and the player waits there, paused. The Continue card and the book page show what `PositionRules.resumeView` gives (P1 to P3).
+One path saves the place. The playback service emits every save point of P4, whoever caused it: the app's commands, the lock screen, a headset, a call taking audio focus, the next part starting, a checked skip, every 10 s of playing time, the app going to the background (`MainActivity.onStop` asks for it), the service stopping. `data/SavingPlayer.kt`, on the process's main-thread scope, takes each one once through `PositionRules.listen` and into the store; a save that changes no place is not written, and a passive one (background, service stopped) while paused at the place already saved is dropped, so a place set meanwhile in the reader stays. A move the reader decided with the rules (`Player.willMoveTo`, then the seek) is stored as the rule said, and its seek stores nothing over it. Nothing is saved before something was played or moved. Play and Resume go through `PositionRules.play` (P17, P18, P24, P25); at the end of the book Play starts it again from the beginning. At start the place is reopened by `PositionRules.reopen` (P16) and the player waits there, paused. The Continue card and the book page show what `PositionRules.resumeView` gives (P1 to P3).
 
 ## Test
 
 ```sh
-./gradlew :app:testDebugUnitTest    # JVM: theme = tokens.css, the pack reader, view models, navigation
+./gradlew :app:testDebugUnitTest    # JVM: the pack reader, the download against a local server, the container and its save path, view models, theme, navigation
 ./gradlew :build-logic:test         # the bundlePack step with and without a pack (Gradle TestKit)
 ```
 
@@ -47,6 +55,16 @@ The instrumented tests need an emulator. Address it explicitly; a phone may be a
 $ANDROID_HOME/emulator/emulator -avd Libretto_api35 -port 5580 -no-window -no-audio -no-boot-anim &
 ANDROID_SERIAL=emulator-5580 ./gradlew :app:connectedDebugAndroidTest
 $ANDROID_HOME/platform-tools/adb -s emulator-5580 emu kill
+```
+
+On a machine without hardware acceleration (`-accel off -gpu swiftshader_indirect`), Gradle's run times out; install both APKs, precompile them and run `am instrument` directly:
+
+```sh
+adb -s emulator-5580 install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s emulator-5580 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s emulator-5580 shell cmd package compile -m speed -f io.github.andrepaim.libretto
+adb -s emulator-5580 shell am instrument -w -e class io.github.andrepaim.libretto.playback.PlaybackServiceTest \
+    io.github.andrepaim.libretto.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 `AppLaunchTest` starts the app on the tiny test pack (`src/test/resources/pack/`, also an asset of the test APK) and walks Home, the book page, the player and the reader and back. `LargeTextTest` draws each screen in dark theme at twice the font size and fails when a control leaves the screen, is smaller than 48 dp or has its label cut. `ScreenshotTour` takes a screenshot of each screen when asked, for comparing with the mockups:
@@ -71,8 +89,10 @@ Debug builds only; no signing key is in the repository.
 |---|---|
 | `data/Seams.kt` | The interfaces the screens are fed by: `BookRepository`, `Downloads`, `Player`, `PositionStore`, `SavePoints` |
 | `data/BundledPack.kt`, `data/BundledBookRepository.kt`, `data/InstalledBook.kt` | Finding the bundled pack, installing it through core, and the installed book |
-| `data/FilePositionStore.kt`, `data/SavingPlayer.kt` | The stored place and the save points of P4 |
-| `fake/Fakes.kt` | `FakePlayer`, `InMemoryPositionStore`, `SimulatedDownloads`: this build's stand-ins |
-| `AppContainer.kt` | Wires them together; the real download and player replace the fakes here and nowhere else |
+| `data/FilePositionStore.kt`, `data/SavingPlayer.kt`, `data/Settings.kt` | The stored place, the one path of the save points, Play through the rules; the stored settings |
+| `download/` | The audio download: `AudioDownloads`, its store, transfer, network rule and WorkManager worker |
+| `playback/` | The Media3 service, `ServicePlayer`, checked skips, sleep timer, save cadence |
+| `fake/Fakes.kt` | `FakePlayer` (at the `AudiobookPlayer` level), `InMemoryPositionStore`, `InMemorySettings`, `SimulatedDownloads`: the tests' stand-ins |
+| `AppContainer.kt` | Wires them together: `forApp` uses the real download and player |
 | `ui/` | The screens, their view models, the back stack and the theme |
 | `res/drawable/ic_*.xml` | The mockups' icons and the launcher icon, transcribed from `design/` |
