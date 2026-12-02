@@ -76,11 +76,18 @@ class CompanionLargeTextTest {
         val vm = CompanionViewModel({ fake }, languages = { listOf("en", "pt-BR") })
     }
 
+    /** What is shown. The rule takes content once per test; a second screen replaces the first here. */
+    private val shown = mutableStateOf<(@Composable () -> Unit)?>(null)
+
     private fun show(content: @Composable () -> Unit) {
-        compose.setContent {
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
-                LibrettoTheme(dark = true) { content() }
+        val first = shown.value == null
+        shown.value = content
+        if (first) {
+            compose.setContent {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                    LibrettoTheme(dark = true) { shown.value?.invoke() }
+                }
             }
         }
         compose.waitForIdle()
@@ -133,7 +140,8 @@ class CompanionLargeTextTest {
         assertTrue("$screen:\n" + problems.joinToString("\n"), problems.isEmpty())
     }
 
-    private fun waitUntil(what: () -> Boolean) = compose.waitUntil(5_000) { what() }
+    /** Long: on an emulator without acceleration a frame of these sheets took up to 7 s. */
+    private fun waitUntil(what: () -> Boolean) = compose.waitUntil(30_000) { what() }
 
     @Test fun theSheetInEachState() {
         val r = Rig(signedIn = false)
@@ -213,6 +221,10 @@ class CompanionLargeTextTest {
         r.fake.script.preparing = 1_000
         compose.runOnIdle { r.vm.closeSheet(); r.vm.openStorySoFar() }
         waitUntil { (r.vm.state.value.page as? CompanionPage.StorySoFar)?.answer is Answer.Preparing }
+        // Its progress turns for as long as recaps are built; with the clock held the page is still,
+        // so that waiting for idle does not wait on the turning (on this emulator a frame took seconds).
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(500)
         check("The story so far, recaps being built")
     }
 

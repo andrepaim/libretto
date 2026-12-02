@@ -60,15 +60,15 @@ class CompanionTest {
 
     private val place = Limit.TextPlace(40, "Chapter II", "Curiouser and curiouser!")
 
-    private class Rig(limit: Limit?, signedIn: Boolean) {
+    private class Rig(limit: Limit?, signedIn: Boolean, stepMs: Long = 40) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val limits = MutableStateFlow(limit)
-        val fake = FakeCompanion(scope, limits, noPlace = NoPlace.NO_TEXT, signedIn = signedIn, bookTitle = "Alice’s Adventures in Wonderland", stepMs = 40)
+        val fake = FakeCompanion(scope, limits, noPlace = NoPlace.NO_TEXT, signedIn = signedIn, bookTitle = "Alice’s Adventures in Wonderland", stepMs = stepMs)
         val vm = CompanionViewModel({ fake }, languages = { listOf("en", "pt-BR") })
     }
 
-    private fun rig(limit: Limit? = place, signedIn: Boolean = true): Rig {
-        val r = Rig(limit, signedIn)
+    private fun rig(limit: Limit? = place, signedIn: Boolean = true, stepMs: Long = 40): Rig {
+        val r = Rig(limit, signedIn, stepMs)
         compose.setContent {
             LibrettoTheme {
                 CompanionHost(r.vm, onOpenReader = {}) {
@@ -87,8 +87,11 @@ class CompanionTest {
         val r = rig(signedIn = false)
         compose.onNodeWithText("Use the companion with your ChatGPT account").assertIsDisplayed()
         compose.onNodeWithText("The book’s text up to your place").assertIsDisplayed()
+        // The sign-in stays under way until the test ends it: a slow device can miss a short one.
+        r.fake.script.holdSignIn = true
         compose.onNodeWithText("Continue with ChatGPT").performClick()
-        waitFor("Signing in with ChatGPT", 2_000)
+        waitFor("Signing in with ChatGPT")
+        compose.runOnIdle { r.fake.finishSignIn() }
         waitFor("The story so far")
         compose.onNodeWithText("Up to your place: Chapter II, “Curiouser and curiouser!”").assertIsDisplayed()
         compose.onNodeWithText("Using ChatGPT plan").assertExists()
@@ -121,13 +124,16 @@ class CompanionTest {
     }
 
     @Test fun theStorySoFarIsShownWhileItArrivesAndCanBeReported() {
-        val r = rig()
+        // Pieces 0.4 s apart, so that a slow device sees the answer while it arrives (about 4 s).
+        val r = rig(stepMs = 400)
         r.fake.script.storySoFar = "Alice, bored on a riverbank, sees a White Rabbit with a waistcoat and a watch, and follows it down a rabbit-hole."
         r.fake.script.wordsPerPiece = 2
         compose.onNodeWithText("The story so far").performClick()
-        compose.waitUntilAtLeastOneExists(hasTestTag("answer-arriving"), 3_000)
+        compose.waitUntilAtLeastOneExists(hasTestTag("answer-arriving"), 5_000)
         compose.onNodeWithText("Up to your place: Chapter II, “Curiouser and curiouser!”").assertIsDisplayed()
-        waitFor("follows it down a rabbit-hole.")
+        waitFor("follows it down a rabbit-hole.", 20_000)
+        // The last piece is shown a step before the answer is done and can be reported.
+        waitFor("Report this answer", 5_000)
         compose.onNodeWithText("Report this answer").performScrollTo().performClick()
         waitFor("What is wrong with it?")
         compose.onNodeWithText("This build keeps the report on this phone. It does not send it anywhere yet.").assertExists()
