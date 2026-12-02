@@ -2,12 +2,14 @@ package io.github.andrepaim.libretto.ui.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.library.Catalog
 import io.github.andrepaim.libretto.library.CatalogSource
 import io.github.andrepaim.libretto.library.CatalogState
 import io.github.andrepaim.libretto.library.FilterChoices
 import io.github.andrepaim.libretto.library.Filters
 import io.github.andrepaim.libretto.library.LengthBucket
+import io.github.andrepaim.libretto.library.Refresh
 import io.github.andrepaim.libretto.library.SearchQuery
 import io.github.andrepaim.libretto.library.WorkSummary
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -46,6 +49,26 @@ sealed interface QuickChip {
 }
 
 data class ChipState(val chip: QuickChip, val on: Boolean)
+
+/**
+ * What the catalog line says under the name of the catalog in use ([text], a string resource, with
+ * the reason of a failure when [error]), and the action it offers ([action]: Refresh or Try again,
+ * as a string resource), or none.
+ */
+data class CatalogNote(val text: Int?, val action: Int?, val error: Boolean = false)
+
+/**
+ * The catalog line for [state]. With an address to refresh from: Refresh, "Refreshing…", a failure
+ * with Try again. Without one (alpha 3: nothing is published), nothing is offered that cannot
+ * work: the line says that a newer catalog comes with an update of the app, that the catalog of
+ * every recording is being added, or that adding it failed and is tried again at the next start.
+ */
+fun catalogNote(state: CatalogState): CatalogNote = when (val r = state.refresh) {
+    Refresh.Idle -> if (state.refreshable) CatalogNote(null, R.string.catalog_refresh) else CatalogNote(R.string.catalog_comes_with_app, null)
+    Refresh.Refreshing -> CatalogNote(if (state.refreshable) R.string.catalog_refreshing else R.string.catalog_taking_in, null)
+    is Refresh.Failed -> if (state.refreshable) CatalogNote(R.string.catalog_failed, R.string.try_again, error = true)
+    else CatalogNote(R.string.catalog_take_in_failed, null, error = true)
+}
 
 /** The filter sheet: the filters it would apply, and how many works they would show (null while counting). */
 data class FilterSheet(val pending: Filters, val count: Int?)
@@ -76,8 +99,9 @@ class SearchViewModel(private val catalog: Catalog) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            input.distinctUntilChanged { a, b -> a.query == b.query }.collectLatest { s ->
-                val query = s.query
+            // Again when the catalog changes over (the full catalog taken in): the query typed stays.
+            val catalogs = catalog.state.map { it.source to it.recordings }.distinctUntilChanged()
+            combine(input.map { it.query }.distinctUntilChanged(), catalogs) { q, _ -> q }.collectLatest { query ->
                 if (query.isBlank) {
                     input.update { it.copy(results = Results.Empty) }
                     return@collectLatest
@@ -148,7 +172,7 @@ class SearchViewModel(private val catalog: Catalog) : ViewModel() {
         val pending = s.sheet?.pending ?: return
         counting = viewModelScope.launch {
             val q = SearchQuery(s.text, pending, s.everything)
-            val n = if (q.isBlank) 0 else catalog.search(q).size
+            val n = if (q.isBlank) 0 else catalog.count(q)
             input.update { it.copy(sheet = it.sheet?.takeIf { sheet -> sheet.pending == pending }?.copy(count = n) ?: it.sheet) }
         }
     }

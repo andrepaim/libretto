@@ -176,6 +176,13 @@ sealed interface CatalogSource {
 
     /** A full catalog downloaded and checked, of [builtOn] (ISO date, "2026-12-01"). */
     data class Full(val builtOn: String) : CatalogSource
+
+    /**
+     * No catalog on the phone: the build carries none (a build without `LIBRETTO_CATALOG`), or what
+     * it carries could not be taken in. Search finds nothing; the shelf and the build's own book
+     * are there all the same.
+     */
+    data object None : CatalogSource
 }
 
 sealed interface Refresh {
@@ -248,6 +255,9 @@ interface Catalog {
      * catalog in use is too small to tell.
      */
     suspend fun listed(recordingId: String): Boolean = true
+
+    /** What the catalog in use takes on the phone, or null when not known. */
+    suspend fun bytesOnPhone(): Long? = null
 
     /** Downloads a newer catalog, checks it and switches to it in one step; a failure changes nothing. Does nothing unless [CatalogState.refreshable]. */
     fun refresh()

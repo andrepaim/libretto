@@ -253,23 +253,30 @@ fun CatalogLine(state: CatalogState, onRefresh: () -> Unit) {
         val what = when (val s = state.source) {
             CatalogSource.Bundled -> pluralStringResource(R.plurals.catalog_bundled, state.works, state.works)
             is CatalogSource.Full -> pluralStringResource(R.plurals.catalog_full, state.works, state.works, date(s.builtOn))
+            CatalogSource.None -> stringResource(R.string.catalog_none)
         }
         Text(what, style = MaterialTheme.typography.bodySmall, color = c.muted)
-        when (val r = state.refresh) {
-            Refresh.Idle -> TextAction(stringResource(R.string.catalog_refresh), onRefresh)
-            Refresh.Refreshing -> Text(stringResource(R.string.catalog_refreshing), style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(vertical = 14.dp))
-            is Refresh.Failed -> {
-                val why = stringResource(
-                    when (r.reason) {
-                        RefreshProblem.NO_NETWORK -> R.string.refresh_no_network
-                        RefreshProblem.SERVICE -> R.string.refresh_service
-                        RefreshProblem.DAMAGED -> R.string.refresh_damaged
-                    },
-                )
-                Text(stringResource(R.string.catalog_failed, why), style = MaterialTheme.typography.bodySmall, color = c.error, modifier = Modifier.padding(top = 4.dp))
-                TextAction(stringResource(R.string.try_again), onRefresh)
-            }
+        val note = catalogNote(state)
+        val why = (state.refresh as? Refresh.Failed)?.let { r ->
+            stringResource(
+                when {
+                    // The catalog that came with the app: neither a connection nor a server is involved.
+                    !state.refreshable -> R.string.refresh_unreadable
+                    r.reason == RefreshProblem.NO_NETWORK -> R.string.refresh_no_network
+                    r.reason == RefreshProblem.SERVICE -> R.string.refresh_service
+                    else -> R.string.refresh_damaged
+                },
+            )
         }
+        note.text?.let { t ->
+            Text(
+                if (note.error) stringResource(t, why ?: "") else stringResource(t),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (note.error) c.error else c.muted,
+                modifier = Modifier.padding(top = 4.dp, bottom = if (note.action == null) 8.dp else 0.dp),
+            )
+        }
+        note.action?.let { TextAction(stringResource(it), onRefresh) }
     }
 }
 

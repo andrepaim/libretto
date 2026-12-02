@@ -36,9 +36,14 @@
     <string name="catalog_refresh">Refresh</string>
     <string name="catalog_refreshing">Refreshing the catalog…</string>
     <string name="catalog_failed">The catalog could not be refreshed: %1$s. Nothing changed; the catalog you had is still used.</string>
+    <string name="catalog_none">No catalog on this phone: this version of Libretto came without one, so search finds nothing. The books on your shelf are all there.</string>
+    <string name="catalog_comes_with_app">A newer catalog comes with an update of Libretto.</string>
+    <string name="catalog_taking_in">Preparing the catalog of every recording on this phone… This can take a while; until it is ready, search uses the catalog above.</string>
+    <string name="catalog_take_in_failed">The catalog of every recording could not be added: %1$s. Nothing changed; Libretto tries again the next time it starts.</string>
     <string name="refresh_no_network">no connection</string>
     <string name="refresh_service">the server did not answer</string>
     <string name="refresh_damaged">the download was damaged</string>
+    <string name="refresh_unreadable">the copy that came with the app could not be read</string>
     <string name="try_again">Try again</string>
 
     <!-- The filter sheet -->
@@ -101,7 +106,8 @@
     <string name="empty_downloaded">Nothing is downloaded: every book on your shelf streams.</string>
     <string name="empty_finished">No book finished yet.</string>
     <string name="no_shelf_match">No book on your shelf matches “%1$s”.</string>
-    <string name="storage_total">Libretto holds %1$s on this phone</string>
+    <string name="storage_total">Downloaded audio: %1$s on this phone</string>
+    <string name="storage_catalog">The catalog: %1$s more</string>
     <string name="storage_free">%1$s free on the phone. Audio you delete can be downloaded again, and your place stays.</string>
     <string name="progress_percent">%1$d%% of the book</string>
 

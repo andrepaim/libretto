@@ -34,6 +34,7 @@ import libretto.core.catalog.AudioFile
 import libretto.core.catalog.AuthorName
 import libretto.core.catalog.CatalogFilter
 import libretto.core.catalog.CatalogRecording
+import libretto.core.catalog.Facet
 import libretto.core.catalog.LengthBand
 import libretto.core.catalog.Offer
 import libretto.core.catalog.Selection
@@ -84,10 +85,12 @@ class PhoneCatalog(
     private val prepared: suspend () -> Set<String>,
     private val archive: String = AudioFile.ARCHIVE_DOWNLOAD,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** What the catalog folder takes on the phone, for My books' storage; null when not known. */
+    private val bytes: () -> Long? = { null },
 ) : Catalog {
     private val onPhone = CompletableDeferred<Set<String>>()
 
-    private val _state = MutableStateFlow(CatalogState(CatalogSource.Bundled, 0, 0, refreshable = false))
+    private val _state = MutableStateFlow(CatalogState(CatalogSource.None, 0, 0, refreshable = false))
     override val state: StateFlow<CatalogState> = _state.asStateFlow()
 
     private val _choices = MutableStateFlow(FilterChoices())
@@ -107,7 +110,11 @@ class PhoneCatalog(
                     counts = c?.let { it.search("", CatalogFilter.NONE, 0).let { r -> r.totalWorks to r.totalRecordings } } ?: (0 to 0)
                 }
                 _state.value = CatalogState(
-                    source = if (c?.header?.selection == Selection.ALL) CatalogSource.Full(c.header.catalogDate) else CatalogSource.Bundled,
+                    source = when {
+                        c == null -> CatalogSource.None
+                        c.header.selection == Selection.ALL -> CatalogSource.Full(c.header.catalogDate)
+                        else -> CatalogSource.Bundled
+                    },
                     works = counts.first,
                     recordings = counts.second,
                     refresh = refreshOf(s),
@@ -117,9 +124,17 @@ class PhoneCatalog(
         }
         scope.launch(io) {
             val mine = onPhone.await()
+            // Counted once per catalog, off the main thread: the facets take a while on a slow phone.
             catalogs.collect { c ->
-                _choices.value = c?.let { choicesOf(it, mine) } ?: FilterChoices()
-                _shelves.value = c?.let { shelvesOf(it, mine) } ?: emptyList()
+                if (c == null) {
+                    _choices.value = FilterChoices()
+                    _shelves.value = emptyList()
+                    return@collect
+                }
+                val languages = c.languages().sortedByDescending { it.works }
+                val genres = c.genres().sortedByDescending { it.works }
+                _choices.value = choicesOf(c, mine, languages, genres)
+                _shelves.value = shelvesOf(c, mine, languages, genres)
             }
         }
     }
@@ -178,6 +193,8 @@ class PhoneCatalog(
         val id = recordingId.toIntOrNull() ?: return@withContext true
         c.header.selection != Selection.ALL || id in c
     }
+
+    override suspend fun bytesOnPhone(): Long? = withContext(io) { bytes() }
 
     /** No address to refresh from is configured: nothing to do. */
     override fun refresh() {}
@@ -260,22 +277,22 @@ class PhoneCatalog(
         return WorkDetail(summary, byLine, lead.description.ifBlank { null }, list)
     }
 
-    private fun choicesOf(c: CoreCatalog, mine: Set<String>): FilterChoices = FilterChoices(
-        languages = c.languages().sortedByDescending { it.works }.map { Language(it.name, it.name) },
-        genres = c.genres().sortedByDescending { it.works }.map { it.name },
+    private fun choicesOf(c: CoreCatalog, mine: Set<String>, languages: List<Facet>, genres: List<Facet>): FilterChoices = FilterChoices(
+        languages = languages.map { Language(it.name, it.name) },
+        genres = genres.map { it.name },
         readAlong = mine.any { id -> id.toIntOrNull()?.let { it in c } == true },
         transcripts = c.search("", CatalogFilter(offers = setOf(Offer.TRANSCRIPT)), 0).totalRecordings > 0,
         texts = c.search("", CatalogFilter(offers = setOf(Offer.TEXT)), 0).totalRecordings > 0,
     )
 
-    private fun shelvesOf(c: CoreCatalog, mine: Set<String>): List<HomeShelf> {
+    private fun shelvesOf(c: CoreCatalog, mine: Set<String>, allLanguages: List<Facet>, allGenres: List<Facet>): List<HomeShelf> {
         fun shelf(kind: ShelfKind, name: String?, query: SearchQuery, core: CoreShelf? = null): HomeShelf {
             val works = if (core != null) c.shelf(core, SHELF_SIZE).works.map { summaryOf(it, mine) } else found(c, query, mine, SHELF_SIZE).first
             return HomeShelf(kind, name, works, query)
         }
         val authors = c.authors(AUTHORS_LOOKED_AT).filter { it.works >= AUTHOR_MIN_WORKS }.take(AUTHOR_SHELVES)
-        val genres = c.genres().sortedByDescending { it.works }.take(GENRE_SHELVES)
-        val languages = c.languages().sortedByDescending { it.works }.drop(1).take(LANGUAGE_SHELVES)
+        val genres = allGenres.take(GENRE_SHELVES)
+        val languages = allLanguages.drop(1).take(LANGUAGE_SHELVES)
         return buildList {
             add(shelf(ShelfKind.READ_ALONG_READY, null, SearchQuery(filters = Filters(readAlongOnly = true))))
             add(shelf(ShelfKind.SHORT_READS, null, SearchQuery(filters = Filters(length = LengthBucket.UNDER_2_H))))

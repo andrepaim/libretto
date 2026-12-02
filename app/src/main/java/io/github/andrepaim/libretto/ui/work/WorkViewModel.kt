@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -131,7 +133,9 @@ class WorkViewModel(private val catalog: Catalog, private val library: Library) 
     private val chosen = MutableStateFlow<String?>(null)
     private val chooser = MutableStateFlow<StartChooser?>(null)
 
-    private val detail = workId.flatMapLatest { id -> if (id == null) flowOf<Loaded?>(null) else flow<Loaded?> { emit(Loaded(id, catalog.work(id) ?: fromShelf(id))) } }
+    /** The work, looked up again when the catalog changes over (the full catalog taken in, a refresh). */
+    private val detail = combine(workId, catalog.state.map { it.source to it.recordings }.distinctUntilChanged(), ::Pair)
+        .flatMapLatest { (id, _) -> if (id == null) flowOf<Loaded?>(null) else flow<Loaded?> { emit(Loaded(id, catalog.work(id) ?: fromShelf(id))) } }
 
     /** A work the catalog does not have (a shelf entry's recording it no longer lists): its entries alone. */
     private fun fromShelf(id: String): WorkDetail? {

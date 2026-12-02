@@ -63,6 +63,25 @@ class WorkViewModelTest {
         assertEquals(WorkUiState.Gone, r.vm.state.value)
     }
 
+    @Test fun theWorkIsLookedUpAgainWhenTheCatalogChangesOver() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val fake = FakeCatalog(backgroundScope, searchDelayMs = 0)
+        val state = kotlinx.coroutines.flow.MutableStateFlow(fake.state.value)
+        var has = false
+        val catalog = object : io.github.andrepaim.libretto.library.Catalog by fake {
+            override val state = state
+            override suspend fun work(id: String) = if (has) fake.work(id) else null
+        }
+        val vm = WorkViewModel(catalog, FakeLibrary(backgroundScope))
+        vm.show("w-frankenstein")
+        settle()
+        assertEquals(WorkUiState.Gone, vm.state.value)
+        has = true
+        state.value = state.value.copy(source = io.github.andrepaim.libretto.library.CatalogSource.Full("2026-11-30"))
+        settle()
+        assertEquals("w-frankenstein", (vm.state.value as WorkUiState.Ready).work.id)
+    }
+
     @Test fun addingDownloadingAndRemovingARecording() = runTest {
         val r = rig()
         r.vm.show("w-crocodile")

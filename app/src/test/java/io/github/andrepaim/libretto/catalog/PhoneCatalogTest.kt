@@ -190,7 +190,8 @@ class PhoneCatalogTest {
         assertEquals(emptyList<Any>(), c.search(SearchQuery("ivan")))
         assertNull(c.work("work:1"))
         assertNull(c.recording("1"))
-        assertEquals(CatalogSource.Bundled, c.state.value.source)
+        assertEquals(CatalogSource.None, c.state.value.source)
         assertEquals(0, c.state.value.works)
+        assertEquals(emptyList<Any>(), c.shelves.value)
     }
 }
