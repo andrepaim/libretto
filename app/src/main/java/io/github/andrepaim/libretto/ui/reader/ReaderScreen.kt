@@ -75,6 +75,7 @@ import io.github.andrepaim.libretto.ui.components.SpriteIcon
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.theme.ReadingType
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
@@ -189,9 +190,15 @@ private class Placer(val text: ReaderText, val listState: LazyListState, val geo
             val b = text.blockOf(sentence)
             if (b < 0) return
             listState.scrollToItem(b + offset)
-            awaitLayout()
-            span = sentence(sentence) ?: return
-            listState.scrollBy(span.first - y(viewport))
+            // The jumped-to block's text layout and place can come a frame after the list's own
+            // layout. Without them the block stayed at the top with the sentence wherever it fell
+            // in it (at the largest text, the bottom edge) until the next sentence lit.
+            for (frame in 0 until JUMP_FRAMES) {
+                awaitLayout()
+                span = sentence(sentence)
+                if (span != null) break
+            }
+            listState.scrollBy((span ?: return).first - y(viewport))
             return
         }
         val delta = span.first - y(viewport)
@@ -199,6 +206,9 @@ private class Placer(val text: ReaderText, val listState: LazyListState, val geo
         if (animate) listState.animateScrollBy(delta, tween(Follow.GLIDE_MS)) else listState.scrollBy(delta)
     }
 }
+
+/** How many frames a jump waits for the block it jumped to. */
+private const val JUMP_FRAMES = 10
 
 /**
  * Waits until a frame has been laid out: a frame callback runs before that frame's layout, so the
@@ -234,14 +244,22 @@ private fun ViewEffects(
         val r = request ?: return@LaunchedEffect
         awaitLayout() // the first layout of a newly opened reader
         val y: (Float) -> Float = if (r.target.anchor == Anchor.TOP_THIRD) Follow::bandTop else { _ -> 1f }
-        placer.bring(r.target.sentence, y, animate = placer.sentence(r.target.sentence) != null)
+        try {
+            placer.bring(r.target.sentence, y, animate = placer.sentence(r.target.sentence) != null)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // A scroll by hand cancels the move; it is over all the same, so that follow is not held back.
+            if (!isActive) throw e
+        }
         actions.scrollDone(r.serial)
     }
 
-    // P15: follow the lit sentence, moving only when it leaves the reading band.
+    // P15: follow the lit sentence, moving only when it leaves the reading band. While a move of
+    // the view is pending (the reader opening at the lit sentence) it waits: two scrolls at once
+    // cancel each other, and one cancelled half way left the sentence at the bottom edge.
     val sentence = lit.value.sentence
-    LaunchedEffect(ready.following, sentence, placer) {
-        if (!ready.following || sentence == null) return@LaunchedEffect
+    val moving = request != null
+    LaunchedEffect(ready.following, sentence, placer, moving) {
+        if (!ready.following || sentence == null || moving) return@LaunchedEffect
         withFrameNanos { }
         while (true) {
             val span = placer.sentence(sentence)
