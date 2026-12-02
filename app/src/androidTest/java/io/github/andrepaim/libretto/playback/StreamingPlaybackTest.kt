@@ -170,13 +170,15 @@ class StreamingPlaybackTest {
 
     @Test fun aStreamThatLosesTheNetworkPausesWhenItsBufferRunsOutAndGoesOnAtTheSamePlace() = onMain {
         archive.put("/one.mp3", mp3(seconds = 60))
-        archive.breakAfter["/one.mp3"] = 40_000 // about 10 s of audio, then the connection goes
+        // About 10 s of audio, then the connection breaks and the network is gone: the server answers nothing.
+        archive.breakAfter["/one.mp3"] = 40_000
+        archive.offlineAfterBreak = true
         val d = director(recording(stream("/one.mp3", 60_000)))
         d.load(rec, FilePoint(0, 0))
         d.play()
         waitFor("playing") { player.isPlaying }
-        // The network goes: the server answers nothing, and the app is told (StreamRule: waits for a network).
-        archive.offline = true
+        assertTrue(archive.offline)
+        // The app is told (StreamRule: the part waits for a network).
         d.update(recording(stream("/one.mp3", 60_000), waits = PartPlay.WAITS_FOR_NETWORK))
         assertTrue("it plays on from its buffer", player.playWhenReady)
         waitFor("paused when the buffer ran out", timeoutMs = 120_000) { hub.issue.value is PlaybackIssue.StreamWaits }
@@ -380,6 +382,9 @@ class LocalArchive : Dispatcher() {
     val breakAfter: MutableMap<String, Int> = ConcurrentHashMap()
     @Volatile var offline = false
 
+    /** Goes [offline] as soon as an answer of [breakAfter] has been given, so the player's next try finds no network. */
+    @Volatile var offlineAfterBreak = false
+
     fun put(path: String, bytes: ByteArray) { files[path] = bytes }
     fun url(path: String): String = server.url(path).toString()
     fun close() = server.shutdown()
@@ -404,7 +409,10 @@ class LocalArchive : Dispatcher() {
             // The length of the whole answer, also when it breaks part-way: the client sees the connection end too soon.
             .setHeader("Content-Length", length)
         if (start > 0) response.setResponseCode(206).setHeader("Content-Range", "bytes $start-${bytes.size - 1}/${bytes.size}")
-        if (cut != null) response.setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
+        if (cut != null) {
+            response.setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
+            if (offlineAfterBreak) offline = true
+        }
         bytesPerSecond[path]?.let { response.throttleBody((it / 10).toLong(), 100, TimeUnit.MILLISECONDS) }
         return response
     }
