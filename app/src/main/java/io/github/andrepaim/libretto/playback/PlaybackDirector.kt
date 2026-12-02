@@ -110,6 +110,13 @@ internal class PlaybackDirector(
         return !checkMissing()
     }
 
+    /** Play, as Media3's play button: at the end of the recording the last part starts again. */
+    fun play() {
+        if (recording == null || exo.mediaItemCount == 0) return
+        if (exo.playbackState == Player.STATE_ENDED) chooseFile(exo.currentMediaItemIndex)
+        if (readyToPlay()) exo.play()
+    }
+
     fun playSkipped() {
         val notice = hub.skipped.value ?: return
         if (recording == null) return
@@ -168,6 +175,11 @@ internal class PlaybackDirector(
             PlaybackCommands.SLEEP_EXTEND.customAction -> extendSleep()
             PlaybackCommands.SLEEP_CANCEL.customAction -> cancelSleep()
             PlaybackCommands.APP_BACKGROUND.customAction -> save(SaveReason.BACKGROUND)
+            PlaybackCommands.PLAY.customAction -> play()
+            PlaybackCommands.PAUSE.customAction -> exo.pause()
+            PlaybackCommands.SEEK_TO.customAction -> personSeek(FilePoint(args.getInt(PlaybackCommands.FILE), args.getLong(PlaybackCommands.MS)))
+            PlaybackCommands.SKIP_TO_FILE.customAction -> chooseFile(args.getInt(PlaybackCommands.FILE))
+            PlaybackCommands.SET_SPEED.customAction -> setSpeed(args.getFloat(PlaybackCommands.SPEED, 1f))
             else -> return false
         }
         return true

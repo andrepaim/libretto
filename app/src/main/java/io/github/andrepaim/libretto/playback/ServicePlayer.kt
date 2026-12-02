@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -12,7 +13,6 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.MoreExecutors
 import io.github.andrepaim.libretto.data.AudioFile
 import io.github.andrepaim.libretto.data.AudioPlace
 import io.github.andrepaim.libretto.data.Player
@@ -74,7 +74,8 @@ class ServicePlayer(
     private val main = Handler(Looper.getMainLooper())
     private var controller: MediaController? = null
     private var connecting: ListenableFuture<MediaController>? = null
-    private val waiting = ArrayDeque<(MediaController) -> Unit>()
+    private val waiting = ArrayDeque<Pair<SessionCommand, Bundle>>()
+    private var inFlight = false
     private var lastRecording: Recording? = null
     private var reloadOnConnect = false
 
@@ -90,7 +91,7 @@ class ServicePlayer(
             ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
                 override fun onStop(owner: LifecycleOwner) {
                     // Only a connected service has a place to save.
-                    controller?.takeIf { it.isConnected }?.sendCustomCommand(PlaybackCommands.APP_BACKGROUND, Bundle.EMPTY)
+                    if (controller?.isConnected == true) custom(PlaybackCommands.APP_BACKGROUND, Bundle.EMPTY)
                 }
             })
         }
@@ -111,17 +112,18 @@ class ServicePlayer(
             fileDurationsMs = recording.files.map { it.durationMs },
             speed = hub.state.value.speed,
         )
+        waiting.removeAll { it.first == PlaybackCommands.LOAD }
         custom(PlaybackCommands.LOAD, PlaybackCommands.place(at.file, at.ms))
     }
 
-    override fun play() = command { it.play() }
-    override fun pause() = command { it.pause() }
+    override fun play() = custom(PlaybackCommands.PLAY, Bundle.EMPTY)
+    override fun pause() = custom(PlaybackCommands.PAUSE, Bundle.EMPTY)
 
     /** Across file boundaries, stopping at the start and the end of the recording. */
     override fun seekBy(deltaMs: Long) = custom(PlaybackCommands.SEEK_BY, PlaybackCommands.delta(deltaMs))
-    override fun seekTo(fileIndex: Int, positionMs: Long) = command { it.seekTo(fileIndex, positionMs) }
-    override fun skipToFile(fileIndex: Int) = command { it.seekToDefaultPosition(fileIndex) }
-    override fun setSpeed(speed: Float) = command { it.setPlaybackSpeed(PlaybackSpeed.clamp(speed)) }
+    override fun seekTo(fileIndex: Int, positionMs: Long) = custom(PlaybackCommands.SEEK_TO, PlaybackCommands.place(fileIndex, positionMs))
+    override fun skipToFile(fileIndex: Int) = custom(PlaybackCommands.SKIP_TO_FILE, PlaybackCommands.file(fileIndex))
+    override fun setSpeed(speed: Float) = custom(PlaybackCommands.SET_SPEED, PlaybackCommands.speed(PlaybackSpeed.clamp(speed)))
 
     override fun setSkipNotices(on: Boolean) = onMain { hub.skipNotices.value = on }
     override fun playSkipped() = custom(PlaybackCommands.PLAY_SKIPPED, Bundle.EMPTY)
@@ -133,19 +135,35 @@ class ServicePlayer(
     /** Lets go of the connection; the service stops when nothing plays and nothing is connected. */
     fun release() = onMain {
         waiting.clear()
+        inFlight = false
         connecting?.let(MediaController::releaseFuture)
         connecting = null
+        controller?.release()
         controller = null
     }
 
-    private fun custom(command: SessionCommand, args: Bundle) = command { it.sendCustomCommand(command, args) }
+    /**
+     * Every command of the app is one of its own session commands, sent one at a time: the next
+     * leaves when the service has answered the last. So a seek never overtakes the LOAD before it.
+     */
+    private fun custom(command: SessionCommand, args: Bundle) = onMain {
+        waiting.addLast(command to args)
+        pump()
+    }
 
-    private fun command(action: (MediaController) -> Unit) = onMain {
+    private fun pump() {
+        if (inFlight || waiting.isEmpty()) return
         val c = controller
-        if (c != null && c.isConnected) action(c) else {
-            waiting.addLast(action)
+        if (c == null || !c.isConnected) {
             connect()
+            return
         }
+        val (command, args) = waiting.removeFirst()
+        inFlight = true
+        c.sendCustomCommand(command, args).addListener({
+            inFlight = false
+            pump()
+        }, ContextCompat.getMainExecutor(app))
     }
 
     private fun connect() {
@@ -158,7 +176,10 @@ class ServicePlayer(
         val future = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java)))
             .setListener(object : MediaController.Listener {
                 override fun onDisconnected(controller: MediaController) {
-                    if (this@ServicePlayer.controller === controller) reloadOnConnect = lastRecording != null
+                    if (this@ServicePlayer.controller === controller) {
+                        reloadOnConnect = lastRecording != null
+                        inFlight = false
+                    }
                 }
             })
             .setApplicationLooper(Looper.getMainLooper())
@@ -176,14 +197,14 @@ class ServicePlayer(
             }
             controller = c
             val rec = lastRecording
-            if (reloadOnConnect && rec != null && c.mediaItemCount == 0) {
+            if (reloadOnConnect && rec != null && c.mediaItemCount == 0 && waiting.none { it.first == PlaybackCommands.LOAD }) {
                 hub.recording.value = rec
                 val s = hub.state.value
-                c.sendCustomCommand(PlaybackCommands.LOAD, PlaybackCommands.place(s.fileIndex, s.positionMs))
+                waiting.addFirst(PlaybackCommands.LOAD to PlaybackCommands.place(s.fileIndex, s.positionMs))
             }
             reloadOnConnect = false
-            while (waiting.isNotEmpty()) waiting.removeFirst()(c)
-        }, MoreExecutors.directExecutor())
+            pump()
+        }, ContextCompat.getMainExecutor(app))
     }
 
     private fun onMain(block: () -> Unit) {

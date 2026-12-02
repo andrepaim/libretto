@@ -7,8 +7,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 
 /**
- * The player the media session exposes. Every command from outside the service (the app's
- * controller, the notification, the lock screen, a headset, Bluetooth) passes through here, so a
+ * The player the media session exposes. Every player command from outside the service (the
+ * notification, the lock screen, a headset, Bluetooth; the app itself sends its own
+ * [PlaybackCommands], which reach the same [PlaybackDirector] methods) passes through here, so a
  * seek is known to be the person's (P20), seeking back and forward crosses file boundaries, a
  * chosen part has its opening notice skipped, and the speed stays between 0.5× and 3× with pitch kept.
  */
