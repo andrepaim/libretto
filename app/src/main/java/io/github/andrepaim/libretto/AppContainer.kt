@@ -108,7 +108,7 @@ class DefaultAppContainer(
                     started.complete(start)
                 } else {
                     player.update(recording)
-                    if ((now - before).isNotEmpty()) saving.partsLinked(now - before)
+                    if (installed != null && (now - before).isNotEmpty()) saving.partsLinked(now - before, installed.rules(onPhone))
                 }
                 linked = now
             }

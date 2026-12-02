@@ -202,8 +202,7 @@ class SavingPlayer(
      * Parts that have just been downloaded and checked (P22, P28): the rules decide what the stored
      * place becomes now that they are linked; the player has already been given the files.
      */
-    fun partsLinked(files: Set<Int>) {
-        val book = books.rulesBook.value ?: return
+    fun partsLinked(files: Set<Int>, book: RulesBook) {
         for (file in files.sorted()) {
             val stored = positions.position.value ?: return
             val out = PositionRules.downloadChecked(stored, book, file, clock(), inner.state.value.isPlaying)
