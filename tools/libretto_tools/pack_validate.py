@@ -55,6 +55,11 @@ def _is_hex(pattern: re.Pattern, value) -> bool:
     return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
+def _named(value) -> bool:
+    """A string with something besides spaces, tabs and line breaks (the same test as Kotlin's)."""
+    return isinstance(value, str) and value.strip(" \t\n\r") != ""
+
+
 def _lone_surrogate(text: str) -> int | None:
     """The index of the first lone surrogate in ``text``, or None. JSON's ``\\ud800`` escapes can
     make one; a pair written as two escapes is joined into one character by the JSON reader."""
@@ -89,6 +94,16 @@ def validate_pack(pack, *, allow_unreviewed: bool = False) -> list[str]:
     tool = pack.get("tool")
     if not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or not isinstance(tool.get("version"), str):
         problems.append(f"`tool` must hold the `name` and `version` of the tool that built the pack. {_REBUILD}")
+    if "work" in pack:  # optional: packs built before 2 December 2026 have none
+        work = pack["work"]
+        if not (
+            isinstance(work, dict) and _named(work.get("title"))
+            and isinstance(work.get("authors"), list) and all(_named(a) for a in work["authors"])
+        ):
+            problems.append(
+                f"`work` must hold the work's `title` (a string that is not empty) and its `authors` (a list of "
+                f"names). {_REBUILD}"
+            )
 
     durations = _check_recording(pack.get("recording"), problems)
     sentence_count, included = _check_text(pack.get("text"), problems)

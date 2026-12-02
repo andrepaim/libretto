@@ -117,6 +117,12 @@ class PackReaderTest {
     }
 
     @Test
+    fun theWorkIsNamedAndAnOlderPackWithoutItIsStillRead() {
+        assertEquals(Work("Alice’s Adventures in Wonderland", listOf("Lewis Carroll")), Fixtures.validPack().work)
+        assertNull(Fixtures.validPack("valid-without-work").work)
+    }
+
+    @Test
     fun theFieldsFormatsListsAreInTheModel() {
         val p = Fixtures.validPack()
         assertEquals(11L, p.text.gutenbergId)

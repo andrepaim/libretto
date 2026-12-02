@@ -16,9 +16,14 @@ class Pack internal constructor(
     val text: PackText,
     val timing: Timing,
     val review: Review,
+    /** The work the recording reads, or null in a pack built before the format named it. */
+    val work: Work? = null,
 )
 
 data class Tool(val name: String, val version: String)
+
+/** The work a pack names (formats.md section 5, `work`): LibriVox's title and the authors' names. */
+data class Work(val title: String, val authors: List<String>)
 
 /** One edition version, as the position rules name it: the text checksum and the importer version. */
 data class EditionVersion(val textSha256: String, val importer: String)

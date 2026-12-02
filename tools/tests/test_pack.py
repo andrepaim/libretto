@@ -3,8 +3,9 @@ import json
 
 import pytest
 
-from libretto_tools import pack
-from libretto_tools.pack import PackError, build_pack, validate_pack
+import support_catalog
+from libretto_tools import catalog, pack
+from libretto_tools.pack import PackError, build_pack, validate_pack, work_of
 
 from support_score import (
     chaptered_edition,
@@ -494,6 +495,20 @@ def test_every_problem_is_reported_not_just_the_first(good):
 # --- command line --------------------------------------------------------------------------
 
 
+def write_catalog(monkeypatch, date="2026-11-30", books=None):
+    """A catalog copy (formats.md section 8) in $LIBRETTO_DATA naming recording 42, made through the
+    catalog tool itself from invented answers."""
+    monkeypatch.setattr(catalog.time, "sleep", lambda s: None)
+    books = books if books is not None else [
+        support_catalog.book(41, "Another Book"),
+        support_catalog.book(42, "The Test Book (Version 2)", authors=[("Ann", "Author", "", ""), ("Bo", "Writer", "", "")]),
+    ]
+    items = [{"identifier": b["url_iarchive"].rsplit("/", 1)[1], "downloads": 10} for b in books]
+    http = support_catalog.CatalogHttp(books, items=items, scrape_count=100)
+    catalog.copy_librivox(date, http=http, page_size=100)
+    catalog.copy_downloads(date, http=http)
+
+
 @pytest.fixture
 def data(tmp_path, monkeypatch, inputs):
     edition, recording, timing = inputs
@@ -501,6 +516,7 @@ def data(tmp_path, monkeypatch, inputs):
     write_json(tmp_path / "texts/999/edition.json", edition)
     write_json(tmp_path / "recordings/42/recording.json", recording)
     write_json(tmp_path / "recordings/42/timing/c-test.json", timing)
+    write_catalog(monkeypatch)
     return tmp_path
 
 
@@ -524,7 +540,27 @@ def test_cli_build_writes_the_pack_and_validate_accepts_it(data, capsys):
     written = json.loads(out.read_text())
     assert [len(f["skips"]) for f in written["timing"]["files"]] == [1, 1, 0]
     assert written["review"]["minutes"] == 3 and written["review"]["checklist"] == "1"
+    # The work, from recording.json's title and the catalog copy's authors.
+    assert written["work"] == {"title": "Test", "authors": ["Ann Author", "Bo Writer"]}
     assert pack.main(["validate", str(out)]) == 0
+
+
+def test_cli_build_without_the_recording_in_the_catalog_is_refused(data, monkeypatch, capsys):
+    write_catalog(monkeypatch, date="2026-12-01", books=[support_catalog.book(41, "Another Book")])
+    write_record(data)
+    assert pack.main(["build", "42", "--timing", "c-test", "--review"]) == 1
+    err = capsys.readouterr().err
+    assert "catalog copy 2026-12-01" in err and "--catalog" in err
+    # An older copy that names it can be chosen.
+    assert pack.main(["build", "42", "--timing", "c-test", "--review", "--catalog", "2026-11-30"]) == 0
+
+
+def test_cli_force_without_a_catalog_record_builds_a_pack_without_its_work(data, monkeypatch, capsys):
+    write_catalog(monkeypatch, date="2026-12-01", books=[support_catalog.book(41, "Another Book")])
+    assert pack.main(["build", "42", "--timing", "c-test", "--force"]) == 0
+    written = json.loads((data / "recordings/42/pack/42.edition-pack.json").read_text())
+    assert "work" not in written
+    assert "catalog" in capsys.readouterr().out
 
 
 def test_cli_build_refuses_with_a_message_and_nonzero_exit(data, capsys):
@@ -574,6 +610,36 @@ def test_cli_validate_reports_unreadable_json(data, capsys):
     path.write_text("{not json")
     assert pack.main(["validate", str(path)]) == 1
     assert "JSON" in capsys.readouterr().out
+
+
+def test_the_work_is_the_recordings_title_without_its_version_and_the_catalogs_authors():
+    record = catalog.normalise(support_catalog.book(16158, "Crocodile (Version 2)", author=("Fyodor", " Dostoyevsky ", "", "")))
+    assert work_of({"title": "Crocodile (Version 2)"}, record) == {"title": "Crocodile", "authors": ["Fyodor Dostoyevsky"]}
+    assert work_of({"title": "Alice's Adventures in Wonderland (version 2)"}, record)["title"] == "Alice's Adventures in Wonderland"
+    # Only LibriVox's own marker goes; other brackets are part of the title.
+    assert work_of({"title": "Poems (Selection)"}, record)["title"] == "Poems (Selection)"
+    # Without a title in recording.json, the catalog's.
+    assert work_of({}, record)["title"] == "Crocodile"
+    # An author with one name only.
+    one = catalog.normalise(support_catalog.book(5, "Beowulf", author=("", "Anonymous", "", "")))
+    assert work_of({"title": "Beowulf"}, one)["authors"] == ["Anonymous"]
+
+
+def test_the_work_goes_into_the_pack_and_a_pack_without_it_is_still_valid(inputs):
+    work = {"title": "The Test Book", "authors": ["Ann Author"]}
+    result = build(inputs, work=work)
+    assert result["work"] == work
+    assert validate_pack(result) == []
+    assert "work" not in build(inputs)
+
+
+@pytest.mark.parametrize("work", [
+    "The Test Book", {"authors": ["Ann Author"]}, {"title": "", "authors": []}, {"title": "T", "authors": "Ann"},
+    {"title": "T", "authors": [""]}, {"title": "T", "authors": [5]}, None,
+])
+def test_a_work_without_a_title_or_a_list_of_authors_is_refused(good, work):
+    good["work"] = work
+    refused(good, "`work` must hold")
 
 
 def test_cli_validate_refuses_nan_as_the_app_does(data, good, capsys):

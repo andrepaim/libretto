@@ -11,6 +11,50 @@
   "allow_unreviewed": false,
   "problems": []
  },
+ "valid-without-work": {
+  "allow_unreviewed": false,
+  "problems": []
+ },
+ "valid-work-without-authors": {
+  "allow_unreviewed": false,
+  "problems": []
+ },
+ "work-not-an-object": {
+  "allow_unreviewed": false,
+  "problems": [
+   "work"
+  ]
+ },
+ "work-title-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "work"
+  ]
+ },
+ "work-title-blank": {
+  "allow_unreviewed": false,
+  "problems": [
+   "work"
+  ]
+ },
+ "work-authors-a-string": {
+  "allow_unreviewed": false,
+  "problems": [
+   "work"
+  ]
+ },
+ "work-author-empty": {
+  "allow_unreviewed": false,
+  "problems": [
+   "work"
+  ]
+ },
+ "work-null": {
+  "allow_unreviewed": false,
+  "problems": [
+   "work"
+  ]
+ },
  "valid-restored-listed": {
   "allow_unreviewed": false,
   "problems": []

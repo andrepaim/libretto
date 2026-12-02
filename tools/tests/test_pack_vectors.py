@@ -96,6 +96,7 @@ CODES = [
     ("record_sha256", r"^`review\.record_sha256` is "),
     ("refused_skips", r"^`review\.refused_skips` "),
     ("restored", r"^`review\.restored` "),
+    ("work", r"^`work` must hold "),
 ]
 
 

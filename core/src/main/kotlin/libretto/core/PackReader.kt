@@ -197,7 +197,7 @@ internal class Document {
             r.beginObject()
             while (r.hasNext()) {
                 when (val name = r.nextName()) {
-                    "format", "version", "tool", "recording", "review" -> d.top[name] = r.readValue()
+                    "format", "version", "tool", "recording", "review", "work" -> d.top[name] = r.readValue()
                     "text" -> d.text = readText(r)
                     "timing" -> d.timing = readTiming(r)
                     else -> r.skipValue()
@@ -303,6 +303,9 @@ private val SKIP_KINDS = listOf("notice", "closing", "other")
 private val BLOCK_KINDS = listOf("heading", "paragraph", "verse", "other")
 private val VERDICTS = listOf("accepted", "rejected")
 
+/** A string with something besides spaces, tabs and line breaks (the same test as the Python validator's). */
+private fun named(v: JsonValue?): Boolean = v.str()?.trim { it == ' ' || it == '\t' || it == '\n' || it == '\r' }?.isNotEmpty() == true
+
 /** The code unit of the first surrogate in [s] that is not half of a pair, or null. */
 internal fun loneSurrogate(s: String): Int? {
     var i = 0
@@ -355,6 +358,13 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
         val tool = top["tool"] as? JsonValue.Obj
         if (tool == null || tool["name"] !is JsonValue.Str || tool["version"] !is JsonValue.Str) {
             p("tool", "`tool` must hold the `name` and `version` of the tool that built the pack. $REBUILD")
+        }
+        if ("work" in top) { // optional: packs built before 2 December 2026 have none
+            val work = top["work"] as? JsonValue.Obj
+            val authors = (work?.get("authors") as? JsonValue.Arr)?.items
+            if (work == null || !named(work["title"]) || authors == null || !authors.all { named(it) }) {
+                p("work", "`work` must hold the work's `title` (a string that is not empty) and its `authors` (a list of names). $REBUILD")
+            }
         }
         val durations = checkRecording(top["recording"])
         val (count, included) = checkText(d.text)
@@ -792,6 +802,9 @@ internal class Builder(private val d: Document) {
                 text = text(d.text!!),
                 timing = timing(d.timing!!),
                 review = review(top["review"] as JsonValue.Obj),
+                work = (top["work"] as? JsonValue.Obj)?.let { w ->
+                    Work(w["title"].str()!!, (w["authors"] as JsonValue.Arr).items.map { it.str()!! })
+                },
             ),
         )
     }

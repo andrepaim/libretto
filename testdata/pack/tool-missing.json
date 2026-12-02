@@ -1,6 +1,12 @@
 {
  "format": 1,
  "version": 1,
+ "work": {
+  "title": "Alice’s Adventures in Wonderland",
+  "authors": [
+   "Lewis Carroll"
+  ]
+ },
  "recording": {
   "librivox_id": 9001,
   "ia_identifier": "alice_fixture_librivox",

@@ -136,7 +136,8 @@ def base() -> dict:
                for name, (_, _, skips) in TIMING_FILES.items() for a, b, k in skips]
     record = {"verdict": "accepted", "record_sha256": "d" * 64, "refused_skips": refused}
     pack = build_pack(edition, RECORDING, make_timing(edition), reviewed=True, checklist="1", minutes=3.5,
-                      confirmed_skips=confirmed, reviewed_at="2026-12-01T12:00:00+00:00", review_extra=record)
+                      confirmed_skips=confirmed, reviewed_at="2026-12-01T12:00:00+00:00", review_extra=record,
+                      work={"title": "Alice’s Adventures in Wonderland", "authors": ["Lewis Carroll"]})
     pack["tool"]["version"] = "0.1.0"
     return pack
 
@@ -180,6 +181,31 @@ def vectors():
         for key in ("start", "end", "included_sha256", "text", "blocks", "chapters", "sentences", "notices"):
             del t[key]
         t["included"] = False
+
+    # Packs built before 2 December 2026 name no work.
+    @v("valid-without-work", [])
+    def _(p): del p["work"]
+
+    @v("valid-work-without-authors", [])
+    def _(p): p["work"]["authors"] = []
+
+    @v("work-not-an-object", ["work"])
+    def _(p): p["work"] = "Alice’s Adventures in Wonderland"
+
+    @v("work-title-missing", ["work"])
+    def _(p): del p["work"]["title"]
+
+    @v("work-title-blank", ["work"])
+    def _(p): p["work"]["title"] = " "
+
+    @v("work-authors-a-string", ["work"])
+    def _(p): p["work"]["authors"] = "Lewis Carroll"
+
+    @v("work-author-empty", ["work"])
+    def _(p): p["work"]["authors"] = ["Lewis Carroll", ""]
+
+    @v("work-null", ["work"])
+    def _(p): p["work"] = None
 
     @v("valid-restored-listed", [])
     def _(p):
