@@ -299,13 +299,13 @@ class AppCompanionTest {
         app.companion.ask("What is on the bridge?").toList()
         advanceUntilIdle()
         assertEquals(1, app.companion.conversation.value.size)
-        val recaps = File(rig.companionDir, CompanionFiles.RECAPS).readText()
+        val recaps = File(rig.recordingDir, CompanionFiles.RECAPS).readText()
         app.companion.signOut()
         advanceUntilIdle()
         assertEquals(1, rig.account.signOuts)
         assertTrue(app.companion.conversation.value.isEmpty())
-        assertFalse(File(rig.companionDir, CompanionFiles.CONVERSATION).readText().contains("bridge"))
-        assertEquals(recaps, File(rig.companionDir, CompanionFiles.RECAPS).readText())
+        assertFalse(File(rig.recordingDir, CompanionFiles.CONVERSATION).readText().contains("bridge"))
+        assertEquals(recaps, File(rig.recordingDir, CompanionFiles.RECAPS).readText())
     }
 
     @Test fun manageUsageOpensOpenAIsPage() = runTest(dispatcher) {
@@ -354,9 +354,9 @@ class AppCompanionTest {
 
     @Test fun storedFilesThatCannotBeReadAreEmptyAndTheCompanionWorks() = runTest(dispatcher) {
         val rig = rig()
-        rig.companionDir.mkdirs()
-        File(rig.companionDir, CompanionFiles.RECAPS).writeText("not json")
-        File(rig.companionDir, CompanionFiles.CONVERSATION).writeText("{\"libretto_conversation\":7}")
+        rig.recordingDir.mkdirs()
+        File(rig.recordingDir, CompanionFiles.RECAPS).writeText("not json")
+        File(rig.recordingDir, CompanionFiles.CONVERSATION).writeText("{\"libretto_conversation\":7}")
         val app = rig.process()
         app.markPlace(lastOf("CHAPTER II."))
         assertTrue(app.companion.storySoFar().toList().last() is Answer.Done)

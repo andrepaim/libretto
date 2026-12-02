@@ -170,8 +170,8 @@ class CompanionCheckTest {
         first.kill()
 
         // On disk: recaps holding chapter IV's facts, and a turn holding chapter V's.
-        assertTrue(File(rig.companionDir, "recaps.json").readText().contains("draventhol"))
-        assertTrue(File(rig.companionDir, "conversation.json").readText().contains(late))
+        assertTrue(File(rig.recordingDir, "recaps.json").readText().contains("draventhol"))
+        assertTrue(File(rig.recordingDir, "conversation.json").readText().contains(late))
 
         // A restart: a new container and companion over the same files.
         val second = rig.process()
@@ -196,7 +196,7 @@ class CompanionCheckTest {
         everyFeature(rig, second, two, seen)
         // Every turn stays stored, each with its limit.
         advanceUntilIdle()
-        val stored = ConversationJson.decode(File(rig.companionDir, "conversation.json").readText()) as ConversationJson.Decoded.Ok
+        val stored = ConversationJson.decode(File(rig.recordingDir, "conversation.json").readText()) as ConversationJson.Decoded.Ok
         assertEquals(listOf(early, late, again, QUESTION), stored.turns.map { it.question })
         assertEquals(listOf(lastOf("CHAPTER I."), five, two, two), stored.turns.map { it.limit })
     }

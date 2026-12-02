@@ -122,6 +122,9 @@ class SaltRoadRig(
     var companionsMade = 0
     val companionDir get() = File(root, AppCompanion.DIR)
 
+    /** The book's own companion files: recaps and conversation are kept per recording. */
+    val recordingDir get() = File(companionDir, SaltRoadApp.installed.recording)
+
     /** The settings of the installation, kept across [process]es as the settings file is. */
     val settings = InMemorySettings()
     val positionFile get() = File(root, "position.json")
