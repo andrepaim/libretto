@@ -186,7 +186,9 @@
  },
  "timing": {
   "method": "C",
-  "config": "tiny-phone",
+  "config": {
+   "recognition": "tiny-phone"
+  },
   "files": [
    {
     "name": "lantern_01_example_64kb.mp3",

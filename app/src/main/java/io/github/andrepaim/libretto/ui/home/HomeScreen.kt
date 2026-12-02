@@ -31,6 +31,11 @@ import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.MiniPlayer
 import io.github.andrepaim.libretto.ui.Resume
+import io.github.andrepaim.libretto.ui.icon
+import io.github.andrepaim.libretto.ui.label
+import io.github.andrepaim.libretto.ui.listeningText
+import io.github.andrepaim.libretto.ui.placeLines
+import libretto.core.ResumeButton
 import io.github.andrepaim.libretto.ui.components.ActionButton
 import io.github.andrepaim.libretto.ui.components.ActionKind
 import io.github.andrepaim.libretto.ui.components.ActionRow
@@ -100,17 +105,27 @@ private fun ContinueCard(book: BookCard, readBy: String?, resume: Resume, onOpen
             Column(Modifier.weight(1f)) {
                 Text(book.title, style = MaterialTheme.typography.titleMedium)
                 if (readBy != null) Text(readBy, style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(top = 3.dp))
-                Text(
-                    stringResource(R.string.part_at, resume.partNumber, Format.clock(resume.positionMs)),
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-                if (resume.quote != null) Text(resume.quote, style = ReadingType.quote, modifier = Modifier.padding(top = 4.dp))
+                val bold = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                if (resume.onePlace) {
+                    // P1: one place, the part and time with the sentence's opening words.
+                    resume.listening?.let { Text(listeningText(it), style = bold, modifier = Modifier.padding(top = 3.dp)) }
+                    resume.reading?.quote?.let { Text(it, style = ReadingType.quote, modifier = Modifier.padding(top = 4.dp)) }
+                } else {
+                    // P2, P3: the leading place first.
+                    placeLines(resume).forEachIndexed { i, line ->
+                        Text(line, style = if (i == 0) bold else MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 3.dp))
+                    }
+                }
             }
         }
+        fun action(b: ResumeButton) = if (b == ResumeButton.CONTINUE_READING) onRead else onResume
         ActionRow(Modifier.padding(top = 12.dp)) { m ->
-            ActionButton(stringResource(R.string.resume), R.drawable.ic_play, ActionKind.Filled, onResume, m)
-            ActionButton(stringResource(R.string.read), R.drawable.ic_book, ActionKind.Neutral, onRead, m)
+            ActionButton(stringResource(resume.main.label()), resume.main.icon(), ActionKind.Filled, action(resume.main), m)
+            val second = resume.second
+            when {
+                second != null -> ActionButton(stringResource(second.label()), second.icon(), ActionKind.Neutral, action(second), m)
+                resume.onePlace -> ActionButton(stringResource(R.string.read), R.drawable.ic_book, ActionKind.Neutral, onRead, m)
+            }
         }
     }
 }

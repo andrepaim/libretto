@@ -1,13 +1,10 @@
 package io.github.andrepaim.libretto.fake
 
 import io.github.andrepaim.libretto.data.AudioFile
-import io.github.andrepaim.libretto.data.AudioPlace
-import io.github.andrepaim.libretto.data.Book
 import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.data.Downloads
 import io.github.andrepaim.libretto.data.Player
 import io.github.andrepaim.libretto.data.PlayerState
-import io.github.andrepaim.libretto.data.Position
 import io.github.andrepaim.libretto.data.PositionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -17,23 +14,27 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import libretto.core.AudioPlace
+import libretto.core.LocalFile
+import libretto.core.Position
 
 // Stand-ins for this build only. None of them touches the network, the audio or the disk.
 
 /**
  * A player that plays nothing. It keeps the state a real one would report (playing or paused,
- * file, position, speed) so that the screens can be built and tested; time does not advance.
+ * file, position, speed) so that the screens can be built and tested; time does not advance
+ * unless a test calls [advance].
  */
 class FakePlayer : Player {
     private val _state = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = _state.asStateFlow()
 
     override fun load(files: List<AudioFile>, start: AudioPlace?) {
-        val index = start?.fileIndex?.coerceIn(0, (files.size - 1).coerceAtLeast(0)) ?: 0
+        val index = start?.file?.coerceIn(0, (files.size - 1).coerceAtLeast(0)) ?: 0
         _state.value = PlayerState(
             loaded = files.isNotEmpty(),
             fileIndex = index,
-            positionMs = (start?.positionMs ?: 0).coerceIn(0, files.getOrNull(index)?.durationMs ?: 0),
+            positionMs = (start?.ms ?: 0).coerceIn(0, files.getOrNull(index)?.durationMs ?: 0),
             fileDurationsMs = files.map { it.durationMs },
             speed = _state.value.speed,
         )
@@ -48,12 +49,21 @@ class FakePlayer : Player {
     }
     override fun skipToFile(fileIndex: Int) = seekTo(fileIndex, 0)
     override fun setSpeed(speed: Float) = _state.update { it.copy(speed = speed) }
+
+    /** For tests: [ms] of playback pass, as a real player would report them, going on to the next part at the end of one. */
+    fun advance(ms: Long) = _state.update {
+        if (!it.isPlaying) return@update it
+        val end = it.fileDurationMs
+        if (it.positionMs + ms < end || it.fileIndex == it.fileDurationsMs.lastIndex) it.copy(positionMs = (it.positionMs + ms).coerceAtMost(end))
+        else it.copy(fileIndex = it.fileIndex + 1, positionMs = it.positionMs + ms - end)
+    }
 }
 
 /** A position kept in memory: lost when the process ends. */
 class InMemoryPositionStore(initial: Position? = null) : PositionStore {
     private val _position = MutableStateFlow(initial)
     override val position: StateFlow<Position?> = _position.asStateFlow()
+    override val loaded: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
     override suspend fun save(position: Position) {
         _position.value = position
     }
@@ -61,7 +71,8 @@ class InMemoryPositionStore(initial: Position? = null) : PositionStore {
 
 /**
  * Pretends to download the book, one file per [stepMs] in [chunks] steps each, so that the book
- * page's three download states can be seen. It writes nothing.
+ * page's three download states can be seen. It writes nothing, so nothing is ever on the phone
+ * ([onPhone] stays empty) and no file is linked: read-along waits for the real download (P21).
  */
 class SimulatedDownloads(
     private val scope: CoroutineScope,
@@ -71,16 +82,17 @@ class SimulatedDownloads(
 ) : Downloads {
     private val _state = MutableStateFlow(initial)
     override val state: StateFlow<DownloadState> = _state.asStateFlow()
+    override val onPhone: StateFlow<List<LocalFile?>> = MutableStateFlow<List<LocalFile?>>(emptyList()).asStateFlow()
     private var job: Job? = null
 
-    override fun start(book: Book) {
+    override fun start(files: List<AudioFile>) {
         if (job?.isActive == true || _state.value == DownloadState.Downloaded) return
         job = scope.launch {
-            val total = book.sizeBytes
+            val total = files.sumOf { it.sizeBytes }
             var done = 0L
-            book.files.forEachIndexed { index, file ->
+            files.forEachIndexed { index, file ->
                 for (chunk in 1..chunks) {
-                    _state.value = DownloadState.Downloading(index, book.files.size, done + file.sizeBytes * (chunk - 1) / chunks, total)
+                    _state.value = DownloadState.Downloading(index, files.size, done + file.sizeBytes * (chunk - 1) / chunks, total)
                     delay(stepMs)
                 }
                 done += file.sizeBytes

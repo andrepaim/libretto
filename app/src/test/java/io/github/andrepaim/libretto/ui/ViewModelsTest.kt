@@ -1,17 +1,13 @@
 package io.github.andrepaim.libretto.ui
 
 import io.github.andrepaim.libretto.data.AudioFile
-import io.github.andrepaim.libretto.data.AudioPlace
-import io.github.andrepaim.libretto.data.Book
+import io.github.andrepaim.libretto.data.BookInfo
 import io.github.andrepaim.libretto.data.BookRepository
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.ChapterTitle
 import io.github.andrepaim.libretto.data.DownloadState
-import io.github.andrepaim.libretto.data.PlaceKind
-import io.github.andrepaim.libretto.data.Position
 import io.github.andrepaim.libretto.data.ReadAlong
-import io.github.andrepaim.libretto.data.SetBy
-import io.github.andrepaim.libretto.data.TextPlace
+import io.github.andrepaim.libretto.data.RulesBook
 import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
 import io.github.andrepaim.libretto.ui.book.BookUiState
@@ -37,6 +33,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import libretto.core.AudioPlace
+import libretto.core.EditionVersion
+import libretto.core.LastSet
+import libretto.core.Position
+import libretto.core.Quote
+import libretto.core.ResumeButton
+import libretto.core.SetBy
+import libretto.core.TextPlace
+import libretto.core.Which
 
 /** The screens' view models, fed by the fakes the next step replaces. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -44,14 +49,15 @@ class ViewModelsTest {
     private class Books(initial: BookState = BookState.Loading) : BookRepository {
         override val book = MutableStateFlow(initial)
         override val download = MutableStateFlow<DownloadState>(DownloadState.NotDownloaded)
+        override val rulesBook = MutableStateFlow<RulesBook?>(null)
         var downloadsStarted = 0
         override fun startDownload() {
             downloadsStarted++
         }
     }
 
-    private val book = Book(
-        librivoxId = 11117,
+    private val book = BookInfo(
+        librivoxId = "11117",
         title = "The Crocodile",
         author = "Fyodor Dostoevsky",
         readers = listOf("Reader A"),
@@ -64,11 +70,10 @@ class ViewModelsTest {
     )
 
     private val place = Position(
-        audio = AudioPlace(fileIndex = 0, fileSha1 = "a".repeat(40), positionMs = 101_000),
-        text = TextPlace("c".repeat(64), "0.3.0", 12, "“A capital idea!” he said…"),
-        lastSet = PlaceKind.AUDIO,
-        setBy = SetBy.LISTENING,
-        setAtMillis = 0,
+        recording = "11117",
+        audio = AudioPlace("11117", file = 0, sha1 = "a".repeat(40), ms = 101_000),
+        text = TextPlace(EditionVersion("c".repeat(64), "0.3.0"), 12, Quote("", "‘A capital idea!’ he said", ""), null),
+        lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0),
     )
 
     private lateinit var books: Books
@@ -119,9 +124,100 @@ class ViewModelsTest {
     @Test fun homeWithAPlaceShowsTheContinueCardAndTheMiniPlayer() {
         ready(place)
         val state = HomeViewModel(books, player, positions).state.value as HomeUiState.Ready
-        assertEquals(Resume(partNumber = 1, positionMs = 101_000, quote = "“A capital idea!” he said…"), state.resume)
+        // This made-up book has no timing map, so the two places cannot be one (P2): listening leads.
+        assertEquals(
+            Resume(
+                listening = Listening(partNumber = 1, positionMs = 101_000), reading = Reading(null, "“‘A capital idea!’ he said…”"),
+                onePlace = false, leader = Which.AUDIO, main = ResumeButton.CONTINUE_LISTENING, second = ResumeButton.CONTINUE_READING,
+            ),
+            state.resume,
+        )
         assertEquals("Read by Reader A", state.readBy)
         assertEquals(MiniPlayer(partNumber = 1, isPlaying = false, progress = 101_000f / 1_947_000f), state.mini)
+    }
+
+    // The Continue card follows PositionRules.resumeView (position-rules.md P1 to P3).
+
+    /** The tiny pack of the tests, installed, with [onPhone] files downloaded and checked. */
+    private fun installed(onPhone: Int): Pair<BookInfo, RulesBook> {
+        val folder = java.io.File(requireNotNull(javaClass.classLoader!!.getResource("pack")).toURI())
+        val files = object : io.github.andrepaim.libretto.data.PackFiles {
+            override fun list() = folder.list()!!.toList()
+            override fun read(name: String) = java.io.File(folder, name).takeIf { it.isFile }?.readText()
+        }
+        val ready = io.github.andrepaim.libretto.data.BundledPack.load(files) as BookState.Ready
+        val book = ready.installed!!
+        val local = book.files.take(onPhone).map { libretto.core.LocalFile(it.sha1, it.sizeBytes) }
+        return ready.book to book.rules(local)
+    }
+
+    private fun homeWith(info: BookInfo, rules: RulesBook?, position: Position?): HomeUiState.Ready {
+        positions = InMemoryPositionStore(position)
+        books.book.value = BookState.Ready(info)
+        books.rulesBook.value = rules
+        player.load(info.files, position?.audio)
+        return HomeViewModel(books, player, positions).state.value as HomeUiState.Ready
+    }
+
+    private fun lantern(ms: Long, sentence: Int, rules: RulesBook) = Position(
+        recording = "90001",
+        audio = AudioPlace("90001", 0, rules.sha1Of(0)!!, ms),
+        text = rules.edition!!.place(sentence),
+        lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0),
+    )
+
+    @Test fun withTheFileLinkedTheContinueCardShowsOnePlace() {
+        // P1: the audio place is in a linked file, the text place is text(a): one line, Resume and Read.
+        val (info, rules) = installed(onPhone = 2)
+        val resume = homeWith(info, rules, lantern(45_000, 4, rules)).resume!!
+        assertTrue(resume.onePlace)
+        assertEquals(Listening(1, 45_000), resume.listening)
+        assertEquals(Reading("I", "“Each evening it burned a little brighter…”"), resume.reading)
+        assertEquals(ResumeButton.RESUME, resume.main)
+        assertNull(resume.second)
+    }
+
+    @Test fun beforeTheFileIsDownloadedTheTwoPlacesAreShownApart() {
+        // P2: the same Position, but the file is not on the phone, so the places cannot be converted.
+        val (info, rules) = installed(onPhone = 0)
+        val resume = homeWith(info, rules, lantern(45_000, 4, rules)).resume!!
+        assertFalse(resume.onePlace)
+        assertEquals(Which.AUDIO, resume.leader)
+        assertEquals(ResumeButton.CONTINUE_LISTENING to ResumeButton.CONTINUE_READING, resume.main to resume.second)
+    }
+
+    @Test fun theTextPlaceLeadsWhenItWasSetLast() {
+        val (info, rules) = installed(onPhone = 0)
+        val read = lantern(45_000, 4, rules).copy(lastSet = LastSet(Which.TEXT, SetBy.READING, 0))
+        val resume = homeWith(info, rules, read).resume!!
+        assertEquals(Which.TEXT, resume.leader)
+        assertEquals(ResumeButton.CONTINUE_READING to ResumeButton.CONTINUE_LISTENING, resume.main to resume.second)
+    }
+
+    @Test fun onlyAnAudioPlaceOrOnlyATextPlaceGivesOneButton() {
+        // P3.
+        val (info, rules) = installed(onPhone = 0)
+        val listened = homeWith(info, rules, lantern(45_000, 4, rules).copy(text = null)).resume!!
+        assertEquals(Listening(1, 45_000), listened.listening)
+        assertNull(listened.reading)
+        assertEquals(ResumeButton.CONTINUE_LISTENING to null, listened.main to listened.second)
+        val read = homeWith(info, rules, lantern(45_000, 4, rules).copy(audio = null)).resume!!
+        assertNull(read.listening)
+        assertEquals(ResumeButton.CONTINUE_READING to null, read.main to read.second)
+    }
+
+    @Test fun theBookPageShowsThePlaceTheRulesGive() {
+        val (info, rules) = installed(onPhone = 2)
+        positions = InMemoryPositionStore(lantern(45_000, 4, rules))
+        books.book.value = BookState.Ready(info)
+        books.rulesBook.value = rules
+        books.download.value = DownloadState.Downloaded
+        val state = BookViewModel(books, player, positions).state.value as BookUiState.Ready
+        assertTrue(state.resume!!.onePlace)
+        assertEquals(PrimaryAction.RESUME, state.primary)
+        // Only a text place: there is nothing to resume listening from, so the page offers Play.
+        positions = InMemoryPositionStore(lantern(45_000, 4, rules).copy(audio = null))
+        assertEquals(PrimaryAction.PLAY, (BookViewModel(books, player, positions).state.value as BookUiState.Ready).primary)
     }
 
     @Test fun homeResumePlays() {
@@ -167,7 +263,7 @@ class ViewModelsTest {
         books.download.value = DownloadState.Downloaded
         val state = BookViewModel(books, player, positions).state.value as BookUiState.Ready
         assertEquals(PrimaryAction.RESUME, state.primary)
-        assertEquals(1, state.resume?.partNumber)
+        assertEquals(1, state.resume?.listening?.partNumber)
     }
 
     @Test fun aFailedDownloadOffersTheDownloadAgain() {

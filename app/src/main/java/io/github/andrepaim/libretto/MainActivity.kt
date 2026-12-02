@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import io.github.andrepaim.libretto.ui.LibrettoApp
+import libretto.core.SaveReason
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -13,5 +14,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val container = appContainer
         setContent { LibrettoApp(container) }
+    }
+
+    /** position-rules.md P4: the Position is saved when the app goes to the background. */
+    override fun onStop() {
+        super.onStop()
+        appContainer.savePoints.save(SaveReason.BACKGROUND)
     }
 }

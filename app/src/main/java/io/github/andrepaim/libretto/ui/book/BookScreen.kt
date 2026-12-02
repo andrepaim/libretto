@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.ui.Format
+import io.github.andrepaim.libretto.ui.listeningText
+import io.github.andrepaim.libretto.ui.placeLines
 import io.github.andrepaim.libretto.ui.components.ActionButton
 import io.github.andrepaim.libretto.ui.components.ActionKind
 import io.github.andrepaim.libretto.ui.components.ActionRow
@@ -56,13 +58,14 @@ fun BookScreen(state: BookUiState, onBack: () -> Unit, onPrimary: () -> Unit, on
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             item { Hero(state) }
             if (state.resume != null) item {
+                val resume = state.resume
+                // P1: "Part 1 · 1:41 · “…”"; P2 and P3: each place, the leading one first.
+                val lines = if (resume.onePlace) listOfNotNull(resume.listening?.let { listeningText(it) }, resume.reading?.quote) else placeLines(resume)
                 Text(
                     buildAnnotatedString {
                         append(stringResource(R.string.your_place) + " ")
-                        withStyle(SpanStyle(color = c.text, fontWeight = FontWeight.SemiBold)) {
-                            append(stringResource(R.string.part_at, state.resume.partNumber, Format.clock(state.resume.positionMs)))
-                        }
-                        if (state.resume.quote != null) append(" · " + state.resume.quote)
+                        withStyle(SpanStyle(color = c.text, fontWeight = FontWeight.SemiBold)) { append(lines.firstOrNull() ?: "") }
+                        for (line in lines.drop(1)) append(" · $line")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = c.muted,
