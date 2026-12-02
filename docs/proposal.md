@@ -1,6 +1,6 @@
 # Libretto: proposal and plan
 
-Status: proposal, revision 3, 30 November 2026. On 1 December 2026 the owner ended Phase 0 without running its test (what it did and did not show is under [Phase 0](#phase-0-feasibility-medium-to-large) in section 11) and approved the Phase 1 design. Phase 2's build, alpha 1, went onto the owner's phone on 2 December 2026. The owner started Phase 3, the AI companion, the same day, with the rest of the Phase 2 check running alongside it.
+Status: proposal, revision 3, 30 November 2026. On 1 December 2026 the owner ended Phase 0 without running its test (what it did and did not show is under [Phase 0](#phase-0-feasibility-medium-to-large) in section 11) and approved the Phase 1 design. Phase 2's build, alpha 1, went onto the owner's phone on 2 December 2026. The owner started Phase 3, the AI companion, the same day, with the rest of the Phase 2 check running alongside it. Phase 3's build, alpha 2, went onto the phone that evening, and the owner started Phase 4, the catalog and full player.
 
 This revision follows three rounds of review against the DistillPod code (commit `8b204f7`, version 0.39.0-alpha.1) and the speech library it pins (whisper.cpp `482279b`). What changed is listed in [appendix B](#appendix-b-what-changed-since-the-first-version). The owner's first decisions, made the same day, are recorded in [section 12](#12-decisions-for-the-owner).
 
@@ -604,6 +604,14 @@ Not done: the measurement on three famous books of how often the model reveals l
 
 **Check:** alpha 3. A book without read-along can be found, played over several days and finished. Tested and written down: search answers within a time limit set at the start of the phase, on the S22, including names with accents; an interrupted download resumes; the app reopens offline with its shelf and positions; a failed catalog refresh changes nothing.
 
+**Readings taken at the start (2 December 2026), where the owner gave no answer; each can be overruled.**
+
+- The label "Transcript" is shown only for a recording that has a transcript. Nothing makes transcripts yet, and making them is not part of this phase.
+- No diagnostics are built in.
+- Cancel during a download keeps the parts already downloaded and checked. "Not now" on the companion's consent is remembered until the person asks for the companion again.
+- The measurement that decides the catalog's shape is made on a desktop and on the emulator first. The figures for the S22 are taken when the owner allows a run on the phone, and the shape is confirmed then.
+- The scheduled job that publishes the catalog is written last, after the rights rule is decided. Until then alpha 3 carries its catalog inside the build, as alpha 1 carried its book.
+
 ### Phase 5: Reading and the prepared set (medium)
 
 - Reading by eye for any recording with a usable text, imported on the phone by the shared importer. The label "Text available" appears with this.
@@ -681,6 +689,7 @@ The decisions are grouped by when they are needed.
 | ChatGPT plan use in Libretto | The same approach as DistillPod: the documented sign-in for open-source apps, with listening and reading independent of it. OpenAI has not been asked whether a phone app is covered |
 | The small faults found in alpha 1 | Fix them at the start of Phase 3 |
 | Title and author as the LibriVox catalog gives them, or as the title page does | No preference. They stay as the catalog gives them |
+| Start Phase 4 | Yes, after alpha 2 on the phone ("Tested all features, all worked well"). The rights rule is not decided yet, so nothing is published at a public address: the catalog is built and used locally and comes with the build |
 
 **Only if the Phase 0 test is run later, before the test books are opened**
 
