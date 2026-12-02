@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
  * [Answer.Failed] or [Answer.PastYourPlace]. The limit an answer stops at is [CompanionState.limit]
  * at the moment of the call; the screens name it above the answer.
  */
-interface Companion {
+interface ReadingCompanion {
     val state: StateFlow<CompanionState>
 
     /**

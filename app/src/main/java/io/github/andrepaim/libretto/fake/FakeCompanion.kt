@@ -4,7 +4,7 @@ import io.github.andrepaim.libretto.companion.AccountState
 import io.github.andrepaim.libretto.companion.Answer
 import io.github.andrepaim.libretto.companion.AnswerRef
 import io.github.andrepaim.libretto.companion.AnswerReport
-import io.github.andrepaim.libretto.companion.Companion
+import io.github.andrepaim.libretto.companion.ReadingCompanion
 import io.github.andrepaim.libretto.companion.CompanionState
 import io.github.andrepaim.libretto.companion.Exchange
 import io.github.andrepaim.libretto.companion.Limit
@@ -43,7 +43,7 @@ class FakeCompanion(
     signedIn: Boolean = false,
     private val bookTitle: String? = null,
     private val stepMs: Long = 60,
-) : Companion {
+) : ReadingCompanion {
 
     /** What the fake answers and how its requests and sign-in end. Change it at any time. */
     class Script {
