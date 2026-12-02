@@ -7,6 +7,7 @@ import libretto.core.LocalFile
 import libretto.core.Pack
 import libretto.core.PackFit
 import libretto.core.Timeline
+import io.github.andrepaim.libretto.download.RecordingList
 
 /** core's [libretto.core.Book] under the name the app uses for it: the context the position rules decide in. */
 typealias RulesBook = libretto.core.Book
@@ -18,7 +19,8 @@ typealias RulesBook = libretto.core.Book
  *
  * For the download: [files] lists the recording's audio files in listening order, each with the
  * address LibriVox gives (from the bundled `recording.json`), its size and the SHA-1 the timings
- * were made from. A file counts as linked (position-rules.md, "Linked file") only once the bytes on
+ * were made from; [list] is that `recording.json` as read once at install, which the download
+ * fits the pack to before any request (or [listProblem] says why there is none). A file counts as linked (position-rules.md, "Linked file") only once the bytes on
  * the phone have that checksum; [fit] and [linked] say which do, given what is on the phone.
  *
  * For playback and the rules: [rules] is core's [RulesBook] for what is on the phone now, which
@@ -33,6 +35,10 @@ class InstalledBook(
     val edition: EditionText?,
     /** What the screens show: title, author, readers, the files with their addresses, chapters. */
     val info: BookInfo,
+    /** The bundled `recording.json`, read and checked; null when the build has none or it cannot be used. */
+    val list: RecordingList? = null,
+    /** Why [list] is null, in the parser's words; null when there was no `recording.json` at all. */
+    val listProblem: String? = null,
 ) {
     /** The LibriVox id, as core has it. */
     val recording: String get() = pack.recording.librivoxId

@@ -112,9 +112,26 @@ class BundledPackTest {
         assertTrue(why, why.contains("lantern_01_example_64kb.mp3") && why.endsWith(" And 1 more problem."))
     }
 
-    @Test fun aDamagedRecordingJsonIsIgnored() {
-        val book = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack, "recording.json" to "{ not json"))).book
-        assertEquals(emptyList<String>(), book.readers)
+    @Test fun aDamagedRecordingJsonIsIgnoredForTheScreensAndSaysWhyItCannotBeDownloadedFrom() {
+        val state = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack, "recording.json" to "{ not json")))
+        assertEquals(emptyList<String>(), state.book.readers)
+        assertNull(state.installed!!.list)
+        val source = io.github.andrepaim.libretto.download.RecordingSource.of(state.installed) as io.github.andrepaim.libretto.download.RecordingSource.Unavailable
+        val problem = source.problem as io.github.andrepaim.libretto.data.DownloadProblem.NoList
+        assertTrue(problem.detail!!, problem.detail!!.contains("not JSON"))
+        // Without recording.json at all, it says there is none.
+        val none = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack))).installed
+        assertEquals(io.github.andrepaim.libretto.data.DownloadProblem.NoList(null), (io.github.andrepaim.libretto.download.RecordingSource.of(none) as io.github.andrepaim.libretto.download.RecordingSource.Unavailable).problem)
+    }
+
+    @Test fun theInstalledBookHoldsTheRecordingListTheDownloadUses() {
+        val installed = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack, "recording.json" to tinyRecording))).installed!!
+        val list = installed.list!!
+        assertEquals("90001", list.librivoxId)
+        assertEquals(listOf("\"5797-1\"", null), list.files.map { it.etag })
+        assertEquals(installed.files.map { it.url }, list.files.map { it.url })
+        val source = io.github.andrepaim.libretto.download.RecordingSource.of(installed) as io.github.andrepaim.libretto.download.RecordingSource.Ready
+        assertTrue(source.pack === installed.pack)
     }
 
     @Test fun twoPacksAreRefused() {
@@ -150,6 +167,9 @@ class BundledPackTest {
             val state = ready(BundledPack.load(assets("$id.edition-pack.json" to pack, "recording.json" to File(folder, "recording.json").readText())))
             assertEquals(id, state.installed!!.recording)
             assertTrue(state.book.files.all { it.url != null && it.title != null })
+            // The download's source is the same installed book, and its pack fits the listed audio.
+            val source = io.github.andrepaim.libretto.download.RecordingSource.of(state.installed) as io.github.andrepaim.libretto.download.RecordingSource.Ready
+            assertEquals(libretto.core.PackFit.Verdict.FITS, source.list.fit(source.pack).verdict)
             println("BundledPackTest: $id installs as '${state.book.title}' by ${state.book.author}, ${state.book.files.size} files")
         }
     }

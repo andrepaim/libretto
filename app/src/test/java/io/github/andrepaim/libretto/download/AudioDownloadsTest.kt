@@ -21,6 +21,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import libretto.core.PackFit
+import io.github.andrepaim.libretto.data.DownloadProblem
+import io.github.andrepaim.libretto.data.PartStatus
+import io.github.andrepaim.libretto.data.WaitReason
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
@@ -64,6 +67,7 @@ class AudioDownloadsTest {
     private fun downloads(
         source: RecordingSource = RecordingSource.Ready(pack, RecordingList.parse(listJson())),
         background: Background? = null,
+        changes: kotlinx.coroutines.flow.Flow<NetworkAccess?> = kotlinx.coroutines.flow.emptyFlow(),
     ): AudioDownloads {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
         return AudioDownloads(
@@ -74,6 +78,7 @@ class AudioDownloadsTest {
             answers = MobileDataAnswers(answersFile),
             scope = scope,
             background = background,
+            networkChanges = changes,
         )
     }
 
@@ -136,7 +141,10 @@ class AudioDownloadsTest {
         val after = next.settled()
         assertEquals(FileState.VERIFIED, after.files[0].state)
         assertEquals(FileState.PARTLY, after.files[1].state)
-        assertTrue(next.state.value is DownloadState.NotDownloaded)
+        // Some parts checked, the rest not: stopped part-way, by nothing the person must fix.
+        val partly = next.state.value as DownloadState.Partly
+        assertEquals(1 to 2, partly.filesDone to partly.fileCount)
+        assertEquals(null, partly.problem)
         next.start(book)
         next.await { it == DownloadState.Downloaded }
         val again = archive.requests.drop(before)
@@ -150,15 +158,19 @@ class AudioDownloadsTest {
         d.settled()
         d.start(book)
         val failed = d.await { it is DownloadState.Failed } as DownloadState.Failed
-        assertTrue(failed.reason, failed.reason.contains("not for this recording"))
+        assertEquals(
+            DownloadProblem.NotForThisRecording(listOf(PackFit.Reason.OTHER_RECORDING), "90001", "90002", 2, 2),
+            failed.problem,
+        )
+        assertFalse("trying again cannot help", failed.problem.retryable)
         assertTrue(archive.requests.isEmpty())
     }
 
     @Test
     fun `a build without the recording's file list says so`() {
-        val d = downloads(RecordingSource.Unavailable("This build has no list of the recording's audio files."))
+        val d = downloads(RecordingSource.Unavailable(io.github.andrepaim.libretto.data.DownloadProblem.NoList(null)))
         val failed = d.await { it is DownloadState.Failed } as DownloadState.Failed
-        assertTrue(failed.reason.contains("no list"))
+        assertEquals(io.github.andrepaim.libretto.data.DownloadProblem.NoList(null), failed.problem)
     }
 
     @Test
@@ -167,9 +179,13 @@ class AudioDownloadsTest {
         val d = downloads()
         d.settled()
         d.start(book)
-        val failed = d.await { it is DownloadState.Failed } as DownloadState.Failed
-        assertTrue(failed.reason, failed.reason.contains("Part 2"))
-        assertTrue(failed.reason, failed.reason.contains("not the audio"))
+        // P23: part 1 is checked and plays with read-along; part 2 is not the audio, and is named.
+        val partly = d.await { it is DownloadState.Partly } as DownloadState.Partly
+        assertEquals(1, partly.filesDone)
+        assertEquals(DownloadProblem.NotTheAudio(listOf(1), DownloadProblem.Mismatch.CHECKSUM), partly.problem)
+        assertFalse(partly.problem!!.retryable)
+        assertEquals(listOf(PartStatus.VERIFIED, PartStatus.NOT_THE_AUDIO), d.parts.value.map { it.status })
+        assertEquals(DownloadProblem.NotTheAudio(listOf(1), DownloadProblem.Mismatch.CHECKSUM), d.parts.value[1].problem)
         val detail = d.detail.value
         assertEquals(listOf(FileState.VERIFIED, FileState.NOT_THE_AUDIO), detail.files.map { it.state })
         assertTrue(detail.files[1].failure is DownloadFailure.NotTheAudio)
@@ -184,8 +200,9 @@ class AudioDownloadsTest {
         val d = downloads(RecordingSource.Ready(pack, list))
         d.settled()
         d.start(book)
-        val failed = d.await { it is DownloadState.Failed } as DownloadState.Failed
-        assertTrue(failed.reason, failed.reason.contains("Part 1"))
+        val partly = d.await { it is DownloadState.Partly } as DownloadState.Partly
+        assertEquals(DownloadProblem.ArchiveAnswered(listOf(0), 404), partly.problem)
+        assertFalse("a file gone from the archive does not come back", partly.problem!!.retryable)
         assertEquals(listOf(FileState.FAILED, FileState.VERIFIED), d.detail.value.files.map { it.state })
     }
 
@@ -195,8 +212,11 @@ class AudioDownloadsTest {
         val d = downloads()
         d.settled()
         d.start(book)
-        val failed = d.await { it is DownloadState.Failed } as DownloadState.Failed
-        assertTrue(failed.reason, failed.reason.contains("connection"))
+        // What arrived of part 1 is kept: stopped part-way, and trying again continues it.
+        val partly = d.await { it is DownloadState.Partly } as DownloadState.Partly
+        assertEquals(DownloadProblem.Connection(listOf(0)), partly.problem)
+        assertTrue(partly.problem!!.retryable)
+        assertTrue(partly.bytesDone > 0)
         assertFalse("the second file is not attempted", paths().contains("/b.mp3"))
         val part = d.detail.value.files[0]
         assertEquals(FileState.FAILED, part.state)
@@ -294,7 +314,7 @@ class AudioDownloadsTest {
         val d = downloads(background = runner)
         d.settled()
         assertTrue(runBlocking { withTimeout(10_000) { d.detail.first { it.queued } }.queued })
-        assertTrue(d.state.value is DownloadState.Downloading)
+        assertEquals(DownloadState.Waiting(WaitReason.STARTING, 0, 2, 0, (Fixtures.first.size + Fixtures.second.size).toLong()), d.state.value)
         d.start(book)
         assertTrue("already arranged: not scheduled again", runner.scheduled.isEmpty())
         runner.pending.value = false
@@ -309,6 +329,68 @@ class AudioDownloadsTest {
             assertEquals(RunOutcome.FAILED, runBlocking { d.run() })
         }
         assertTrue(archive.requests.isEmpty())
+    }
+
+    @Test
+    fun `until the files on the phone have been looked at the state is Checking, never NotDownloaded`() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+        val d = AudioDownloads(
+            source = { gate.await(); RecordingSource.Ready(pack, RecordingList.parse(listJson())) },
+            store = AudioStore(root), transfer = FileTransfer(LibrettoHttp.client("test"), sleep = {}),
+            network = { network }, answers = MobileDataAnswers(answersFile), scope = scope,
+        )
+        assertEquals(DownloadState.Checking, d.state.value)
+        gate.complete(Unit)
+        assertEquals(DownloadState.NotDownloaded, d.await { it != DownloadState.Checking })
+    }
+
+    @Test
+    fun `the mobile-data question, waiting for Wi-Fi and a blocked network reach the seam's state`() {
+        network = NetworkAccess(blocked = false, metered = true)
+        val runner = RecordingBackground()
+        val changes = kotlinx.coroutines.flow.MutableStateFlow<NetworkAccess?>(null)
+        val d = downloads(background = runner, changes = changes)
+        d.settled()
+        d.start(book)
+        val total = (Fixtures.first.size + Fixtures.second.size).toLong()
+        assertEquals(DownloadState.AskMobileData(total, 0, 2), d.state.value)
+        d.answerMobileData(allow = false)
+        assertEquals(DownloadState.Waiting(WaitReason.WIFI, 0, 2, 0, total), d.state.value)
+        d.pause()
+        assertEquals(DownloadState.NotDownloaded, d.state.value)
+        // After a restart, work held by the runner on a network Android blocks waits for a network.
+        runner.pending.value = true
+        changes.value = NetworkAccess(blocked = true, metered = false)
+        assertEquals(WaitReason.NETWORK, (d.await { it is DownloadState.Waiting && it.reason == WaitReason.NETWORK } as DownloadState.Waiting).reason)
+        assertTrue(archive.requests.isEmpty())
+    }
+
+    @Test
+    fun `asked about mobile data and then on Wi-Fi, it goes ahead without an answer`() {
+        network = NetworkAccess(blocked = false, metered = true)
+        val changes = kotlinx.coroutines.flow.MutableStateFlow<NetworkAccess?>(null)
+        val d = downloads(changes = changes)
+        d.settled()
+        d.start(book)
+        assertTrue(d.state.value is DownloadState.AskMobileData)
+        network = NetworkAccess(blocked = false, metered = false)
+        changes.value = network
+        d.await { it == DownloadState.Downloaded }
+        assertEquals(MobileDataAnswer.UNASKED, MobileDataAnswers(answersFile)["90001"])
+    }
+
+    @Test
+    fun `each part's detail, and where its file is once it is on the phone`() {
+        val d = downloads()
+        d.settled()
+        assertEquals(listOf(PartStatus.NOT_DOWNLOADED, PartStatus.NOT_DOWNLOADED), d.parts.value.map { it.status })
+        assertEquals(null, d.pathOf(0))
+        d.start(book)
+        d.await { it == DownloadState.Downloaded }
+        assertEquals(listOf(PartStatus.VERIFIED, PartStatus.VERIFIED), d.parts.value.map { it.status })
+        assertEquals(listOf(Fixtures.first.size.toLong(), Fixtures.second.size.toLong()), d.parts.value.map { it.bytesOnPhone })
+        assertEquals(AudioStore(root).file(pack, 1).path, d.pathOf(1))
     }
 
     @Test

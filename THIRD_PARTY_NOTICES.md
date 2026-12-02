@@ -31,7 +31,7 @@ The Android app ships this file and `LICENSE` in its assets (`assets/licenses/`)
 - **AndroidX Media3** (ExoPlayer and Session, 1.5.1) and **Guava**, which it brings: Apache License 2.0, from their upstream Maven publications.
 - **Kotlin standard library and Kotlin coroutines**: Apache License 2.0, upstream JetBrains distributions.
 - **OkHttp** and **Okio** (Square): Apache License 2.0, for downloading the audio. **AndroidX WorkManager**: Apache License 2.0, for running the download in the background. **MockWebServer** (tests only, does not ship): Apache License 2.0.
-- **JUnit 4** (tests only): Eclipse Public License 1.0. **org.json** (JVM tests only; Android provides it at run time): the JSON License as published by JSON-java. Neither ships in the app.
+- **JUnit 4** (tests only): Eclipse Public License 1.0. It does not ship in the app.
 
 ## Design
 

@@ -2,6 +2,7 @@ package io.github.andrepaim.libretto.playback
 
 import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -24,7 +25,8 @@ internal class SessionPlayer(private val exo: ExoPlayer, private val director: P
     override fun seekBack() = director.seekBy(-SEEK_BACK_MS)
     override fun seekForward() = director.seekBy(SEEK_FORWARD_MS)
 
-    override fun seekToDefaultPosition() = director.chooseFile(currentMediaItemIndex)
+    /** Media3's play button calls this at the end of the recording: the book starts again from its beginning. */
+    override fun seekToDefaultPosition() = director.chooseFile(if (director.atEnd()) 0 else currentMediaItemIndex)
     override fun seekToDefaultPosition(mediaItemIndex: Int) = director.chooseFile(mediaItemIndex)
 
     override fun seekToNextMediaItem() {
@@ -41,6 +43,18 @@ internal class SessionPlayer(private val exo: ExoPlayer, private val director: P
     override fun seekToPrevious() {
         if (hasPreviousMediaItem() && currentPosition <= maxSeekToPreviousPosition) director.chooseFile(previousMediaItemIndex)
         else director.chooseFile(currentMediaItemIndex)
+    }
+
+    /**
+     * Media3 sets the items [PlaybackService.onPlaybackResumption] gave (a headset's play after the
+     * process died): they are the app's recording, so the director loads it, with its skips and saves.
+     */
+    override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) {
+        if (!director.loadItems(mediaItems, FilePoint(startIndex, startPositionMs.coerceAtLeast(0)))) super.setMediaItems(mediaItems, startIndex, startPositionMs)
+    }
+
+    override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
+        if (!director.loadItems(mediaItems, FilePoint(0, 0))) super.setMediaItems(mediaItems, resetPosition)
     }
 
     override fun setPlaybackSpeed(speed: Float) = director.setSpeed(speed)

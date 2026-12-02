@@ -90,8 +90,14 @@ class FilePositionStoreTest {
         assertTrue(reports[0], reports[0].contains("not valid JSON") && reports[0].contains("position.json.refused"))
         assertFalse(file.exists())
         assertEquals(whole.substring(0, whole.length / 2), s.refusedFile.readText())
+        // Home is told too, once, until it has said it.
+        assertEquals(PlaceTrouble.REFUSED, s.trouble.value)
+        s.dismissTrouble()
+        assertNull(s.trouble.value)
         // The next start finds no file and reports nothing more; the next save writes a fresh one.
-        assertNull(opened().position.value)
+        val next = opened()
+        assertNull(next.position.value)
+        assertNull(next.trouble.value)
         assertEquals(1, reports.size)
         runBlocking { s.save(place(7)) }
         assertEquals(place(7), opened().position.value)

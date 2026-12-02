@@ -87,9 +87,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     // A local HTTP server for the download tests; they never touch the network.
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
-    // org.json is part of Android; download/RecordingList uses it, and the JVM tests need the real
-    // classes, not the SDK's stubs.
-    testImplementation("org.json:json:20240303")
     // Playback (the playback package): DistillPod's Media3 version. lifecycle-process tells the
     // player when the app goes to the background, one of the moments the place is saved (P4).
     implementation("androidx.media3:media3-exoplayer:1.5.1")

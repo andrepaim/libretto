@@ -25,17 +25,20 @@ object Fixtures {
     val second: ByteArray = bytes(2, 20 * 1024 + 3)
 
     /** The pack, saying that its files are exactly [files]. */
-    fun pack(files: List<ByteArray> = listOf(first, second)): Pack {
+    fun pack(files: List<ByteArray> = listOf(first, second)): Pack =
+        when (val r = PackReader.read(packText(files))) {
+            is PackResult.Valid -> r.pack
+            is PackResult.Refused -> error("the test pack is refused: ${r.problems}")
+        }
+
+    /** The pack's text, saying that its files are exactly [files]. */
+    fun packText(files: List<ByteArray> = listOf(first, second)): String {
         require(files.size == 2)
-        val text = tinyPack
+        return tinyPack
             .replace("\"size\": 1200000", "\"size\": ${files[0].size}")
             .replace("fe05bcdcdc4928012781a5f1a2a77cbb5398e106", Checksums.sha1Hex(files[0]))
             .replace("\"size\": 800000", "\"size\": ${files[1].size}")
             .replace("ad782ecdac770fc6eb9a62e44f90873fb97fb26b", Checksums.sha1Hex(files[1]))
-        return when (val r = PackReader.read(text)) {
-            is PackResult.Valid -> r.pack
-            is PackResult.Refused -> error("the test pack is refused: ${r.problems}")
-        }
     }
 
     /** recording.json as the fetch tool writes it (formats.md section 2), for the files at [urls]. */

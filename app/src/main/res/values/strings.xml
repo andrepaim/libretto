@@ -99,6 +99,97 @@
     <string name="contents_fine">Choosing a chapter here moves the page only. To play from a chapter, use the player’s chapter list.</string>
     <string name="contents_your_place">Your place</string>
 
+    <!-- Download states on the book page (download/AudioDownloads, data/Seams.kt DownloadState) -->
+    <string name="download_checking">Checking the audio on this phone…</string>
+    <string name="download_waiting_wifi">Waiting for Wi-Fi · %1$s of %2$s</string>
+    <string name="download_waiting_network">Waiting for a network · %1$s of %2$s</string>
+    <string name="download_waiting_start">Starting the download…</string>
+    <string name="download_paused">Paused · %1$d of %2$d parts on this phone</string>
+    <string name="download_partly">%1$d of %2$d parts on this phone</string>
+    <string name="download_pause_action">Pause</string>
+    <string name="download_continue">Continue download</string>
+    <string name="download_try_again">Try again</string>
+    <string name="download_cancel">Cancel download</string>
+    <string name="delete_audio">Delete audio</string>
+    <string name="use_mobile_data">Use mobile data</string>
+    <string name="wait_for_wifi">Wait for Wi-Fi</string>
+    <string name="mobile_data_title">Download on mobile data?</string>
+    <string name="mobile_data_body">This phone is on mobile data, and the audio still to download is %1$s. Libretto asks once for this book; on Wi-Fi it downloads by itself.</string>
+    <string name="delete_audio_title">Delete the audio?</string>
+    <string name="delete_audio_body">The book\'s audio (%1$s) is deleted from this phone. Your place is kept; to listen again, download the audio again.</string>
+    <string name="cancel_download_title">Cancel the download?</string>
+    <string name="cancel_download_body">The download stops and what it has downloaded so far is deleted. Your place is kept.</string>
+    <string name="keep">Keep</string>
+    <string name="delete">Delete</string>
+    <string name="cancel_it">Cancel download</string>
+    <string name="audio_only_parts">%1$s: audio only</string>
+
+    <!-- What went wrong with a download (data/Seams.kt DownloadProblem). %1$s is "Part 2" or "Parts 2 and 3". -->
+    <string name="part_n">Part %1$d</string>
+    <string name="parts_n">Parts %1$s and %2$d</string>
+    <string name="problem_no_book">This build has no book, so there is no audio to download.</string>
+    <string name="problem_no_list">This build has no list of the recording\'s audio files (recording.json), so its audio cannot be downloaded.</string>
+    <string name="problem_list_unusable">The list of the recording\'s audio files cannot be used (%1$s), so its audio cannot be downloaded.</string>
+    <string name="problem_not_for_recording">This prepared edition is not for this recording, so it was refused and nothing was downloaded.</string>
+    <string name="problem_other_recording">It was made for LibriVox recording %1$s; the audio listed is recording %2$s.</string>
+    <string name="problem_file_count">It has %1$d parts; the recording has %2$d.</string>
+    <string name="problem_no_file_matches">None of the recording\'s files is one the read-along was made from.</string>
+    <string name="problem_not_the_audio">%1$s: the archive\'s file is not the audio this read-along was prepared for; it has changed there since. It was not kept, and trying again will not help.</string>
+    <string name="problem_connection">%1$s: the connection was lost. Try again; the download continues where it stopped.</string>
+    <string name="problem_gone">%1$s is not on the archive any more (HTTP %2$d). Trying again is unlikely to help.</string>
+    <string name="problem_archive_error">%1$s could not be downloaded: the archive answered HTTP %2$d. Trying again later may help.</string>
+    <string name="problem_busy_wait">The archive is busy and asked Libretto to wait about %1$d min. Try again later; the download continues where it stopped.</string>
+    <string name="problem_busy">The archive is busy. Try again later; the download continues where it stopped.</string>
+    <string name="problem_no_space">There is not enough free space on this phone for the audio: about %1$s more is needed. Free some space and try again.</string>
+    <string name="problem_cannot_save">The audio could not be saved on this phone (%1$s). Trying again may not help.</string>
+    <string name="problem_cannot_save_plain">The audio could not be saved on this phone. Trying again may not help.</string>
+    <string name="problem_changed_on_phone">%1$s on this phone is no longer the audio this read-along was prepared for, so it plays without read-along. Download again to replace it.</string>
+
+    <!-- Player: what plays, what does not (playback/PlaybackIssue, the rules' notices) -->
+    <string name="issue_missing">Part %1$d is not on this phone yet.</string>
+    <string name="issue_missing_downloading">Part %1$d has not downloaded yet. It plays as soon as it has been downloaded and checked.</string>
+    <string name="issue_cannot_decode">Part %1$d cannot be played: its audio cannot be decoded on this phone.</string>
+    <string name="issue_cannot_play">Part %1$d could not be played (error %2$d). Try Play again.</string>
+    <string name="issue_ended">You have reached the end of the book. Play starts it again from the beginning.</string>
+    <string name="skipped_notice">Skipped the LibriVox notice (%1$s)</string>
+    <string name="play_it">Play it</string>
+    <string name="notices_skipped">LibriVox notices skipped</string>
+    <string name="part_audio_only">This part plays as audio only</string>
+    <string name="notice_file_changed">This part of the recording has changed since you last listened. It starts again from its beginning.</string>
+    <string name="notice_file_changed_text">This part of the recording has changed since you last listened. It starts again from your place in the text.</string>
+    <string name="notice_recording_changed">This recording has changed since you last listened. It starts again from the beginning.</string>
+    <string name="notice_recording_changed_text">This recording has changed since you last listened. It starts again from your place in the text.</string>
+    <string name="notice_not_in_recording">This passage is not in the recording. Playing from the next part read aloud.</string>
+    <string name="notice_ends_before">The recording ends before this passage.</string>
+    <string name="play_last_read_aloud">Play the last part read aloud</string>
+    <string name="notice_read_along_on">Read-along is on.</string>
+    <string name="notice_part_changed">This part of the recording has changed since its read-along was made. It plays without read-along.</string>
+    <string name="ok">OK</string>
+
+    <!-- Player: speed, sleep and notices sheet (design/mockups/screens/player.html, "Speed, sleep and notices") -->
+    <string name="sheet_playback">Playback</string>
+    <string name="sheet_sleep">Sleep</string>
+    <string name="sheet_notices">Notices</string>
+    <string name="speed_value">%1$s×</string>
+    <string name="sleep_minutes">%1$d min</string>
+    <string name="sleep_end_of_chapter">End of chapter</string>
+    <string name="sleep_off">Off</string>
+    <string name="skip_notices_title">Skip checked LibriVox notices</string>
+    <string name="skip_notices_sub">Only notices a person checked when the read-along was prepared</string>
+    <string name="sleep_in">Sleep in %1$s</string>
+    <string name="sleep_at_chapter_end">Stops at the end of the chapter</string>
+    <string name="sleep_extend">+5 min</string>
+    <string name="sleep_cancel">Cancel</string>
+    <string name="sleep_timer_set">Sleep timer, %1$s</string>
+    <string name="download_part">Download</string>
+
+    <!-- Home: a stored place that could not be used (data/FilePositionStore) -->
+    <string name="trouble_title">Your saved place could not be read</string>
+    <string name="trouble_refused">It was damaged, or written by another version of Libretto, so the book starts with no place. The file was kept aside.</string>
+    <string name="trouble_unreadable">This phone\'s storage could not be read, so the book starts with no place.</string>
+    <string name="trouble_not_saved_title">Your place could not be saved</string>
+    <string name="trouble_not_saved">Libretto could not write your place to this phone. It is kept until the app closes.</string>
+
     <!-- Download notification (download/DownloadWorker.kt) -->
     <string name="download_channel">Downloads</string>
     <string name="download_channel_description">The book\'s audio while it downloads</string>

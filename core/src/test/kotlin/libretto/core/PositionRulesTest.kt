@@ -320,6 +320,13 @@ class PositionRulesTest {
         val listened = R.listen(o.position, book, 1, 9_000, now, playing)
         assertEquals(t(6), listened.position.text)
         assertEquals(Lit.Nothing, R.lit(book, 1, 9_000))
+        // The reader opens at the first sentence of the stretch the timing map gives the file
+        // waited for, whatever the view place or the text place, and lights nothing.
+        val read = p.copy(views = mapOf(ViewKey.Edition(World.textE.version) to ViewPlace(2, 10)), changedAt = 0)
+        assertEquals(ReaderTarget(5, backToPlace = false, offerMoveHere = false), R.readerOpens(read, book, playing = true, lit = null, waitingFor = 1))
+        assertEquals(ReaderTarget(5, backToPlace = false, offerMoveHere = false), R.readerOpens(read, book, playing = false, lit = null, waitingFor = 1))
+        // A linked file is not waited for: P14 as before.
+        assertEquals(R.readerOpens(read, book, playing = false, lit = null), R.readerOpens(read, book, playing = false, lit = null, waitingFor = 0))
     }
 
     @Test

@@ -7,8 +7,12 @@ import androidx.media3.common.PlaybackException
  * "playing" in silence) and stays until the person plays, seeks or chooses a part again.
  */
 sealed interface PlaybackIssue {
-    /** File [file] is not on the phone, or no longer is: it needs downloading again. */
-    data class FileMissing(val file: Int) : PlaybackIssue
+    /**
+     * File [file] is not on the phone, or no longer is: it needs downloading (no streaming in this
+     * build). [playsWhenDownloaded]: playback was asked for, and starts when the part has been
+     * downloaded and checked.
+     */
+    data class FileMissing(val file: Int, val playsWhenDownloaded: Boolean = false) : PlaybackIssue
 
     /** File [file] is there but cannot be read as audio: damaged, or not what it should be. */
     data class CannotDecode(val file: Int) : PlaybackIssue

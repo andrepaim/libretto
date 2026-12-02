@@ -48,6 +48,29 @@ class RecordingTest {
         assertFalse(r.files[1].linked)
     }
 
+    @Test fun fromTheInstalledBookAFileIsLinkedOnlyWhenItsBytesOnThePhoneAreThePacks() {
+        val installed = (io.github.andrepaim.libretto.data.BundledPack.load(object : io.github.andrepaim.libretto.data.PackFiles {
+            override fun list() = resources.list()!!.toList()
+            override fun read(name: String) = File(resources, name).takeIf { it.isFile }?.readText()
+        }) as io.github.andrepaim.libretto.data.BookState.Ready).installed!!
+        val sha = pack.recording.files.map { it.sha1 }
+        // Part 1 checked; part 2 on the phone with other bytes (P23: it plays, as audio only); nothing else.
+        val onPhone = listOf(libretto.core.LocalFile(sha[0], 1_200_000), libretto.core.LocalFile("0".repeat(40), 800_000))
+        val r = Recording.of(installed, onPhone) { i -> "/audio/$i.mp3" }
+        assertEquals("90001", r.id)
+        assertEquals("The Lantern", r.title)
+        assertEquals(listOf("/audio/0.mp3", "/audio/1.mp3"), r.files.map { it.path })
+        assertEquals(listOf(true, false), r.files.map { it.linked })
+        assertEquals(listOf(SkipRange(0, 18_000, "notice")), r.files[0].skips)
+        assertEquals(emptyList<SkipRange>(), r.files[1].skips)
+        assertEquals(listOf("Chapter One", "Chapter Two"), r.files.map { it.title })
+
+        // Nothing on the phone: no file to play, nothing linked, whatever the downloader's paths say.
+        val none = Recording.of(installed, emptyList()) { i -> "/audio/$i.mp3" }
+        assertEquals(listOf(null, null), none.files.map { it.path })
+        assertEquals(listOf(false, false), none.files.map { it.linked })
+    }
+
     @Test fun withoutAPreparedEditionTheChapterEndsAreTheFilesEnds() {
         val r = Recording.of("90001", "The Lantern", null, files, null, locate = { i, _ -> File("/books/$i.mp3") })
         assertFalse(r.files[0].linked)

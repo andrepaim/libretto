@@ -5,16 +5,22 @@ import androidx.lifecycle.viewModelScope
 import io.github.andrepaim.libretto.data.BookRepository
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.data.PartDownload
+import io.github.andrepaim.libretto.data.PartStatus
 import io.github.andrepaim.libretto.data.Player
 import io.github.andrepaim.libretto.data.PositionStore
 import io.github.andrepaim.libretto.data.ReadAlong
+import io.github.andrepaim.libretto.playback.PlaybackIssue
+import io.github.andrepaim.libretto.playback.SkippedNotice
+import io.github.andrepaim.libretto.playback.SleepStatus
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.home.BookCard
 import io.github.andrepaim.libretto.ui.snapshots
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import libretto.core.Notice
 
 sealed interface PlayerUiState {
     data object Loading : PlayerUiState
@@ -35,11 +41,34 @@ sealed interface PlayerUiState {
         val isPlaying: Boolean,
         val speed: Float,
         val download: DownloadState,
-    ) : PlayerUiState
+        /** Why nothing plays: the part is not on the phone, cannot be decoded, the book has ended. */
+        val issue: PlaybackIssue? = null,
+        /** The checked skip last jumped over: "Skipped the LibriVox notice (0:18) · Play it". */
+        val skipped: SkippedNotice? = null,
+        /** The setting "Skip checked LibriVox notices". */
+        val skipNotices: Boolean = true,
+        val sleep: SleepStatus? = null,
+        /** What the position rules said at the last Play (P17, P18, P22, P23, P24, P25), for the screen to word. */
+        val notice: Notice? = null,
+        /** The current part as the phone has it (null before the files were looked at). */
+        val part: PartDownload? = null,
+    ) : PlayerUiState {
+        /** P23: the current part is on the phone with other bytes than the pack's; it plays as audio only. */
+        val audioOnly: Boolean get() = part?.status == PartStatus.CHANGED
+
+        /** The download is under way or waiting: a missing part will come by itself. */
+        val downloading: Boolean get() = download is DownloadState.Downloading || download is DownloadState.Waiting
+    }
 }
 
-class PlayerViewModel(books: BookRepository, private val player: Player, positions: PositionStore) : ViewModel() {
-    val state: StateFlow<PlayerUiState> = snapshots(books, player, positions).map { s ->
+class PlayerViewModel(private val books: BookRepository, private val player: Player, positions: PositionStore) : ViewModel() {
+    private val extras = combine(player.issue, player.skipped, player.skipNotices, player.sleep, player.notice) { issue, skipped, skips, sleep, notice ->
+        Extras(issue, skipped, skips, sleep, notice)
+    }
+
+    private data class Extras(val issue: PlaybackIssue?, val skipped: SkippedNotice?, val skipNotices: Boolean, val sleep: SleepStatus?, val notice: Notice?)
+
+    val state: StateFlow<PlayerUiState> = combine(snapshots(books, player, positions), extras, books.parts) { s, x, parts ->
         when (val b = s.book) {
             BookState.Loading -> PlayerUiState.Loading
             BookState.NoBook, is BookState.Unreadable -> PlayerUiState.NoBook
@@ -60,11 +89,18 @@ class PlayerViewModel(books: BookRepository, private val player: Player, positio
                     isPlaying = p.isPlaying,
                     speed = p.speed,
                     download = s.download,
+                    issue = x.issue,
+                    skipped = x.skipped,
+                    skipNotices = x.skipNotices,
+                    sleep = x.sleep,
+                    notice = x.notice,
+                    part = parts.getOrNull(index),
                 )
             }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, PlayerUiState.Loading)
 
+    /** Play goes through the rules (the screens' player); pause is a save point. */
     fun togglePlay() = if (player.state.value.isPlaying) player.pause() else player.play()
     fun back15() = player.seekBy(-15_000)
     fun forward30() = player.seekBy(30_000)
@@ -74,4 +110,25 @@ class PlayerViewModel(books: BookRepository, private val player: Player, positio
         val p = player.state.value
         player.seekTo(p.fileIndex, (p.fileDurationMs * fraction.coerceIn(0f, 1f)).toLong())
     }
+
+    fun setSpeed(speed: Float) = player.setSpeed(speed)
+    fun setSkipNotices(on: Boolean) = player.setSkipNotices(on)
+    fun playSkipped() = player.playSkipped()
+    fun playLastReadAloud() = player.playLastReadAloud()
+    fun dismissNotice() = player.dismissNotice()
+    fun sleepAfter(minutes: Int) = player.sleepAfter(minutes)
+    fun sleepAtEndOfChapter() = player.sleepAtEndOfChapter()
+    fun extendSleep() = player.extendSleep()
+    fun cancelSleep() = player.cancelSleep()
+
+    /** "Download" on a part that is not on the phone: the whole book's download, which fetches what is missing. */
+    fun download() = books.startDownload()
+
+    /** What the screen's sheet, notices and issue line call. */
+    val actions = PlayerActions(
+        onSpeed = ::setSpeed, onSkipNotices = ::setSkipNotices, onPlaySkipped = ::playSkipped,
+        onPlayLastReadAloud = ::playLastReadAloud, onDismissNotice = ::dismissNotice,
+        onSleepAfter = ::sleepAfter, onSleepAtEndOfChapter = ::sleepAtEndOfChapter,
+        onExtendSleep = ::extendSleep, onCancelSleep = ::cancelSleep, onDownload = ::download,
+    )
 }

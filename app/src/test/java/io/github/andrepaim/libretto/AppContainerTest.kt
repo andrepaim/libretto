@@ -1,6 +1,7 @@
 package io.github.andrepaim.libretto
 
 import io.github.andrepaim.libretto.data.AudioFile
+import io.github.andrepaim.libretto.data.BookSource
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.data.Downloads
@@ -8,13 +9,16 @@ import io.github.andrepaim.libretto.data.FilePositionStore
 import io.github.andrepaim.libretto.data.PackFiles
 import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
+import io.github.andrepaim.libretto.fake.InMemorySettings
 import io.github.andrepaim.libretto.fake.SimulatedDownloads
+import io.github.andrepaim.libretto.playback.PlaybackIssue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -22,6 +26,7 @@ import kotlinx.coroutines.test.runCurrent
 import libretto.core.AudioPlace
 import libretto.core.LastSet
 import libretto.core.LocalFile
+import libretto.core.Notice
 import libretto.core.Position
 import libretto.core.SaveReason
 import libretto.core.SetBy
@@ -35,25 +40,35 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
-/** The wiring of this build: the bundled pack, the player, the stored place and the simulated download. */
+/**
+ * The wiring of the app: the bundled pack read once, the player given its recording, the place
+ * saved through one path, Play through the rules. The real classes are replaced only at the edges:
+ * the player at the [io.github.andrepaim.libretto.playback.AudiobookPlayer] level ([FakePlayer]),
+ * the download by [SimulatedDownloads] or by the real one against a local server (ContainerDownloadTest).
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppContainerTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val folder = File(requireNotNull(javaClass.classLoader!!.getResource("pack")).toURI())
+    private var reads = 0
     private val files = object : PackFiles {
         override fun list() = folder.list()!!.toList()
-        override fun read(name: String) = File(folder, name).takeIf { it.isFile }?.readText()
+        override fun read(name: String) = File(folder, name).takeIf { it.isFile }?.readText().also { reads++ }
     }
     private val dispatcher = StandardTestDispatcher()
     private val scope = TestScope(dispatcher)
 
     private val sha0 = "fe05bcdcdc4928012781a5f1a2a77cbb5398e106"
     private val sha1 = "ad782ecdac770fc6eb9a62e44f90873fb97fb26b"
+    private val bothOnPhone = listOf(LocalFile(sha0, 1_200_000), LocalFile(sha1, 800_000))
 
-    @Test fun theBookIsReadAndThePlayerGetsItsFilesAtTheStoredPlace() = scope.run {
+    private fun source(f: PackFiles = files) = BookSource.once(f, dispatcher)
+
+    @Test fun theBookIsReadAndThePlayerGetsItsRecordingAtTheStoredPlace() = scope.run {
         val place = Position(recording = "90001", audio = AudioPlace("90001", 1, sha1, 42_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
-        val container = DefaultAppContainer(files, this, InMemoryPositionStore(place), io = dispatcher)
+        val fake = FakePlayer()
+        val container = DefaultAppContainer(source(), this, InMemoryPositionStore(place), fake, io = dispatcher)
         assertEquals(BookState.Loading, container.books.book.value)
         advanceUntilIdle()
         assertEquals("The Lantern", (container.books.book.value as BookState.Ready).book.title)
@@ -64,17 +79,18 @@ class AppContainerTest {
         assertEquals(1, player.fileIndex)
         assertEquals(42_000L, player.positionMs)
         assertEquals(listOf(150_000L, 95_000L), player.fileDurationsMs)
+        val recording = fake.recording!!
+        assertEquals("90001", recording.id)
+        assertEquals(listOf(null, null), recording.files.map { it.path }) // nothing is on the phone
     }
 
-    @Test fun theSimulatedDownloadEndsWithEveryFileOnThePhone() = scope.run {
-        val container = DefaultAppContainer(files, this, downloads = SimulatedDownloads(this, stepMs = 10, chunks = 2), io = dispatcher)
+    @Test fun theBundledFilesAreReadOnceForTheScreensAndTheDownloadAlike() = scope.run {
+        val once = source()
+        DefaultAppContainer(once, this, io = dispatcher)
         advanceUntilIdle()
-        container.books.startDownload()
-        dispatcher.scheduler.advanceTimeBy(5)
-        dispatcher.scheduler.runCurrent()
-        assertEquals(DownloadState.Downloading(0, 2, 0, 2_000_000), container.books.download.value)
-        advanceUntilIdle()
-        assertEquals(DownloadState.Downloaded, container.books.download.value)
+        val afterScreens = reads
+        assertEquals(BookState.Ready::class, kotlinx.coroutines.runBlocking { once.load() }::class)
+        assertEquals("a second reader of the same source reads nothing again", afterScreens, reads)
     }
 
     @Test fun withoutAPackTheBookIsNoBookAndThePlayerStaysEmpty() = scope.run {
@@ -82,15 +98,17 @@ class AppContainerTest {
             override fun list() = emptyList<String>()
             override fun read(name: String): String? = null
         }
-        val container = DefaultAppContainer(none, this, io = dispatcher)
+        val fake = FakePlayer()
+        val container = DefaultAppContainer(source(none), this, player = fake, io = dispatcher)
         advanceUntilIdle()
         assertEquals(BookState.NoBook, container.books.book.value)
         assertEquals(false, container.player.state.value.loaded)
+        assertNull(fake.recording)
         container.books.startDownload()
         assertEquals(DownloadState.NotDownloaded, container.books.download.value)
     }
 
-    // ------------------------------------------------------------------ the place survives (P4, P16)
+    // ------------------------------------------------------------------ one path for saving the place (P4, P16)
 
     private val positionFile get() = tmp.root.resolve("position.json")
 
@@ -98,24 +116,93 @@ class AppContainerTest {
         scope: CoroutineScope,
         player: FakePlayer = FakePlayer(),
         downloads: Downloads = SimulatedDownloads(scope),
+        positions: InMemoryPositionStore? = null,
     ): DefaultAppContainer {
-        val positions = FilePositionStore(positionFile, dispatcher, scope, report = { error("reported: $it") })
-        return DefaultAppContainer(files, scope, positions, player, downloads, dispatcher, clock = { testScheduler.currentTime }).also { advanceUntilIdle() }
+        val store = positions ?: FilePositionStore(positionFile, dispatcher, scope, report = { error("reported: $it") })
+        return DefaultAppContainer(source(), scope, store, player, downloads, dispatcher, clock = { testScheduler.currentTime }, settings = InMemorySettings())
+            .also { advanceUntilIdle() }
     }
 
     /** A process of its own, ended by cancelling its scope: as a kill, nothing runs after it. */
     private fun TestScope.process() = CoroutineScope(coroutineContext + Job())
 
+    private fun linked() = object : Downloads {
+        override val state: StateFlow<DownloadState> = MutableStateFlow(DownloadState.Downloaded)
+        override val onPhone: StateFlow<List<LocalFile?>> = MutableStateFlow(bothOnPhone)
+        override fun start(files: List<AudioFile>) = Unit
+        override fun pathOf(index: Int) = "/audio/$index.mp3"
+    }
+
+    @Test fun eachOfTheAppsCommandsIsSavedOnceThroughTheRules() = scope.run {
+        val store = InMemoryPositionStore()
+        val fake = FakePlayer()
+        val app = app(process(), fake, positions = store)
+        app.player.play()
+        app.player.seekTo(1, 42_000) // a seek: saved
+        advanceUntilIdle()
+        assertEquals(1, store.saves)
+        assertEquals(AudioPlace("90001", 1, sha1, 42_000), store.position.value?.audio)
+        app.player.seekBy(30_000)
+        advanceUntilIdle()
+        assertEquals(2, store.saves)
+        app.player.skipToFile(0) // a part chosen
+        advanceUntilIdle()
+        assertEquals(3, store.saves)
+        app.player.pause() // a pause
+        advanceUntilIdle()
+        assertEquals(3, store.saves) // the pause is where the part was chosen: nothing changed, nothing written
+        app.player.play()
+        fake.advance(3_000)
+        app.player.pause()
+        advanceUntilIdle()
+        assertEquals(4, store.saves)
+        assertEquals(AudioPlace("90001", 0, sha0, 3_000), store.position.value?.audio)
+        // Going to the background just after a pause adds nothing: the pause saved it.
+        app.savePoints.save(SaveReason.BACKGROUND)
+        advanceUntilIdle()
+        assertEquals(4, store.saves)
+    }
+
+    @Test fun thePlayersOwnSavePointsAreSavedTooLockScreenSkipPeriodicAndServiceStopped() = scope.run {
+        val store = InMemoryPositionStore()
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), store)
+        app.player.play()
+        // P20: the player jumped the checked notice of part 1 (0 to 18 s); the place is its end, the text place the next sentence.
+        fake.skipNotice(0, 18_000)
+        advanceUntilIdle()
+        assertEquals(AudioPlace("90001", 0, sha0, 18_000), store.position.value?.audio)
+        assertEquals(0, store.position.value?.text?.sentence)
+        // 10 s of playback: a periodic save.
+        fake.advance(10_000)
+        advanceUntilIdle()
+        assertEquals(28_000L, store.position.value?.audio?.ms)
+        assertEquals(1, store.position.value?.text?.sentence)
+        // A pause from the lock screen, which the app's commands never see.
+        fake.advance(4_000)
+        fake.externalPause()
+        advanceUntilIdle()
+        assertEquals(32_000L, store.position.value?.audio?.ms)
+        assertEquals(2, store.position.value?.text?.sentence)
+        // The service stopped while playing.
+        fake.play()
+        fake.advance(2_000)
+        fake.serviceStopped()
+        advanceUntilIdle()
+        assertEquals(34_000L, store.position.value?.audio?.ms)
+        assertEquals(4, store.saves)
+    }
+
     @Test fun afterASeekAndAPauseAreSavedAndTheAppIsKilledItReopensAtTheExactFileAndMillisecond() = scope.run {
         val first = process()
         val app = app(first)
         app.player.play()
-        app.player.seekTo(1, 42_000) // a part chosen: saved
-        app.player.seekBy(30_000)    // a seek: saved
+        app.player.seekTo(1, 42_000)
+        app.player.seekBy(30_000)
         advanceUntilIdle()
         assertEquals(AudioPlace("90001", 1, sha1, 72_000), app.positions.position.value?.audio)
         app.player.seekBy(-15_000)
-        app.player.pause()           // a pause: saved
+        app.player.pause()
         advanceUntilIdle()
         first.cancel()
 
@@ -128,6 +215,22 @@ class AppContainerTest {
         assertFalse(player.isPlaying)
     }
 
+    @Test fun afterAKillDuringPlaybackItReopensAtTheLastSaveAtMostTenSecondsBack() = scope.run {
+        val first = process()
+        val fake = FakePlayer()
+        val app = app(first, fake)
+        app.player.play()
+        repeat(29) { fake.advance(1_000) } // 29 s of playing: periodic saves at 10 and 20 s
+        advanceUntilIdle()
+        first.cancel() // killed: no pause, no background, no service stop
+
+        val again = app(process())
+        val stored = again.positions.position.value!!.audio!!
+        assertEquals(AudioPlace("90001", 0, sha0, 20_000), stored)
+        assertTrue(29_000 - stored.ms <= 10_000)
+        assertEquals(20_000L, again.player.state.value.positionMs)
+    }
+
     @Test fun openingTheAppAndLeavingItInventsNoPlace() = scope.run {
         val app = app(process())
         app.savePoints.save(SaveReason.BACKGROUND)
@@ -135,22 +238,6 @@ class AppContainerTest {
         advanceUntilIdle()
         assertNull(app.positions.position.value)
         assertFalse(positionFile.exists())
-    }
-
-    @Test fun playbackIsSavedEveryTenSecondsAndAtAChangeOfPart() = scope.run {
-        val fake = FakePlayer()
-        val app = app(process(), fake)
-        app.player.play()
-        fake.advance(4_000); runCurrent()
-        fake.advance(4_000); runCurrent()
-        advanceUntilIdle()
-        assertNull(app.positions.position.value) // 8 s of playback: not yet
-        fake.advance(2_500); runCurrent()
-        advanceUntilIdle()
-        assertEquals(AudioPlace("90001", 0, sha0, 10_500), app.positions.position.value?.audio)
-        fake.advance(140_000); runCurrent() // past the end of part 1, into part 2
-        advanceUntilIdle()
-        assertEquals(AudioPlace("90001", 1, sha1, 500), app.positions.position.value?.audio)
     }
 
     @Test fun goingToTheBackgroundWhilePlayingSavesWhereThePlayerIs() = scope.run {
@@ -164,15 +251,60 @@ class AppContainerTest {
         assertTrue(positionFile.exists())
     }
 
+    @Test fun aPlaceSetOutsideThePlayerIsNotOverwrittenByAPassiveSave() = scope.run {
+        // The reader marks a place (P13) while paused; going to the background then must not put
+        // back the player's paused place.
+        val store = InMemoryPositionStore()
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), store)
+        app.player.play()
+        fake.advance(25_000)
+        app.player.pause()
+        advanceUntilIdle()
+        val marked = store.position.value!!.copy(audio = AudioPlace("90001", 1, sha1, 21_000), lastSet = LastSet(Which.TEXT, SetBy.READING, 1))
+        launch { store.save(marked) }
+        advanceUntilIdle()
+        app.savePoints.save(SaveReason.BACKGROUND)
+        fake.serviceStopped()
+        advanceUntilIdle()
+        assertEquals(marked, store.position.value)
+    }
+
+    @Test fun aMoveTheRulesDecidedIsStoredAsTheRuleSaidAndItsSeekStoresNothingOverIt() = scope.run {
+        // P10 from the reader: a tap on a sentence. The reader stores the rule's Position (last set
+        // is text, by reading); the seek it asks of the player stores nothing over it, in whatever
+        // order the two arrive.
+        val store = InMemoryPositionStore()
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), store)
+        val book = app.books.rulesBook.value!!
+        val o = libretto.core.PositionRules.tapSentence(libretto.core.Position(), book, 7, 5, playing = false)
+        val target = (o.play as libretto.core.PlayCommand.PlayFrom).place
+        app.player.willMoveTo(target)
+        app.player.seekTo(target.file, target.ms)
+        app.player.play()
+        advanceUntilIdle() // the seek's save point arrives first
+        launch { store.save(o.position) }
+        advanceUntilIdle()
+        assertEquals(o.position, store.position.value)
+        assertEquals(1, store.saves)
+        assertEquals(LastSet(Which.TEXT, SetBy.READING, 5), store.position.value?.lastSet)
+        // Playback then saves as usual.
+        fake.advance(10_000)
+        advanceUntilIdle()
+        assertEquals(target.ms + 10_000, store.position.value?.audio?.ms)
+    }
+
+    @Test fun thePlayersStateSaysWhenItsPositionWasTrue() = scope.run {
+        val fake = FakePlayer(clock = { 777 })
+        val app = app(process(), fake)
+        app.player.play()
+        fake.advance(1_000)
+        assertEquals(777L, app.player.state.value.positionAtMs)
+    }
+
     @Test fun inALinkedFileTheSavedTextPlaceFollowsTheAudio() = scope.run {
-        // P4, through core's rules: with both files on the phone with the pack's checksums, the
-        // text place saved on pause is text(a), the sentence spoken there.
-        val onPhone = object : Downloads {
-            override val state: StateFlow<DownloadState> = MutableStateFlow(DownloadState.Downloaded)
-            override val onPhone: StateFlow<List<LocalFile?>> = MutableStateFlow(listOf(LocalFile(sha0, 1_200_000), LocalFile(sha1, 800_000)))
-            override fun start(files: List<AudioFile>) = Unit
-        }
-        val app = app(process(), downloads = onPhone)
+        val app = app(process(), downloads = linked())
         app.player.play()
         app.player.seekTo(0, 45_000)
         app.player.pause()
@@ -180,5 +312,112 @@ class AppContainerTest {
         val saved = app.positions.position.value!!
         assertEquals(4, saved.text?.sentence) // "Each evening it burned a little brighter."
         assertEquals("I", saved.text?.chapter?.title)
+    }
+
+    // ------------------------------------------------------------------ Play and Resume through the rules (P17, P18, P20, P24)
+
+    @Test fun resumePlaysFromWhereThePlayerIsWhenTheRulesAgree() = scope.run {
+        val place = Position(recording = "90001", audio = AudioPlace("90001", 0, sha0, 30_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
+        val store = InMemoryPositionStore(place)
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), store)
+        val before = store.saves
+        app.player.play()
+        advanceUntilIdle()
+        assertTrue(fake.state.value.isPlaying)
+        assertEquals(30_000L, fake.state.value.positionMs)
+        assertEquals("no seek, nothing stored", before, store.saves)
+        assertNull(app.player.notice.value)
+    }
+
+    @Test fun resumeInAPartThatChangedOnThePhoneStartsItAgainFromItsBeginning() = scope.run {
+        // P24: the place was saved in part 2 with the pack's bytes; the file there now has others.
+        val place = Position(recording = "90001", audio = AudioPlace("90001", 1, sha1, 42_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
+        val store = InMemoryPositionStore(place)
+        val changed = object : Downloads {
+            override val state: StateFlow<DownloadState> = MutableStateFlow(DownloadState.Downloaded)
+            override val onPhone: StateFlow<List<LocalFile?>> = MutableStateFlow(listOf(bothOnPhone[0], LocalFile("0".repeat(40), 800_000)))
+            override fun start(files: List<AudioFile>) = Unit
+            override fun pathOf(index: Int) = "/audio/$index.mp3"
+        }
+        val fake = FakePlayer()
+        val app = app(process(), fake, changed, store)
+        app.player.play()
+        advanceUntilIdle()
+        assertEquals(1 to 0L, fake.state.value.fileIndex to fake.state.value.positionMs)
+        assertTrue(fake.state.value.isPlaying)
+        assertEquals(Notice.FileChanged(fromText = false), app.player.notice.value)
+        assertEquals(AudioPlace("90001", 1, "0".repeat(40), 0), store.position.value?.audio)
+        assertEquals(SetBy.UPDATE, store.position.value?.lastSet?.by)
+    }
+
+    @Test fun playWithNoPlaceStartsAtTheBeginning() = scope.run {
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), InMemoryPositionStore())
+        app.player.play()
+        advanceUntilIdle()
+        assertTrue(fake.state.value.isPlaying)
+        assertEquals(0 to 0L, fake.state.value.fileIndex to fake.state.value.positionMs)
+    }
+
+    @Test fun playAtTheEndOfTheBookStartsItAgainFromTheBeginning() = scope.run {
+        val place = Position(recording = "90001", audio = AudioPlace("90001", 1, sha1, 95_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), InMemoryPositionStore(place))
+        app.player.play()
+        advanceUntilIdle()
+        assertEquals(0 to 0L, fake.state.value.fileIndex to fake.state.value.positionMs)
+        assertTrue(fake.state.value.isPlaying)
+    }
+
+    @Test fun playItStoresTheSkipsStartThroughTheRules() = scope.run {
+        val store = InMemoryPositionStore()
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), store)
+        app.player.play()
+        fake.skipNotice(0, 18_000)
+        advanceUntilIdle()
+        assertEquals(18_000L, store.position.value?.audio?.ms)
+        app.player.playSkipped()
+        advanceUntilIdle()
+        assertEquals(AudioPlace("90001", 0, sha0, 0), store.position.value?.audio)
+        assertEquals(0 to 0L, fake.state.value.fileIndex to fake.state.value.positionMs)
+        assertTrue(fake.state.value.isPlaying)
+    }
+
+    @Test fun theSkipSettingIsStoredAndGivenToThePlayer() = scope.run {
+        val settings = InMemorySettings(skipNotices = false)
+        val fake = FakePlayer()
+        val app = DefaultAppContainer(source(), process(), InMemoryPositionStore(), fake, io = dispatcher, settings = settings)
+        advanceUntilIdle()
+        assertFalse(fake.skipNotices.value)
+        assertFalse(app.player.skipNotices.value)
+        app.player.setSkipNotices(true)
+        advanceUntilIdle()
+        assertTrue(settings.skipNotices.value)
+        assertTrue(fake.skipNotices.value)
+    }
+
+    @Test fun aPartNotOnThePhoneDoesNotPlayAndSaysSo() = scope.run {
+        val fake = FakePlayer(requireFiles = true)
+        val app = app(process(), fake)
+        app.player.play()
+        advanceUntilIdle()
+        assertFalse(fake.state.value.isPlaying)
+        assertEquals(PlaybackIssue.FileMissing(0, playsWhenDownloaded = true), app.player.issue.value)
+    }
+
+    @Test fun deletingTheAudioWhilePlayingStopsPlaybackFirst() = scope.run {
+        val downloads = SimulatedDownloads(this, onPhone = bothOnPhone)
+        val fake = FakePlayer()
+        val app = app(process(), fake, downloads)
+        app.player.play()
+        fake.advance(5_000)
+        app.books.deleteAudio()
+        assertFalse("paused before anything is deleted", fake.state.value.isPlaying)
+        advanceUntilIdle()
+        assertEquals(1, downloads.deleted)
+        assertEquals(listOf(null, null), fake.recording!!.files.map { it.path })
+        assertEquals(5_000L, app.positions.position.value?.audio?.ms) // the place stays
     }
 }

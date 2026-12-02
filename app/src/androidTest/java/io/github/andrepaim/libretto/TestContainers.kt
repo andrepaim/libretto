@@ -3,6 +3,7 @@ package io.github.andrepaim.libretto
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.andrepaim.libretto.data.AssetPackFiles
+import io.github.andrepaim.libretto.data.BookSource
 import io.github.andrepaim.libretto.data.PackFiles
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
 import io.github.andrepaim.libretto.fake.SimulatedDownloads
@@ -52,11 +53,22 @@ object TestContainers {
     fun install(files: PackFiles, position: Position? = null, downloadStepMs: Long = 250, onPhone: List<LocalFile?> = emptyList()): DefaultAppContainer {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val container = DefaultAppContainer(
-            files, scope,
+            BookSource.once(files, Dispatchers.IO), scope,
             positions = InMemoryPositionStore(position),
             downloads = SimulatedDownloads(scope, stepMs = downloadStepMs, onPhone = onPhone),
         )
         ApplicationProvider.getApplicationContext<LibrettoApplication>().container = container
+        grantNotifications()
         return container
+    }
+
+    /**
+     * Android 13+: the app asks for the notification permission the first time a download or
+     * playback needs it. The tests grant it first, so that no system dialog covers the screens.
+     */
+    fun grantNotifications() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.uiAutomation.grantRuntimePermission(instrumentation.targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
     }
 }

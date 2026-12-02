@@ -95,7 +95,7 @@ class ReaderViewModelTest {
     ): Rig {
         val installed = TestPacks.installed(pack)
         val books = repository?.invoke(installed)
-            ?: BundledBookRepository(folder(pack), SimulatedDownloads(backgroundScope, onPhone = TestPacks.onPhone(installed, linked)), backgroundScope, dispatcher)
+            ?: BundledBookRepository(io.github.andrepaim.libretto.data.BookSource.once(folder(pack), dispatcher), SimulatedDownloads(backgroundScope, onPhone = TestPacks.onPhone(installed, linked)), backgroundScope)
         val player = Recording()
         val positions = InMemoryPositionStore(position)
         val vm = ReaderViewModel(books, player, positions, wallClock = { wall0 + testScheduler.currentTime }, ticks = { testScheduler.currentTime })

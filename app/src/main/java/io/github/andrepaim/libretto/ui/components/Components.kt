@@ -195,10 +195,12 @@ fun ActionButton(
     kind: ActionKind,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val c = Libretto.colors
     Button(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(24.dp),
         colors = when (kind) {

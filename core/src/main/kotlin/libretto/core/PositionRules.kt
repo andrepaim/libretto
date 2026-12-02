@@ -181,9 +181,18 @@ object PositionRules {
     /** P14: the view place is saved when the reader is left. It is a view setting: no place changes. */
     fun readerLeft(p: Position, key: ViewKey, sentence: Int, at: Long): Position = p.copy(views = p.views + (key to ViewPlace(sentence, at)))
 
-    /** P14 (and P3, P29): where the reader of the book's edition opens. [lit] is the lit sentence while playing. */
-    fun readerOpens(p: Position, book: Book, playing: Boolean, lit: Int?): ReaderTarget {
+    /**
+     * P14 (and P3, P21, P29): where the reader of the book's edition opens. [lit] is the lit
+     * sentence while playing. [waitingFor] is the file the player plays, or waits to play, while it
+     * is not linked: P21 opens the reader at the first sentence of the stretch the timing map gives
+     * that file (a checked pairing), lighting nothing.
+     */
+    fun readerOpens(p: Position, book: Book, playing: Boolean, lit: Int?, waitingFor: Int? = null): ReaderTarget {
         if (playing && lit != null) return ReaderTarget(lit, backToPlace = false, offerMoveHere = false)
+        val m = book.map
+        if (waitingFor != null && m != null && !book.linked(waitingFor) && m.hasTiming(waitingFor)) {
+            m.firstSentenceOf(waitingFor)?.let { return ReaderTarget(it, backToPlace = false, offerMoveHere = false) }
+        }
         val edition = book.edition
         val view = edition?.let { p.views[ViewKey.Edition(it.version)] }
         val text = p.text?.takeIf { it.edition == edition?.version }?.sentence
