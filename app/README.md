@@ -1,6 +1,6 @@
 # The Libretto app
 
-The Android app of Phase 2 (docs/proposal.md, section 11): one prepared book on the phone. Home, the book page, the player and the reader as the approved mockups draw them (`design/mockups/`), fed by view models over a few interfaces (`data/Seams.kt`). The book is the bundled prepared edition, read and validated by the `core` module; its audio is downloaded from the addresses in the bundled `recording.json`, each file checked against the pack's SHA-1 (`download/`); it plays in a Media3 service with the lock screen, headset and notification controls (`playback/`); and the place is core's `Position`, kept in app storage across restarts. There is no streaming: a part plays once it is on the phone.
+The Android app of Phase 2 (docs/proposal.md, section 11): one prepared book on the phone. Home, the book page, the player and the reader as the approved mockups draw them (`design/mockups/`), fed by view models over a few interfaces (`data/Seams.kt`). The book is the bundled prepared edition, read and validated by the `core` module; its audio is downloaded from the addresses in the bundled `recording.json`, each file checked against the pack's SHA-1 (`download/`); it plays in a Media3 service with the lock screen, headset and notification controls (`playback/`); and the place is core's `Position`, kept in app storage across restarts. Since Phase 4 a part that is not on the phone is streamed from its address when the network and the person allow it (`playback/StreamRule.kt`), as audio only; read-along waits for its checked file.
 
 Kotlin, Jetpack Compose and Material 3; Android 10 (API 29) and later, target API 35. Application ID `io.github.andrepaim.libretto`. GPL-3.0-only, like the rest of the repository; see `LICENSE` and `THIRD_PARTY_NOTICES.md` at the root.
 
@@ -88,6 +88,8 @@ adb -s emulator-5580 shell cmd package compile -m speed -f io.github.andrepaim.l
 adb -s emulator-5580 shell am instrument -w -e class io.github.andrepaim.libretto.playback.PlaybackServiceTest \
     io.github.andrepaim.libretto.test/androidx.test.runner.AndroidJUnitRunner
 ```
+
+`playback.StreamingPlaybackTest` streams a silent MP3 made in the test from a local server on the emulator's loopback interface (MockWebServer; nothing reaches the network): redirects, the User-Agent, seeks as range requests, a dropped connection, a 404, a server error, a slow server, the network going and coming back, mobile data not allowed. The debug build allows plain HTTP to `localhost` and `127.0.0.1` only, for that server (`src/debug/`).
 
 `AppLaunchTest` starts the app on the tiny test pack (`src/test/resources/pack/`, also an asset of the test APK) and walks Home, the book page, the player and the reader and back. `LargeTextTest` draws each screen in dark theme at twice the font size and fails when a control leaves the screen, is smaller than 48 dp or has its label cut. `ScreenshotTour` takes a screenshot of each screen when asked, for comparing with the mockups:
 
