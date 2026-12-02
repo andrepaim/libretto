@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * The AI companion as its screens need it (design/mockups/screens/companion.html; proposal.md
  * section 6; position-rules.md P36): what it may use now, the account, the four features, and
- * reporting an answer. In tests and until the engine exists it is
+ * reporting an answer. In the app it is [AppCompanion] (core's driver over the ChatGPT account);
+ * in the screens' tests, and in a container made without it, the stand-in
  * [io.github.andrepaim.libretto.fake.FakeCompanion].
  *
  * Nothing here runs before the person opens the companion: the app makes it on first use
@@ -131,9 +132,19 @@ enum class NoPlace {
 
     /** The place is in another edition of the text, or names a sentence this text does not include. */
     NOT_IN_THIS_TEXT,
+
+    /**
+     * P36 makes the transcript up to what was heard the limit, and this build cannot cut a
+     * transcript yet (core's `OffReason.TRANSCRIPT_NOT_SUPPORTED`). Cannot arise in a build whose
+     * one book has a timing map.
+     */
+    TRANSCRIPT_NOT_SUPPORTED,
 }
 
 sealed interface AccountState {
+    /** The stored connection is being read, just after the companion was first opened. */
+    data object Checking : AccountState
+
     /** [problem]: why the last sign-in did not finish, if it did not. */
     data class SignedOut(val problem: SignInProblem? = null) : AccountState
 

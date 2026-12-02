@@ -433,6 +433,22 @@ Not under `data/`: the app keeps these files in its own storage, one of each per
 | `question`, `answer` | What the person asked, and the whole answer |
 | `at` | When the answer was complete, in milliseconds since 1970 |
 
+The app keeps both in its private storage under `companion/` as `recaps.json` and `conversation.json`, read off the main thread when the companion is first opened and written atomically (a temporary file, synced, then renamed over the old one). A file that cannot be read is treated as empty and moved aside to `<name>.refused`. Recaps are found again only by a companion with the same budget (core's `Budget`), since they are matched by the sentences their pieces cover.
+
+**Reports**: `companion/reports.jsonl`, written by the app (`AppCompanion`), one compact JSON object per line, appended in the order the reports were made; the whole file is written again atomically for each report. Kept on the phone and sent nowhere until the endpoint of Phase 7 exists.
+
+| Field | Meaning |
+|---|---|
+| `libretto_report` | The version of this line's form, 1 |
+| `at` | When the report was made, in milliseconds since 1970 |
+| `answer_ref` | The app's name for the answer reported: `turn-<at>-<limit>` for an answer of "Ask about the book" (the turn's `at` and `limit`), otherwise `answer-<time>-<n>` |
+| `feature` | `story_so_far`, `ask`, `who_is` or `explain` |
+| `reason` | `gives_away_later`, `wrong`, `offensive` or `other` |
+| `note` | What the person wrote, possibly empty |
+| `edition`, `limit` | The edition version and the sentence at the place the answer stopped at; absent when the answer is no longer known |
+| `asked` | The question, the name, or `sentence <id>, in <language>` for "Explain this passage"; `null` for "The story so far" |
+| `answer` | The whole answer reported |
+
 ## Commands
 
 Each tool is one module, run from `tools/` with the project's virtual environment.

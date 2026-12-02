@@ -1,0 +1,180 @@
+package io.github.andrepaim.libretto.companion
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import libretto.core.companion.ConversationJson
+import libretto.core.companion.InMemoryConversationStore
+import libretto.core.companion.InMemoryRecapStore
+import libretto.core.companion.RecapsJson
+import libretto.core.companion.Turn
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The companion's files in the app's storage, in [dir] (docs/formats.md section 14):
+ * `recaps.json` and `conversation.json` in core's forms, and `reports.jsonl`, the reports kept on
+ * the phone (sent nowhere).
+ *
+ * - Nothing is read or written until [stores] is first called; then both files are read on [io].
+ * - A file that cannot be used (not UTF-8, not JSON, damaged, another version or kind) is empty:
+ *   [report] is told, and the file is moved aside to `<name>.refused` so the next change writes
+ *   a fresh one. Nothing here throws for a bad file.
+ * - Every change is written on [io], as FilePositionStore writes the place: to `<name>.tmp`,
+ *   flushed to the disk, then renamed over the old file in one step, so a kill leaves the old
+ *   file or the new one. Changes close together end with the last.
+ */
+class CompanionFiles(
+    private val dir: File,
+    private val io: CoroutineDispatcher,
+    private val scope: CoroutineScope,
+    private val report: (String) -> Unit,
+    /** Called on the thread that reads or writes, just before; for the tests. */
+    private val beforeIo: () -> Unit = {},
+) {
+    /** The stores the driver uses, filled from the files; [turns] follows the conversation for the screens. */
+    class Stores(val recaps: InMemoryRecapStore, val conversation: InMemoryConversationStore, val turns: StateFlow<List<Turn>>)
+
+    private val loadLock = Mutex()
+    @Volatile private var loaded: Stores? = null
+    private val reportLock = Mutex()
+
+    private val recapsSlot = Slot(File(dir, RECAPS))
+    private val conversationSlot = Slot(File(dir, CONVERSATION))
+
+    suspend fun stores(): Stores = loaded ?: loadLock.withLock {
+        loaded ?: withContext(io) { load() }.also { loaded = it }
+    }
+
+    private fun load(): Stores {
+        beforeIo()
+        val recaps = read(File(dir, RECAPS), "recaps") { text ->
+            when (val d = RecapsJson.decode(text)) {
+                is RecapsJson.Decoded.Ok -> d.recaps
+                is RecapsJson.Decoded.Refused -> throw Refused(d.message)
+            }
+        }
+        val turns = read(File(dir, CONVERSATION), "conversation") { text ->
+            when (val d = ConversationJson.decode(text)) {
+                is ConversationJson.Decoded.Ok -> d.turns
+                is ConversationJson.Decoded.Refused -> throw Refused(d.message)
+            }
+        }
+        val flow = MutableStateFlow(turns)
+        return Stores(
+            InMemoryRecapStore(recaps) { all -> recapsSlot.offer { RecapsJson.encode(all) } },
+            InMemoryConversationStore(turns) { all ->
+                flow.value = all
+                conversationSlot.offer { ConversationJson.encode(all) }
+            },
+            flow.asStateFlow(),
+        )
+    }
+
+    private class Refused(message: String) : Exception(message)
+
+    private fun <T> read(file: File, what: String, decode: (String) -> List<T>): List<T> {
+        if (!file.exists()) return emptyList()
+        return try {
+            val text = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(file.readBytes())).toString()
+            decode(text)
+        } catch (e: CharacterCodingException) {
+            setAside(file, what, "it is not UTF-8 text")
+        } catch (e: IOException) {
+            report("The stored $what could not be read (${e.message}); the companion starts without it.")
+            emptyList()
+        } catch (e: Refused) {
+            setAside(file, what, e.message.orEmpty().removeSuffix("."))
+        } catch (e: RuntimeException) {
+            setAside(file, what, "it could not be decoded (${e.javaClass.simpleName})")
+        }
+    }
+
+    private fun <T> setAside(file: File, what: String, why: String): List<T> {
+        val aside = File(file.parentFile, file.name + ".refused")
+        val kept = try {
+            Files.move(file.toPath(), aside.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            " It is kept as ${aside.name}."
+        } catch (e: IOException) {
+            ""
+        }
+        report("The stored $what could not be used: $why. The companion starts without it.$kept")
+        return emptyList()
+    }
+
+    /**
+     * Keeps one report, a line of JSON, at the end of `reports.jsonl`: the whole file is written
+     * again atomically. False when it could not be kept.
+     */
+    suspend fun keepReport(line: String): Boolean {
+        require('\n' !in line) { "a report is one line" }
+        return reportLock.withLock {
+            withContext(io) {
+                beforeIo()
+                try {
+                    val file = File(dir, REPORTS)
+                    val before = if (file.exists()) file.readText(Charsets.UTF_8).let { if (it.isEmpty() || it.endsWith("\n")) it else it + "\n" } else ""
+                    writeAtomically(file, before + line + "\n")
+                    true
+                } catch (e: IOException) {
+                    report("A report could not be kept (${e.message}).")
+                    false
+                }
+            }
+        }
+    }
+
+    private fun writeAtomically(file: File, text: String) {
+        val parent = file.parentFile!!
+        if (!parent.isDirectory && !parent.mkdirs()) throw IOException("$parent cannot be made")
+        val tmp = File(parent, file.name + ".tmp")
+        FileOutputStream(tmp).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    /** One file written from the latest of its changes: each change asks for a write, and a write takes the latest. */
+    private inner class Slot(private val file: File) {
+        private val latest = AtomicReference<(() -> String)?>(null)
+        private val lock = Mutex()
+
+        fun offer(encode: () -> String) {
+            latest.set(encode)
+            scope.launch(io) {
+                lock.withLock {
+                    val next = latest.getAndSet(null) ?: return@withLock
+                    beforeIo()
+                    try {
+                        writeAtomically(file, next())
+                    } catch (e: IOException) {
+                        report("The companion's ${file.name} could not be saved (${e.message}); it is kept until the app closes.")
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val RECAPS = "recaps.json"
+        const val CONVERSATION = "conversation.json"
+        const val REPORTS = "reports.jsonl"
+    }
+}
