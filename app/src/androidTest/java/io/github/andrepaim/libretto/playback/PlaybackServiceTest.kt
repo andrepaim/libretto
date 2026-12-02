@@ -1,0 +1,119 @@
+package io.github.andrepaim.libretto.playback
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.PI
+import kotlin.math.sin
+
+/**
+ * The real service on a device: two generated tones of 3 s as the recording, loaded through the
+ * app's ServicePlayer, seeking across the boundary both ways while paused, then playing.
+ * Each step waits for the save moment the service emits, which proves the service did it.
+ */
+@RunWith(AndroidJUnit4::class)
+class PlaybackServiceTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val hub = PlaybackHub.shared
+    private var player: ServicePlayer? = null
+
+    @After fun tearDown() {
+        player?.pause()
+        player?.release()
+        scope.cancel()
+    }
+
+    @Test fun loadsTwoFilesSeeksAcrossTheBoundaryAndPlays() = runBlocking {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val first = File(dir, "first.wav").also { writeTone(it, 3_000, 440.0) }
+        val second = File(dir, "second.wav").also { writeTone(it, 3_000, 660.0) }
+        val recording = Recording(
+            id = "test",
+            title = "Two Tones",
+            author = "Nobody",
+            files = listOf(
+                RecordingFile(first.path, "Part 1", "1".repeat(40), 3_000, linked = false, skips = emptyList()),
+                RecordingFile(second.path, "Part 2", "2".repeat(40), 3_000, linked = false, skips = emptyList()),
+            ),
+        )
+        val saves = Channel<SavePoint>(Channel.UNLIMITED)
+        scope.launch { hub.saves.collect { saves.send(it) } }
+        suspend fun saved(reason: SaveReason, file: Int, ms: Long): SavePoint = withTimeout(90_000) {
+            while (true) {
+                val s = saves.receive()
+                if (s.reason == reason && s.place.fileIndex == file && s.place.positionMs == ms) return@withTimeout s
+            }
+            @Suppress("UNREACHABLE_CODE") error("unreachable")
+        }
+
+        val p = ServicePlayer(context, { recording }).also { player = it }
+        p.load(recording, null)
+
+        // An exact seek inside the first file.
+        p.seekTo(0, 2_000)
+        saved(SaveReason.SEEK, 0, 2_000)
+        assertEquals(0, hub.state.value.fileIndex)
+        assertEquals(2_000L, hub.state.value.positionMs)
+        assertEquals(listOf(3_000L, 3_000L), hub.state.value.fileDurationsMs)
+
+        // Forward across the boundary: 2.0 s + 1.5 s is 0.5 s into the second file.
+        p.seekBy(1_500)
+        saved(SaveReason.SEEK, 1, 500)
+        assertEquals(1, hub.state.value.fileIndex)
+        assertEquals(500L, hub.state.value.positionMs)
+
+        // Back across it: 0.5 s − 1.0 s is 2.5 s into the first file.
+        p.seekBy(-1_000)
+        saved(SaveReason.SEEK, 0, 2_500)
+        assertEquals(0, hub.state.value.fileIndex)
+        assertEquals(2_500L, hub.state.value.positionMs)
+
+        // Play: the state says playing, and the position moves on, into the second file.
+        p.play()
+        withTimeout(90_000) {
+            while (!(hub.state.value.isPlaying && hub.state.value.fileIndex == 1)) delay(50)
+        }
+        val reached = hub.state.value
+        assertTrue("playing in the second file: $reached", reached.isPlaying && reached.fileIndex == 1)
+        p.pause()
+        withTimeout(30_000) {
+            while (true) {
+                val s = saves.receive()
+                if (s.reason == SaveReason.PAUSE) break
+            }
+        }
+        assertEquals(false, hub.state.value.isPlaying)
+    }
+
+    /** A mono 16-bit PCM WAV of a sine tone, [ms] long at 22,050 Hz. */
+    private fun writeTone(file: File, ms: Int, hz: Double) {
+        val rate = 22_050
+        val samples = rate * ms / 1000
+        DataOutputStream(FileOutputStream(file).buffered()).use { out ->
+            fun int(v: Int) = out.writeInt(Integer.reverseBytes(v))
+            fun short(v: Int) = out.writeShort(java.lang.Short.reverseBytes(v.toShort()).toInt())
+            out.writeBytes("RIFF"); int(36 + samples * 2); out.writeBytes("WAVE")
+            out.writeBytes("fmt "); int(16); short(1); short(1); int(rate); int(rate * 2); short(2); short(16)
+            out.writeBytes("data"); int(samples * 2)
+            for (i in 0 until samples) short((sin(2 * PI * hz * i / rate) * 8_000).toInt())
+        }
+    }
+}
