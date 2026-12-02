@@ -194,7 +194,8 @@ private fun Shelf(book: BookCard, onOpenBook: () -> Unit) {
             Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Shelf, ready = book.readAlongReady)
             Text(book.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             if (book.author != null) {
-                Text(book.author, style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Whole, on as many lines as it needs: one line of a 104 dp tile cuts "Fyodor Dostoyevsky".
+                Text(book.author, style = MaterialTheme.typography.bodySmall, color = c.muted)
             }
         }
     }
