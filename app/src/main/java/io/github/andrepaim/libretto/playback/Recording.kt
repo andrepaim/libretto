@@ -1,0 +1,74 @@
+package io.github.andrepaim.libretto.playback
+
+import io.github.andrepaim.libretto.data.AudioFile
+import libretto.core.Timeline
+import java.io.File
+
+/**
+ * What the player needs of the recording: its files in listening order with where each is on the
+ * phone, the checked skips of the linked ones, and the chapter ends for the sleep timer. The
+ * labels are what the notification and the lock screen show.
+ */
+data class Recording(
+    /** Stable across launches: LibriVox's identifier. Part of every media item's id. */
+    val id: String,
+    val title: String,
+    val author: String?,
+    val files: List<RecordingFile>,
+    /** Where chapters end ([ChapterEnds.of]); empty means every file's end. */
+    val chapterEnds: List<FilePoint> = emptyList(),
+) {
+    val clock: RecordingClock by lazy { RecordingClock(files.map { it.durationMs }) }
+    val chapterStops: ChapterStops by lazy {
+        if (chapterEnds.isEmpty()) ChapterStops.fileEnds(clock) else ChapterStops(chapterEnds, clock)
+    }
+
+    companion object {
+        /**
+         * The recording of [files] (the book's, as the screens have them). [locate] says where file
+         * i is on the phone, or null when it is not there. A file is linked (position rules, "Words
+         * used") when it is on the phone, [linked] says its checksum matched the pack's, and the
+         * pack has timings for it; only then do its checked skips apply (P20). [timeline] is null
+         * for a recording without a prepared edition: nothing is skipped and the files' ends are the
+         * chapter ends.
+         */
+        fun of(
+            id: String,
+            title: String,
+            author: String?,
+            files: List<AudioFile>,
+            timeline: Timeline?,
+            locate: (index: Int, file: AudioFile) -> File?,
+            linked: (index: Int) -> Boolean = { true },
+        ): Recording {
+            val playable = files.mapIndexed { i, f ->
+                val path = locate(i, f)?.absolutePath
+                val isLinked = path != null && timeline != null && timeline.hasTiming(i) && timeline.sha1Of(i) == f.sha1 && linked(i)
+                RecordingFile(
+                    path = path,
+                    title = f.title ?: "Part ${i + 1}",
+                    sha1 = f.sha1,
+                    durationMs = f.durationMs,
+                    linked = isLinked,
+                    skips = if (isLinked) timeline!!.skipsOf(i).map { SkipRange(it.startMs, it.endMs, it.kind) } else emptyList(),
+                )
+            }
+            val ends = timeline?.let { ChapterEnds.of(it.pack, it) } ?: emptyList()
+            return Recording(id, title, author, playable, ends)
+        }
+    }
+}
+
+data class RecordingFile(
+    /** The local file, or null when it is not on the phone (P21). */
+    val path: String?,
+    /** LibriVox's section title, or "Part n": the current part on the notification. */
+    val title: String,
+    val sha1: String,
+    /** The pack's length of the file; seeking by an amount crosses files by these. */
+    val durationMs: Long,
+    /** Linked: on the phone, checked against the pack, with timings. Skips apply only here. */
+    val linked: Boolean,
+    /** The checked skips of the file, in time order; empty when it is not linked. */
+    val skips: List<SkipRange>,
+)

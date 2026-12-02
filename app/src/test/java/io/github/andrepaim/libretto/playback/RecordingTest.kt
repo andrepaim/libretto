@@ -1,0 +1,57 @@
+package io.github.andrepaim.libretto.playback
+
+import io.github.andrepaim.libretto.data.AudioFile
+import libretto.core.PackReader
+import libretto.core.PackResult
+import libretto.core.Timeline
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** The recording the player gets: where files are, which are linked, their skips and the chapter ends. */
+class RecordingTest {
+    private val resources = File(requireNotNull(javaClass.classLoader!!.getResource("pack")).toURI())
+    private val pack = (PackReader.read(File(resources, "90001.edition-pack.json").readText()) as PackResult.Valid).pack
+    private val timeline = Timeline(pack)
+    private val files = pack.recording.files.map {
+        AudioFile(it.name, if (it.index == 0) "Chapter One" else null, it.size, it.sha1, it.durationMs)
+    }
+
+    @Test fun aFileOnThePhoneWithTimingsIsLinkedAndCarriesItsSkips() {
+        val r = Recording.of("90001", "The Lantern", "Ada Example", files, timeline, locate = { i, _ -> File("/books/$i.mp3") })
+        assertEquals("/books/0.mp3", r.files[0].path)
+        assertTrue(r.files[0].linked)
+        assertEquals(listOf(SkipRange(0, 18_000, "notice")), r.files[0].skips)
+        assertEquals(listOf(SkipRange(0, 12_000, "notice")), r.files[1].skips)
+        assertEquals(listOf("Chapter One", "Part 2"), r.files.map { it.title })
+        assertEquals(listOf(FilePoint(0, 26_000), FilePoint(0, 150_000)), r.chapterEnds)
+        assertEquals(245_000L, r.clock.totalMs)
+    }
+
+    @Test fun aFileNotOnThePhoneOrNotCheckedIsNotLinkedAndSkipsNothing() {
+        val r = Recording.of("90001", "The Lantern", null, files, timeline,
+            locate = { i, _ -> if (i == 0) null else File("/books/$i.mp3") }, linked = { it != 1 })
+        assertNull(r.files[0].path)
+        assertFalse(r.files[0].linked)
+        assertEquals(emptyList<SkipRange>(), r.files[0].skips)
+        assertFalse(r.files[1].linked)
+        assertEquals(emptyList<SkipRange>(), r.files[1].skips)
+    }
+
+    @Test fun aFileWhoseChecksumIsNotThePacksIsNotLinked() {
+        val changed = files.mapIndexed { i, f -> if (i == 1) f.copy(sha1 = "0".repeat(40)) else f }
+        val r = Recording.of("90001", "The Lantern", null, changed, timeline, locate = { i, _ -> File("/books/$i.mp3") })
+        assertTrue(r.files[0].linked)
+        assertFalse(r.files[1].linked)
+    }
+
+    @Test fun withoutAPreparedEditionTheChapterEndsAreTheFilesEnds() {
+        val r = Recording.of("90001", "The Lantern", null, files, null, locate = { i, _ -> File("/books/$i.mp3") })
+        assertFalse(r.files[0].linked)
+        assertEquals(FilePoint(0, 150_000), r.chapterStops.after(FilePoint(0, 30_000)))
+        assertEquals(FilePoint(1, 95_000), r.chapterStops.after(FilePoint(1, 0)))
+    }
+}
