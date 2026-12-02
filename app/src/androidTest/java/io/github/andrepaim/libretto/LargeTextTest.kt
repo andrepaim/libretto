@@ -24,8 +24,12 @@ import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.data.ReadAlong
+import io.github.andrepaim.libretto.ui.Listening
 import io.github.andrepaim.libretto.ui.MiniPlayer
+import io.github.andrepaim.libretto.ui.Reading
 import io.github.andrepaim.libretto.ui.Resume
+import libretto.core.ResumeButton
+import libretto.core.Which
 import io.github.andrepaim.libretto.ui.book.BookScreen
 import io.github.andrepaim.libretto.ui.book.BookUiState
 import io.github.andrepaim.libretto.ui.book.PrimaryAction
@@ -51,8 +55,12 @@ import org.junit.runner.RunWith
 class LargeTextTest {
     @get:Rule val compose = createComposeRule()
 
-    private val card = BookCard(11117, "The Crocodile", "Fiodor Dostoievski", readAlongReady = true)
-    private val resume = Resume(1, 101_000, "“A capital idea!” he said…")
+    private val card = BookCard("11117", "The Crocodile", "Fyodor Dostoyevsky", readAlongReady = true)
+    private val resume = Resume(
+        Listening(1, 101_000), Reading("I", "“‘A capital idea!’ he said…”"), onePlace = true, leader = Which.AUDIO,
+        main = ResumeButton.RESUME, second = null,
+    )
+    private val twoPlaces = resume.copy(onePlace = false, main = ResumeButton.CONTINUE_LISTENING, second = ResumeButton.CONTINUE_READING)
 
     private fun show(content: @Composable () -> Unit) {
         compose.setContent {
@@ -122,6 +130,17 @@ class LargeTextTest {
             )
         }
         checkControls("Home")
+    }
+
+    @Test fun homeWithTwoPlaces() {
+        // position-rules.md P2: "Continue listening" and "Continue reading" side by side.
+        show {
+            HomeScreen(
+                HomeUiState.Ready(card, "Read by Reader A", twoPlaces, MiniPlayer(1, false, 0.1f)),
+                onOpenBook = {}, onResume = {}, onRead = {}, onOpenPlayer = {}, onTogglePlay = {},
+            )
+        }
+        checkControls("Home with two places")
     }
 
     @Test fun homeWithoutABook() {

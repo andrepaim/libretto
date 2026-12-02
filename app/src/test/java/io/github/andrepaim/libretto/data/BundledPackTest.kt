@@ -138,6 +138,22 @@ class BundledPackTest {
         assertNull(ready(BundledPack.load(assets("a.edition-pack.json" to pack))).book.author)
     }
 
+    @Test fun thePhase0PacksInstallWhenTheyArePresent() {
+        // data/ is never committed; with LIBRETTO_DATA set (or data/ in this checkout) the three real
+        // packs are installed as the app would install them, beside their recording.json.
+        val data = System.getenv("LIBRETTO_DATA")?.let { File(it) } ?: File(System.getProperty("libretto.repoRoot"), "data")
+        val found = listOf("11117", "16158", "4139").map { File(data, "recordings/$it") }.filter { File(it, "pack").isDirectory }
+        org.junit.Assume.assumeTrue("no prepared editions in data/", found.isNotEmpty())
+        for (folder in found) {
+            val id = folder.name
+            val pack = File(folder, "pack/$id.edition-pack.json").readText()
+            val state = ready(BundledPack.load(assets("$id.edition-pack.json" to pack, "recording.json" to File(folder, "recording.json").readText())))
+            assertEquals(id, state.installed!!.recording)
+            assertTrue(state.book.files.all { it.url != null && it.title != null })
+            println("BundledPackTest: $id installs as '${state.book.title}' by ${state.book.author}, ${state.book.files.size} files")
+        }
+    }
+
     @Test fun titleCase() {
         assertEquals("The Crocodile", BundledPack.titleCase("THE CROCODILE"))
         assertEquals("The Fall of the House of Usher", BundledPack.titleCase("THE FALL OF THE HOUSE OF USHER"))

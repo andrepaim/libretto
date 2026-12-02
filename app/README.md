@@ -1,6 +1,6 @@
 # The Libretto app
 
-The Android app of Phase 2 (docs/proposal.md, section 11): one prepared book on the phone. This is the scaffold: Home, the book page, the player and the reader as the approved mockups draw them (`design/mockups/`), fed by view models over four interfaces with fakes behind them. Nothing plays and nothing is downloaded yet.
+The Android app of Phase 2 (docs/proposal.md, section 11): one prepared book on the phone. This is the scaffold: Home, the book page, the player and the reader as the approved mockups draw them (`design/mockups/`), fed by view models over a few interfaces (`data/Seams.kt`). The book is the bundled prepared edition, read and validated by the `core` module, and the place is core's `Position`, kept in app storage across restarts. Download and playback are still fakes: nothing plays and nothing is downloaded yet.
 
 Kotlin, Jetpack Compose and Material 3; Android 10 (API 29) and later, target API 35. Application ID `io.github.andrepaim.libretto`. GPL-3.0-only, like the rest of the repository; see `LICENSE` and `THIRD_PARTY_NOTICES.md` at the root.
 
@@ -26,7 +26,13 @@ LIBRETTO_PACK=/home/andrepaim/src/libretto/data/recordings/11117/pack/11117.edit
 
 The `bundlePack` task (`gradle/build-logic`) copies it to `app/build/generated/libretto/pack-assets/pack/`, which becomes the app's `assets/pack/`. When the pack sits in the data layout, the recording's `recording.json` two folders up is copied beside it, for the readers' names and the parts' titles. A relative path is read from the repository root. The property wins over the environment variable. Without either, the build succeeds and Home says that no book is installed; a path that is not a `*.edition-pack.json` file fails the build. Nothing is ever written to `data/` or to the source tree.
 
-The app reads only the pack's title, author, audio files and review state (`data/BundledPack.kt`). The title is the included text's own top-level chapter when there is one (*The Crocodile*), else LibriVox's title from `recording.json`; the author comes from the source's closing notice, since a pack has no author field.
+At start the app reads the pack once, off the main thread, with core's `PackReader` (`data/BundledPack.kt`). A pack that is not valid, or not reviewed (built with `--force` for inspection), is not installed: Home says why, in core's words. The installed book (`data/InstalledBook.kt`) holds the validated `Pack`, its `Timeline` and `EditionText`, and the recording's files with their addresses from `recording.json`. The title and author are the pack's `work` (docs/formats.md section 5); a pack built before `work` existed falls back on the included text's own top-level chapter (*The Crocodile*), else LibriVox's title from `recording.json`, and on the source's closing notice for the author.
+
+### The stored place
+
+The place is core's `Position`, encoded by `PositionCodec`, in `files/position.json` (`data/FilePositionStore.kt`): read once at start, written on the IO dispatcher to a temporary file that is flushed and renamed over the old one. A file that cannot be used (damaged, torn, another version) is refused: the app starts with no place, says so once in the log (`Libretto`), and keeps the file as `position.json.refused`.
+
+The save points of position-rules.md P4 all go through `data/SavingPlayer.kt`, the player the screens use, each through `PositionRules.listen`: a pause, a seek and a part chosen (from the screens), a change of part while playing and every 10 seconds of playback (from the player's state, so any player that reports its state while playing gets them; the fake never plays), and going to the background (`MainActivity.onStop`). Nothing is saved before something was played or moved. At start the place is reopened by `PositionRules.reopen` (P16) and the player waits there, paused. The Continue card and the book page show what `PositionRules.resumeView` gives (P1 to P3).
 
 ## Test
 
@@ -63,9 +69,10 @@ Debug builds only; no signing key is in the repository.
 
 | Path | What |
 |---|---|
-| `data/Seams.kt` | The interfaces the screens are fed by: `BookRepository`, `Player`, `PositionStore` (and `Downloads` under the repository) |
-| `data/BundledPack.kt`, `data/BundledBookRepository.kt` | Finding the bundled pack and reading what the screens show of it |
+| `data/Seams.kt` | The interfaces the screens are fed by: `BookRepository`, `Downloads`, `Player`, `PositionStore`, `SavePoints` |
+| `data/BundledPack.kt`, `data/BundledBookRepository.kt`, `data/InstalledBook.kt` | Finding the bundled pack, installing it through core, and the installed book |
+| `data/FilePositionStore.kt`, `data/SavingPlayer.kt` | The stored place and the save points of P4 |
 | `fake/Fakes.kt` | `FakePlayer`, `InMemoryPositionStore`, `SimulatedDownloads`: this build's stand-ins |
-| `AppContainer.kt` | Wires them together; the next step replaces the fakes here and nowhere else |
+| `AppContainer.kt` | Wires them together; the real download and player replace the fakes here and nowhere else |
 | `ui/` | The screens, their view models, the back stack and the theme |
 | `res/drawable/ic_*.xml` | The mockups' icons and the launcher icon, transcribed from `design/` |

@@ -71,18 +71,20 @@ class InMemoryPositionStore(initial: Position? = null) : PositionStore {
 
 /**
  * Pretends to download the book, one file per [stepMs] in [chunks] steps each, so that the book
- * page's three download states can be seen. It writes nothing, so nothing is ever on the phone
- * ([onPhone] stays empty) and no file is linked: read-along waits for the real download (P21).
+ * page's three download states can be seen. It writes nothing, so nothing is on the phone and no
+ * file is linked (read-along waits for the real download, P21), unless a test says what is with
+ * [onPhone].
  */
 class SimulatedDownloads(
     private val scope: CoroutineScope,
     private val stepMs: Long = 250,
     private val chunks: Int = 4,
     initial: DownloadState = DownloadState.NotDownloaded,
+    onPhone: List<LocalFile?> = emptyList(),
 ) : Downloads {
     private val _state = MutableStateFlow(initial)
     override val state: StateFlow<DownloadState> = _state.asStateFlow()
-    override val onPhone: StateFlow<List<LocalFile?>> = MutableStateFlow<List<LocalFile?>>(emptyList()).asStateFlow()
+    override val onPhone: StateFlow<List<LocalFile?>> = MutableStateFlow(onPhone).asStateFlow()
     private var job: Job? = null
 
     override fun start(files: List<AudioFile>) {
