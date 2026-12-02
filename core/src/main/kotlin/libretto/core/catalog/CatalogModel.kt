@@ -38,6 +38,17 @@ data class CatalogHeader(
     val recordings: Int,
 )
 
+/** Enough of a header to tell two catalogs apart, and which of them to keep. */
+data class CatalogIdentity(
+    val format: Int,
+    val shape: CatalogShape,
+    val catalogDate: String,
+    val copySha256: String,
+    val selection: Selection,
+)
+
+val CatalogHeader.identity: CatalogIdentity get() = CatalogIdentity(1, shape, catalogDate, copySha256, selection)
+
 /** An author or a translator, with the years as LibriVox writes them. */
 data class Person(
     val id: Int?,

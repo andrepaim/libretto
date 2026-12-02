@@ -55,6 +55,33 @@ object CatalogReader {
         return CatalogReadResult.Read(state.header!!)
     }
 
+    /**
+     * What a catalog file says about itself, read from the fields before its recordings (the
+     * builder writes them first) without reading any recording; null when they are not there. Only a
+     * hint, to skip a catalog that is already in use: [read] still decides.
+     */
+    fun peek(stream: InputStream): CatalogIdentity? = try {
+        val r = JsonReader.fromStream(stream)
+        if (r.peek() != JsonReader.Kind.BEGIN_OBJECT) null else {
+            r.beginObject()
+            val seen = HashMap<String, JsonValue>()
+            while (r.hasNext()) {
+                val name = r.nextName()
+                if (name == "recordings") break
+                seen[name] = r.readValue()
+            }
+            val format = (seen["format"] as? JsonValue.Num)?.takeIf { it.isInt }?.long
+            val shape = shapeOf(seen["kind"])
+            val date = seen["catalog_date"].str()
+            val sha = seen["copy_sha256"].str()
+            val selection = Selection.entries.firstOrNull { it.value == seen["selection"].str() }
+            if (format == null || format > Int.MAX_VALUE || shape == null || date == null || sha == null || selection == null) null
+            else CatalogIdentity(format.toInt(), shape, date, sha, selection)
+        }
+    } catch (e: JsonException) {
+        null
+    }
+
     /** A detail file of shape 2, checked against the recording the index gives. */
     fun readDetail(stream: InputStream, recording: CatalogRecording): DetailReadResult {
         val value = try {
