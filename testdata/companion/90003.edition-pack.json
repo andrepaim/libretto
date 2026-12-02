@@ -1,0 +1,1177 @@
+{
+ "format": 1,
+ "version": 1,
+ "tool": {
+  "name": "libretto_tools.pack",
+  "version": "0.1.0"
+ },
+ "work": {
+  "title": "The Salt Road",
+  "authors": [
+   "A Made-up Author"
+  ]
+ },
+ "recording": {
+  "librivox_id": 90003,
+  "ia_identifier": "saltroad_example_librivox",
+  "files": [
+   {
+    "name": "saltroad_01_example_64kb.mp3",
+    "size": 401000,
+    "sha1": "dd5a583c00a256d1613aae6e162440df59295de6",
+    "duration_ms": 81420,
+    "etag": null
+   },
+   {
+    "name": "saltroad_02_example_64kb.mp3",
+    "size": 402000,
+    "sha1": "b6b99a56313924eafd4086d7ae000d7f8522c6a4",
+    "duration_ms": 72540,
+    "etag": null
+   },
+   {
+    "name": "saltroad_03_example_64kb.mp3",
+    "size": 403000,
+    "sha1": "939b522caacca4b2414767635a49575cc6b48a48",
+    "duration_ms": 179580,
+    "etag": null
+   },
+   {
+    "name": "saltroad_04_example_64kb.mp3",
+    "size": 404000,
+    "sha1": "a8a2bbccc5b3bcec38b7e160b53b18214256691e",
+    "duration_ms": 70560,
+    "etag": null
+   },
+   {
+    "name": "saltroad_05_example_64kb.mp3",
+    "size": 405000,
+    "sha1": "48b7194f560096d3dc324c4ce8483071570521f5",
+    "duration_ms": 72300,
+    "etag": null
+   },
+   {
+    "name": "saltroad_06_example_64kb.mp3",
+    "size": 406000,
+    "sha1": "7f4390f93901411ef1aa74aa4650c3933a372636",
+    "duration_ms": 80700,
+    "etag": null
+   }
+  ]
+ },
+ "text": {
+  "source_url": "https://aleph.pglaf.org/example/saltroad.txt",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "importer": "0.3.0",
+  "text_sha256": "0d5235d67526b5f4264978319a065d72d0fec426f30356dec02367dde96116f8",
+  "gutenberg_id": 90003,
+  "sentence_count": 60,
+  "included": true,
+  "start": 0,
+  "end": 4567,
+  "included_sha256": "0d5235d67526b5f4264978319a065d72d0fec426f30356dec02367dde96116f8",
+  "text": "THE SALT ROAD\n\nContents: The Ferry; The Inn at the Crossing; The Bridge; The Ring; The White City; The Bell under the Water.\n\nCHAPTER I. The Ferry\n\nThe ferry crossed the brown river twice a day, once at dawn and once at dusk. The ferryman was old and said very little to anyone. His daughter Quenneth worked the ropes, and she was quicker at them than he had ever been.\n\nOn the last crossing of the autumn a traveller left a brass compass on the bench. It was engraved with one word, Vellisandre, and its needle did not point north. Quenneth kept it in her coat and told nobody, not even her father.\n\nCHAPTER II. The Inn at the Crossing\n\nTwo days along the salt road stood an inn where the road met the old drovers' track. The innkeeper was a broad, slow man called Morvagh, who remembered every face he had served. Quenneth stopped there to sleep and paid with the last of her coins.\n\nIn the night she saw Morvagh climb down to the cellar with a lamp. He hid a folded map inside a jar of Tarrowind pickles and set the jar back on its shelf. In the morning he served her breakfast as if nothing had happened.\n\nCHAPTER III. The Bridge\n\nThe road climbed for a whole day after the inn, through fields of grey stones and thin grass. There were no farms on that stretch, only the posts that marked the road and the crows that sat on them. Quenneth walked from first light and rested only when the compass in her pocket grew warm. By evening she came to a gorge with a river running fast and white at the bottom of it.\n\nAcross the gorge hung an old rope bridge, and the people of the valley called it Skellumbrae. Its planks were black with age and some of them were missing altogether. A boy minding goats told her that nobody had crossed it since the spring floods. She thanked him, tightened the straps of her pack and set her foot on the first plank.\n\nThe bridge swayed with every step, and the river roared so loudly beneath it that she could not hear her own breath. Halfway across she stopped, because a man was standing on the far side, waiting for her. He wore a long green coat and held a lantern although it was not yet dark. When she reached solid ground he bowed and asked whether she had found anything on the ferry. She said that she had found nothing, and he smiled as if he did not believe her.\n\nThey walked together to a shepherd's hut, where he lit a fire and shared his bread. He said that his name was Ossrinel and that he had been following the compass for many years. He did not ask to see it, and she did not offer it. Before she slept she watched him write something in a small book by the light of the fire.\n\nIn the morning he was gone, but he had left the small book open on the table. On the open page he had written a single word in careful capitals, plintavoc, and underlined it twice. Quenneth did not know what the word meant, but she copied it on the back of her hand. Then she closed the book, left it where it was and went back to the road.\n\nCHAPTER IV. The Ring\n\nA week later a rider overtook her on the road and pressed a small parcel into her hands. Inside was a silver ring, and inside the ring was engraved the word Draventhol. A note with it said that the ring had belonged to her mother.\n\nThat night at a farm the farmer's wife looked at the ring and went pale. She said that it was the sign of the Brisquarrow family, who had kept the road long ago. Quenneth slept badly and dreamed of the cellar at the inn.\n\nCHAPTER V. The White City\n\nAt the end of the salt road lay a white city built on a hill above the sea. Its people called it Ylvessary, and its gates were open to anyone who came on foot. Quenneth went in with a crowd of salt carters and nobody stopped her.\n\nIn the market a woman sold her a cup of hot milk and asked where she had come from. When Quenneth showed her the ring, the woman took her to the harbour master, an old man named Cormuldine. He told her that the compass would lead her out to sea.\n\nCHAPTER VI. The Bell under the Water\n\nCormuldine lent her a small boat with a red sail, and she followed the needle out of the harbour. After an hour the needle turned straight down, and through the clear water she saw the roofs of a drowned village. The fishermen of the coast called the village Hathermoor and would not sail over it.\n\nIn the tower of the drowned church hung a great bell, green with weed. When the tide turned, the bell rang once, and the sound was the word written on the back of her hand. Then the water grew calm, and on the floor of the boat lay a key of blue glass marked Zentravel.\n\nTHE END",
+  "blocks": [
+   {
+    "id": 0,
+    "kind": "heading",
+    "start": 0,
+    "end": 13,
+    "chapter": 0
+   },
+   {
+    "id": 1,
+    "kind": "other",
+    "start": 15,
+    "end": 124,
+    "chapter": 0
+   },
+   {
+    "id": 2,
+    "kind": "heading",
+    "start": 126,
+    "end": 146,
+    "chapter": 1
+   },
+   {
+    "id": 3,
+    "kind": "paragraph",
+    "start": 148,
+    "end": 369,
+    "chapter": 1
+   },
+   {
+    "id": 4,
+    "kind": "paragraph",
+    "start": 371,
+    "end": 599,
+    "chapter": 1
+   },
+   {
+    "id": 5,
+    "kind": "heading",
+    "start": 601,
+    "end": 636,
+    "chapter": 2
+   },
+   {
+    "id": 6,
+    "kind": "paragraph",
+    "start": 638,
+    "end": 884,
+    "chapter": 2
+   },
+   {
+    "id": 7,
+    "kind": "paragraph",
+    "start": 886,
+    "end": 1108,
+    "chapter": 2
+   },
+   {
+    "id": 8,
+    "kind": "heading",
+    "start": 1110,
+    "end": 1133,
+    "chapter": 3
+   },
+   {
+    "id": 9,
+    "kind": "paragraph",
+    "start": 1135,
+    "end": 1512,
+    "chapter": 3
+   },
+   {
+    "id": 10,
+    "kind": "paragraph",
+    "start": 1514,
+    "end": 1848,
+    "chapter": 3
+   },
+   {
+    "id": 11,
+    "kind": "paragraph",
+    "start": 1850,
+    "end": 2305,
+    "chapter": 3
+   },
+   {
+    "id": 12,
+    "kind": "paragraph",
+    "start": 2307,
+    "end": 2627,
+    "chapter": 3
+   },
+   {
+    "id": 13,
+    "kind": "paragraph",
+    "start": 2629,
+    "end": 2969,
+    "chapter": 3
+   },
+   {
+    "id": 14,
+    "kind": "heading",
+    "start": 2971,
+    "end": 2991,
+    "chapter": 4
+   },
+   {
+    "id": 15,
+    "kind": "paragraph",
+    "start": 2993,
+    "end": 3223,
+    "chapter": 4
+   },
+   {
+    "id": 16,
+    "kind": "paragraph",
+    "start": 3225,
+    "end": 3445,
+    "chapter": 4
+   },
+   {
+    "id": 17,
+    "kind": "heading",
+    "start": 3447,
+    "end": 3472,
+    "chapter": 5
+   },
+   {
+    "id": 18,
+    "kind": "paragraph",
+    "start": 3474,
+    "end": 3703,
+    "chapter": 5
+   },
+   {
+    "id": 19,
+    "kind": "paragraph",
+    "start": 3705,
+    "end": 3950,
+    "chapter": 5
+   },
+   {
+    "id": 20,
+    "kind": "heading",
+    "start": 3952,
+    "end": 3988,
+    "chapter": 6
+   },
+   {
+    "id": 21,
+    "kind": "paragraph",
+    "start": 3990,
+    "end": 4287,
+    "chapter": 6
+   },
+   {
+    "id": 22,
+    "kind": "paragraph",
+    "start": 4289,
+    "end": 4558,
+    "chapter": 6
+   },
+   {
+    "id": 23,
+    "kind": "other",
+    "start": 4560,
+    "end": 4567,
+    "chapter": 0
+   }
+  ],
+  "chapters": [
+   {
+    "id": 0,
+    "title": "THE SALT ROAD",
+    "start": 0,
+    "end": 4567,
+    "level": 1
+   },
+   {
+    "id": 1,
+    "title": "CHAPTER I. The Ferry",
+    "start": 126,
+    "end": 599,
+    "level": 2
+   },
+   {
+    "id": 2,
+    "title": "CHAPTER II. The Inn at the Crossing",
+    "start": 601,
+    "end": 1108,
+    "level": 2
+   },
+   {
+    "id": 3,
+    "title": "CHAPTER III. The Bridge",
+    "start": 1110,
+    "end": 2969,
+    "level": 2
+   },
+   {
+    "id": 4,
+    "title": "CHAPTER IV. The Ring",
+    "start": 2971,
+    "end": 3445,
+    "level": 2
+   },
+   {
+    "id": 5,
+    "title": "CHAPTER V. The White City",
+    "start": 3447,
+    "end": 3950,
+    "level": 2
+   },
+   {
+    "id": 6,
+    "title": "CHAPTER VI. The Bell under the Water",
+    "start": 3952,
+    "end": 4558,
+    "level": 2
+   }
+  ],
+  "sentences": [
+   {
+    "id": 0,
+    "start": 0,
+    "end": 13,
+    "block": 0,
+    "first_word": 0,
+    "last_word": 2
+   },
+   {
+    "id": 1,
+    "start": 15,
+    "end": 124,
+    "block": 1,
+    "first_word": 3,
+    "last_word": 22
+   },
+   {
+    "id": 2,
+    "start": 126,
+    "end": 146,
+    "block": 2,
+    "first_word": 23,
+    "last_word": 26
+   },
+   {
+    "id": 3,
+    "start": 148,
+    "end": 225,
+    "block": 3,
+    "first_word": 27,
+    "last_word": 42
+   },
+   {
+    "id": 4,
+    "start": 226,
+    "end": 278,
+    "block": 3,
+    "first_word": 43,
+    "last_word": 52
+   },
+   {
+    "id": 5,
+    "start": 279,
+    "end": 369,
+    "block": 3,
+    "first_word": 53,
+    "last_word": 69
+   },
+   {
+    "id": 6,
+    "start": 371,
+    "end": 452,
+    "block": 4,
+    "first_word": 70,
+    "last_word": 85
+   },
+   {
+    "id": 7,
+    "start": 453,
+    "end": 532,
+    "block": 4,
+    "first_word": 86,
+    "last_word": 99
+   },
+   {
+    "id": 8,
+    "start": 533,
+    "end": 599,
+    "block": 4,
+    "first_word": 100,
+    "last_word": 112
+   },
+   {
+    "id": 9,
+    "start": 601,
+    "end": 636,
+    "block": 5,
+    "first_word": 113,
+    "last_word": 119
+   },
+   {
+    "id": 10,
+    "start": 638,
+    "end": 722,
+    "block": 6,
+    "first_word": 120,
+    "last_word": 136
+   },
+   {
+    "id": 11,
+    "start": 723,
+    "end": 815,
+    "block": 6,
+    "first_word": 137,
+    "last_word": 152
+   },
+   {
+    "id": 12,
+    "start": 816,
+    "end": 884,
+    "block": 6,
+    "first_word": 153,
+    "last_word": 165
+   },
+   {
+    "id": 13,
+    "start": 886,
+    "end": 952,
+    "block": 7,
+    "first_word": 166,
+    "last_word": 179
+   },
+   {
+    "id": 14,
+    "start": 953,
+    "end": 1041,
+    "block": 7,
+    "first_word": 180,
+    "last_word": 198
+   },
+   {
+    "id": 15,
+    "start": 1042,
+    "end": 1108,
+    "block": 7,
+    "first_word": 199,
+    "last_word": 210
+   },
+   {
+    "id": 16,
+    "start": 1110,
+    "end": 1133,
+    "block": 8,
+    "first_word": 211,
+    "last_word": 214
+   },
+   {
+    "id": 17,
+    "start": 1135,
+    "end": 1228,
+    "block": 9,
+    "first_word": 215,
+    "last_word": 232
+   },
+   {
+    "id": 18,
+    "start": 1229,
+    "end": 1333,
+    "block": 9,
+    "first_word": 233,
+    "last_word": 253
+   },
+   {
+    "id": 19,
+    "start": 1334,
+    "end": 1424,
+    "block": 9,
+    "first_word": 254,
+    "last_word": 269
+   },
+   {
+    "id": 20,
+    "start": 1425,
+    "end": 1512,
+    "block": 9,
+    "first_word": 270,
+    "last_word": 288
+   },
+   {
+    "id": 21,
+    "start": 1514,
+    "end": 1607,
+    "block": 10,
+    "first_word": 289,
+    "last_word": 305
+   },
+   {
+    "id": 22,
+    "start": 1608,
+    "end": 1680,
+    "block": 10,
+    "first_word": 306,
+    "last_word": 318
+   },
+   {
+    "id": 23,
+    "start": 1681,
+    "end": 1761,
+    "block": 10,
+    "first_word": 319,
+    "last_word": 333
+   },
+   {
+    "id": 24,
+    "start": 1762,
+    "end": 1848,
+    "block": 10,
+    "first_word": 334,
+    "last_word": 350
+   },
+   {
+    "id": 25,
+    "start": 1850,
+    "end": 1966,
+    "block": 11,
+    "first_word": 351,
+    "last_word": 372
+   },
+   {
+    "id": 26,
+    "start": 1967,
+    "end": 2055,
+    "block": 11,
+    "first_word": 373,
+    "last_word": 388
+   },
+   {
+    "id": 27,
+    "start": 2056,
+    "end": 2130,
+    "block": 11,
+    "first_word": 389,
+    "last_word": 404
+   },
+   {
+    "id": 28,
+    "start": 2131,
+    "end": 2224,
+    "block": 11,
+    "first_word": 405,
+    "last_word": 421
+   },
+   {
+    "id": 29,
+    "start": 2225,
+    "end": 2305,
+    "block": 11,
+    "first_word": 422,
+    "last_word": 438
+   },
+   {
+    "id": 30,
+    "start": 2307,
+    "end": 2390,
+    "block": 12,
+    "first_word": 439,
+    "last_word": 454
+   },
+   {
+    "id": 31,
+    "start": 2391,
+    "end": 2484,
+    "block": 12,
+    "first_word": 455,
+    "last_word": 472
+   },
+   {
+    "id": 32,
+    "start": 2485,
+    "end": 2536,
+    "block": 12,
+    "first_word": 473,
+    "last_word": 485
+   },
+   {
+    "id": 33,
+    "start": 2537,
+    "end": 2627,
+    "block": 12,
+    "first_word": 486,
+    "last_word": 503
+   },
+   {
+    "id": 34,
+    "start": 2629,
+    "end": 2706,
+    "block": 13,
+    "first_word": 504,
+    "last_word": 520
+   },
+   {
+    "id": 35,
+    "start": 2707,
+    "end": 2809,
+    "block": 13,
+    "first_word": 521,
+    "last_word": 538
+   },
+   {
+    "id": 36,
+    "start": 2810,
+    "end": 2895,
+    "block": 13,
+    "first_word": 539,
+    "last_word": 556
+   },
+   {
+    "id": 37,
+    "start": 2896,
+    "end": 2969,
+    "block": 13,
+    "first_word": 557,
+    "last_word": 572
+   },
+   {
+    "id": 38,
+    "start": 2971,
+    "end": 2991,
+    "block": 14,
+    "first_word": 573,
+    "last_word": 576
+   },
+   {
+    "id": 39,
+    "start": 2993,
+    "end": 3081,
+    "block": 15,
+    "first_word": 577,
+    "last_word": 594
+   },
+   {
+    "id": 40,
+    "start": 3082,
+    "end": 3161,
+    "block": 15,
+    "first_word": 595,
+    "last_word": 608
+   },
+   {
+    "id": 41,
+    "start": 3162,
+    "end": 3223,
+    "block": 15,
+    "first_word": 609,
+    "last_word": 621
+   },
+   {
+    "id": 42,
+    "start": 3225,
+    "end": 3297,
+    "block": 16,
+    "first_word": 622,
+    "last_word": 636
+   },
+   {
+    "id": 43,
+    "start": 3298,
+    "end": 3386,
+    "block": 16,
+    "first_word": 637,
+    "last_word": 654
+   },
+   {
+    "id": 44,
+    "start": 3387,
+    "end": 3445,
+    "block": 16,
+    "first_word": 655,
+    "last_word": 665
+   },
+   {
+    "id": 45,
+    "start": 3447,
+    "end": 3472,
+    "block": 17,
+    "first_word": 666,
+    "last_word": 670
+   },
+   {
+    "id": 46,
+    "start": 3474,
+    "end": 3549,
+    "block": 18,
+    "first_word": 671,
+    "last_word": 688
+   },
+   {
+    "id": 47,
+    "start": 3550,
+    "end": 3633,
+    "block": 18,
+    "first_word": 689,
+    "last_word": 704
+   },
+   {
+    "id": 48,
+    "start": 3634,
+    "end": 3703,
+    "block": 18,
+    "first_word": 705,
+    "last_word": 717
+   },
+   {
+    "id": 49,
+    "start": 3705,
+    "end": 3788,
+    "block": 19,
+    "first_word": 718,
+    "last_word": 736
+   },
+   {
+    "id": 50,
+    "start": 3789,
+    "end": 3894,
+    "block": 19,
+    "first_word": 737,
+    "last_word": 755
+   },
+   {
+    "id": 51,
+    "start": 3895,
+    "end": 3950,
+    "block": 19,
+    "first_word": 756,
+    "last_word": 767
+   },
+   {
+    "id": 52,
+    "start": 3952,
+    "end": 3988,
+    "block": 20,
+    "first_word": 768,
+    "last_word": 774
+   },
+   {
+    "id": 53,
+    "start": 3990,
+    "end": 4087,
+    "block": 21,
+    "first_word": 775,
+    "last_word": 793
+   },
+   {
+    "id": 54,
+    "start": 4088,
+    "end": 4202,
+    "block": 21,
+    "first_word": 794,
+    "last_word": 814
+   },
+   {
+    "id": 55,
+    "start": 4203,
+    "end": 4287,
+    "block": 21,
+    "first_word": 815,
+    "last_word": 829
+   },
+   {
+    "id": 56,
+    "start": 4289,
+    "end": 4359,
+    "block": 22,
+    "first_word": 830,
+    "last_word": 843
+   },
+   {
+    "id": 57,
+    "start": 4360,
+    "end": 4461,
+    "block": 22,
+    "first_word": 844,
+    "last_word": 864
+   },
+   {
+    "id": 58,
+    "start": 4462,
+    "end": 4558,
+    "block": 22,
+    "first_word": 865,
+    "last_word": 884
+   },
+   {
+    "id": 59,
+    "start": 4560,
+    "end": 4567,
+    "block": 23,
+    "first_word": 885,
+    "last_word": 886
+   }
+  ],
+  "notices": []
+ },
+ "timing": {
+  "method": "C",
+  "config": {
+   "recognition": "made-up"
+  },
+  "files": [
+   {
+    "name": "saltroad_01_example_64kb.mp3",
+    "state": "matched",
+    "sentences": [
+     {
+      "id": 0,
+      "start_ms": 20000,
+      "end_ms": 22280
+     },
+     {
+      "id": 1,
+      "start_ms": 22580,
+      "end_ms": 30620
+     },
+     {
+      "id": 2,
+      "start_ms": 30920,
+      "end_ms": 33620
+     },
+     {
+      "id": 3,
+      "start_ms": 33920,
+      "end_ms": 40040
+     },
+     {
+      "id": 4,
+      "start_ms": 40340,
+      "end_ms": 44960
+     },
+     {
+      "id": 5,
+      "start_ms": 45260,
+      "end_ms": 52160
+     },
+     {
+      "id": 6,
+      "start_ms": 52460,
+      "end_ms": 58820
+     },
+     {
+      "id": 7,
+      "start_ms": 59120,
+      "end_ms": 65360
+     },
+     {
+      "id": 8,
+      "start_ms": 65660,
+      "end_ms": 71120
+     }
+    ],
+    "skips": [
+     {
+      "start_ms": 0,
+      "end_ms": 18000,
+      "kind": "notice"
+     }
+    ]
+   },
+   {
+    "name": "saltroad_02_example_64kb.mp3",
+    "state": "matched",
+    "sentences": [
+     {
+      "id": 9,
+      "start_ms": 20000,
+      "end_ms": 23600
+     },
+     {
+      "id": 10,
+      "start_ms": 23900,
+      "end_ms": 30440
+     },
+     {
+      "id": 11,
+      "start_ms": 30740,
+      "end_ms": 37760
+     },
+     {
+      "id": 12,
+      "start_ms": 38060,
+      "end_ms": 43640
+     },
+     {
+      "id": 13,
+      "start_ms": 43940,
+      "end_ms": 49400
+     },
+     {
+      "id": 14,
+      "start_ms": 49700,
+      "end_ms": 56480
+     },
+     {
+      "id": 15,
+      "start_ms": 56780,
+      "end_ms": 62240
+     }
+    ],
+    "skips": [
+     {
+      "start_ms": 0,
+      "end_ms": 18000,
+      "kind": "notice"
+     }
+    ]
+   },
+   {
+    "name": "saltroad_03_example_64kb.mp3",
+    "state": "matched",
+    "sentences": [
+     {
+      "id": 16,
+      "start_ms": 20000,
+      "end_ms": 22880
+     },
+     {
+      "id": 17,
+      "start_ms": 23180,
+      "end_ms": 30260
+     },
+     {
+      "id": 18,
+      "start_ms": 30560,
+      "end_ms": 38300
+     },
+     {
+      "id": 19,
+      "start_ms": 38600,
+      "end_ms": 45500
+     },
+     {
+      "id": 20,
+      "start_ms": 45800,
+      "end_ms": 52520
+     },
+     {
+      "id": 21,
+      "start_ms": 52820,
+      "end_ms": 59900
+     },
+     {
+      "id": 22,
+      "start_ms": 60200,
+      "end_ms": 66020
+     },
+     {
+      "id": 23,
+      "start_ms": 66320,
+      "end_ms": 72620
+     },
+     {
+      "id": 24,
+      "start_ms": 72920,
+      "end_ms": 79580
+     },
+     {
+      "id": 25,
+      "start_ms": 79880,
+      "end_ms": 88340
+     },
+     {
+      "id": 26,
+      "start_ms": 88640,
+      "end_ms": 95420
+     },
+     {
+      "id": 27,
+      "start_ms": 95720,
+      "end_ms": 101660
+     },
+     {
+      "id": 28,
+      "start_ms": 101960,
+      "end_ms": 109040
+     },
+     {
+      "id": 29,
+      "start_ms": 109340,
+      "end_ms": 115640
+     },
+     {
+      "id": 30,
+      "start_ms": 115940,
+      "end_ms": 122420
+     },
+     {
+      "id": 31,
+      "start_ms": 122720,
+      "end_ms": 129800
+     },
+     {
+      "id": 32,
+      "start_ms": 130100,
+      "end_ms": 134660
+     },
+     {
+      "id": 33,
+      "start_ms": 134960,
+      "end_ms": 141860
+     },
+     {
+      "id": 34,
+      "start_ms": 142160,
+      "end_ms": 148280
+     },
+     {
+      "id": 35,
+      "start_ms": 148580,
+      "end_ms": 156200
+     },
+     {
+      "id": 36,
+      "start_ms": 156500,
+      "end_ms": 163100
+     },
+     {
+      "id": 37,
+      "start_ms": 163400,
+      "end_ms": 169280
+     }
+    ],
+    "skips": [
+     {
+      "start_ms": 0,
+      "end_ms": 18000,
+      "kind": "notice"
+     }
+    ]
+   },
+   {
+    "name": "saltroad_04_example_64kb.mp3",
+    "state": "matched",
+    "sentences": [
+     {
+      "id": 38,
+      "start_ms": 20000,
+      "end_ms": 22700
+     },
+     {
+      "id": 39,
+      "start_ms": 23000,
+      "end_ms": 29780
+     },
+     {
+      "id": 40,
+      "start_ms": 30080,
+      "end_ms": 36320
+     },
+     {
+      "id": 41,
+      "start_ms": 36620,
+      "end_ms": 41780
+     },
+     {
+      "id": 42,
+      "start_ms": 42080,
+      "end_ms": 47900
+     },
+     {
+      "id": 43,
+      "start_ms": 48200,
+      "end_ms": 54980
+     },
+     {
+      "id": 44,
+      "start_ms": 55280,
+      "end_ms": 60260
+     }
+    ],
+    "skips": [
+     {
+      "start_ms": 0,
+      "end_ms": 18000,
+      "kind": "notice"
+     }
+    ]
+   },
+   {
+    "name": "saltroad_05_example_64kb.mp3",
+    "state": "matched",
+    "sentences": [
+     {
+      "id": 45,
+      "start_ms": 20000,
+      "end_ms": 23000
+     },
+     {
+      "id": 46,
+      "start_ms": 23300,
+      "end_ms": 29300
+     },
+     {
+      "id": 47,
+      "start_ms": 29600,
+      "end_ms": 36080
+     },
+     {
+      "id": 48,
+      "start_ms": 36380,
+      "end_ms": 42020
+     },
+     {
+      "id": 49,
+      "start_ms": 42320,
+      "end_ms": 48800
+     },
+     {
+      "id": 50,
+      "start_ms": 49100,
+      "end_ms": 56900
+     },
+     {
+      "id": 51,
+      "start_ms": 57200,
+      "end_ms": 62000
+     }
+    ],
+    "skips": [
+     {
+      "start_ms": 0,
+      "end_ms": 18000,
+      "kind": "notice"
+     }
+    ]
+   },
+   {
+    "name": "saltroad_06_example_64kb.mp3",
+    "state": "matched",
+    "sentences": [
+     {
+      "id": 52,
+      "start_ms": 20000,
+      "end_ms": 23660
+     },
+     {
+      "id": 53,
+      "start_ms": 23960,
+      "end_ms": 31280
+     },
+     {
+      "id": 54,
+      "start_ms": 31580,
+      "end_ms": 39920
+     },
+     {
+      "id": 55,
+      "start_ms": 40220,
+      "end_ms": 46760
+     },
+     {
+      "id": 56,
+      "start_ms": 47060,
+      "end_ms": 52760
+     },
+     {
+      "id": 57,
+      "start_ms": 53060,
+      "end_ms": 60620
+     },
+     {
+      "id": 58,
+      "start_ms": 60920,
+      "end_ms": 68180
+     },
+     {
+      "id": 59,
+      "start_ms": 68480,
+      "end_ms": 70400
+     }
+    ],
+    "skips": [
+     {
+      "start_ms": 0,
+      "end_ms": 18000,
+      "kind": "notice"
+     }
+    ]
+   }
+  ],
+  "unread": []
+ },
+ "review": {
+  "reviewed": true,
+  "checklist": "2",
+  "reviewed_at": "2026-12-02T12:00:00+00:00",
+  "minutes": 2.0,
+  "problems": [],
+  "verdict": "accepted",
+  "record_sha256": null,
+  "refused_skips": [],
+  "restored": []
+ }
+}
