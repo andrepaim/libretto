@@ -1,6 +1,7 @@
 // The Android app. Build setup adapted from DistillPod's app/build.gradle.kts at commit
 // 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only): the same plugins, SDK levels, Java 17
 // and library versions, without anything Libretto does not use yet.
+import libretto.gradle.BundleCatalogTask
 import libretto.gradle.BundleFilesTask
 import libretto.gradle.BundlePackTask
 
@@ -10,6 +11,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     // bundlePack: copies the prepared edition named by -PlibrettoPack or LIBRETTO_PACK into the assets.
     id("libretto.bundled-pack")
+    // bundleCatalog: copies the published catalog named by -PlibrettoCatalog or LIBRETTO_CATALOG into the assets.
+    id("libretto.bundled-catalog")
 }
 
 // The repository's licence and notices ship inside the app, copied from the one copy at the root.
@@ -57,6 +60,7 @@ androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(tasks.named<BundlePackTask>("bundlePack"), BundlePackTask::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(bundleLicences, BundleFilesTask::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(tasks.named<BundleCatalogTask>("bundleCatalog"), BundleCatalogTask::outputDir)
     }
 }
 
