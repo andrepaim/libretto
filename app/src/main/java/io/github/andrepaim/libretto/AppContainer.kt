@@ -7,6 +7,7 @@ import io.github.andrepaim.libretto.ai.AiGateway
 import io.github.andrepaim.libretto.ai.AiSettingsFile
 import io.github.andrepaim.libretto.ai.ChatGptAccount
 import io.github.andrepaim.libretto.ai.ChatGptGateway
+import io.github.andrepaim.libretto.companion.AppCompanion
 import io.github.andrepaim.libretto.companion.CompanionPlace
 import io.github.andrepaim.libretto.companion.ReadingCompanion
 import io.github.andrepaim.libretto.data.AppBook
@@ -88,6 +89,11 @@ class DefaultAppContainer(
     override val settings: Settings = InMemorySettings(),
     account: () -> Account = { FakeAccount() },
     ai: () -> AiGateway = { FakeGateway() },
+    /**
+     * Makes the companion, the first time it is asked for, over this container and its scope: the
+     * stand-in of fake/ by default (it sends nothing anywhere), [AppCompanion] in the app.
+     */
+    companion: (AppContainer, CoroutineScope) -> ReadingCompanion = { c, s -> CompanionPlace.standIn(c.books, c.positions, s) },
 ) : AppContainer {
     override val account: Account by lazy(account)
     override val ai: AiGateway by lazy(ai)
@@ -96,11 +102,8 @@ class DefaultAppContainer(
     override val player: Player
     override val savePoints: SavePoints
 
-    /**
-     * Until the engine exists, the stand-in of fake/, which sends nothing anywhere, limited by the
-     * stored text place. Made on first use only (companion/CompanionPlace.kt).
-     */
-    override val companion: ReadingCompanion by lazy { CompanionPlace.standIn(books, positions, scope) }
+    /** Made on first use only, when the person opens the companion; nothing of it runs before. */
+    override val companion: ReadingCompanion by lazy { companion(this, scope) }
 
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
     val started = CompletableDeferred<AudioPlace?>()
@@ -166,6 +169,7 @@ class DefaultAppContainer(
                 settings = FileSettings(File(app.filesDir, SETTINGS_FILE), Dispatchers.IO, scope),
                 account = { chatGpt },
                 ai = { ChatGptGateway(chatGpt.session, aiSettings) },
+                companion = AppCompanion.factory(File(app.filesDir, AppCompanion.DIR), Dispatchers.IO, report = { Log.w("Libretto", it) }),
             )
         }
     }

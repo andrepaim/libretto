@@ -12,9 +12,9 @@ import libretto.core.EditionVersion
 import libretto.core.Position
 
 /**
- * The app's companion until the engine exists: [FakeCompanion], limited by the stored text place
- * of this edition. This is the stand-in's limit only (the text place, P1); the engine computes P36
- * itself, the leading place and the transcript included.
+ * The stand-in companion of a container made without the real one (the JVM and device tests'
+ * default): [FakeCompanion], limited by the stored text place of this edition. This is the
+ * stand-in's limit only (the text place, P1); [AppCompanion] has core compute P36.
  */
 object CompanionPlace {
     /** Words of the place's opening that the limit line shows. */

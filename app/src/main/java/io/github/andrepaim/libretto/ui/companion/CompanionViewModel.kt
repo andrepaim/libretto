@@ -35,6 +35,9 @@ sealed interface MenuContent {
 
     /** Libretto's own consent, before ChatGPT's sign-in: what is sent, Continue with ChatGPT, Not now. */
     data object Consent : MenuContent
+
+    /** The stored ChatGPT connection is being read: a moment, then the features or the consent. */
+    data object Checking : MenuContent
     data object SigningIn : MenuContent
 
     /** "The companion is off." and why; Sign in leads back to the consent. */
@@ -52,6 +55,7 @@ fun menuContent(state: CompanionState, consentAgain: Boolean = false): MenuConte
     val limit = state.limit ?: return MenuContent.NoPlace(state.noPlace)
     return when (val a = state.account) {
         is AccountState.SignedIn -> MenuContent.Features(limit, a)
+        AccountState.Checking -> MenuContent.Checking
         AccountState.SigningIn -> MenuContent.SigningIn
         AccountState.NeedsReconnecting -> MenuContent.Reconnect
         is AccountState.SignedOut -> when {

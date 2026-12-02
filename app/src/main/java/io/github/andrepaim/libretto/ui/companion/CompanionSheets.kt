@@ -76,6 +76,7 @@ private fun MenuSheet(sheet: CompanionSheet.Menu, vm: CompanionViewModel, onOpen
     when (val m = sheet.content) {
         is MenuContent.Features -> FeaturesContent(m, sheet.from, vm, onOpenReader, browser)
         MenuContent.Consent -> ConsentContent(vm, browser)
+        MenuContent.Checking -> CheckingContent()
         MenuContent.SigningIn -> SigningInContent(vm)
         is MenuContent.Off -> OffContent(m.why, vm)
         MenuContent.Reconnect -> ReconnectContent(vm, browser)
@@ -143,6 +144,17 @@ private fun SigningInContent(vm: CompanionViewModel) {
     Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) { TextAction(stringResource(R.string.co_cancel), vm::cancelSignIn) }
 }
 
+/** The stored connection being read, for a moment after the companion is first opened. */
+@Composable
+private fun CheckingContent() {
+    val c = Libretto.colors
+    SheetTitle(stringResource(R.string.companion))
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        CircularProgressIndicator(Modifier.padding(4.dp), color = c.accent, strokeWidth = 3.dp)
+        Text(stringResource(R.string.checking_sign_in), style = MaterialTheme.typography.bodyMedium, color = c.muted, modifier = Modifier.weight(1f))
+    }
+}
+
 /** co-7: after "Not now", or a sign-in that did not finish. */
 @Composable
 private fun OffContent(why: OffWhy, vm: CompanionViewModel) {
@@ -189,6 +201,7 @@ private fun NoPlaceContent(why: NoPlace) {
                     NoPlace.NOT_STARTED -> R.string.no_place_not_started
                     NoPlace.NO_TEXT -> R.string.no_place_no_text
                     NoPlace.NOT_IN_THIS_TEXT -> R.string.no_place_not_in_text
+                    NoPlace.TRANSCRIPT_NOT_SUPPORTED -> R.string.no_place_transcript
                 },
             ),
             style = MaterialTheme.typography.bodySmall,
