@@ -568,6 +568,8 @@ The other accepted editions from Phase 0 can be loaded the same way, to confirm 
 - The downloaded book plays offline.
 - For 20 stored sentence times, tapping the sentence moves the player to within 0.2 seconds of the stored time. Whether the stored time is right is what Phase 0 measured.
 
+**Built (2 December 2026).** The build is ready for this check and has not yet been on a phone. On the Android 15 emulator, offline, with the audio of *The Crocodile* copied in by hand, the app verified the four files against the prepared edition, played them, lit the sentence the stored times name at each of the six positions looked at, moved to a tapped sentence's stored start exactly, reopened at the exact place after a pause and a kill, and 2.4 seconds behind after a kill during playback. The emulator has no sound and plays at about 0.4 of real speed, so none of this says whether the highlight matches what is heard. Not yet tried anywhere: a real download, the sleep timer at the end of a chapter, the lock screen itself, double speed.
+
 ### Phase 3: AI companion (medium)
 
 Built on the one-book app of Phase 2, before the catalog, because it is one of the two features that make the product. Listening and reading must keep working fully for someone who never signs in.
