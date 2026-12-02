@@ -40,13 +40,16 @@ KIND_DETAIL = "libretto-catalog-detail"
 NOT_A_PERSON = {"various", "anonymous", "unknown"}
 NOT_GROUPED_LANGUAGES = {"multilingual"}
 TERM_YEARS = 70
+TRANSLATED_SHARE = 0.25
 MAX_LOSS = 0.02
 SAMPLE = 30
 SAMPLE_SEED = 20261202
 TOP = 50
 TOP_ENGLISH = 20
 
-_VERSION_MARK = re.compile(r"\s*\(\s*version\s+\d+\s*\)\s*$", re.IGNORECASE)
+_VERSION_WORD = r"(?:version|versione|versión|versão|ver\.?)\s*\d+"
+_VERSION_MARK = re.compile(r"\s*\(\s*" + _VERSION_WORD + r"\s*\)\s*$", re.IGNORECASE)
+_DRAMATIC_MARK = re.compile(r"\s*\(\s*(?:" + _VERSION_WORD + r"\s*[,-]?\s*)?dramatic reading\s*\)\s*$", re.IGNORECASE)
 _ARCHIVE_FILE = re.compile(r"^https?://(?:www\.)?archive\.org/download/([^/]+)/(.+)$")
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -72,8 +75,12 @@ def _or_none(value) -> str | None:
 
 
 def strip_version(title: str) -> str:
-    """LibriVox's title without a final `(Version N)`."""
-    return _VERSION_MARK.sub("", _clean(title)).strip()
+    """LibriVox's title without a final `(Version N)`; a final `(Version N Dramatic Reading)` becomes
+    `(Dramatic Reading)`."""
+    title = _clean(title)
+    if _DRAMATIC_MARK.search(title):
+        return _DRAMATIC_MARK.sub("", title).strip() + " (Dramatic Reading)"
+    return _VERSION_MARK.sub("", title).strip()
 
 
 def _slug_words(text: str) -> list[str]:
@@ -83,20 +90,33 @@ def _slug_words(text: str) -> list[str]:
     return [w for w in re.split(r"[^a-z0-9]+", folded) if w]
 
 
-def display_title(sort_title: str, address: str) -> str:
+_ARTICLES = ("the", "a", "an")
+
+
+def display_title(sort_title: str, address: str, archive_title: str | None = None) -> str:
     """The title with the leading article LibriVox leaves out put back, when the recording's page
-    address begins with that article followed by the title's own words."""
+    address has that article right before or right after the title's own words (`the-title-...`,
+    `title-the-...`), or the Archive item's title is that article, the title, and then nothing, a
+    version marker or a comma, colon, dash or bracket."""
     title = _clean(sort_title)
-    path = [p for p in urlparse(address or "").path.split("/") if p]
-    if not title or not path:
+    if not title or any(title.lower().startswith(a + " ") for a in _ARTICLES):
         return title
-    slug = path[-1].lower().split("-")
+    path = [p for p in urlparse(address or "").path.split("/") if p]
     words = _slug_words(title)
-    for article in ("the", "a", "an"):
-        if title.lower().startswith(article + " "):
-            return title
-    if len(slug) > len(words) and slug[0] in ("the", "a", "an") and slug[1:1 + len(words)] == words:
-        return slug[0].capitalize() + " " + title
+    if path and words:
+        slug = path[-1].lower().split("-")
+        n = len(words)
+        if len(slug) > n and slug[0] in _ARTICLES and slug[1:1 + n] == words:
+            return slug[0].capitalize() + " " + title
+        if len(slug) > n and slug[:n] == words and slug[n] in _ARTICLES:
+            return slug[n].capitalize() + " " + title
+    other = strip_version(archive_title or "")
+    for article in _ARTICLES:
+        head = article + " " + title.lower()
+        if other.lower().startswith(head):
+            rest = other[len(head):]
+            if not rest or rest[0] in ",:;([" or rest.startswith(" -") or rest.startswith(" ("):
+                return other[:len(article)].capitalize() + " " + title
     return title
 
 
@@ -215,7 +235,7 @@ def _recording(raw: dict, rec: dict, copy: catalog.CatalogCopy) -> dict | None:
     sort_title = strip_version(raw.get("title"))
     return {
         "id": rec["id"],
-        "title": display_title(sort_title, raw.get("url_librivox")),
+        "title": display_title(sort_title, raw.get("url_librivox"), (item or {}).get("title")),
         "sort_title": sort_title,
         "authors": [_person(a) for a in raw.get("authors") or []],
         "translators": [_person(t) for t in raw.get("translators") or []],
@@ -289,7 +309,19 @@ def load_corrections(path: Path | str = CORRECTIONS) -> dict:
 # --- grouping ---------------------------------------------------------------------------------------
 
 def _title_key(title: str) -> str:
-    return " ".join(norm.words(title))
+    """The title as the grouping rule compares it: N1 words, without a final `(Dramatic Reading)`."""
+    return " ".join(norm.words(_DRAMATIC_MARK.sub("", title)))
+
+
+def _text_key(rec: dict) -> str | None:
+    """The text a recording links, as the grouping rule compares it: a Project Gutenberg book by its
+    number, anything else by its address."""
+    source = rec["text_source"]
+    if not source:
+        return None
+    if source["gutenberg_id"]:
+        return f"gutenberg:{source['gutenberg_id']}"
+    return source["url"]
 
 
 def _loose_title_key(title: str) -> str:
@@ -311,12 +343,22 @@ def _not_a_person(rec: dict) -> bool:
 
 
 def translated_pairs(recordings: list[dict]) -> set[tuple[int, str]]:
-    """(author id, language) for every author that some recording in that language lists a translator for."""
-    pairs = set()
+    """(author id, language) for every author read in that language mostly enough in translation: at
+    least a quarter (TRANSLATED_SHARE) of the author's recordings in it list a translator. Recordings
+    by Various, Anonymous or Unknown say nothing about anyone and are not counted."""
+    total: dict = {}
+    translated: dict = {}
     for r in recordings:
-        if r["translators"]:
-            pairs.update((a["id"], r["language"]) for a in r["authors"] if a["id"] is not None)
-    return pairs
+        if _not_a_person(r):
+            continue
+        for a in r["authors"]:
+            if a["id"] is None:
+                continue
+            key = (a["id"], r["language"])
+            total[key] = total.get(key, 0) + 1
+            if r["translators"]:
+                translated[key] = translated.get(key, 0) + 1
+    return {k for k, n in translated.items() if n >= TRANSLATED_SHARE * total[k]}
 
 
 def _translation_unresolved(rec: dict, pairs: set) -> bool:
@@ -371,7 +413,7 @@ def group(recordings: list[dict], corrections: dict) -> tuple[dict[int, int], di
         else:
             by_text: dict[str, int] = {}
             for r in members:
-                url = (r["text_source"] or {}).get("url")
+                url = _text_key(r)
                 if url:
                     if url in by_text:
                         union.join(by_text[url], r["id"])

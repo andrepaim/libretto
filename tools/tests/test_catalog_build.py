@@ -98,6 +98,55 @@ def test_a_section_without_an_address_is_counted_not_listed_and_a_project_withou
     assert 8 not in cat
 
 
+@pytest.mark.parametrize("title,expected", [
+    ("Emma (Version 2)", "Emma"), ("Emma (version 12)", "Emma"), ("Emma (ver 3)", "Emma"), ("Emma (Ver. 3)", "Emma"),
+    ("Pinocchio (versione 2)", "Pinocchio"), ("Quijote (versión 2)", "Quijote"), ("Os Lusíadas (versão 2)", "Os Lusíadas"),
+    ("Sign of the Four (version 2 dramatic reading)", "Sign of the Four (Dramatic Reading)"),
+    ("Sign of the Four (Version 3, Dramatic Reading)", "Sign of the Four (Dramatic Reading)"),
+    ("Sign of the Four (version 4 - dramatic reading)", "Sign of the Four (Dramatic Reading)"),
+    ("Sign of the Four (Dramatic Reading)", "Sign of the Four (Dramatic Reading)"),
+    ("Emma (Abridged)", "Emma (Abridged)"), ("Version 2 of Nothing", "Version 2 of Nothing"),
+])
+def test_the_version_marker_goes_and_a_dramatic_reading_says_so_once(title, expected):
+    assert cb.strip_version(title) == expected
+
+
+def test_a_dramatic_reading_is_grouped_with_the_other_recordings_of_its_work(data):
+    records = [book(1, "Sign of the Four", author=("A", "Doyle", "1859", "1930")),
+               book(2, "Sign of the Four (version 2 dramatic reading)", author=("A", "Doyle", "1859", "1930")),
+               book(3, "Sign of the Four (Abridged)", author=("A", "Doyle", "1859", "1930"))]
+    write_copy(data, records, [])
+    cat = by_id(build(data).catalog)
+    assert [cat[i]["work"] for i in (1, 2, 3)] == [1, 1, 3]
+
+
+def test_an_author_counts_as_translated_in_a_language_when_a_quarter_of_its_recordings_there_list_a_translator(data):
+    james = ("Henry", "James", "1843", "1916")
+    odd = book(1, "Odd One", author=james, translators=(("T", "Ranslator", "1850", "1900"),))
+    others = [book(i, "Ambassadors" if i < 4 else f"Novel {i}", author=james, text=f"https://example.org/{i}")
+              for i in range(2, 6)]
+    various = [book(6, "Collection A", author=("", "Various", "", ""), translators=(("T", "Ranslator", "1850", "1900"),)),
+               book(7, "Collection B", author=("", "Various", "", ""))]
+    write_copy(data, [odd] + others + various, [])
+    result = build(data)
+    cat = by_id(result.catalog)
+    assert cat[2]["work"] == cat[3]["work"] == 2  # 1 of 5 is not a quarter: James is read in the original
+    reasons = {e["id"]: e["reasons"] for e in result.report["rights"]["sample"]}
+    assert 7 in reasons and "translation_unresolved" not in reasons[7]  # Various says nothing of Various
+    assert all(i not in reasons for i in (2, 3, 4, 5))
+
+
+def test_the_same_gutenberg_book_at_two_addresses_is_the_same_text_for_grouping(data):
+    wilde = ("Oscar", "Wilde", "1854", "1900")
+    salome = book(1, "Salome", author=wilde, translators=(("Alfred", "Douglas", "1870", "1945"),))
+    one = book(2, "Earnest", author=wilde, text="https://www.gutenberg.org/etext/844")
+    two = book(3, "Earnest", author=wilde, text="https://www.gutenberg.org/ebooks/844")
+    three = book(4, "Earnest", author=wilde, text="https://www.gutenberg.org/ebooks/845")
+    write_copy(data, [salome, one, two, three], [])
+    cat = by_id(build(data).catalog)
+    assert [cat[i]["work"] for i in (2, 3, 4)] == [2, 2, 4]
+
+
 def test_titles_lose_the_version_marker_and_regain_the_article(data):
     cat = by_id(build(data).catalog)
     assert (cat[7]["title"], cat[7]["sort_title"]) == ("The Quiet garden", "Quiet garden")
@@ -122,6 +171,26 @@ def test_titles_lose_the_version_marker_and_regain_the_article(data):
 ])
 def test_the_article_comes_back_only_when_the_address_has_it_before_the_title(title, address, expected):
     assert cb.display_title(title, address) == expected
+
+
+@pytest.mark.parametrize("title,address,archive,expected", [
+    # LibriVox's "Title, The" form in the address
+    ("Getting of Wisdom", "https://librivox.org/getting-of-wisdom-the-version-2-by-henry-handel-richardson/", None,
+     "The Getting of Wisdom"),
+    ("Getting of Wisdom", "https://librivox.org/getting-of-wisdom-by-h/", None, "Getting of Wisdom"),
+    # the Archive item's title
+    ("Call of the Wild", "https://librivox.org/call-of-the-wild-by-jack-london/", "The Call of the Wild",
+     "The Call of the Wild"),
+    ("Last of the Mohicans", "https://librivox.org/x/", "The Last of the Mohicans (version 2)", "The Last of the Mohicans"),
+    ("Voice of the Ancient Bard", "https://librivox.org/x/", "The Voice of the Ancient Bard, by William Blake",
+     "The Voice of the Ancient Bard"),
+    ("Man", "https://librivox.org/x/", "The Man Who Was Thursday", "Man"),
+    ("Invisible Man", "https://librivox.org/x/", "Invisible Man", "Invisible Man"),
+    ("Invisible Man", "https://librivox.org/x/", "", "Invisible Man"),
+])
+def test_the_article_also_comes_back_from_the_title_form_of_the_address_and_from_the_archive(title, address, archive,
+                                                                                              expected):
+    assert cb.display_title(title, address, archive) == expected
 
 
 @pytest.mark.parametrize("text,year", [
