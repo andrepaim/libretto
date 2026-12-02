@@ -26,6 +26,11 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import io.github.andrepaim.libretto.DefaultAppContainer
+import io.github.andrepaim.libretto.LibrettoApplication
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import io.github.andrepaim.libretto.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +74,11 @@ class PlaybackService : MediaSessionService() {
         session = builder.build()
     }
 
+    private companion object {
+        /** How long a media button waits for the book and the stored place to be read. */
+        const val RESUMPTION_WAIT_MS = 10_000L
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     /** The app was swiped away: save the place; go on playing if it plays, stop otherwise. */
@@ -107,6 +117,31 @@ class PlaybackService : MediaSessionService() {
                 )
             }
             return builder.build()
+        }
+
+        /**
+         * A headset's or Bluetooth play after the process died (MediaButtonReceiver): the app's
+         * container is made (it reads the book and the stored place, and keeps the saves), it loads
+         * the recording at the stored place (P16), and that is what plays.
+         */
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            val container = runCatching { (application as LibrettoApplication).container as? DefaultAppContainer }.getOrNull()
+            scope.launch {
+                withTimeoutOrNull(RESUMPTION_WAIT_MS) { container?.started?.await() }
+                val rec = PlaybackHub.shared.recording.value
+                val state = PlaybackHub.shared.state.value
+                if (rec == null || rec.files.isEmpty()) {
+                    result.setException(UnsupportedOperationException("No book to resume"))
+                } else {
+                    val items = rec.files.mapIndexed { i, f -> PlaybackDirector.mediaItem(rec, i, f) }
+                    result.set(MediaSession.MediaItemsWithStartPosition(items, state.fileIndex.coerceIn(items.indices), state.positionMs))
+                }
+            }
+            return result
         }
 
         override fun onCustomCommand(

@@ -129,6 +129,14 @@ internal class PlaybackDirector(
         publish()
     }
 
+    /** [items] are the media items of the recording the app last gave ([PlaybackHub.recording]): load it at [start]. */
+    fun loadItems(items: List<MediaItem>, start: FilePoint): Boolean {
+        val rec = hub.recording.value ?: return false
+        if (items.size != rec.files.size || items.indices.any { items[it].mediaId != "${rec.id}/$it" }) return false
+        load(rec, start)
+        return true
+    }
+
     /** At the end of the recording: ended, or paused at the last file's end. */
     fun atEnd(): Boolean {
         val rec = recording ?: return false
