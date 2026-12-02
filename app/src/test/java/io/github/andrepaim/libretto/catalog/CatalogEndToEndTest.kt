@@ -32,7 +32,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import libretto.core.catalog.CatalogKeeper
 import okhttp3.Request
@@ -135,8 +134,9 @@ class CatalogEndToEndTest {
 
     private fun <T> onMain(block: suspend () -> T): T = runBlocking(mainDispatcher) { block() }
 
+    /** [condition] is asked on the test's thread; what it reads of the app it reads through [onMain]. */
     private fun until(what: String, condition: () -> Boolean) = runBlocking {
-        withTimeoutOrNull(15_000) { while (!withContext(mainDispatcher) { condition() }) delay(10) } ?: throw AssertionError("waited 15 s for: $what")
+        withTimeoutOrNull(15_000) { while (!condition()) delay(10) } ?: throw AssertionError("waited 15 s for: $what")
     }
 
     private val first = mapOf(BundledCatalogs.PREPARED to CatalogFiles.prepared, BundledCatalogs.ALL to CatalogFiles.full)
