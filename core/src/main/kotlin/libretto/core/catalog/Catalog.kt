@@ -112,6 +112,12 @@ data class WorkResult(
     val shortestSeconds: Int,
     val longestSeconds: Int,
     val offers: Offers,
+    /**
+     * The id of the work's best-ranked recording, matching or not: the same for the work whichever
+     * search found it, so it names the work while this catalog is in use. Like `work`, it may
+     * change in another catalog; nothing stores it.
+     */
+    val workRecordingId: Int = leadRecordingId,
 )
 
 data class AuthorName(val id: Int?, val firstName: String, val lastName: String) {

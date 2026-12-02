@@ -92,6 +92,26 @@ class CompactCatalogTest {
         assertEquals(2, r.totalRecordings)
     }
 
+    @Test fun aWorkIsNamedByItsBestRankedRecordingWhicheverOfItsRecordingsMatched() {
+        val c = open()
+        // Under two hours only recording 7 of "The Quiet Garden" matches; the work is still named by 1, its best-ranked.
+        val short = c.search("", CatalogFilter(lengths = setOf(LengthBand.UNDER_2_HOURS)))
+        val garden = short.works.single { 7 in it.recordingIds }
+        assertEquals(7, garden.leadRecordingId)
+        assertEquals(1, garden.workRecordingId)
+        assertEquals(1, c.search("quiet garden").works.single().workRecordingId)
+        assertEquals(listOf(6, 2, 1, 3, 4, 9, 5), c.search("").works.map { it.workRecordingId })
+    }
+
+    @Test fun anAudioFileStreamsFromTheArchiveOrFromAnotherBaseAddress() {
+        val c = open()
+        val files = c.recording(9)!!.files!!
+        assertEquals("https://archive.org/download/item9_librivox/file_01_64kb.mp3", files[0].address("item9_librivox"))
+        assertEquals("http://127.0.0.1:8080/a/item9_librivox/file_01_64kb.mp3", files[0].address("item9_librivox", "http://127.0.0.1:8080/a/"))
+        // A full address is used as it is, whatever the base.
+        assertEquals(files[1].url, files[1].address("item9_librivox", "http://127.0.0.1:8080/a/"))
+    }
+
     @Test fun anEmptyQueryIsEveryWorkByRank() {
         val c = open()
         val r = c.search("")

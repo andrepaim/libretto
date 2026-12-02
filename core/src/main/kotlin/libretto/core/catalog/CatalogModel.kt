@@ -90,11 +90,17 @@ data class AudioFile(
     val size: Long?,
     val sha1: String?,
 ) {
-    /** Where the file streams from: `url` as given, or the Archive's address for `name`, its path percent-encoded. */
-    fun address(iaIdentifier: String): String =
-        url ?: ("https://archive.org/download/" + encodePathSegment(iaIdentifier) + "/" + name!!.split('/').joinToString("/") { encodePathSegment(it) })
+    /**
+     * Where the file streams from: `url` as given, or the Archive's address for `name`, its path
+     * percent-encoded. [base] stands for the Archive's download address (a local server in tests).
+     */
+    fun address(iaIdentifier: String, base: String = ARCHIVE_DOWNLOAD): String =
+        url ?: (base + encodePathSegment(iaIdentifier) + "/" + name!!.split('/').joinToString("/") { encodePathSegment(it) })
 
     companion object {
+        /** Where the Internet Archive serves an item's files (docs/formats.md section 15). */
+        const val ARCHIVE_DOWNLOAD = "https://archive.org/download/"
+
         private const val HEX = "0123456789ABCDEF"
 
         /** RFC 3986: everything but unreserved characters and the sub-delimiters a path allows, as UTF-8 bytes. */
