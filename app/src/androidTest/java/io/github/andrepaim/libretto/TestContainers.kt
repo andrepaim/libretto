@@ -5,7 +5,15 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.andrepaim.libretto.data.AssetPackFiles
 import io.github.andrepaim.libretto.data.BookSource
 import io.github.andrepaim.libretto.data.PackFiles
+import android.util.Log
+import io.github.andrepaim.libretto.ai.AccountState
+import io.github.andrepaim.libretto.companion.AppCompanion
+import io.github.andrepaim.libretto.companion.CompanionPlace
+import io.github.andrepaim.libretto.companion.ReadingCompanion
+import io.github.andrepaim.libretto.fake.FakeAccount
+import io.github.andrepaim.libretto.fake.FakeGateway
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
+import java.io.File
 import io.github.andrepaim.libretto.fake.SimulatedDownloads
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,12 +58,38 @@ object TestContainers {
         lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0),
     )
 
-    fun install(files: PackFiles, position: Position? = null, downloadStepMs: Long = 250, onPhone: List<LocalFile?> = emptyList()): DefaultAppContainer {
+    /** Where the real companion of [install] keeps its files in the app's storage; emptied by each install. */
+    val companionDir: File get() = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "companion-device-test")
+
+    /**
+     * A gateway that sends nothing anywhere: its answers say they are stand-ins and quote the last
+     * words of the book text they were sent, so a person looking at the emulator can see that the
+     * request stopped at the place. [requests] records what the app sent.
+     */
+    fun standInGateway(pieceDelayMs: Long = 40) = FakeGateway(pieceDelayMs = pieceDelayMs).also { it.respond = { r -> FakeGateway.standInAnswer(r.input) } }
+
+    /**
+     * With [realCompanion], the container's companion is the app's real one ([AppCompanion]) over a
+     * signed-in [FakeAccount] and [gateway]; otherwise the stand-in of fake/, signed out.
+     */
+    fun install(
+        files: PackFiles,
+        position: Position? = null,
+        downloadStepMs: Long = 250,
+        onPhone: List<LocalFile?> = emptyList(),
+        realCompanion: Boolean = false,
+        gateway: FakeGateway = standInGateway(),
+    ): DefaultAppContainer {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val standIn: (AppContainer, CoroutineScope) -> ReadingCompanion = { c, s -> CompanionPlace.standIn(c.books, c.positions, s) }
+        if (realCompanion) companionDir.deleteRecursively()
         val container = DefaultAppContainer(
             BookSource.once(files, Dispatchers.IO), scope,
             positions = InMemoryPositionStore(position),
             downloads = SimulatedDownloads(scope, stepMs = downloadStepMs, onPhone = onPhone),
+            account = { if (realCompanion) FakeAccount(AccountState.SignedIn(FakeAccount.MODELS)) else FakeAccount() },
+            ai = { gateway },
+            companion = if (realCompanion) AppCompanion.factory(companionDir, Dispatchers.IO, report = { Log.w("Libretto", it) }) else standIn,
         )
         ApplicationProvider.getApplicationContext<LibrettoApplication>().container = container
         grantNotifications()
