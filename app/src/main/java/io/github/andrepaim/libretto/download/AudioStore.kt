@@ -146,10 +146,13 @@ class AudioStore(
     }
 
     /** The bytes the recording's folder holds on the phone: finished files and partials. No hashing. */
-    fun bytesOf(recording: String): Long = dir(recording).listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
+    fun bytesOf(recording: String): Long = audioBytes(dir(recording))
 
     /** The bytes every recording's audio holds on the phone. */
-    fun totalBytes(): Long = root.listFiles()?.filter { it.isDirectory }?.sumOf { d -> d.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0 } ?: 0
+    fun totalBytes(): Long = root.listFiles()?.filter { it.isDirectory }?.sumOf(::audioBytes) ?: 0
+
+    private fun audioBytes(dir: File): Long =
+        dir.listFiles()?.filter { it.isFile && it.name != RECORD && !it.name.endsWith(".tmp") && !it.name.endsWith(".meta") }?.sumOf { it.length() } ?: 0
 
     /** Moves a verified partial to its final name in one step. */
     fun promote(t: DownloadTarget, index: Int) {

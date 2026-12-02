@@ -104,9 +104,42 @@ class SavingPlayer(
         ruled = place
     }
 
-    /** Hands [p] to the store; on the main thread the store has it before this returns. */
+    /**
+     * Hands [p] to the store; on the main thread the store has it before this returns. With the
+     * open recording's place ([OpenPlace]), [p] goes to the store of the recording open now, even
+     * if another is opened before the save runs.
+     */
     private fun store(p: Position) {
-        scope.launch { positions.save(p) }
+        val open = positions as? OpenPlace
+        val target = open?.store
+        if (open == null || target == null) {
+            scope.launch { positions.save(p) }
+            return
+        }
+        open.show(p, target)
+        scope.launch { target.save(p) }
+    }
+
+    /**
+     * Another recording is about to be opened (the library asks): the place of the one open now is
+     * taken from where the player is and stored, as at a pause, and the player pauses. A save point
+     * of this recording that arrives after the switch is not stored over another recording's place
+     * ([keep] drops it). Nothing is stored when nothing was played or moved since it was loaded (P3).
+     */
+    fun beforeSwitch() {
+        val book = books.rulesBook.value
+        val s = inner.state.value
+        val stored = positions.position.value ?: Position()
+        if (book != null && s.loaded && lastFromPlayer != null) {
+            val next = PositionRules.listen(
+                stored, book, s.fileIndex, s.positionMs, clock(), Playback(false, skipsOn = false), PositionRules.ListenEvent.PAUSE,
+            ).position
+            if (next.audio != stored.audio || next.text != stored.text) store(next)
+        }
+        inner.pause()
+        lastFromPlayer = null
+        ruled = null
+        _notice.value = null
     }
 
     override fun save(reason: SaveReason) {

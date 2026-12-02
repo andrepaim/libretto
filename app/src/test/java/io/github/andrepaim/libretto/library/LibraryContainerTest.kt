@@ -1,0 +1,219 @@
+package io.github.andrepaim.libretto.library
+
+import io.github.andrepaim.libretto.DefaultAppContainer
+import io.github.andrepaim.libretto.data.BookSource
+import io.github.andrepaim.libretto.data.BookState
+import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.data.Downloads
+import io.github.andrepaim.libretto.data.PackFiles
+import io.github.andrepaim.libretto.data.ReadAlong
+import io.github.andrepaim.libretto.fake.FakePlayer
+import io.github.andrepaim.libretto.fake.SimulatedDownloads
+import io.github.andrepaim.libretto.playback.PlaybackIssue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import libretto.core.AudioPlace
+import libretto.core.LastSet
+import libretto.core.Position
+import libretto.core.PositionCodec
+import libretto.core.SetBy
+import libretto.core.Which
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/**
+ * The container over a library of several recordings, with the real stores in a temporary folder
+ * (the shelf, a place per recording) and the stand-ins of fake/ for the player and the downloads:
+ * the bundled prepared recording "90001" and an audio-only one, "70001", from a description as the
+ * catalog will give it.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class LibraryContainerTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val folder = File(requireNotNull(javaClass.classLoader!!.getResource("pack")).toURI())
+    private val files = object : PackFiles {
+        override fun list() = folder.list()!!.toList()
+        override fun read(name: String) = File(folder, name).takeIf { it.isFile }?.readText()
+    }
+    private val dispatcher = StandardTestDispatcher()
+    private val test = TestScope(dispatcher)
+    private val sha1 = "ad782ecdac770fc6eb9a62e44f90873fb97fb26b"
+
+    private val audioOnly = RecordingInfo(
+        id = "70001", title = "Short Pieces", authors = listOf("An Author"), readers = listOf("A Reader"),
+        parts = listOf(
+            PartInfo("one.mp3", "Part One", "https://example.invalid/one.mp3", 60_000, null, null),
+            PartInfo("two.mp3", "Part Two", "https://example.invalid/two.mp3", 40_000, 9_000, "b".repeat(40)),
+        ),
+    )
+
+    private class App(val container: DefaultAppContainer, val player: FakePlayer, val library: RecordingLibrary, val downloads: Map<String, Downloads>)
+
+    /** One process of the app over the files in [dir]; ended by cancelling [process]. */
+    private fun TestScope.app(process: CoroutineScope, dir: File = tmp.root): App {
+        val source = BookSource.once(files, dispatcher)
+        val made = HashMap<String, Downloads>()
+        val library = RecordingLibrary(
+            scope = process,
+            shelfStore = FileShelfStore(File(dir, "library/shelf.json"), dispatcher, process, report = { error(it) }, before = {
+                Alpha2Migration.run(dir, (source.load() as? BookState.Ready)?.book?.librivoxId)
+            }),
+            places = FilePositionStores(File(dir, "places"), dispatcher, process, report = { error(it) }),
+            packs = PackSource.bundled { source.load() },
+            bundled = { source.load() },
+            downloadsFor = { id, _ -> SimulatedDownloads(process).also { made[id] = it } },
+            clock = { testScheduler.currentTime },
+        )
+        val player = FakePlayer()
+        val c = DefaultAppContainer(library, process, player, clock = { testScheduler.currentTime })
+        advanceUntilIdle()
+        return App(c, player, library, made)
+    }
+
+    private fun TestScope.process() = CoroutineScope(coroutineContext + Job())
+
+    @Test fun theBuildsRecordingIsOnTheShelfAndOpenAtFirstStart() = test.run {
+        val a = app(process())
+        assertEquals(listOf("90001"), a.library.shelf.value.map { it.recording.id })
+        assertEquals("90001", a.library.open.value)
+        assertTrue(a.library.shelf.value.single().recording.prepared)
+        assertEquals("The Lantern", (a.container.books.book.value as BookState.Ready).book.title)
+        assertEquals("90001", a.player.recording!!.id)
+    }
+
+    @Test fun openingAnotherRecordingSavesThePlaceOfTheOneOpenFirstAndLoadsTheOtherAtItsOwnPlace() = test.run {
+        File(tmp.root, "places").mkdirs()
+        val own = Position(recording = "70001", audio = AudioPlace("70001", 1, "b".repeat(40), 7_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 1))
+        File(tmp.root, "places/70001.json").writeText(PositionCodec.encode(own))
+        val a = app(process())
+        a.library.add(audioOnly)
+        advanceUntilIdle()
+
+        // Listen to the prepared recording a little.
+        a.container.player.play()
+        a.player.advance(5_000)
+        advanceUntilIdle()
+
+        a.library.open("70001")
+        advanceUntilIdle()
+        // The first recording's place was stored at the moment of the switch, from the player.
+        val first = PositionCodec.decode(File(tmp.root, "places/90001.json").readText()) as PositionCodec.Decoded.Ok
+        assertEquals(AudioPlace("90001", 0, "fe05bcdcdc4928012781a5f1a2a77cbb5398e106", 5_000), first.position.audio)
+        // The other is loaded, paused, at its own place, as audio only.
+        assertEquals("70001", a.player.recording!!.id)
+        assertFalse(a.player.state.value.isPlaying)
+        assertEquals(1, a.player.state.value.fileIndex)
+        assertEquals(7_000L, a.player.state.value.positionMs)
+        val book = (a.container.books.book.value as BookState.Ready)
+        assertEquals(ReadAlong.AUDIO_ONLY, book.book.readAlong)
+        assertNull(book.installed)
+        assertEquals(own, a.container.positions.position.value)
+        assertEquals("70001", a.container.books.rulesBook.value?.recording)
+        assertNull("no text, so no timing map", a.container.books.rulesBook.value?.map)
+    }
+
+    @Test fun anAudioOnlyRecordingPlaysSavesAndResumesAcrossARestart() = test.run {
+        val first = process()
+        val a = app(first)
+        a.library.add(audioOnly)
+        advanceUntilIdle()
+        a.library.open("70001")
+        advanceUntilIdle()
+        a.container.player.play()
+        a.player.advance(12_000)
+        a.container.player.pause()
+        advanceUntilIdle()
+        // Saved with an empty checksum: the catalog gives none for part 1, and it is not on the phone.
+        assertEquals(AudioPlace("70001", 0, "", 12_000), a.container.positions.position.value?.audio)
+        first.cancel()
+
+        val b = app(process())
+        assertEquals("the recording opened last is open again", "70001", b.library.open.value)
+        assertEquals(0, b.player.state.value.fileIndex)
+        assertEquals(12_000L, b.player.state.value.positionMs)
+        val item = b.library.shelf.value.single { it.recording.id == "70001" }
+        assertEquals(12_000L, item.progress.positionMs)
+        assertEquals(100_000L, item.progress.durationMs)
+        assertNotNull(item.lastPlayedAt)
+        // Play goes on from there: the rules do not take the unknown checksum for a changed file.
+        b.container.player.play()
+        assertEquals(12_000L, b.player.state.value.positionMs)
+        assertNull(b.container.player.notice.value)
+    }
+
+    @Test fun reachingTheEndMarksTheRecordingFinishedAndTheShelfSaysSo() = test.run {
+        val a = app(process())
+        a.library.add(audioOnly)
+        advanceUntilIdle()
+        a.library.open("70001")
+        advanceUntilIdle()
+        a.container.player.play()
+        a.player.advance(60_000)
+        a.player.advance(40_000)
+        advanceUntilIdle()
+        assertEquals(PlaybackIssue.RecordingEnded, a.player.issue.value)
+        val item = a.library.shelf.value.single { it.recording.id == "70001" }
+        assertTrue(item.finished)
+        assertEquals(1f, item.progress.fraction)
+        a.library.setFinished("70001", false)
+        advanceUntilIdle()
+        assertFalse(a.library.shelf.value.single { it.recording.id == "70001" }.finished)
+    }
+
+    @Test fun theShelfOpensWithoutTheCatalogAndAfterAlpha2() = test.run {
+        // Alpha 2 left a place for the bundled book; alpha 3 finds it, and the shelf has the book.
+        val alpha2 = Position(recording = "90001", audio = AudioPlace("90001", 1, sha1, 42_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
+        File(tmp.root, "position.json").writeText(PositionCodec.encode(alpha2))
+        val a = app(process())
+        assertEquals("90001", a.library.open.value)
+        assertEquals(alpha2, a.container.positions.position.value)
+        assertEquals(1, a.player.state.value.fileIndex)
+        assertEquals(42_000L, a.player.state.value.positionMs)
+        assertFalse(File(tmp.root, "position.json").exists())
+        val item = a.library.shelf.value.single()
+        assertEquals(150_000L + 42_000, item.progress.positionMs)
+    }
+
+    @Test fun eachRecordingHasItsOwnDownloadAndTheOpenOneIsTheBooksDownload() = test.run {
+        val a = app(process())
+        a.library.add(audioOnly)
+        advanceUntilIdle()
+        a.library.startDownload("70001")
+        advanceUntilIdle()
+        assertEquals(DownloadState.Downloaded, a.library.download("70001").value)
+        assertEquals("the open recording's download did not move", DownloadState.NotDownloaded, a.container.books.download.value)
+        a.library.open("70001")
+        advanceUntilIdle()
+        assertEquals(DownloadState.Downloaded, a.container.books.download.value)
+    }
+
+    @Test fun removingARecordingDeletesItsAudioAndKeepsItsPlace() = test.run {
+        val a = app(process())
+        a.library.add(audioOnly)
+        advanceUntilIdle()
+        a.library.open("70001")
+        advanceUntilIdle()
+        a.container.player.play()
+        a.player.advance(3_000)
+        a.container.player.pause()
+        advanceUntilIdle()
+        a.library.remove("70001")
+        advanceUntilIdle()
+        assertEquals(listOf("90001"), a.library.shelf.value.map { it.recording.id })
+        assertEquals(1, (a.downloads.getValue("70001") as SimulatedDownloads).deleted)
+        assertTrue(File(tmp.root, "places/70001.json").isFile)
+    }
+}
