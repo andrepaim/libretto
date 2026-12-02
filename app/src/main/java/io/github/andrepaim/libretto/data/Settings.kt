@@ -30,7 +30,16 @@ interface Settings {
     /** The reader's text sheet, "Follow the voice": the page moves with the spoken sentence (P15). On by default. */
     val followVoice: StateFlow<Boolean>
     fun setFollowVoice(on: Boolean)
+
+    /**
+     * "Not now" at the companion's consent: remembered across restarts until the person asks for
+     * the companion again (the reading of 2 December 2026). Off by default.
+     */
+    val companionNotNow: StateFlow<Boolean> get() = NOT_DECLINED
+    fun setCompanionNotNow(on: Boolean) {}
 }
+
+private val NOT_DECLINED: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
 
 enum class ThemeChoice { SYSTEM, LIGHT, DARK }
 
@@ -61,6 +70,8 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
     override val theme: StateFlow<ThemeChoice> = _theme.asStateFlow()
     private val _followVoice = MutableStateFlow(true)
     override val followVoice: StateFlow<Boolean> = _followVoice.asStateFlow()
+    private val _notNow = MutableStateFlow(false)
+    override val companionNotNow: StateFlow<Boolean> = _notNow.asStateFlow()
 
     /** The keys changed since start, which the stored file does not override. */
     private val changed = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -73,6 +84,7 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
             stored.getProperty(TEXT_SIZE)?.trim()?.toIntOrNull()?.takeIf { has(TEXT_SIZE) }?.let { _readerTextSize.value = ReaderTextSize.clamp(it) }
             stored.getProperty(THEME)?.trim()?.let { v -> ThemeChoice.entries.firstOrNull { it.name == v } }?.takeIf { has(THEME) }?.let { _theme.value = it }
             stored.getProperty(FOLLOW)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(FOLLOW) }?.let { _followVoice.value = it }
+            stored.getProperty(NOT_NOW)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(NOT_NOW) }?.let { _notNow.value = it }
         }
     }
 
@@ -80,6 +92,7 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
     override fun setReaderTextSize(step: Int) = change(TEXT_SIZE) { _readerTextSize.value = ReaderTextSize.clamp(step) }
     override fun setTheme(choice: ThemeChoice) = change(THEME) { _theme.value = choice }
     override fun setFollowVoice(on: Boolean) = change(FOLLOW) { _followVoice.value = on }
+    override fun setCompanionNotNow(on: Boolean) = change(NOT_NOW) { _notNow.value = on }
 
     private fun change(key: String, set: () -> Unit) {
         changed += key
@@ -107,6 +120,7 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
         p[TEXT_SIZE] = _readerTextSize.value.toString()
         p[THEME] = _theme.value.name
         p[FOLLOW] = _followVoice.value.toString()
+        p[NOT_NOW] = _notNow.value.toString()
         try {
             file.parentFile?.mkdirs()
             val tmp = File(file.path + ".tmp")
@@ -122,5 +136,6 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
         const val TEXT_SIZE = "readerTextSize"
         const val THEME = "theme"
         const val FOLLOW = "followVoice"
+        const val NOT_NOW = "companionNotNow"
     }
 }

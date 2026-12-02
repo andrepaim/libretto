@@ -298,6 +298,12 @@ class InMemorySettings(skipNotices: Boolean = true) : Settings {
     override fun setFollowVoice(on: Boolean) {
         _followVoice.value = on
     }
+
+    private val _notNow = MutableStateFlow(false)
+    override val companionNotNow: StateFlow<Boolean> = _notNow.asStateFlow()
+    override fun setCompanionNotNow(on: Boolean) {
+        _notNow.value = on
+    }
 }
 
 /**

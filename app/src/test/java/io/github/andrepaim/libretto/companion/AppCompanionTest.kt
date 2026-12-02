@@ -230,6 +230,25 @@ class AppCompanionTest {
 
     // --- the account ----------------------------------------------------------------------------
 
+    @Test fun notNowIsRememberedAcrossARestartUntilThePersonAsksForTheCompanionAgain() = runTest(dispatcher) {
+        val account = FakeAccount(AiAccount.SignedOut()).apply { signInResult = FakeAccount.SignInResult.Waits }
+        val rig = rig(account)
+        val first = rig.process()
+        first.markPlace(lastOf("CHAPTER I."))
+        first.companion.notNow()
+        advanceUntilIdle()
+        first.kill()
+        val again = rig.process()
+        advanceUntilIdle()
+        assertEquals(Availability.NOT_NOW, again.companion.state.value.availability)
+        again.companion.signIn { }
+        advanceUntilIdle()
+        again.kill()
+        val after = rig.process()
+        advanceUntilIdle()
+        assertFalse("asking for the companion again forgets Not now", after.companion.state.value.declined)
+    }
+
     @Test fun signingInCancellingAndNotNow() = runTest(dispatcher) {
         val account = FakeAccount(AiAccount.SignedOut()).apply { signInResult = FakeAccount.SignInResult.Waits }
         val app = rig(account).process()

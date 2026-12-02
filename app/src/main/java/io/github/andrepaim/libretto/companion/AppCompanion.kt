@@ -9,6 +9,8 @@ import io.github.andrepaim.libretto.ai.ChatGptWording
 import io.github.andrepaim.libretto.data.BookRepository
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.PositionStore
+import io.github.andrepaim.libretto.data.Settings
+import io.github.andrepaim.libretto.fake.InMemorySettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -69,12 +71,14 @@ class AppCompanion(
     val budget: Budget = Budget(),
     private val compute: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Where "Not now" is remembered across restarts: the person's settings. */
+    private val settings: Settings = InMemorySettings(),
 ) : ReadingCompanion {
     private val completer = Completer { instructions, input, onDelta -> gateway.complete(instructions, input, onDelta).text }
 
     /** Cancel was pressed during the sign-in, which the account reports as declined. */
     private val cancelled = MutableStateFlow(false)
-    private val declined = MutableStateFlow(false)
+    private val declined: StateFlow<Boolean> get() = settings.companionNotNow
     private val turns = MutableStateFlow<List<Turn>>(emptyList())
 
     private val place: StateFlow<Place> = combine(positions.position, books.rulesBook, ::Pair)
@@ -107,7 +111,7 @@ class AppCompanion(
 
     override fun signIn(browser: (url: String) -> Unit) {
         cancelled.value = false
-        declined.value = false
+        settings.setCompanionNotNow(false)
         // A sign-in whose last step failed for the network finishes without a new visit to the browser.
         val retry = when (val s = account.state.value) {
             is AiAccount.SignedOut -> s.canRetry
@@ -123,7 +127,7 @@ class AppCompanion(
     }
 
     override fun notNow() {
-        declined.value = true
+        settings.setCompanionNotNow(true)
     }
 
     /** Signs out of ChatGPT on this phone and forgets the conversation; the recaps stay (they hold only the book). */
@@ -251,7 +255,7 @@ class AppCompanion(
             compute: CoroutineDispatcher = Dispatchers.Default,
             clock: () -> Long = System::currentTimeMillis,
         ): (AppContainer, CoroutineScope) -> ReadingCompanion = { c, scope ->
-            AppCompanion(c.books, c.positions, c.account, c.ai, CompanionFiles(dir, io, scope, report), scope, budget, compute, clock)
+            AppCompanion(c.books, c.positions, c.account, c.ai, CompanionFiles(dir, io, scope, report), scope, budget, compute, clock, c.settings)
         }
     }
 }
