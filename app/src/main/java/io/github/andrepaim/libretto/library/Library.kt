@@ -4,12 +4,15 @@ import kotlinx.coroutines.flow.StateFlow
 
 // The person's shelf as the screens need it (home.html "My books", book.html, player.html, the
 // walk-throughs 2 and 3): the recordings put on it, their audio on the phone, their places and
-// progress, and the one recording open in the player. In the first build of Phase 4 it is the
-// made-up shelf of fake/ (FakeLibrary); the app's library (data/, download/, playback/) takes its
-// place behind this interface.
+// progress, and the one recording open in the player. In the app it is recordings/ShelfLibrary,
+// over the recordings on the phone (recordings/RecordingLibrary) and the catalog; the made-up shelf
+// of fake/ (FakeLibrary) stands in for it in the tests of the screens.
 
 /** A recording's audio on the phone. Parts are counted from 1 in [partsDone] of [partCount]. */
 sealed interface AudioOnPhone {
+    /** At launch, until the files on the phone have been looked at once. */
+    data object Checking : AudioOnPhone
+
     /** Nothing is downloaded: it plays by streaming. */
     data object Streams : AudioOnPhone
 
@@ -17,6 +20,9 @@ sealed interface AudioOnPhone {
 
     /** Started, and waiting for Wi-Fi or for a network. */
     data class Waiting(val forWifi: Boolean, val partsDone: Int, val partCount: Int, val bytesDone: Long, val bytesTotal: Long) : AudioOnPhone
+
+    /** On mobile data, and this recording was never asked about (position-rules.md, confirm 13): the question, asked once per recording. */
+    data class AskMobileData(val bytesLeft: Long, val partsDone: Int, val partCount: Int) : AudioOnPhone
 
     /** Paused by the person; what is downloaded and checked stays. */
     data class Paused(val partsDone: Int, val partCount: Int, val bytesDone: Long, val bytesTotal: Long) : AudioOnPhone
@@ -27,14 +33,26 @@ sealed interface AudioOnPhone {
     data class Failed(val problem: AudioProblem, val retryable: Boolean, val partsDone: Int, val partCount: Int) : AudioOnPhone
 }
 
-enum class AudioProblem { CONNECTION, NO_SPACE, GONE, OTHER }
+enum class AudioProblem {
+    CONNECTION,
+    NO_SPACE,
+    GONE,
+
+    /** The address of a part is not known (a recording the catalog describes without them, or a build without `recording.json`). */
+    NO_ADDRESS,
+
+    /** The archive's file is not the one the read-along was prepared from; nothing of it was kept. */
+    NOT_THE_AUDIO,
+    OTHER,
+}
 
 /** The audio place as the screens write it: the part (counted from 1), its LibriVox title, and the time in it. */
 data class ListeningPlace(val part: Int, val partTitle: String?, val ms: Long)
 
 /**
- * One recording on the person's shelf. A shelf holds recordings, not works; the place is per work
- * (position-rules.md), so [reading] is the work's text place when there is one.
+ * One recording on the person's shelf. A shelf holds recordings, not works, and each keeps its own
+ * place; [work] is the work the catalog groups it under now (looked up when shown, never stored),
+ * or a work of this recording alone when the catalog no longer has it.
  */
 data class ShelfEntry(
     val recording: RecordingSummary,
@@ -44,18 +62,13 @@ data class ShelfEntry(
     val bytesOnPhone: Long,
     /** This recording's audio place, or null when it was never played. */
     val listening: ListeningPlace?,
-    /** The work's text place, as its chapter ("Letter 2"), when there is one. */
+    /** Its text place, as its chapter ("Letter 2"), when there is one. */
     val reading: String? = null,
     /** Where it is in the whole book, for the one progress line (proposal.md section 6, "Listen"). */
     val bookPositionMs: Long = 0,
     val finished: Boolean = false,
     /** When it was last played or opened (wall clock), 0 never; the shelf is ordered by it. */
     val lastOpenedAt: Long = 0,
-    /**
-     * False for a recording of the made-up catalog: the app's player cannot play it, and a
-     * [Library.standIn] plays it instead. True for the recording the build carries.
-     */
-    val playable: Boolean = false,
 ) {
     val started: Boolean get() = listening != null || reading != null
     val inProgress: Boolean get() = started && !finished
@@ -95,31 +108,21 @@ interface Library {
 
     fun pauseDownload(recordingId: String)
 
-    /** Deletes its audio from the phone; it stays on the shelf and streams. Also "Cancel" of a download. */
+    /** Cancel: stops the download and deletes the part under way; the parts downloaded and checked stay. */
+    fun cancelDownload(recordingId: String)
+
+    /** The answer to [AudioOnPhone.AskMobileData] for this recording (position-rules.md, confirm 13). */
+    fun answerMobileData(recordingId: String, allow: Boolean)
+
+    /** Deletes its audio from the phone; it stays on the shelf and streams. */
     fun deleteAudio(recordingId: String)
 
     /**
-     * Opens [recording] in the player, paused, at [start]: the one recording the player has.
-     * Puts it on the shelf if it is not there. The screen then shows the player.
+     * Opens [recording] in the player, paused, at its own stored place, or at [start]: the one
+     * recording the player has. Puts it on the shelf if it is not there. When the recording open
+     * before is another recording of the same [work], this is switching recordings
+     * (position-rules.md P31 to P35): the place is worked out from the one open before. The screen
+     * then shows the player.
      */
     fun open(recording: RecordingSummary, work: WorkSummary, start: StartAt = StartAt.Resume)
-
-    /**
-     * Plays an opened recording the app's player cannot play (a made-up one): null when the app's
-     * own player plays every recording, as it will once the library is joined.
-     */
-    val standIn: StandInPlayer? get() = null
 }
-
-/** A player for made-up recordings, so that the screens can be seen working before the library exists. */
-interface StandInPlayer {
-    val state: StateFlow<StandInState?>
-    fun togglePlay()
-    fun seekBy(deltaMs: Long)
-
-    /** To [fraction] of the current part. */
-    fun seekTo(fraction: Float)
-    fun pause()
-}
-
-data class StandInState(val recordingId: String, val part: Int, val ms: Long, val isPlaying: Boolean)

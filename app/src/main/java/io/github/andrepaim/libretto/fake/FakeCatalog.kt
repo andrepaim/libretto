@@ -15,6 +15,10 @@ import io.github.andrepaim.libretto.library.ShelfKind
 import io.github.andrepaim.libretto.library.WorkDetail
 import io.github.andrepaim.libretto.library.WorkSummary
 import io.github.andrepaim.libretto.library.fold
+import io.github.andrepaim.libretto.recordings.PartInfo
+import io.github.andrepaim.libretto.recordings.RecordingInfo
+import io.github.andrepaim.libretto.recordings.summary
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -34,11 +38,19 @@ import kotlinx.coroutines.launch
  *
  * Search waits [searchDelayMs] before it answers, so that "Searching" can be seen; [refresh] takes
  * [refreshMs] and ends as [script] says.
+ *
+ * With [bundled] (the app's container gives the build's own prepared recording) that recording is
+ * the first recording of "The Crocodile", read-along ready, and every made-up recording is audio
+ * only: in the app, read-along ready means a prepared edition on the phone. Made-up recordings
+ * have parts named `<id>_<n>_64kb.mp3`, at `<audioBase>/<id>/<name>` when [audioBase] is given (a
+ * local test server), else at no known address, so that they cannot be downloaded.
  */
 class FakeCatalog(
     private val scope: CoroutineScope,
     private val searchDelayMs: Long = 250,
     private val refreshMs: Long = 2_500,
+    private val bundled: (suspend () -> RecordingInfo?)? = null,
+    private val audioBase: String? = null,
 ) : Catalog {
     class Script {
         /** How the next refresh ends: null switches to a full catalog. */
@@ -50,30 +62,76 @@ class FakeCatalog(
     /** Every search asked, in order. */
     val searches: MutableList<SearchQuery> = java.util.Collections.synchronizedList(mutableListOf())
 
-    private val _state = MutableStateFlow(CatalogState(CatalogSource.Bundled, WORKS.size, WORKS.sumOf { it.recordings.size }))
+    /** The works, with the build's recording once [bundled] has given it. */
+    @Volatile private var works: List<FakeWork> = if (bundled == null) WORKS else WORKS.map { it.withoutReadAlong() }
+    @Volatile private var bundledInfo: RecordingInfo? = null
+    private val ready = CompletableDeferred<Unit>()
+
+    private val _state = MutableStateFlow(CatalogState(CatalogSource.Bundled, works.size, works.sumOf { it.recordings.size }))
     override val state: StateFlow<CatalogState> = _state.asStateFlow()
 
-    override val choices: StateFlow<FilterChoices> = MutableStateFlow(
-        FilterChoices(
-            languages = WORKS.groupingBy { it.language }.eachCount().entries.sortedByDescending { it.value }.map { Language(it.key, LANGUAGES.getValue(it.key)) },
-            genres = GENRES.filter { g -> WORKS.any { g in it.genres } },
-            readAlong = WORKS.any { w -> w.recordings.any { it.offers.readAlong } },
-            transcripts = WORKS.any { w -> w.recordings.any { it.offers.transcript } },
-            texts = WORKS.any { w -> w.recordings.any { it.offers.text } },
-        ),
-    ).asStateFlow()
+    private val _choices = MutableStateFlow(makeChoices())
+    override val choices: StateFlow<FilterChoices> = _choices.asStateFlow()
 
-    override val shelves: StateFlow<List<HomeShelf>> = MutableStateFlow(makeShelves()).asStateFlow()
+    private val _shelves = MutableStateFlow(makeShelves())
+    override val shelves: StateFlow<List<HomeShelf>> = _shelves.asStateFlow()
+
+    init {
+        if (bundled == null) ready.complete(Unit)
+        else scope.launch {
+            val info = bundled.invoke()
+            if (info != null) {
+                bundledInfo = info
+                works = works.map { w -> if (w.id == BUNDLED_WORK) w.leading(info) else w }
+                _choices.value = makeChoices()
+                _shelves.value = makeShelves()
+                _state.update { it.copy(works = works.size, recordings = works.sumOf { w -> w.recordings.size }) }
+            }
+            ready.complete(Unit)
+        }
+    }
+
+    private fun makeChoices() = FilterChoices(
+        languages = works.groupingBy { it.language }.eachCount().entries.sortedByDescending { it.value }.map { Language(it.key, LANGUAGES.getValue(it.key)) },
+        genres = GENRES.filter { g -> works.any { g in it.genres } },
+        readAlong = works.any { w -> w.recordings.any { it.offers.readAlong } },
+        transcripts = works.any { w -> w.recordings.any { it.offers.transcript } },
+        texts = works.any { w -> w.recordings.any { it.offers.text } },
+    )
 
     private var refreshing: Job? = null
 
     override suspend fun search(query: SearchQuery): List<WorkSummary> {
         searches += query
+        ready.await()
         if (searchDelayMs > 0) delay(searchDelayMs)
         return find(query).map { it.summary }
     }
 
-    override suspend fun work(id: String): WorkDetail? = WORKS.firstOrNull { it.id == id }?.detail
+    override suspend fun work(id: String): WorkDetail? {
+        ready.await()
+        return works.firstOrNull { it.id == id }?.detail
+    }
+
+    override suspend fun workOf(recordingId: String): WorkDetail? {
+        ready.await()
+        return works.firstOrNull { w -> w.recordings.any { it.id == recordingId } }?.detail
+    }
+
+    override suspend fun recording(recordingId: String): RecordingInfo? {
+        ready.await()
+        bundledInfo?.takeIf { it.id == recordingId }?.let { return it }
+        val w = works.firstOrNull { w -> w.recordings.any { it.id == recordingId } } ?: return null
+        val r = w.recordings.first { it.id == recordingId }
+        return RecordingInfo(
+            id = r.id, title = w.title, authors = listOfNotNull(w.author), readers = r.readers,
+            parts = r.partTitles.mapIndexed { i, t ->
+                val name = "${r.id}_${i + 1}_64kb.mp3"
+                PartInfo(name, t, audioBase?.let { "${it.trimEnd('/')}/${r.id}/$name" } ?: "", r.partDurationsMs.getOrElse(i) { 0 })
+            },
+            language = LANGUAGES[w.language],
+        )
+    }
 
     override fun refresh() {
         if (refreshing?.isActive == true) return
@@ -92,7 +150,7 @@ class FakeCatalog(
         if (query.isBlank) return emptyList()
         val words = fold(query.text).split(' ').filter { it.isNotBlank() }
         val f = query.filters
-        return WORKS.filter { w ->
+        return works.filter { w ->
             words.all { it in w.haystack } &&
                 (f.language == null || w.language == f.language) &&
                 (f.genre == null || f.genre in w.genres) &&
@@ -103,11 +161,11 @@ class FakeCatalog(
     }
 
     private fun makeShelves(): List<HomeShelf> {
-        val ranked = WORKS.sortedByDescending { it.downloads }
+        val ranked = works.sortedByDescending { it.downloads }
         fun shelf(kind: ShelfKind, name: String?, query: SearchQuery) =
             HomeShelf(kind, name, find(query).take(SHELF_SIZE).map { it.summary }, query)
-        val author = WORKS.groupingBy { it.author }.eachCount().maxBy { it.value }.key!!
-        val language = WORKS.filter { it.language != "en" }.groupingBy { it.language }.eachCount().maxBy { it.value }.key
+        val author = works.groupingBy { it.author }.eachCount().maxBy { it.value }.key!!
+        val language = works.filter { it.language != "en" }.groupingBy { it.language }.eachCount().maxBy { it.value }.key
         return listOf(
             shelf(ShelfKind.READ_ALONG_READY, null, SearchQuery(filters = io.github.andrepaim.libretto.library.Filters(readAlongOnly = true))),
             shelf(ShelfKind.SHORT_READS, null, SearchQuery(filters = io.github.andrepaim.libretto.library.Filters(length = io.github.andrepaim.libretto.library.LengthBucket.UNDER_2_H))),
@@ -145,10 +203,21 @@ class FakeCatalog(
         val detail = WorkDetail(summary, byLine, description, this.recordings)
 
         internal val haystack = fold(listOfNotNull(title, author, byLine, description).joinToString(" "))
+
+        private fun with(recordings: List<RecordingSummary>) = FakeWork(id, title, author, authorShort, byLine, language, genres, description, downloads, recordings)
+
+        /** The same work with no recording read-along ready: none of them has a prepared edition on the phone. */
+        internal fun withoutReadAlong() = with(recordings.map { it.copy(offers = it.offers.copy(readAlong = false)) })
+
+        /** The same work with [info] (the build's prepared recording) as its first recording. */
+        internal fun leading(info: RecordingInfo) = with(listOf(info.summary(id, Offers(readAlong = true))) + recordings.filter { it.id != info.id })
     }
 
     companion object {
         const val FULL_DATE = "2026-12-01"
+
+        /** The made-up work the build's own recording leads, when the container gives it. */
+        const val BUNDLED_WORK = "w-crocodile"
         private const val SHELF_SIZE = 10
 
         val LANGUAGES = mapOf("en" to "English", "de" to "German", "es" to "Spanish", "fr" to "French", "pt" to "Portuguese")

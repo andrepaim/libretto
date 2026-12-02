@@ -78,7 +78,8 @@ class MyBooksViewModel(private val library: Library) : ViewModel() {
     }
 
     companion object {
-        fun holdsAudio(e: ShelfEntry): Boolean = e.bytesOnPhone > 0 || e.audio is AudioOnPhone.Downloading || e.audio is AudioOnPhone.Waiting
+        fun holdsAudio(e: ShelfEntry): Boolean =
+            e.bytesOnPhone > 0 || e.audio == AudioOnPhone.Downloaded || e.audio is AudioOnPhone.Downloading || e.audio is AudioOnPhone.Waiting || e.audio is AudioOnPhone.AskMobileData
 
         fun row(e: ShelfEntry) = ShelfRow(
             entry = e,

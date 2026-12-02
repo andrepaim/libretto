@@ -3,9 +3,9 @@ package io.github.andrepaim.libretto.library
 import kotlinx.coroutines.flow.StateFlow
 
 // The catalog as the screens need it (design/mockups/screens/search.html, home.html, book.html;
-// proposal.md section 6 "Find", section 7 "What each recording offers"). In the app's first
-// build of Phase 4 it is the made-up catalog of fake/ (FakeCatalog); the catalog on the phone,
-// built by the desktop job, takes its place behind this interface.
+// proposal.md section 6 "Find", section 7 "What each recording offers"). Until the catalog on the
+// phone (built by the desktop job) is joined, it is the made-up catalog of fake/ (FakeCatalog),
+// which in the app also lists the build's own prepared recording.
 
 /** A label of a recording (proposal.md section 7), in the order the screens show them. */
 enum class Label { READ_ALONG_READY, TEXT_AVAILABLE, TRANSCRIPT, AUDIO_ONLY }
@@ -208,6 +208,21 @@ interface Catalog {
 
     /** The work and its recordings; null when the catalog no longer has it. */
     suspend fun work(id: String): WorkDetail?
+
+    /**
+     * The work that recording [recordingId] (a LibriVox id) belongs to in this catalog, with its
+     * recordings; null when the catalog no longer has the recording. The shelf keeps no work id
+     * (the catalog's grouping may change between rebuilds): a shelf entry's work is found here.
+     */
+    suspend fun workOf(recordingId: String): WorkDetail?
+
+    /**
+     * Recording [recordingId] as the phone keeps it on the shelf: its names and its parts in
+     * listening order, each with its address and length, and its size and SHA-1 where the catalog
+     * knows them. Null when the catalog does not have it. A recording put on the shelf is played
+     * and downloaded from this, without the catalog, from then on.
+     */
+    suspend fun recording(recordingId: String): io.github.andrepaim.libretto.recordings.RecordingInfo?
 
     /** Downloads a newer catalog, checks it and switches to it in one step; a failure changes nothing. */
     fun refresh()

@@ -6,7 +6,7 @@ import io.github.andrepaim.libretto.library.AudioOnPhone
 import io.github.andrepaim.libretto.library.Label
 import io.github.andrepaim.libretto.library.ShelfKind
 import io.github.andrepaim.libretto.library.StartAt
-import io.github.andrepaim.libretto.ui.player.LibraryPlayerViewModel
+import io.github.andrepaim.libretto.ui.player.SwitchRecordingViewModel
 import io.github.andrepaim.libretto.ui.shelves.ShelvesViewModel
 import io.github.andrepaim.libretto.ui.work.RecordingAction
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +26,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** My books, Home's shelves and the player of a library recording, as their view models see them. */
+/** My books, Home's shelves and Switch recording, as their view models see them. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ShelfViewModelsTest {
     @After fun tearDown() = Dispatchers.resetMain()
@@ -93,7 +93,7 @@ class ShelfViewModelsTest {
         assertTrue(vm.state.value.shelfEmpty)
     }
 
-    @Test fun homeHasTheShelvesAndTheMadeUpRecordingOpenInThePlayer() = runTest {
+    @Test fun homeHasTheShelvesAndTheShelfsEntryOfTheRecordingOpenInThePlayer() = runTest {
         val (catalog, library) = setUp()
         val vm = ShelvesViewModel(catalog, library)
         settle()
@@ -102,36 +102,17 @@ class ShelfViewModelsTest {
         val pride = library.shelf.value.first { it.work.title == "Pride and Prejudice" }
         library.open(pride.recording, pride.work)
         settle()
-        assertEquals(pride.recording.id, vm.state.value.opened!!.entry.recording.id)
-        vm.togglePlay()
-        settle(2_000)
-        assertTrue(vm.state.value.opened!!.isPlaying)
-    }
-
-    @Test fun theAudioOnlyPlayerHasNoReadAlongAndTheWholeBooksProgress() = runTest {
-        val (catalog, library) = setUp()
-        val vm = LibraryPlayerViewModel(catalog, library)
-        settle()
-        assertNull(vm.state.value)
-        val pride = library.shelf.value.first { it.work.title == "Pride and Prejudice" }
-        library.open(pride.recording, pride.work)
-        settle()
-        val s = vm.state.value!!
-        assertFalse(s.readsAlong)
-        assertEquals(listOf(Label.AUDIO_ONLY), s.offers!!.labels)
-        assertTrue(s.streaming)
-        assertEquals(3, s.partNumber)
-        assertEquals(pride.bookPositionMs, s.bookPositionMs)
-        assertEquals(pride.recording.durationMs, s.bookDurationMs)
-        assertTrue("Pride and Prejudice has three recordings", s.canSwitch)
+        assertEquals(pride.recording.id, vm.state.value.opened!!.recording.id)
+        assertEquals("the Continue card opens its work", "w-pride", vm.state.value.opened!!.work.id)
     }
 
     @Test fun switchingSaysWhatCarriesOverAndAsksWhereARecordingWithoutTimingsStarts() = runTest {
         val (catalog, library) = setUp()
-        val vm = LibraryPlayerViewModel(catalog, library)
+        val vm = SwitchRecordingViewModel(catalog, library)
         val alice = FakeCatalog.WORKS.first { it.id == "w-alice" }
         library.open(alice.recordings[0], alice.summary)
         settle()
+        assertTrue("Alice has three recordings", vm.canSwitch.value)
         vm.openSwitch()
         settle()
         val options = vm.switch.value!!.options
@@ -148,7 +129,7 @@ class ShelfViewModelsTest {
         settle()
         assertNull(vm.switch.value)
         assertEquals(alice.recordings[1].id, library.opened.value)
-        assertEquals(2, vm.state.value!!.partNumber)
+        assertEquals(2, library.shelf.value.first { it.recording.id == alice.recordings[1].id }.listening!!.part)
         // And back: Reader A continues from its own place, kept while Reader B played.
         vm.openSwitch()
         settle()
@@ -157,5 +138,14 @@ class ShelfViewModelsTest {
         vm.switchTo(alice.recordings[0].id)
         settle()
         assertEquals(alice.recordings[0].id, library.opened.value)
+    }
+
+    @Test fun aWorkWithOneRecordingOffersNoSwitch() = runTest {
+        val (catalog, library) = setUp()
+        val vm = SwitchRecordingViewModel(catalog, library)
+        val wallpaper = FakeCatalog.WORKS.first { it.id == "w-yellow-wallpaper" }
+        library.open(wallpaper.recordings[0], wallpaper.summary)
+        settle()
+        assertFalse(vm.canSwitch.value)
     }
 }

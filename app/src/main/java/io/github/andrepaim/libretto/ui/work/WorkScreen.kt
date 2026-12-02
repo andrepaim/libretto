@@ -56,6 +56,7 @@ import io.github.andrepaim.libretto.library.StartAt
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.components.ActionButton
 import io.github.andrepaim.libretto.ui.components.ActionKind
+import io.github.andrepaim.libretto.ui.components.ActionRow
 import io.github.andrepaim.libretto.ui.components.ConfirmDialog
 import io.github.andrepaim.libretto.ui.components.CoverSize
 import io.github.andrepaim.libretto.ui.components.IconBtn
@@ -80,6 +81,8 @@ class WorkActions(
     val onSelect: (String) -> Unit = {},
     /** Play or Resume; the caller opens the player when the view model says the recording is open. */
     val onPrimary: () -> Unit = {},
+    /** Read, for a read-along ready recording; the caller opens the reader when the view model says it is open. */
+    val onRead: () -> Unit = {},
     val onAction: (String, RecordingAction) -> Unit = { _, _ -> },
     val onChoose: (StartAt) -> Unit = {},
     val onDismissChooser: () -> Unit = {},
@@ -109,7 +112,10 @@ fun WorkScreen(state: WorkUiState, actions: WorkActions, labelsInCatalog: List<L
                 if (state.place.isNotEmpty()) item { PlaceLine(state.place) }
                 item {
                     val label = stringResource(if (state.primary == WorkPrimary.RESUME) R.string.resume else R.string.play)
-                    ActionButton(label, R.drawable.ic_play, ActionKind.Filled, { ask(actions.onPrimary) }, Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("work-primary"))
+                    ActionRow(Modifier.padding(horizontal = 16.dp)) { m ->
+                        ActionButton(label, R.drawable.ic_play, ActionKind.Filled, { ask(actions.onPrimary) }, m.testTag("work-primary"))
+                        if (state.canRead) ActionButton(stringResource(R.string.read), R.drawable.ic_book, ActionKind.Neutral, actions.onRead, m.testTag("work-read"))
+                    }
                 }
                 state.work.description?.let { d ->
                     item {
@@ -123,7 +129,7 @@ fun WorkScreen(state: WorkUiState, actions: WorkActions, labelsInCatalog: List<L
                 item { RecordingsHead(state.rows.size) { labelsSheet = true } }
                 items(state.rows, key = { it.recording.id }) { row ->
                     RecordingCard(row, { actions.onSelect(row.recording.id) }) { action ->
-                        if (action == RecordingAction.DOWNLOAD || action == RecordingAction.CONTINUE || action == RecordingAction.TRY_AGAIN) ask { actions.onAction(row.recording.id, action) }
+                        if (action == RecordingAction.DOWNLOAD || action == RecordingAction.CONTINUE || action == RecordingAction.TRY_AGAIN || action == RecordingAction.USE_MOBILE_DATA) ask { actions.onAction(row.recording.id, action) }
                         else actions.onAction(row.recording.id, action)
                     }
                 }
@@ -256,6 +262,8 @@ fun actionLabel(action: RecordingAction): String = stringResource(
         RecordingAction.TRY_AGAIN -> R.string.download_try_again
         RecordingAction.CANCEL -> R.string.download_cancel
         RecordingAction.DELETE_AUDIO -> R.string.delete_audio
+        RecordingAction.USE_MOBILE_DATA -> R.string.use_mobile_data
+        RecordingAction.WAIT_FOR_WIFI -> R.string.wait_for_wifi
     },
 )
 

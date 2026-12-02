@@ -170,7 +170,7 @@ object ShelfCodec {
                 .name("id").value(r.id).name("title").value(r.title)
                 .name("authors").beginArray().also { a -> r.authors.forEach { a.value(it) } }.endArray()
                 .name("readers").beginArray().also { a -> r.readers.forEach { a.value(it) } }.endArray()
-                .name("language").value(r.language).name("prepared").value(r.prepared).name("work").value(r.work)
+                .name("language").value(r.language).name("prepared").value(r.prepared)
                 .name("parts").beginArray()
             for (p in r.parts) {
                 w.beginObject().name("name").value(p.name).name("title").value(p.title).name("url").value(p.url)
@@ -215,7 +215,6 @@ object ShelfCodec {
         val recording = RecordingInfo(
             id = o.str("id"), title = o.str("title"), authors = o.strings("authors"), readers = o.strings("readers"), parts = parts,
             language = o.strOrNull("language"), prepared = (o.field("prepared") as? JsonValue.Bool ?: throw Damaged("`prepared` is not true or false")).value,
-            work = o.strOrNull("work"),
         )
         return StoredRecording(recording, o.long("added_at"), o.longOrNull("last_played_at"), o.longOrNull("finished_at"))
     }

@@ -17,10 +17,7 @@ import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.playback.PlaybackIssue
 import io.github.andrepaim.libretto.playback.SkippedNotice
 import io.github.andrepaim.libretto.playback.SleepStatus
-import io.github.andrepaim.libretto.ui.book.BookUiState
-import io.github.andrepaim.libretto.ui.book.BookViewModel
-import io.github.andrepaim.libretto.ui.book.DownloadAction
-import io.github.andrepaim.libretto.ui.book.PrimaryAction
+import io.github.andrepaim.libretto.ui.home.CardButton
 import io.github.andrepaim.libretto.ui.home.HomeUiState
 import io.github.andrepaim.libretto.ui.home.HomeViewModel
 import io.github.andrepaim.libretto.ui.player.PlayerUiState
@@ -32,8 +29,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import libretto.core.AudioPlace
+import libretto.core.LastSet
 import libretto.core.Notice
 import libretto.core.Position
+import libretto.core.SetBy
+import libretto.core.Which
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,19 +51,13 @@ class RealStatesTest {
         override val download = MutableStateFlow<DownloadState>(DownloadState.Checking)
         override val rulesBook = MutableStateFlow<RulesBook?>(null)
         override val parts = MutableStateFlow<List<PartDownload>>(emptyList())
+        override val streaming = MutableStateFlow<Set<Int>>(emptySet())
         val calls = mutableListOf<String>()
         override fun startDownload() { calls += "start" }
         override fun pauseDownload() { calls += "pause" }
         override fun answerMobileData(allow: Boolean) { calls += "mobile $allow" }
         override fun deleteAudio() { calls += "delete" }
         override fun cancelDownload() { calls += "cancel" }
-    }
-
-    @Test fun cancelKeepsWhatIsCheckedAndDeleteDeletesTheAudio() {
-        val vm = run { books.download.value = DownloadState.Downloading(1, 2, 1_200_000, 2_000_000); BookViewModel(books, player, store) }
-        vm.act(DownloadAction.CANCEL)
-        vm.act(DownloadAction.DELETE)
-        assertEquals(listOf("cancel", "delete"), books.calls)
     }
 
     private class Store(trouble: PlaceTrouble?) : PositionStore {
@@ -93,83 +88,6 @@ class RealStatesTest {
     }
 
     @After fun tearDown() = Dispatchers.resetMain()
-
-    private fun page(d: DownloadState, parts: List<PartDownload> = emptyList()): BookUiState.Ready {
-        books.download.value = d
-        books.parts.value = parts
-        return BookViewModel(books, player, store).state.value as BookUiState.Ready
-    }
-
-    @Test fun checkingNeverOffersDownloadAndCannotBeTapped() {
-        val s = page(DownloadState.Checking)
-        assertEquals(PrimaryAction.PLAY, s.primary)
-        assertFalse(s.primaryEnabled)
-        assertEquals(emptyList<DownloadAction>(), s.actions)
-    }
-
-    @Test fun downloadingOffersPlayPauseAndCancel() {
-        val s = page(DownloadState.Downloading(1, 2, 1_200_000, 2_000_000))
-        assertEquals(PrimaryAction.PLAY, s.primary)
-        assertEquals(listOf(DownloadAction.PAUSE, DownloadAction.CANCEL), s.actions)
-    }
-
-    @Test fun waitingForWifiOffersMobileData() {
-        val s = page(DownloadState.Waiting(WaitReason.WIFI, 0, 2, 0, 2_000_000))
-        assertEquals(DownloadState.Waiting(WaitReason.WIFI, 0, 2, 0, 2_000_000), s.download)
-        assertEquals(listOf(DownloadAction.USE_MOBILE_DATA, DownloadAction.PAUSE, DownloadAction.CANCEL), s.actions)
-        assertEquals(listOf(DownloadAction.PAUSE, DownloadAction.CANCEL), page(DownloadState.Waiting(WaitReason.NETWORK, 0, 2, 0, 2_000_000)).actions)
-    }
-
-    @Test fun theMobileDataQuestionIsAnsweredFromTheBookPage() {
-        val vm = run { books.download.value = DownloadState.AskMobileData(2_000_000, 0, 2); BookViewModel(books, player, store) }
-        val s = vm.state.value as BookUiState.Ready
-        assertEquals(PrimaryAction.DOWNLOAD, s.primary)
-        assertEquals(listOf(DownloadAction.USE_MOBILE_DATA, DownloadAction.WAIT_FOR_WIFI), s.actions)
-        vm.act(DownloadAction.USE_MOBILE_DATA)
-        vm.act(DownloadAction.WAIT_FOR_WIFI)
-        assertEquals(listOf("mobile true", "mobile false"), books.calls)
-    }
-
-    @Test fun partlyWithAPartCheckedPlaysAndOffersToContinueOrToDelete() {
-        val parts = listOf(PartDownload(0, 1_200_000, 1_200_000, PartStatus.VERIFIED), PartDownload(1, 800_000, 300_000, PartStatus.PARTLY))
-        val paused = page(DownloadState.Partly(1, 2, 1_500_000, 2_000_000, null), parts)
-        assertEquals(PrimaryAction.PLAY, paused.primary)
-        assertEquals(listOf(DownloadAction.CONTINUE, DownloadAction.DELETE), paused.actions)
-        val stopped = page(DownloadState.Partly(1, 2, 1_500_000, 2_000_000, DownloadProblem.Connection(listOf(1))), parts)
-        assertEquals(listOf(DownloadAction.TRY_AGAIN, DownloadAction.DELETE), stopped.actions)
-        // A part that is not the audio: trying again cannot help.
-        val gone = page(DownloadState.Partly(1, 2, 1_200_000, 2_000_000, DownloadProblem.NotTheAudio(listOf(1), DownloadProblem.Mismatch.CHECKSUM)), parts)
-        assertEquals(listOf(DownloadAction.DELETE), gone.actions)
-    }
-
-    @Test fun partlyWithNothingCheckedOffersTheDownloadAgain() {
-        val s = page(DownloadState.Partly(0, 2, 300_000, 2_000_000, DownloadProblem.Connection(listOf(0))))
-        assertEquals(PrimaryAction.DOWNLOAD, s.primary)
-        assertEquals(listOf(DownloadAction.DELETE), s.actions)
-    }
-
-    @Test fun aPartChangedOnThePhoneIsShownAsAudioOnly() {
-        // P23: "Read-along ready" with "Part 2: audio only".
-        val parts = listOf(PartDownload(0, 1_200_000, 1_200_000, PartStatus.VERIFIED), PartDownload(1, 800_000, 800_000, PartStatus.CHANGED))
-        assertEquals(listOf(2), page(DownloadState.Partly(1, 2, 2_000_000, 2_000_000, DownloadProblem.ChangedOnPhone(listOf(1))), parts).audioOnlyParts)
-    }
-
-    @Test fun aRefusedPackCannotBeTriedAgain() {
-        val refused = page(DownloadState.Failed(DownloadProblem.NotForThisRecording(emptyList(), "1", "2", 2, 2)))
-        assertEquals(PrimaryAction.DOWNLOAD, refused.primary)
-        assertFalse(refused.primaryEnabled)
-        assertTrue(page(DownloadState.Failed(DownloadProblem.NoSpace(listOf(0), 5_000_000))).primaryEnabled)
-    }
-
-    @Test fun downloadedOffersToDeleteTheAudio() {
-        books.download.value = DownloadState.Downloaded
-        val vm = BookViewModel(books, player, store)
-        assertEquals(listOf(DownloadAction.DELETE), (vm.state.value as BookUiState.Ready).actions)
-        vm.act(DownloadAction.DELETE)
-        vm.act(DownloadAction.PAUSE)
-        vm.act(DownloadAction.TRY_AGAIN)
-        assertEquals(listOf("delete", "pause", "start"), books.calls)
-    }
 
     // ------------------------------------------------------------------ the player
 
@@ -248,5 +166,41 @@ class RealStatesTest {
         assertEquals(PlaceTrouble.REFUSED, (home.state.value as HomeUiState.Ready).trouble)
         home.dismissTrouble()
         assertNull((home.state.value as HomeUiState.Ready).trouble)
+    }
+
+    // ------------------------------------------------------------------ an audio-only recording
+
+    private val audioOnly = info.copy(librivoxId = "70001", title = "Short Pieces", readAlong = ReadAlong.AUDIO_ONLY)
+
+    @Test fun anAudioOnlyRecordingHasNoReadAlongInThePlayerAndOneProgressLineForTheWholeBook() {
+        books.book.value = BookState.Ready(audioOnly)
+        player.load(audioOnly.files, AudioPlace("70001", 1, "", 30_000))
+        val s = playerState()
+        assertFalse(s.readsAlong)
+        assertEquals(listOf(io.github.andrepaim.libretto.library.Label.AUDIO_ONLY), s.offers!!.labels)
+        assertEquals(150_000L + 30_000, s.bookPositionMs)
+        assertEquals(245_000L, s.bookDurationMs)
+        assertFalse(s.streaming)
+        assertTrue("the build's read-along book reads along", PlayerUiState.Ready::readsAlong.get(run { books.book.value = BookState.Ready(info); playerState() }))
+    }
+
+    @Test fun thePlayerSaysStreamingWhileTheCurrentPartIsPlayedFromItsAddress() {
+        books.book.value = BookState.Ready(audioOnly)
+        player.load(audioOnly.files, AudioPlace("70001", 1, "", 0))
+        books.streaming.value = setOf(1)
+        assertTrue(playerState().streaming)
+        books.streaming.value = setOf(0)
+        assertFalse(playerState().streaming)
+    }
+
+    @Test fun theContinueCardOfAnAudioOnlyRecordingHasNoReadAndSaysWhy() {
+        books.book.value = BookState.Ready(audioOnly)
+        store.position.value = Position(recording = "70001", audio = AudioPlace("70001", 0, "", 12_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
+        val home = HomeViewModel(books, player, store).state.value as HomeUiState.Ready
+        assertEquals(listOf(io.github.andrepaim.libretto.library.Label.AUDIO_ONLY), home.offers!!.labels)
+        assertEquals(listOf(CardButton.RESUME), home.buttons)
+        books.book.value = BookState.Ready(info)
+        val read = HomeViewModel(books, player, store).state.value as HomeUiState.Ready
+        assertNull(read.offers)
     }
 }

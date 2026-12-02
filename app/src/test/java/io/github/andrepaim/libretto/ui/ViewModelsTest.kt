@@ -10,9 +10,6 @@ import io.github.andrepaim.libretto.data.ReadAlong
 import io.github.andrepaim.libretto.data.RulesBook
 import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
-import io.github.andrepaim.libretto.ui.book.BookUiState
-import io.github.andrepaim.libretto.ui.book.BookViewModel
-import io.github.andrepaim.libretto.ui.book.PrimaryAction
 import io.github.andrepaim.libretto.ui.home.CardButton
 import io.github.andrepaim.libretto.ui.home.HomeUiState
 import io.github.andrepaim.libretto.ui.home.HomeViewModel
@@ -216,20 +213,6 @@ class ViewModelsTest {
         assertEquals(ResumeButton.CONTINUE_READING to null, read.main to read.second)
     }
 
-    @Test fun theBookPageShowsThePlaceTheRulesGive() {
-        val (info, rules) = installed(onPhone = 2)
-        positions = InMemoryPositionStore(lantern(45_000, 4, rules))
-        books.book.value = BookState.Ready(info)
-        books.rulesBook.value = rules
-        books.download.value = DownloadState.Downloaded
-        val state = BookViewModel(books, player, positions).state.value as BookUiState.Ready
-        assertTrue(state.resume!!.onePlace)
-        assertEquals(PrimaryAction.RESUME, state.primary)
-        // Only a text place: there is nothing to resume listening from, so the page offers Play.
-        positions = InMemoryPositionStore(lantern(45_000, 4, rules).copy(audio = null))
-        assertEquals(PrimaryAction.PLAY, (BookViewModel(books, player, positions).state.value as BookUiState.Ready).primary)
-    }
-
     @Test fun homeResumePlays() {
         ready(place)
         val home = HomeViewModel(books, player, positions)
@@ -276,46 +259,6 @@ class ViewModelsTest {
     }
 
     // ------------------------------------------------------------------ Book page
-
-    @Test fun bookPageOffersTheDownloadFirst() {
-        ready()
-        val vm = BookViewModel(books, player, positions)
-        val state = vm.state.value as BookUiState.Ready
-        assertEquals(PrimaryAction.DOWNLOAD, state.primary)
-        assertEquals(DownloadState.NotDownloaded, state.download)
-        assertEquals(2, state.partCount)
-        assertEquals(3_415_000L, state.durationMs)
-        assertEquals(26_000_000L, state.sizeBytes)
-        vm.primary()
-        assertEquals(1, books.downloadsStarted)
-        assertFalse(player.state.value.isPlaying)
-    }
-
-    @Test fun bookPageFollowsTheDownload() {
-        ready()
-        val vm = BookViewModel(books, player, positions)
-        books.download.value = DownloadState.Downloading(1, 2, 15_000_000, 26_000_000)
-        assertEquals(DownloadState.Downloading(1, 2, 15_000_000, 26_000_000), (vm.state.value as BookUiState.Ready).download)
-        books.download.value = DownloadState.Downloaded
-        val state = vm.state.value as BookUiState.Ready
-        assertEquals(PrimaryAction.PLAY, state.primary)
-        vm.primary()
-        assertTrue(player.state.value.isPlaying)
-    }
-
-    @Test fun bookPageWithAPlaceOffersResume() {
-        ready(place)
-        books.download.value = DownloadState.Downloaded
-        val state = BookViewModel(books, player, positions).state.value as BookUiState.Ready
-        assertEquals(PrimaryAction.RESUME, state.primary)
-        assertEquals(1, state.resume?.listening?.partNumber)
-    }
-
-    @Test fun aFailedDownloadOffersTheDownloadAgain() {
-        ready()
-        books.download.value = DownloadState.Failed(io.github.andrepaim.libretto.data.DownloadProblem.Connection(listOf(0)))
-        assertEquals(PrimaryAction.DOWNLOAD, (BookViewModel(books, player, positions).state.value as BookUiState.Ready).primary)
-    }
 
     // ------------------------------------------------------------------ Player
 

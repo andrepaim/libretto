@@ -95,24 +95,6 @@ class FakeLibraryTest {
         assertNull(lib.opened.value)
     }
 
-    @Test fun theStandInPlaysTheOpenedRecordingAndMovesItsPlace() = runTest {
-        val lib = library()
-        lib.open(readerD, frankenstein.summary)
-        val player = lib.standIn
-        player.togglePlay()
-        settle(5_000)
-        val state = player.state.value!!
-        assertTrue(state.isPlaying)
-        assertTrue(state.ms in 4_000L..6_000L)
-        val entry = lib.shelf.value.single()
-        assertEquals(state.ms, entry.listening!!.ms)
-        assertEquals(state.ms, entry.bookPositionMs)
-        player.seekBy(-15_000)
-        assertEquals(0L, player.state.value!!.ms)
-        player.pause()
-        assertFalse(player.state.value!!.isPlaying)
-    }
-
     @Test fun theSeededShelfHasEveryStateMyBooksShows() = runTest {
         val shelf = library(seeded = true).shelf.value
         assertTrue(shelf.any { it.audio == AudioOnPhone.Downloaded && it.inProgress })

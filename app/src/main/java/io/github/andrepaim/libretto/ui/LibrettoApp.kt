@@ -23,10 +23,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.andrepaim.libretto.AppContainer
 import io.github.andrepaim.libretto.library.Label
-import io.github.andrepaim.libretto.ui.book.BookScreen
-import io.github.andrepaim.libretto.ui.book.BookUiState
-import io.github.andrepaim.libretto.ui.book.PrimaryAction
-import io.github.andrepaim.libretto.ui.book.BookViewModel
 import io.github.andrepaim.libretto.ui.companion.CompanionHost
 import io.github.andrepaim.libretto.ui.companion.CompanionViewModel
 import io.github.andrepaim.libretto.ui.companion.Origin
@@ -40,16 +36,16 @@ import io.github.andrepaim.libretto.ui.mybooks.MyBooksScreen
 import io.github.andrepaim.libretto.ui.mybooks.MyBooksViewModel
 import io.github.andrepaim.libretto.ui.nav.BackStack
 import io.github.andrepaim.libretto.ui.nav.Screen
-import io.github.andrepaim.libretto.ui.player.LibraryPlayerViewModel
 import io.github.andrepaim.libretto.ui.player.PlayerScreen
+import io.github.andrepaim.libretto.ui.player.PlayerUiState
 import io.github.andrepaim.libretto.ui.player.PlayerViewModel
 import io.github.andrepaim.libretto.ui.player.SwitchRecordingSheet
+import io.github.andrepaim.libretto.ui.player.SwitchRecordingViewModel
 import io.github.andrepaim.libretto.ui.reader.ReaderScreen
 import io.github.andrepaim.libretto.ui.reader.ReaderViewModel
 import io.github.andrepaim.libretto.ui.search.SearchScreen
 import io.github.andrepaim.libretto.ui.search.SearchViewModel
 import io.github.andrepaim.libretto.ui.shelves.HomeLibrary
-import io.github.andrepaim.libretto.ui.shelves.OpenedMiniPlayer
 import io.github.andrepaim.libretto.ui.shelves.ShelvesViewModel
 import io.github.andrepaim.libretto.ui.theme.LibrettoTheme
 import io.github.andrepaim.libretto.ui.work.WorkActions
@@ -58,19 +54,17 @@ import io.github.andrepaim.libretto.ui.work.WorkViewModel
 
 /**
  * The screens and the way between them: Home, Search and My books under the bottom bar; the work
- * page, the build's book page, the player and the reader over them. The back stack, the work
- * shown and the lists' places survive rotation and process death.
+ * page (the one book page, the build's own recording among the others of its work), the player
+ * and the reader over them. The back stack, the work shown and the lists' places survive rotation
+ * and process death.
  *
- * Two things play: the build's own book through the app's player, and a made-up recording of the
- * library through its stand-in ([io.github.andrepaim.libretto.library.Library.standIn]) until the
- * library is joined. [libraryInFront] says which one Home, My books and the player show: the one
- * opened last. Starting one pauses the other.
+ * One recording is open in the player at a time, whatever it is (`AppContainer.library`'s
+ * `opened`): Home's Continue card, the mini player, the player and the reader are about it.
  */
 @Composable
 fun LibrettoApp(container: AppContainer) {
     val factory = viewModelFactory {
         initializer { HomeViewModel(container.books, container.player, container.positions) }
-        initializer { BookViewModel(container.books, container.player, container.positions) }
         initializer { PlayerViewModel(container.books, container.player, container.positions) }
         initializer { ReaderViewModel(container.books, container.player, container.positions, followVoice = container.settings.followVoice) }
         // The companion is asked for only when the person first opens it.
@@ -79,10 +73,9 @@ fun LibrettoApp(container: AppContainer) {
         initializer { WorkViewModel(container.catalog, container.library) }
         initializer { MyBooksViewModel(container.library) }
         initializer { ShelvesViewModel(container.catalog, container.library) }
-        initializer { LibraryPlayerViewModel(container.catalog, container.library) }
+        initializer { SwitchRecordingViewModel(container.catalog, container.library) }
     }
     val home: HomeViewModel = viewModel(factory = factory)
-    val book: BookViewModel = viewModel(factory = factory)
     val player: PlayerViewModel = viewModel(factory = factory)
     val reader: ReaderViewModel = viewModel(factory = factory)
     val companion: CompanionViewModel = viewModel(factory = factory)
@@ -90,11 +83,10 @@ fun LibrettoApp(container: AppContainer) {
     val work: WorkViewModel = viewModel(factory = factory)
     val myBooks: MyBooksViewModel = viewModel(factory = factory)
     val shelves: ShelvesViewModel = viewModel(factory = factory)
-    val libraryPlayer: LibraryPlayerViewModel = viewModel(factory = factory)
+    val switcher: SwitchRecordingViewModel = viewModel(factory = factory)
 
     var saved by rememberSaveable { mutableStateOf(BackStack().save()) }
     var workId by rememberSaveable { mutableStateOf<String?>(null) }
-    var libraryInFront by rememberSaveable { mutableStateOf(false) }
     val stack = BackStack.restore(saved)
     fun open(screen: Screen) {
         saved = BackStack.restore(saved).also { it.open(screen) }.save()
@@ -112,16 +104,6 @@ fun LibrettoApp(container: AppContainer) {
     }
     // After a rotation or process death, the work page shows the work it showed.
     LaunchedEffect(workId) { workId?.let(work::show) }
-
-    // Which of the two players is in front; starting one pauses the other.
-    fun bookInFront() {
-        libraryInFront = false
-        container.library.standIn?.pause()
-    }
-    fun libraryNowInFront() {
-        libraryInFront = true
-        if (container.player.state.value.isPlaying) container.player.pause()
-    }
 
     // The lists keep their places when the person goes into a book and comes back.
     val homeList = rememberLazyListState()
@@ -148,15 +130,15 @@ fun LibrettoApp(container: AppContainer) {
     }
 
     val shelvesState = shelves.state.collectAsStateWithLifecycle().value
-    val opened = shelvesState.opened?.takeIf { libraryInFront }
+    // The open recording's book page: the work page of its work, as the catalog groups it now.
+    fun openBook() {
+        shelvesState.opened?.work?.id?.let(::openWork)
+    }
     val homeState = home.state.collectAsStateWithLifecycle().value
     val bottomBar = @Composable { NavBar(stack.tab, ::tab) }
     val miniPlayer = @Composable {
-        val bookMini = (homeState as? HomeUiState.Ready)?.mini
-        when {
-            opened != null -> OpenedMiniPlayer(opened, { open(Screen.Player) }, shelves::togglePlay)
-            bookMini != null -> MiniPlayerBar((homeState as HomeUiState.Ready).book, bookMini, { bookInFront(); open(Screen.Player) }, { bookInFront(); home.togglePlay() }, navigationBars = false)
-        }
+        val mini = (homeState as? HomeUiState.Ready)?.mini
+        if (mini != null) MiniPlayerBar((homeState as HomeUiState.Ready).book, mini, { open(Screen.Player) }, home::togglePlay, navigationBars = false)
     }
 
     LibrettoTheme(dark = dark) {
@@ -165,27 +147,17 @@ fun LibrettoApp(container: AppContainer) {
             when (screen) {
                 Screen.Home -> HomeScreen(
                     state = homeState,
-                    onOpenBook = { open(Screen.Book) },
-                    onResume = { bookInFront(); home.resume(); open(Screen.Player) },
+                    onOpenBook = ::openBook,
+                    onResume = { home.resume(); open(Screen.Player) },
                     onRead = { open(Screen.Reader) },
-                    onOpenPlayer = { bookInFront(); open(Screen.Player) },
-                    onTogglePlay = { bookInFront(); home.togglePlay() },
+                    onOpenPlayer = { open(Screen.Player) },
+                    onTogglePlay = home::togglePlay,
                     onDismissTrouble = home::dismissTrouble,
                     onPause = home::pause,
                     library = HomeLibrary(
                         shelves = shelvesState.shelves,
-                        opened = opened,
                         onOpenWork = { openWork(it.id) },
                         onSeeAll = { search.show(it.seeAll); tab(Screen.Search) },
-                        onResumeOpened = {
-                            libraryNowInFront()
-                            if (opened?.isPlaying != true) shelves.togglePlay()
-                            open(Screen.Player)
-                        },
-                        onPauseOpened = { container.library.standIn?.pause() },
-                        onOpenPlayer = { open(Screen.Player) },
-                        onToggleOpened = shelves::togglePlay,
-                        onOpenOpenedWork = { opened?.let { openWork(it.entry.work.id) } },
                         bottomBar = bottomBar,
                     ),
                     list = homeList,
@@ -213,65 +185,35 @@ fun LibrettoApp(container: AppContainer) {
                         onBack = ::back,
                         onSearch = { tab(Screen.Search) },
                         onSelect = work::select,
-                        onPrimary = {
-                            if (work.primary()) {
-                                libraryNowInFront()
-                                open(Screen.Player)
-                            }
-                        },
+                        onPrimary = { if (work.primary()) open(Screen.Player) },
+                        onRead = { if (work.read()) open(Screen.Reader) },
                         onAction = work::act,
                         onChoose = {
                             work.choose(it)
-                            libraryNowInFront()
                             open(Screen.Player)
                         },
                         onDismissChooser = work::dismissChooser,
                     ),
                     labelsInCatalog = labelsInCatalog(search.state.collectAsStateWithLifecycle().value.choices),
                 )
-                Screen.Book -> BookScreen(
-                    state = book.state.collectAsStateWithLifecycle().value,
-                    onBack = ::back,
-                    onPrimary = {
-                        // Play and Resume open the player; Download stays on the book page.
-                        val opensPlayer = (book.state.value as? BookUiState.Ready)?.primary != PrimaryAction.DOWNLOAD
-                        if (opensPlayer) bookInFront()
-                        book.primary()
-                        if (opensPlayer) open(Screen.Player)
-                    },
-                    onRead = { open(Screen.Reader) },
-                    onAction = book::act,
-                )
                 Screen.Player -> {
-                    val libraryState = libraryPlayer.state.collectAsStateWithLifecycle().value
-                    if (libraryInFront && libraryState != null) {
-                        PlayerScreen(
-                            state = libraryState,
-                            onBack = ::back,
-                            onTogglePlay = { libraryNowInFront(); libraryPlayer.togglePlay() },
-                            onBack15 = { libraryPlayer.back15() },
-                            onForward30 = { libraryPlayer.forward30() },
-                            onSeek = { libraryPlayer.seekToFraction(it) },
-                            // A made-up recording has no text in this build.
-                            onReadAlong = null,
-                            actions = libraryPlayer.actions,
-                            onSwitch = libraryPlayer::openSwitch,
-                        )
-                        libraryPlayer.switch.collectAsStateWithLifecycle().value?.let {
-                            SwitchRecordingSheet(it, libraryPlayer::switchTo, libraryPlayer::choose, libraryPlayer::closeSwitch)
-                        }
-                    } else {
-                        PlayerScreen(
-                            state = player.state.collectAsStateWithLifecycle().value,
-                            onBack = ::back,
-                            onTogglePlay = player::togglePlay,
-                            onBack15 = player::back15,
-                            onForward30 = player::forward30,
-                            onSeek = player::seekToFraction,
-                            onReadAlong = { open(Screen.Reader) },
-                            actions = player.actions,
-                            onCompanion = { companion.open(Origin.PLAYER) },
-                        )
+                    val canSwitch = switcher.canSwitch.collectAsStateWithLifecycle().value
+                    val state = player.state.collectAsStateWithLifecycle().value.let { if (it is PlayerUiState.Ready) it.copy(canSwitch = canSwitch) else it }
+                    val readsAlong = (state as? PlayerUiState.Ready)?.readsAlong != false
+                    PlayerScreen(
+                        state = state,
+                        onBack = ::back,
+                        onTogglePlay = player::togglePlay,
+                        onBack15 = player::back15,
+                        onForward30 = player::forward30,
+                        onSeek = player::seekToFraction,
+                        onReadAlong = { open(Screen.Reader) }.takeIf { readsAlong },
+                        actions = player.actions,
+                        onCompanion = { companion.open(Origin.PLAYER) }.takeIf { readsAlong },
+                        onSwitch = switcher::openSwitch,
+                    )
+                    switcher.switch.collectAsStateWithLifecycle().value?.let {
+                        SwitchRecordingSheet(it, switcher::switchTo, switcher::choose, switcher::closeSwitch)
                     }
                 }
                 Screen.Reader -> ReaderScreen(
@@ -281,7 +223,7 @@ fun LibrettoApp(container: AppContainer) {
                     onBack = ::back,
                     settings = container.settings,
                     onOpenPlayer = { open(Screen.Player) },
-                    onOpenBook = { open(Screen.Book) },
+                    onOpenBook = ::openBook,
                     companion = ReaderCompanion.of(companion),
                 )
             }

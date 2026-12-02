@@ -37,6 +37,16 @@ class OpenBook(private val scope: CoroutineScope, private val library: Recording
     /** What the open recording has on the phone (its download's `onPhone`). */
     val onPhone: StateFlow<List<LocalFile?>> = _onPhone.asStateFlow()
 
+    private val _streaming = MutableStateFlow<Set<Int>>(emptySet())
+
+    /** The parts (counted from 0) the player takes from their address, not from the phone: "Streaming". */
+    override val streaming: StateFlow<Set<Int>> = _streaming.asStateFlow()
+
+    /** The container gives the parts that stream in the recording it gave the player. */
+    fun streams(parts: Set<Int>) {
+        _streaming.value = parts
+    }
+
     var current: OpenRecording? = null
         private set
     private var mirror: Job? = null
@@ -45,6 +55,7 @@ class OpenBook(private val scope: CoroutineScope, private val library: Recording
     fun attach(o: OpenRecording?, book: BookState) {
         mirror?.cancel()
         current = o
+        _streaming.value = emptySet()
         _book.value = book
         val installed = (book as? BookState.Ready)?.installed
         _installed.value = installed

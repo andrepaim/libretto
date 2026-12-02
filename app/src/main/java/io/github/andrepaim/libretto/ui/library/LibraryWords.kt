@@ -60,7 +60,9 @@ object LibraryWords {
 
     /** "On this phone · 41 MB", "Streams · 2 of 12 parts downloaded", "Downloading part 3 of 12 · 9.6 of 41 MB". */
     fun audioLine(audio: AudioOnPhone, bytesOnPhone: Long): String = when (audio) {
+        AudioOnPhone.Checking -> "Looking at what is on this phone"
         AudioOnPhone.Streams -> "Not downloaded · streams"
+        is AudioOnPhone.AskMobileData -> "On mobile data: download " + Format.megabytes(audio.bytesLeft) + " now?" + partsDone(audio.partsDone, audio.partCount)
         AudioOnPhone.Downloaded -> "On this phone · " + Format.megabytes(bytesOnPhone)
         is AudioOnPhone.Downloading -> "Downloading part ${(audio.partsDone + 1).coerceAtMost(audio.partCount)} of ${audio.partCount} · ${mb(audio.bytesDone)} of ${Format.megabytes(audio.bytesTotal)}"
         is AudioOnPhone.Waiting -> (if (audio.forWifi) "Waiting for Wi-Fi" else "Waiting for a connection") + partsDone(audio.partsDone, audio.partCount)
@@ -72,6 +74,8 @@ object LibraryWords {
         AudioProblem.CONNECTION -> "the connection broke"
         AudioProblem.NO_SPACE -> "the phone is full"
         AudioProblem.GONE -> "the archive no longer has this recording"
+        AudioProblem.NO_ADDRESS -> "where its files are is not known"
+        AudioProblem.NOT_THE_AUDIO -> "the archive's file is not the one the read-along was made from"
         AudioProblem.OTHER -> "something went wrong"
     }
 

@@ -36,6 +36,9 @@ interface BookRepository {
     /** Each part's download, in listening order; empty until the files on the phone have been looked at. */
     val parts: StateFlow<List<PartDownload>> get() = NO_PARTS
 
+    /** The parts (counted from 0) played from their address rather than from the phone. */
+    val streaming: StateFlow<Set<Int>> get() = NO_STREAMING
+
     /** Starts or resumes downloading every audio file, each checked against the pack's SHA-1. Also "Try again". */
     fun startDownload()
 
@@ -358,6 +361,7 @@ interface SavePoints {
 }
 
 private val NO_PARTS: StateFlow<List<PartDownload>> = MutableStateFlow<List<PartDownload>>(emptyList()).asStateFlow()
+private val NO_STREAMING: StateFlow<Set<Int>> = MutableStateFlow<Set<Int>>(emptySet()).asStateFlow()
 private val NO_ISSUE: StateFlow<PlaybackIssue?> = MutableStateFlow<PlaybackIssue?>(null).asStateFlow()
 private val NO_SKIP: StateFlow<SkippedNotice?> = MutableStateFlow<SkippedNotice?>(null).asStateFlow()
 private val SKIPS_ON: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
