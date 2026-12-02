@@ -31,9 +31,14 @@ import io.github.andrepaim.libretto.ui.Reading
 import io.github.andrepaim.libretto.ui.Resume
 import libretto.core.ResumeButton
 import libretto.core.Which
-import io.github.andrepaim.libretto.ui.book.BookScreen
-import io.github.andrepaim.libretto.ui.book.BookUiState
-import io.github.andrepaim.libretto.ui.book.PrimaryAction
+import io.github.andrepaim.libretto.library.AudioOnPhone
+import io.github.andrepaim.libretto.library.ShelfEntry
+import io.github.andrepaim.libretto.ui.work.RecordingRow
+import io.github.andrepaim.libretto.ui.work.WorkActions
+import io.github.andrepaim.libretto.ui.work.WorkPrimary
+import io.github.andrepaim.libretto.ui.work.WorkScreen
+import io.github.andrepaim.libretto.ui.work.WorkUiState
+import io.github.andrepaim.libretto.ui.work.actionsFor
 import io.github.andrepaim.libretto.ui.home.BookCard
 import io.github.andrepaim.libretto.ui.home.HomeScreen
 import io.github.andrepaim.libretto.ui.home.HomeUiState
@@ -181,20 +186,19 @@ class LargeTextTest {
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }
 
-    @Test fun bookPageInEachDownloadState() {
-        var download by mutableStateOf<DownloadState>(DownloadState.NotDownloaded)
+    @Test fun workPageInEachDownloadState() {
+        val crocodile = io.github.andrepaim.libretto.fake.FakeCatalog.WORKS.first { it.id == "w-crocodile" }.detail
+        var audio by mutableStateOf<AudioOnPhone>(AudioOnPhone.Streams)
         show {
-            val state = BookUiState.Ready(
-                book = card, readers = listOf("Reader A"), readBy = "Read by Reader A", durationMs = 5_460_000, partCount = 4,
-                sizeBytes = 61_000_000, readAlong = ReadAlong.READY, download = download, resume = resume,
-                primary = if (download == DownloadState.NotDownloaded) PrimaryAction.DOWNLOAD else PrimaryAction.RESUME,
-            )
-            BookScreen(state, onBack = {}, onPrimary = {}, onRead = {})
+            val r = crocodile.recordings[0]
+            val entry = ShelfEntry(r, crocodile.summary, audio, if (audio == AudioOnPhone.Downloaded) r.sizeBytes else 0, null)
+            val rows = crocodile.recordings.map { RecordingRow(it, entry.takeIf { _ -> it.id == r.id }, it.id == r.id, it.offers.labels, null, actionsFor(entry.takeIf { _ -> it.id == r.id })) }
+            WorkScreen(WorkUiState.Ready(crocodile, rows, emptyList(), WorkPrimary.PLAY), WorkActions())
         }
-        for (each in listOf(DownloadState.NotDownloaded, DownloadState.Downloading(1, 4, 20_000_000, 61_000_000), DownloadState.Downloaded)) {
-            download = each
+        for (each in listOf(AudioOnPhone.Streams, AudioOnPhone.AskMobileData(61_000_000, 0, 4), AudioOnPhone.Downloading(1, 4, 20_000_000, 61_000_000), AudioOnPhone.Downloaded)) {
+            audio = each
             compose.waitForIdle()
-            checkControls("Book page, $each")
+            checkControls("Work page, $each")
         }
     }
 

@@ -17,7 +17,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The app starts, finds the book that came with it, and Home shows it; the way to its page and back. */
+/** The app starts, finds the book that came with it, and Home shows it; the way to its page (the work page) and back. */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class AppLaunchTest {
@@ -26,10 +26,11 @@ class AppLaunchTest {
     @Test fun homeShowsTheBook() {
         TestContainers.install(TestContainers.tinyPack)
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.waitUntilAtLeastOneExists(hasText("The Lantern"), 10_000)
+            // The made-up catalog lists the build's recording first under its work, on the read-along shelf.
+            compose.waitUntilAtLeastOneExists(hasTestTag("tile-w-crocodile"), 10_000)
             compose.onNodeWithTag("home").assertIsDisplayed()
-            compose.onNodeWithTag("shelf-book").assertIsDisplayed()
-            compose.onNodeWithText("Read-along ready").assertIsDisplayed()
+            compose.onAllNodesWithText("The Lantern").onFirst().assertIsDisplayed()
+            compose.onAllNodesWithText("Read-along ready").onFirst().assertIsDisplayed()
         }
     }
 
@@ -60,18 +61,19 @@ class AppLaunchTest {
         }
     }
 
-    @Test fun theBookPagePlayerAndReaderAndBackAgain() {
+    @Test fun theWorkPagePlayerAndReaderAndBackAgain() {
         TestContainers.install(TestContainers.tinyPack)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             // Back as the system sends it: through the activity's dispatcher, as a gesture would.
             fun pressBack() = scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            compose.waitUntilAtLeastOneExists(hasTestTag("shelf-book"), 10_000)
-            compose.onNodeWithTag("shelf-book").performClick()
-            compose.waitUntilAtLeastOneExists(hasText("Recordings · 1"), 5_000)
-            compose.onNodeWithText("Not downloaded · 2.0 MB").assertIsDisplayed()
-            compose.onNodeWithText("Download").performClick()
+            compose.waitUntilAtLeastOneExists(hasTestTag("tile-w-crocodile"), 10_000)
+            compose.onNodeWithTag("tile-w-crocodile").performClick()
+            // One book page: the build's recording with its download and Read, audio-only recordings beside it.
+            compose.waitUntilAtLeastOneExists(hasTestTag("recording-90001"), 5_000)
+            compose.onNodeWithTag("work-read").assertIsDisplayed()
+            compose.onAllNodesWithText("Download").onFirst().performClick()
             compose.waitUntilAtLeastOneExists(hasText("On this phone · 2.0 MB"), 10_000)
-            compose.onNodeWithText("Play").performClick()
+            compose.onNodeWithTag("work-primary").performClick()
             compose.waitUntilAtLeastOneExists(hasTestTag("player"), 5_000)
             compose.onNodeWithText("Read along").performClick()
             compose.waitUntilAtLeastOneExists(hasTestTag("reader"), 5_000)
@@ -79,10 +81,10 @@ class AppLaunchTest {
             pressBack()
             compose.waitUntilAtLeastOneExists(hasTestTag("player"), 5_000)
             pressBack()
-            compose.waitUntilAtLeastOneExists(hasTestTag("book"), 5_000)
+            compose.waitUntilAtLeastOneExists(hasTestTag("work"), 5_000)
             pressBack()
             compose.waitUntilAtLeastOneExists(hasTestTag("home"), 5_000)
-            // The player was started from the book page, so Home now has its mini player.
+            // The player was started from the work page, so Home now has its mini player.
             compose.onNodeWithTag("mini-player").assertIsDisplayed()
         }
     }

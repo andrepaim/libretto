@@ -210,7 +210,10 @@ class FakeCatalog(
         internal fun withoutReadAlong() = with(recordings.map { it.copy(offers = it.offers.copy(readAlong = false)) })
 
         /** The same work with [info] (the build's prepared recording) as its first recording. */
-        internal fun leading(info: RecordingInfo) = with(listOf(info.summary(id, Offers(readAlong = true))) + recordings.filter { it.id != info.id })
+        internal fun leading(info: RecordingInfo) = FakeWork(
+            id, info.title, info.author ?: author, info.authors.firstOrNull()?.substringAfterLast(' ') ?: authorShort, info.author ?: byLine,
+            language, genres, description, downloads, listOf(info.summary(id, Offers(readAlong = true))) + recordings.filter { it.id != info.id },
+        )
     }
 
     companion object {

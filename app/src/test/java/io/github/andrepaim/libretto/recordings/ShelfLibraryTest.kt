@@ -94,7 +94,7 @@ class ShelfLibraryTest {
         val a = app()
         val e = a.entry("90001")
         assertEquals(FakeCatalog.BUNDLED_WORK, e.work.id)
-        assertEquals("The Crocodile", e.work.title)
+        assertEquals("the work is named after the build's recording", "The Lantern", e.work.title)
         assertTrue(e.recording.offers.readAlong)
         assertEquals(AudioOnPhone.Downloaded, e.audio)
         assertEquals("90001", a.library.opened.value)
