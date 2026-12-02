@@ -1,6 +1,7 @@
 package io.github.andrepaim.libretto
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -83,6 +84,9 @@ class AppLaunchTest {
             compose.waitUntilAtLeastOneExists(hasTestTag("home"), 5_000)
             // The player was started from the book page, so Home now has its mini player.
             compose.onNodeWithTag("mini-player").assertIsDisplayed()
+            // The book is playing: the Continue card offers Pause, not Resume.
+            compose.waitUntilAtLeastOneExists(hasText("Pause"), 5_000)
+            compose.onAllNodesWithText("Resume").assertCountEquals(0)
         }
     }
 }

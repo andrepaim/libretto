@@ -65,6 +65,7 @@ fun LibrettoApp(container: AppContainer) {
                     onOpenPlayer = { open(Screen.Player) },
                     onTogglePlay = home::togglePlay,
                     onDismissTrouble = home::dismissTrouble,
+                    onPause = home::pause,
                 )
                 Screen.Book -> BookScreen(
                     state = book.state.collectAsStateWithLifecycle().value,
