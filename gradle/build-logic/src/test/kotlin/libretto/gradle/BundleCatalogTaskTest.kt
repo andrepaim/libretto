@@ -102,4 +102,63 @@ class BundleCatalogTaskTest {
         assertEquals(TaskOutcome.SUCCESS, result.task(":bundleCatalog")?.outcome)
         assertTrue(File(out, "all.json").readText().contains("2026-12-30"))
     }
+
+    /**
+     * A stand-in for core's BundledStore, compiled here: it writes what it was given into the store
+     * and a fixed manifest, or fails with exit code 1 when the catalog says "refuse".
+     */
+    private fun fakeTool(): File {
+        val src = tmp.newFolder("tool-src", "libretto", "core", "catalog")
+        val q = "\\\""
+        File(src, "BundledStore.java").writeText(
+            """
+            package libretto.core.catalog;
+            import java.nio.file.*;
+            public class BundledStore {
+                public static void main(String[] args) throws Exception {
+                    String catalog = new String(Files.readAllBytes(Paths.get(args[0])), "UTF-8");
+                    if (catalog.contains("refuse")) { System.err.println("ids: the ids are not in order"); System.exit(1); }
+                    Files.write(Paths.get(args[1]), ("store of " + catalog).getBytes("UTF-8"));
+                    Files.write(Paths.get(args[2]), "{${q}kind${q}:${q}libretto-catalog-store${q}}".getBytes("UTF-8"));
+                }
+            }
+            """.trimIndent(),
+        )
+        val classes = tmp.newFolder("tool-classes")
+        val javac = javax.tools.ToolProvider.getSystemJavaCompiler()
+        assertEquals(0, javac.run(null, null, null, "-d", classes.absolutePath, File(src, "BundledStore.java").absolutePath))
+        return classes
+    }
+
+    private fun withTool() {
+        val classes = fakeTool().absolutePath.replace('\\', '/')
+        File(project, "build.gradle").writeText(
+            "plugins { id 'libretto.bundled-catalog' }\ndependencies { librettoCatalogTool files('$classes') }\n",
+        )
+    }
+
+    @Test fun withTheToolTheCatalogOfEveryRecordingBecomesItsStoreAndManifest() {
+        withTool()
+        val result = runner("-PlibrettoCatalog=${published.absolutePath}").build()
+        assertEquals(setOf("all.lbcat", "all.lbcat.json", "prepared.json"), out.list()!!.toSet())
+        assertEquals("store of " + catalog("all"), File(out, "all.lbcat").readText())
+        assertEquals("{\"kind\":\"libretto-catalog-store\"}", File(out, "all.lbcat.json").readText())
+        assertEquals(catalog("prepared"), File(out, "prepared.json").readText())
+        assertTrue(result.output, result.output.contains("Made the store of"))
+    }
+
+    @Test fun theJsonCanComeBesideTheStoreForTheBenchmarks() {
+        withTool()
+        runner("-PlibrettoCatalog=${published.absolutePath}", "-PlibrettoCatalogJson=true").build()
+        assertEquals(setOf("all.lbcat", "all.lbcat.json", "all.json", "prepared.json"), out.list()!!.toSet())
+        assertEquals(catalog("all"), File(out, "all.json").readText())
+    }
+
+    @Test fun aCatalogTheToolRefusesFailsTheBuildAndSaysWhy() {
+        withTool()
+        File(published, "one-file/catalog.json").writeText(catalog("all").replace("\"recordings\"", "\"refuse\":1,\"recordings\""))
+        val result = runner("-PlibrettoCatalog=${published.absolutePath}").buildAndFail()
+        assertTrue(result.output, result.output.contains("ids: the ids are not in order"))
+        assertTrue(out.list().orEmpty().none { it.startsWith("all.") })
+    }
 }

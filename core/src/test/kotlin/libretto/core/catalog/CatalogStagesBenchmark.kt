@@ -59,7 +59,7 @@ class CatalogStagesBenchmark {
                 say("parse+check+pack ($packed bytes): ${ms(tPack)} ms")
                 val file = File(out, "c.lbcat")
                 val (_, tBuild) = timed { CompactCatalog.build(ByteArrayInputStream(bytes), file) }
-                say("build from memory: ${ms(tBuild)} ms, ${file.length()} bytes")
+                say("build from memory: ${ms(tBuild)} ms, ${file.length()} bytes, SHA-256 ${sha256(file)}")
                 val (_, tOpen) = timed { CompactCatalog.open(file) }
                 say("open: ${ms(tOpen)} ms")
             }
@@ -67,4 +67,7 @@ class CatalogStagesBenchmark {
             out.deleteRecursively()
         }
     }
+
+    private fun sha256(file: File): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
 }

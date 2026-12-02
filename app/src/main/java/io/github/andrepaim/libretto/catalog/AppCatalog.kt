@@ -25,8 +25,16 @@ interface BundledCatalogs {
         /** The small catalog of the prepared recordings. */
         const val PREPARED = "prepared.json"
 
-        /** The catalog of every recording, for alpha 3, until a catalog is published. */
+        /** The catalog of every recording as JSON: what a build without core's store tool carries. */
         const val ALL = "all.json"
+
+        /**
+         * The catalog of every recording as the phone's own store, made by the build on the desktop
+         * (docs/formats.md section 16, "Made beforehand"), and its manifest. Alpha 3 carries these
+         * until a catalog is published; taking them in is a verified copy of one file.
+         */
+        const val STORE = "all.lbcat"
+        const val STORE_MANIFEST = "all.lbcat.json"
     }
 }
 
@@ -56,9 +64,11 @@ sealed class CatalogStatus {
  * open, and replaced there in one step when a newer one has been taken in.
  *
  * [start] opens the kept catalog; on the first launch it first takes in the small bundled catalog
- * (a few kilobytes, so books show at once), then, in the background on [background] at the lowest
- * thread priority, the bundled catalog of every recording, if the build has one and it is not
- * already in use (only its first bytes are read to tell). Nothing here runs on the main thread.
+ * (a few kilobytes, so books show at once), then, in the background on [background], the bundled
+ * catalog of every recording, if the build has one and it is not already in use: the store the build
+ * made, copied and verified (only its manifest is read to tell), or else the JSON, read and indexed
+ * at the lowest thread priority (only its first bytes are read to tell). Nothing here runs on the
+ * main thread.
  */
 class AppCatalog(
     private val keeper: CatalogKeeper,
@@ -82,6 +92,18 @@ class AppCatalog(
             if (r is TakeInResult.Taken) opened = r.catalog
         }
         current.value = opened
+        if (has(BundledCatalogs.STORE_MANIFEST)) {
+            state.value = CatalogStatus.TakingIn
+            // A copy, checked: seconds, and mostly waiting on the disk, so at the normal priority.
+            val r = withContext(background) {
+                keeper.takeInStore(
+                    { bundled.open(BundledCatalogs.STORE_MANIFEST) ?: throw FileNotFoundException(BundledCatalogs.STORE_MANIFEST) },
+                    { bundled.open(BundledCatalogs.STORE) ?: throw FileNotFoundException(BundledCatalogs.STORE) },
+                )
+            }
+            state.value = settle(r)
+            return@launch
+        }
         val all = bundled.open(BundledCatalogs.ALL)
         if (all == null) {
             state.value = CatalogStatus.Ready

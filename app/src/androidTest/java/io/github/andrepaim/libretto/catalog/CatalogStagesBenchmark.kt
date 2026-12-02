@@ -26,6 +26,7 @@ class CatalogStagesBenchmark : CatalogBenchmarkBase() {
     @Test fun stages() {
         requireCatalog()
         val dir = workDir()
+        val sampler = sampler(Thread.currentThread())
         try {
             val (bytes, tRead) = timed { catalogAsset()!!.use { it.readBytes() } }
             say("read the asset whole, ${bytes.size} bytes: ${ms(tRead)} ms")
@@ -53,7 +54,7 @@ class CatalogStagesBenchmark : CatalogBenchmarkBase() {
             say("parse+check+pack ($packed bytes): ${ms(tPack)} ms")
             val file = File(dir, "c.lbcat")
             val (_, tBuild) = timed { CompactCatalog.build(ByteArrayInputStream(bytes), file) }
-            say("build from memory: ${ms(tBuild)} ms, ${file.length()} bytes; ${heapMb()}")
+            say("build from memory: ${ms(tBuild)} ms, ${file.length()} bytes, SHA-256 ${sha256(file)}; ${heapMb()}")
             val (_, tAsset) = timed { catalogAsset()!!.use { CompactCatalog.build(it, file) } }
             say("build from the asset, unbuffered: ${ms(tAsset)} ms")
             val (_, tOpen) = timed { CompactCatalog.open(file) }
@@ -65,10 +66,23 @@ class CatalogStagesBenchmark : CatalogBenchmarkBase() {
                 say("keeper take-in from the asset at thread priority $priority: ${ms(t)} ms")
             }
         } finally {
+            sampler.interrupt()
             dir.deleteRecursively()
             save("CatalogStagesBenchmark")
         }
     }
+
+    /** Logs the top frames of [target] every few seconds (tag `LibrettoSample`): a poor man's profiler. */
+    private fun sampler(target: Thread): Thread = Thread {
+        try {
+            while (true) {
+                Thread.sleep(3000)
+                val frames = target.stackTrace.take(8).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+                android.util.Log.i("LibrettoSample", frames)
+            }
+        } catch (e: InterruptedException) {
+        }
+    }.apply { isDaemon = true; start() }
 
     private fun <T> atPriority(priority: Int, block: () -> T): T {
         val thread = Thread.currentThread()
@@ -80,4 +94,7 @@ class CatalogStagesBenchmark : CatalogBenchmarkBase() {
             thread.priority = before
         }
     }
+
+    private fun sha256(file: File): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
 }
