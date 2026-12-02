@@ -7,6 +7,7 @@ package io.github.andrepaim.libretto.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -67,8 +69,15 @@ val LibrettoTypography = Typography(
 
 /** Type for text people read rather than scan. */
 object ReadingType {
-    /** Book text: 18 sp serif at a line height of 1.6 (design/README.md, "Reader"). */
-    val book = TextStyle(fontFamily = LibrettoFonts.Newsreader, fontWeight = FontWeight.Normal, fontSize = 18.sp, lineHeight = 28.8.sp)
+    /**
+     * Book text: 18 sp serif at a line height of 1.6 (design/README.md, "Reader"). The leading is
+     * kept above the first line and below the last, as CSS keeps it, so one paragraph follows
+     * another at the line height (each paragraph is its own Text).
+     */
+    val book = TextStyle(
+        fontFamily = LibrettoFonts.Newsreader, fontWeight = FontWeight.Normal, fontSize = 18.sp, lineHeight = 28.8.sp,
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+    )
     val chapterTitle = TextStyle(fontFamily = LibrettoFonts.Newsreader, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp)
     /** "CHAPTER" over a chapter's title: interface type, small capitals, wide tracking. */
     val chapterNumber = inter(11.0, 1.3, FontWeight.Bold, 0.14.em)
@@ -134,7 +143,11 @@ fun LibrettoColors.toColorScheme(): ColorScheme {
 fun LibrettoTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val colors = if (dark) LibrettoPalette.Dark else LibrettoPalette.Light
     CompositionLocalProvider(LocalLibrettoColors provides colors) {
-        MaterialTheme(colorScheme = colors.toColorScheme(), typography = LibrettoTypography, shapes = LibrettoShapes, content = content)
+        MaterialTheme(colorScheme = colors.toColorScheme(), typography = LibrettoTypography, shapes = LibrettoShapes) {
+            // Text given no colour of its own takes the theme's, not Compose's black (no Surface is
+            // drawn under the screens): in dark theme it was black on the dark page.
+            CompositionLocalProvider(LocalContentColor provides colors.text, content = content)
+        }
     }
 }
 

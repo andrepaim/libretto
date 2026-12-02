@@ -71,6 +71,20 @@ class BundledPackTest {
         assertEquals(libretto.core.SentenceTime(0, 32_000, 37_000), installed.timeline.timeOf(2))
     }
 
+    /**
+     * The text's word spans and their normal forms are made while the book loads, off the main
+     * thread: made at the first save point instead (SavingPlayer on the main thread, at Play), they
+     * held the main thread past Android's 5 s input limit on the emulator with the 77 000-character
+     * Crocodile (an ANR at the first Play).
+     */
+    @Test fun theTextsWordsAreMadeWhileTheBookLoads() {
+        val edition = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack, "recording.json" to tinyRecording))).installed!!.edition!!
+        for (name in listOf("words\$delegate", "norms\$delegate")) {
+            val field = libretto.core.EditionText::class.java.getDeclaredField(name).apply { isAccessible = true }
+            assertTrue("$name is made at load", (field.get(edition) as Lazy<*>).isInitialized())
+        }
+    }
+
     @Test fun aPackThatNamesItsWorkGivesItsTitleAndAuthors() {
         val pack = tinyPack.replaceFirst("\"version\": 1,", "\"version\": 1, \"work\": {\"title\": \"Lantern Light\", \"authors\": [\"Ada Example\", \"Bo Other\"]},")
         val state = ready(BundledPack.load(assets("90001.edition-pack.json" to pack, "recording.json" to tinyRecording)))
