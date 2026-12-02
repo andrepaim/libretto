@@ -30,6 +30,7 @@ data/
   catalog/<date>/manifest.json             a dated copy of the LibriVox catalog and the Archive's download counts (8)
   catalog/<date>/librivox/offset-<NNNNNN>.json   the catalog service's answers, byte for byte
   catalog/<date>/archive/scrape-<NNN>.json       the Archive's scrape answers, byte for byte
+  published/<date>/                        the published catalog built from catalog/<date>, in both shapes, and the builder's report (15)
   testset/<date>/testset.json              the test set chosen from catalog/<date> (9)
   testset/<date>/survey.json               the screening-survey population and draw (9)
   validators/<date>/<librivox_id>.<HHMMSS>Z.json  the Archive's validators for a recording's files (10)
@@ -449,6 +450,79 @@ The app keeps both in its private storage under `companion/` as `recaps.json` an
 | `asked` | The question, the name, or `sentence <id>, in <language>` for "Explain this passage"; `null` for "The story so far" |
 | `answer` | The whole answer reported |
 
+## 15. Published catalog: `published/<date>/`
+
+Written by `libretto_tools.catalog_build` from one catalog copy (8), the prepared editions (5) under `recordings/*/pack/` and the corrections file `tools/catalog-corrections.json`. This is what the phone reads to find, group, rank and play every LibriVox recording. Whether it is published as one file or as a small index plus a detail file per recording is decided by measurement (proposal, section 8, "Catalog pipeline"); the builder writes both, from the same data, and they carry the same fields:
+
+```
+published/<date>/one-file/catalog.json            shape 1: everything, one file
+published/<date>/split/index.json                 shape 2: every field but the audio files
+published/<date>/split/recordings/<id>.json       shape 2: one recording's audio files
+published/<date>/prepared/catalog.json            the prepared recordings only, in shape 1, to ship inside the app
+published/<date>/report.json                      the builder's report: counts, sizes, ranking, grouping samples, rights
+```
+
+Compact JSON (no spaces, no indentation), UTF-8 without escapes for non-ASCII characters, one line break at the end. Keys are written in a fixed order and recordings in increasing `id`, so **the same copy, packs, corrections, options and builder version always give the same bytes**; nothing in the files depends on the day or the machine the build ran on. The builder rebuilds everything from the copy every time; nothing is carried over from an earlier build.
+
+**The main file** (`catalog.json`, or `index.json` in shape 2):
+
+| Field | Meaning |
+|---|---|
+| `format` | `1`. A reader refuses any other value. Fields may be added without a new format; a change of meaning is a new format |
+| `kind` | `"libretto-catalog"` for shape 1, `"libretto-catalog-index"` for shape 2's index |
+| `catalog_date` | The date of the catalog copy (8) it was built from |
+| `copy_sha256` | The SHA-256 of that copy's `manifest.json`, which names the copy |
+| `downloads_read_at` | When the Internet Archive's download counts were read (the copy's `archive.read_at`), ISO 8601 UTC |
+| `tool` | `{ "name", "version" }` of the builder |
+| `selection` | `"all"` for the catalog of every recording, `"prepared"` for the small catalog of the prepared recordings |
+| `rights` | The rights rule applied: `{ "rule": "none" }` (nothing left out for rights; the default until the owner decides) or `{ "rule": "death-year", "term_years", "year" }` (see "Rights" below) |
+| `left_out` | `{ "no_audio", "rights" }`: how many recordings of the copy are not in this file because LibriVox lists no audio file for them (projects never finished), or because the rights rule left them out |
+| `recordings` | The recordings, in increasing `id` |
+
+**A recording**:
+
+| Field | Meaning |
+|---|---|
+| `id` | LibriVox's own project id, a whole number. It is the recording's identity across rebuilds: a shelf entry, a position or a download is tied to it, never to `rank`, `work` or an index |
+| `title` | The title to show: LibriVox's title without its version marker (a final `(Version 2)`, `(ver. 2)`, `(versione 2)`, `(versión 2)` or `(versão 2)`, any number, any case; a final `(Version 2 Dramatic Reading)`, with or without a comma or dash, becomes `(Dramatic Reading)`), with the leading article LibriVox leaves out of its titles put back (`The`, `A` or `An`) when the recording's LibriVox page address has that article right before the title's words or right after them (`the-secret-garden-by-...` and `getting-of-wisdom-the-...` give `The Secret Garden` and `The Getting of Wisdom`), or else when the Archive item's title (from the copy's collection listing) is that article and the title, followed by nothing, a version marker, or a comma, colon, semicolon, bracket or dash |
+| `sort_title` | LibriVox's title without its version marker, as for `title`: LibriVox's own sort form, without the leading article |
+| `authors`, `translators` | In LibriVox's order: `{ "id", "first_name", "last_name", "born", "died", "death_year" }`. `id` is LibriVox's author id (a whole number, or null when it has none). `born` and `died` are the years as LibriVox writes them (`"1849"`, `"c. 1850"`, `"450 BCE"`, `"fl. 1890"`), or null when it gives none. `death_year` is the builder's reading of `died` as a whole number (BCE negative; for a range or a century the latest year it allows; `fl.` is not a death year), or null when there is none to read. LibriVox gives translators' years for some translators only |
+| `language` | The recording's language as LibriVox names it (`"English"`, `"Portuguese"`, `"Multilingual"`) |
+| `readers` | Everyone who reads a file of the recording, in order of first appearance: `{ "id", "name" }`, LibriVox's reader id and display name |
+| `one_reader` | True when every audio file names the same single reader. False when the files name several readers, or when a file names none |
+| `seconds` | The recording's total length as LibriVox states it, in whole seconds |
+| `file_count` | The number of audio files in `files` |
+| `missing_files` | The number of sections LibriVox lists without an audio address; they are not in `files`. Usually 0 |
+| `files` | Shape 1 only (shape 2 has them in the detail file): the audio files in listening order, see below |
+| `genres` | LibriVox's genre names, in its order |
+| `description` | LibriVox's summary as plain text: tags removed, character references decoded, a line break for each paragraph, line break or list item, spaces within a line collapsed, empty lines dropped. Possibly empty |
+| `ia_identifier` | The Internet Archive item that holds the audio |
+| `downloads` | The item's all-time download count at `downloads_read_at`, or null when the Archive's collection listing has no count for the item |
+| `downloads_month` | The item's downloads in the 30 days before `downloads_read_at` (the Archive's `month`), or null |
+| `rank` | The recording's place by popularity, 1 the most popular: by `downloads`, highest first, recordings without a count last, ties by `id`. Unique within the catalog of every recording; the catalog of the prepared recordings keeps the full catalog's ranks, so it has gaps. The phone orders by `rank` and does not rank on its own, so the ranking rule can change in the builder alone |
+| `work` | The work the recording reads, as grouped (see "Works" below): a whole number, equal for every recording of one work. It is the smallest `id` among that work's recordings in the catalog of every recording, so it can change when recordings come and go; nothing on the phone may be stored against it |
+| `text_source` | The text LibriVox says the reader used: `{ "url", "kind", "gutenberg_id" }`, or null when LibriVox gives none. `url` is as LibriVox gives it. `kind` is `"gutenberg"` (an address at `gutenberg.org`), `"archive"` (at `archive.org`) or `"other"`. `gutenberg_id` is the Project Gutenberg book number read from a `gutenberg.org` address (`/ebooks/<n>`, `/etext/<n>`, `/files/<n>/`, `/cache/epub/<n>/`, `/<n>`), or null |
+| `offers` | `{ "read_along", "transcript", "text" }`, each true or false. `read_along` is true when a prepared edition (5) exists for this recording, under `recordings/<id>/pack/` when the catalog was built. `transcript` and `text` are false for every recording today: nothing makes transcripts yet, and opening a text comes in Phase 5. A recording with all three false is "Audio only" |
+| `librivox_url` | The recording's page on LibriVox, as LibriVox gives it, for credit and a link out |
+
+**An audio file**: `{ "title", "seconds", "readers", "name" | "url", "size", "sha1" }`, in listening order (LibriVox's section order).
+
+- `title` is LibriVox's section title; `seconds` its stated length (`playtime`), a whole number of seconds; `readers` the `id`s of the readers LibriVox names for it, possibly empty.
+- The address: `name` when LibriVox's address for the file is `https://www.archive.org/download/<ia_identifier>/<name>` (or `archive.org` without `www`, or `http`) for the recording's own `ia_identifier`; the phone then streams from `https://archive.org/download/<ia_identifier>/<name>`, percent-encoding the characters a URL path does not allow (`name` is written as LibriVox writes it, not encoded; a few hold spaces, commas or brackets). Otherwise `url`, LibriVox's address exactly as it gives it (files kept in another Archive item, or on an Archive storage server). A file has exactly one of the two. For a prepared recording `name` is the same as the pack's `recording.files[].name`.
+- `size` (bytes) and `sha1` (40 lower-case hex digits) of the file, or null when unknown. The catalog copy holds neither: they are known only for the files of a prepared recording, from its pack. For any other recording the phone learns them when it downloads a file (the Archive's metadata service states them, one request per recording). `seconds` is LibriVox's stated length, not a measured one.
+
+**Shape 2's detail file** `recordings/<id>.json`: `{ "format": 1, "kind": "libretto-catalog-detail", "catalog_date", "id", "files" }`, `files` as above. The index then has every field of a recording but `files`. Shape 1 and shape 2 built together hold the same values.
+
+**Works.** Recordings are grouped into one work only when the rule is sure they read the same work in the same language and the same translation. The rule, in `catalog_build.group`: two recordings are of one work when their `sort_title`s are the same after the N1 normalisation (case, accents and punctuation do not count, nor a final `(Dramatic Reading)`), they have the same non-empty set of author ids and none of those authors is LibriVox's "Various", "Anonymous" or "Unknown", they have the same `language` and it is not `"Multilingual"`, and their translators are the same set of translator ids. Two recordings that list no translators are grouped only when both link the same text (the same `gutenberg_id`, or else the same `text_source` `url`), or when the author is not *translated in that language*. An author is translated in a language when at least a quarter of the author's recordings in it list a translator (recordings by Various, Anonymous or Unknown are not counted); otherwise the author is taken to be read in the original there. The corrections file overrides the rule both ways (below). A recording that is grouped with no other is a work of its own, with its own `id` as `work`.
+
+**The corrections file** `tools/catalog-corrections.json`, kept by hand in the repository: `{ "format": 1, "split": [...], "join": [...] }`, each entry `{ "recordings": [<id>, ...], "why": "<reason in words>" }`. A `split` entry takes the listed recordings out of whatever work the rule put them in and makes them one work of their own (list one id to make it stand alone). A `join` entry then puts the works of all the listed recordings together into one. Splits are applied first, then joins. A recording named in both a split and a join, or in two entries of one kind, is refused. An id that is not in the copy is reported and otherwise ignored, so an entry survives a recording's removal.
+
+**Rights.** The rule is not decided (proposal, section 4, "Rights"), so the builder applies none by default (`"rule": "none"`) and keeps every author's and translator's years either way. With `--rights death-year` it leaves out a recording when an author or a translator has no `death_year`, or one later than `year - term_years - 1` (by default a 70-year term counted to the end of the year of death, `year` the copy's year), or when the recording lists no translator and an author of it is translated in its language, as defined under "Works" (the translation's rights are unresolved). The report counts what each part of the rule would leave out, whatever the rule applied.
+
+**Recordings that disappear.** Each build is complete, so a recording that is not in a catalog is not listed by LibriVox at its copy's date (or is left out by the rule its `rights` names): absence is the signal, and nothing else marks it. The phone, on switching to a new catalog, keeps every shelf entry, position and downloaded file whose `id` the new catalog lacks, from what it stored when the book was put on the shelf, and shows it as no longer in the catalog; it plays what is downloaded and does not stream it. A recording that comes back under the same `id` is joined to its shelf entry again. To keep a damaged listing from emptying the phone's catalog, the builder refuses to write a catalog that has lost more than 2% of the recordings of the previous one it is given (`--previous`), unless told to (`--allow-loss`), and the report lists the ids that went.
+
+**Validation.** `catalog_build.validate` checks a file in either shape and the detail files, and the phone's reader must refuse what it refuses: a file that is not strict UTF-8 JSON (no `NaN` or `Infinity`), not an object, `format` not the whole number 1 or an unknown `kind`; a field above missing or of the wrong kind (whole numbers written without a fraction or exponent; null only where it is allowed above); `id`s not strictly increasing; a `rank` below 1 or repeated; `file_count` not the length of `files` (shape 1) or of the detail file's `files`; a file with both or neither of `name` and `url`, a negative `seconds`, a `size` below 0, or a `sha1` that is not 40 lower-case hex digits; a file's reader id that is not among the recording's `readers`; `one_reader` true when the files do not all name the same single reader; a `text_source.kind` other than the three above. A file of the catalog of every recording also has every `work` equal to the `id` of one of its recordings. The fixtures under `testdata/catalog/` are small, made up and valid: `one-file/catalog.json`, `split/index.json` with `split/recordings/<id>.json`, and `prepared/catalog.json`, built by the builder from the invented catalog copy of the tests.
+
 ## Commands
 
 Each tool is one module, run from `tools/` with the project's virtual environment.
@@ -479,6 +553,8 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | `python -m libretto_tools.catalog librivox --date <date> [--page-size 100] [--pause 3]` | The LibriVox catalog service | (8), resuming what is there |
 | `python -m libretto_tools.catalog downloads --date <date>` | The Archive's scrape service | (8) |
 | `python -m libretto_tools.catalog summary --date <date>` | (8) | checks the copy and prints its size and requests |
+| `python -m libretto_tools.catalog_build build --catalog <date> [--rights none\|death-year] [--previous <catalog.json>] [--allow-loss]` | (8), (5), `tools/catalog-corrections.json` | (15): both shapes, the prepared catalog and `report.json`; prints the report's summary |
+| `python -m libretto_tools.catalog_build validate <file>` | (15) | checks a published catalog file (and, for an index, its detail files) |
 | `python -m libretto_tools.testset select --catalog <date>` | (8) | `testset.json` (9) |
 | `python -m libretto_tools.testset survey --catalog <date> [--seed S]` | (8) | `survey.json` (9) |
 | `python -m libretto_tools.testset markdown --catalog <date>` | (8) | prints the tables of `docs/phase0-test-set.md` |
