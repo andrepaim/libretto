@@ -67,7 +67,20 @@ object BundledPack {
             }
         }
         val info = info(pack, list)
-        return BookState.Ready(info, InstalledBook(pack, Timeline(pack), EditionText.of(pack), info, list, listProblem))
+        return BookState.Ready(info, InstalledBook(pack, Timeline(pack), EditionText.of(pack)?.also(::prepare), info, list, listProblem))
+    }
+
+    /**
+     * Makes the text's word spans and their normal forms now, off the main thread. They are made on
+     * first use, and the first use is the first save point (a quote is kept with the place), which
+     * runs on the main thread at Play: there it held the main thread for seconds with a whole book
+     * (an ANR on the emulator). A quote of the first sentence makes the spans; looking for it makes
+     * the normal forms.
+     */
+    private fun prepare(edition: EditionText) {
+        val sentences = edition.included.sentences
+        if (sentences.size == 0) return
+        edition.find(edition.quoteOf(sentences.id(0)))
     }
 
     private fun reasons(messages: List<String>): String {
