@@ -40,6 +40,7 @@ KIND_DETAIL = "libretto-catalog-detail"
 NOT_A_PERSON = {"various", "anonymous", "unknown"}
 NOT_GROUPED_LANGUAGES = {"multilingual"}
 TERM_YEARS = 70
+TRANSLATED_SHARE = 0.25
 MAX_LOSS = 0.02
 SAMPLE = 30
 SAMPLE_SEED = 20261202
@@ -342,12 +343,22 @@ def _not_a_person(rec: dict) -> bool:
 
 
 def translated_pairs(recordings: list[dict]) -> set[tuple[int, str]]:
-    """(author id, language) for every author that some recording in that language lists a translator for."""
-    pairs = set()
+    """(author id, language) for every author read in that language mostly enough in translation: at
+    least a quarter (TRANSLATED_SHARE) of the author's recordings in it list a translator. Recordings
+    by Various, Anonymous or Unknown say nothing about anyone and are not counted."""
+    total: dict = {}
+    translated: dict = {}
     for r in recordings:
-        if r["translators"]:
-            pairs.update((a["id"], r["language"]) for a in r["authors"] if a["id"] is not None)
-    return pairs
+        if _not_a_person(r):
+            continue
+        for a in r["authors"]:
+            if a["id"] is None:
+                continue
+            key = (a["id"], r["language"])
+            total[key] = total.get(key, 0) + 1
+            if r["translators"]:
+                translated[key] = translated.get(key, 0) + 1
+    return {k for k, n in translated.items() if n >= TRANSLATED_SHARE * total[k]}
 
 
 def _translation_unresolved(rec: dict, pairs: set) -> bool:

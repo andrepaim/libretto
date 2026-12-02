@@ -120,6 +120,22 @@ def test_a_dramatic_reading_is_grouped_with_the_other_recordings_of_its_work(dat
     assert [cat[i]["work"] for i in (1, 2, 3)] == [1, 1, 3]
 
 
+def test_an_author_counts_as_translated_in_a_language_when_a_quarter_of_its_recordings_there_list_a_translator(data):
+    james = ("Henry", "James", "1843", "1916")
+    odd = book(1, "Odd One", author=james, translators=(("T", "Ranslator", "1850", "1900"),))
+    others = [book(i, "Ambassadors" if i < 4 else f"Novel {i}", author=james, text=f"https://example.org/{i}")
+              for i in range(2, 6)]
+    various = [book(6, "Collection A", author=("", "Various", "", ""), translators=(("T", "Ranslator", "1850", "1900"),)),
+               book(7, "Collection B", author=("", "Various", "", ""))]
+    write_copy(data, [odd] + others + various, [])
+    result = build(data)
+    cat = by_id(result.catalog)
+    assert cat[2]["work"] == cat[3]["work"] == 2  # 1 of 5 is not a quarter: James is read in the original
+    reasons = {e["id"]: e["reasons"] for e in result.report["rights"]["sample"]}
+    assert 7 in reasons and "translation_unresolved" not in reasons[7]  # Various says nothing of Various
+    assert all(i not in reasons for i in (2, 3, 4, 5))
+
+
 def test_the_same_gutenberg_book_at_two_addresses_is_the_same_text_for_grouping(data):
     wilde = ("Oscar", "Wilde", "1854", "1900")
     salome = book(1, "Salome", author=wilde, translators=(("Alfred", "Douglas", "1870", "1945"),))
