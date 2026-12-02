@@ -11,7 +11,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -70,16 +77,27 @@ class ReaderTest {
         val vm = ReaderViewModel(books, player, InMemoryPositionStore())
     }
 
-    private fun rig(ms: Long, fontScale: Float? = null, dark: Boolean = false): Rig {
+    private fun rig(
+        ms: Long,
+        fontScale: Float? = null,
+        dark: Boolean = false,
+        playing: Boolean = false,
+        settings: io.github.andrepaim.libretto.data.Settings = io.github.andrepaim.libretto.fake.InMemorySettings(),
+        opened: MutableList<String> = mutableListOf(),
+    ): Rig {
         val r = Rig(TestContainers.tinyOnPhone)
         compose.waitUntil(10_000) { (r.vm.state.value as? ReaderUiState.Ready)?.text != null }
         val installed = (r.books.book.value as io.github.andrepaim.libretto.data.BookState.Ready).installed!!
         r.player.load(installed.files, AudioPlace(installed.recording, 0, installed.files[0].sha1, ms))
+        if (playing) r.player.play()
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale ?: density.fontScale)) {
                 LibrettoTheme(dark = dark) {
-                    ReaderScreen(r.vm.state.collectAsState().value, r.vm.lit.collectAsState(), r.vm, onBack = {})
+                    ReaderScreen(
+                        r.vm.state.collectAsState().value, r.vm.lit.collectAsState(), r.vm, onBack = {}, settings = settings,
+                        onOpenPlayer = { opened += "player" }, onOpenBook = { opened += "book" },
+                    )
                 }
             }
         }
@@ -120,6 +138,52 @@ class ReaderTest {
         node.performTouchInput { click(box.center) }
         compose.waitForIdle()
         assertEquals(listOf("seek 0 50000", "play"), r.player.commands.toList())
+    }
+
+    @Test fun atTheLargestFontTheReaderOpensWithTheLitSentenceInTheReadingBand() {
+        // Alpha 1 opened with the lit sentence at the bottom edge until the next sentence lit
+        // (about 10 s), when follow brought it up. Sentence 5 starts at offset 42 of block 3, which
+        // at twice the font size is below the first screen; it is lit from 50 s to 55 s.
+        val r = rig(ms = 50_200, fontScale = 2f, playing = true)
+        compose.waitUntil(3_000) { (r.vm.state.value as? ReaderUiState.Ready)?.scroll == null }
+        compose.waitForIdle()
+        val viewport = compose.onNodeWithTag("reader-text").fetchSemanticsNode().boundsInRoot
+        val block = compose.onNodeWithTag("block-3").fetchSemanticsNode()
+        val layout = layoutOf(block)!!
+        val top = block.boundsInRoot.top + layout.getLineTop(layout.getLineForOffset(42)) - viewport.top
+        val bottom = block.boundsInRoot.top + layout.getLineBottom(layout.getLineForOffset(layout.layoutInput.text.length - 1)) - viewport.top
+        assertTrue("sentence 5 at $top to $bottom of ${viewport.height}", top >= -1f && top <= viewport.height / 3f + 1f)
+        assertTrue("sentence 5 lit", (r.vm.lit.value.sentence) == 5)
+    }
+
+    @Test fun theTextSheetKeepsItsChoicesInTheSettings() {
+        val settings = io.github.andrepaim.libretto.fake.InMemorySettings()
+        rig(ms = 21_000, settings = settings)
+        compose.onNodeWithContentDescription("Text size and theme").performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("text-sheet"), 5_000)
+        compose.onNodeWithText("Libretto’s size is added to your phone’s font size", substring = true).assertExists()
+        compose.onNodeWithText("Dark").performClick()
+        compose.waitForIdle()
+        assertEquals(io.github.andrepaim.libretto.data.ThemeChoice.DARK, settings.theme.value)
+        compose.onNodeWithTag("follow-the-voice").performClick()
+        compose.waitForIdle()
+        assertEquals(false, settings.followVoice.value)
+        compose.onNodeWithTag("text-size").performSemanticsAction(SemanticsActions.SetProgress) { it(4f) }
+        compose.waitForIdle()
+        assertEquals(4, settings.readerTextSize.value)
+    }
+
+    @Test fun moreOffersOnlyWhatWorksInThisBuild() {
+        val opened = mutableListOf<String>()
+        rig(ms = 21_000, opened = opened)
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("more-sheet"), 5_000)
+        compose.onNodeWithText("Contents").assertExists()
+        compose.onNodeWithText("Now playing").assertExists()
+        compose.onAllNodesWithText("Switch recording").assertCountEquals(0)
+        compose.onNodeWithText("About this book").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("book"), opened)
     }
 
     @Test fun theLargestFontDoesNotCutTheText() {

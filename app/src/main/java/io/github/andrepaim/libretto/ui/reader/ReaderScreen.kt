@@ -27,12 +27,20 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -46,7 +54,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.foundation.selection.toggleable
+import io.github.andrepaim.libretto.data.ReaderTextSize
+import io.github.andrepaim.libretto.data.Settings
+import io.github.andrepaim.libretto.data.ThemeChoice
+import io.github.andrepaim.libretto.fake.InMemorySettings
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -75,6 +90,7 @@ import io.github.andrepaim.libretto.ui.components.SpriteIcon
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.theme.ReadingType
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
@@ -91,12 +107,27 @@ import libretto.core.Pill
  * touches, not the screen.
  */
 @Composable
-fun ReaderScreen(state: ReaderUiState, lit: State<LitView>, actions: ReaderActions, onBack: () -> Unit) {
+fun ReaderScreen(
+    state: ReaderUiState,
+    lit: State<LitView>,
+    actions: ReaderActions,
+    onBack: () -> Unit,
+    /** The text sheet's choices (reader.html, "Text size and theme"), kept across restarts. */
+    settings: Settings = remember { InMemorySettings() },
+    /** The "More" menu's way to the player and to the book page; an item without one is not shown. */
+    onOpenPlayer: (() -> Unit)? = null,
+    onOpenBook: (() -> Unit)? = null,
+) {
     val c = Libretto.colors
     val ready = state as? ReaderUiState.Ready
     val listState = rememberLazyListState()
     val geometry = remember { BlockGeometry() }
     val list = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    var sheet by rememberSaveable { mutableStateOf<ReaderSheet?>(null) }
+    // Libretto's size for the book's text, on top of the phone's font size.
+    val phone = LocalDensity.current
+    val step by settings.readerTextSize.collectAsState()
+    val bookDensity = remember(phone, step) { Density(phone.density, phone.fontScale * ReaderTextSize.scale(step)) }
 
     DisposableEffect(Unit) {
         actions.opened()
@@ -118,6 +149,8 @@ fun ReaderScreen(state: ReaderUiState, lit: State<LitView>, actions: ReaderActio
                 subtitle = ready?.bookTitle?.takeIf { chapter != null },
                 onBack = onBack,
                 onContents = if (text != null && text.contents.isNotEmpty()) actions::openContents else null,
+                onTextSheet = { sheet = ReaderSheet.TEXT },
+                onMore = { sheet = ReaderSheet.MORE },
             )
         }
         if (ready == null) return@Column
@@ -131,7 +164,9 @@ fun ReaderScreen(state: ReaderUiState, lit: State<LitView>, actions: ReaderActio
                 if (text != null) {
                     items(count = text.blockCount, key = { text.blockId(it) }, contentType = { text.kind(it) }) { block ->
                         DisposableEffect(block) { onDispose { geometry.forget(block) } }
-                        BookBlock(text, block, lit, ready.place, geometry, actions::tap, actions::longPress)
+                        CompositionLocalProvider(LocalDensity provides bookDensity) {
+                            BookBlock(text, block, lit, ready.place, geometry, actions::tap, actions::longPress)
+                        }
                     }
                 }
             }
@@ -144,8 +179,19 @@ fun ReaderScreen(state: ReaderUiState, lit: State<LitView>, actions: ReaderActio
             ready.menu?.let { SentenceSheet(it, actions) }
             if (ready.contentsOpen) ContentsSheet(text, ready, actions)
         }
+        when (sheet) {
+            ReaderSheet.TEXT -> TextSheet(settings) { sheet = null }
+            ReaderSheet.MORE -> MoreSheet(
+                onContents = if (text != null && text.contents.isNotEmpty()) actions::openContents else null,
+                onOpenPlayer = onOpenPlayer,
+                onOpenBook = onOpenBook,
+            ) { sheet = null }
+            null -> Unit
+        }
     }
 }
+
+private enum class ReaderSheet { TEXT, MORE }
 
 /** Where a block's text and a sentence in it are in the list's viewport, from the layouts the blocks keep. */
 private class Placer(val text: ReaderText, val listState: LazyListState, val geometry: BlockGeometry, val list: Array<LayoutCoordinates?>, val offset: Int) {
@@ -189,9 +235,15 @@ private class Placer(val text: ReaderText, val listState: LazyListState, val geo
             val b = text.blockOf(sentence)
             if (b < 0) return
             listState.scrollToItem(b + offset)
-            awaitLayout()
-            span = sentence(sentence) ?: return
-            listState.scrollBy(span.first - y(viewport))
+            // The jumped-to block's text layout and place can come a frame after the list's own
+            // layout. Without them the block stayed at the top with the sentence wherever it fell
+            // in it (at the largest text, the bottom edge) until the next sentence lit.
+            for (frame in 0 until JUMP_FRAMES) {
+                awaitLayout()
+                span = sentence(sentence)
+                if (span != null) break
+            }
+            listState.scrollBy((span ?: return).first - y(viewport))
             return
         }
         val delta = span.first - y(viewport)
@@ -199,6 +251,9 @@ private class Placer(val text: ReaderText, val listState: LazyListState, val geo
         if (animate) listState.animateScrollBy(delta, tween(Follow.GLIDE_MS)) else listState.scrollBy(delta)
     }
 }
+
+/** How many frames a jump waits for the block it jumped to. */
+private const val JUMP_FRAMES = 10
 
 /**
  * Waits until a frame has been laid out: a frame callback runs before that frame's layout, so the
@@ -234,14 +289,22 @@ private fun ViewEffects(
         val r = request ?: return@LaunchedEffect
         awaitLayout() // the first layout of a newly opened reader
         val y: (Float) -> Float = if (r.target.anchor == Anchor.TOP_THIRD) Follow::bandTop else { _ -> 1f }
-        placer.bring(r.target.sentence, y, animate = placer.sentence(r.target.sentence) != null)
+        try {
+            placer.bring(r.target.sentence, y, animate = placer.sentence(r.target.sentence) != null)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // A scroll by hand cancels the move; it is over all the same, so that follow is not held back.
+            if (!isActive) throw e
+        }
         actions.scrollDone(r.serial)
     }
 
-    // P15: follow the lit sentence, moving only when it leaves the reading band.
+    // P15: follow the lit sentence, moving only when it leaves the reading band. While a move of
+    // the view is pending (the reader opening at the lit sentence) it waits: two scrolls at once
+    // cancel each other, and one cancelled half way left the sentence at the bottom edge.
     val sentence = lit.value.sentence
-    LaunchedEffect(ready.following, sentence, placer) {
-        if (!ready.following || sentence == null) return@LaunchedEffect
+    val moving = request != null
+    LaunchedEffect(ready.following, sentence, placer, moving) {
+        if (!ready.following || sentence == null || moving) return@LaunchedEffect
         withFrameNanos { }
         while (true) {
             val span = placer.sentence(sentence)
@@ -287,7 +350,7 @@ private fun spokenFraction(text: ReaderText, sentence: Int, actions: ReaderActio
 
 /** The reader's top bar: back, the chapter at the reading line (which opens the contents), and the book's title under it. */
 @Composable
-private fun ReaderTopBar(title: String?, subtitle: String?, onBack: () -> Unit, onContents: (() -> Unit)?) {
+private fun ReaderTopBar(title: String?, subtitle: String?, onBack: () -> Unit, onContents: (() -> Unit)?, onTextSheet: () -> Unit, onMore: () -> Unit) {
     val c = Libretto.colors
     val large = Libretto.largeText
     val contents = stringResource(R.string.contents)
@@ -310,8 +373,8 @@ private fun ReaderTopBar(title: String?, subtitle: String?, onBack: () -> Unit, 
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        IconBtn(R.drawable.ic_textsize, stringResource(R.string.text_size), {})
-        IconBtn(R.drawable.ic_more, stringResource(R.string.more), {})
+        IconBtn(R.drawable.ic_textsize, stringResource(R.string.text_size), onTextSheet)
+        IconBtn(R.drawable.ic_more, stringResource(R.string.more), onMore)
     }
 }
 
@@ -497,6 +560,84 @@ private fun ContentsSheet(text: ReaderText, state: ReaderUiState.Ready, actions:
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).navigationBarsPadding(),
                 )
             }
+        }
+    }
+}
+
+/**
+ * The text sheet (reader.html, "Text size and theme"; design/README.md): Size, added to the phone's
+ * font size; Theme, the phone's or light or dark; and "Follow the voice". No font, margin or
+ * spacing pickers in version 1.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TextSheet(settings: Settings, onClose: () -> Unit) {
+    val c = Libretto.colors
+    val step by settings.readerTextSize.collectAsState()
+    val theme by settings.theme.collectAsState()
+    val follow by settings.followVoice.collectAsState()
+    val phoneScale = LocalDensity.current.fontScale
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = c.s2, modifier = Modifier.testTag("text-sheet")) {
+        Column(Modifier.padding(bottom = 16.dp).navigationBarsPadding()) {
+            Text(stringResource(R.string.text_sheet_title), style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                val size = stringResource(R.string.text_sheet_size)
+                Text(size, style = MaterialTheme.typography.bodySmall, color = c.muted)
+                Slider(
+                    value = step.toFloat(),
+                    onValueChange = { settings.setReaderTextSize(kotlin.math.round(it).toInt()) },
+                    valueRange = 0f..ReaderTextSize.STEPS.lastIndex.toFloat(),
+                    steps = ReaderTextSize.STEPS.size - 2,
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = size }.testTag("text-size"),
+                )
+                Text(
+                    stringResource(
+                        when {
+                            phoneScale >= 1.95f -> R.string.text_sheet_size_phone_largest
+                            kotlin.math.abs(phoneScale - 1f) < 0.01f -> R.string.text_sheet_size_phone_default
+                            else -> R.string.text_sheet_size_phone
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall, color = c.muted,
+                )
+            }
+            Text(stringResource(R.string.text_sheet_theme).uppercase(), style = ReadingType.sectionLabel, color = c.muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp))
+            FlowRow(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((choice, words) in listOf(ThemeChoice.SYSTEM to R.string.theme_system, ThemeChoice.LIGHT to R.string.theme_light, ThemeChoice.DARK to R.string.theme_dark)) {
+                    FilterChip(selected = theme == choice, onClick = { settings.setTheme(choice) }, label = { Text(stringResource(words)) })
+                }
+            }
+            Text(stringResource(R.string.text_sheet_read_along).uppercase(), style = ReadingType.sectionLabel, color = c.muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp))
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    .toggleable(value = follow, role = Role.Switch, onValueChange = settings::setFollowVoice)
+                    .padding(horizontal = 20.dp, vertical = 8.dp).testTag("follow-the-voice"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.follow_the_voice), style = MaterialTheme.typography.titleSmall, color = c.text)
+                    Text(stringResource(R.string.follow_the_voice_sub), style = MaterialTheme.typography.bodySmall, color = c.muted)
+                }
+                Switch(checked = follow, onCheckedChange = null)
+            }
+        }
+    }
+}
+
+/**
+ * The overflow menu, with only what works in this one-book build: the contents, the player and
+ * the book page. Switching recording (other recordings) belongs to a later phase and is left out.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoreSheet(onContents: (() -> Unit)?, onOpenPlayer: (() -> Unit)?, onOpenBook: (() -> Unit)?, onClose: () -> Unit) {
+    val c = Libretto.colors
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = c.s2, modifier = Modifier.testTag("more-sheet")) {
+        Column(Modifier.padding(bottom = 16.dp).navigationBarsPadding()) {
+            onContents?.let { SheetRow(R.drawable.ic_contents, stringResource(R.string.contents), null) { onClose(); it() } }
+            onOpenPlayer?.let { SheetRow(R.drawable.ic_play, stringResource(R.string.now_playing), null) { onClose(); it() } }
+            onOpenBook?.let { SheetRow(R.drawable.ic_info, stringResource(R.string.about_this_book), null) { onClose(); it() } }
         }
     }
 }

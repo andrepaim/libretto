@@ -59,6 +59,8 @@ interface AppContainer {
     val account: Account
     /** Requests to the AI on that account (ai/). Made on first use. */
     val ai: AiGateway
+    /** The person's settings: the reader's text sheet, and the skipping of notices. */
+    val settings: Settings
 }
 
 /**
@@ -78,7 +80,7 @@ class DefaultAppContainer(
     downloads: Downloads = SimulatedDownloads(scope),
     @Suppress("UNUSED_PARAMETER") io: CoroutineDispatcher = Dispatchers.IO,
     clock: () -> Long = System::currentTimeMillis,
-    settings: Settings = InMemorySettings(),
+    override val settings: Settings = InMemorySettings(),
     account: () -> Account = { FakeAccount() },
     ai: () -> AiGateway = { FakeGateway() },
 ) : AppContainer {

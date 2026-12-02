@@ -20,6 +20,9 @@ internal class SessionPlayer(private val exo: ExoPlayer, private val director: P
         if (director.readyToPlay()) super.play()
     }
 
+    /** Media3 prepares an idle player before its play: a part not on the phone is not opened (see [PlaybackDirector]). */
+    override fun prepare() = director.prepareIfOnPhone()
+
     override fun seekTo(positionMs: Long) = director.personSeek(FilePoint(currentMediaItemIndex, positionMs))
     override fun seekTo(mediaItemIndex: Int, positionMs: Long) = director.personSeek(FilePoint(mediaItemIndex, positionMs))
     override fun seekBack() = director.seekBy(-SEEK_BACK_MS)
