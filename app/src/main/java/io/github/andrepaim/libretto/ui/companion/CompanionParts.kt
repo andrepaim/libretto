@@ -43,6 +43,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.companion.Answer
 import io.github.andrepaim.libretto.companion.Limit
@@ -212,6 +213,14 @@ internal fun AnswerBody(
                 CircularProgressIndicator(Modifier.size(18.dp), color = c.accent, strokeWidth = 2.dp)
                 Text(stringResource(R.string.answer_waiting), style = MaterialTheme.typography.bodyMedium, color = c.muted)
             }
+            is Answer.Preparing -> Row(
+                Modifier.heightIn(min = 48.dp).testTag("answer-waiting"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = c.accent, strokeWidth = 2.dp)
+                Text(stringResource(R.string.answer_preparing, answer.done, answer.total), style = MaterialTheme.typography.bodyMedium, color = c.muted)
+            }
             is Answer.Arriving -> {
                 AnswerParagraphs(answer.text, style = style)
                 Row(Modifier.padding(top = 6.dp).testTag("answer-arriving"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -224,6 +233,10 @@ internal fun AnswerBody(
                 done(answer)
             }
             is Answer.Failed -> ProblemBlock(answer.problem, actions)
+            Answer.NotInBookYet -> Column(Modifier.testTag("not-yet"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.not_in_book_yet), style = AnswerType, color = c.text)
+                Text(stringResource(R.string.not_in_book_yet_body), style = MaterialTheme.typography.bodyMedium, color = c.muted)
+            }
             Answer.PastYourPlace -> Column(Modifier.testTag("past-place"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(R.string.past_place_title), style = AnswerType, color = c.text)
                 Text(stringResource(R.string.past_place_body), style = MaterialTheme.typography.bodyMedium, color = c.muted)
@@ -242,7 +255,7 @@ internal fun rememberBrowser(): (String) -> Unit {
     val context = LocalContext.current
     return androidx.compose.runtime.remember(context) {
         { url: String ->
-            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, url.toUri()).addCategory(android.content.Intent.CATEGORY_BROWSABLE)
             if (context !is android.app.Activity) intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 context.startActivity(intent)

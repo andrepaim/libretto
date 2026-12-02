@@ -14,9 +14,10 @@ import kotlinx.coroutines.flow.StateFlow
  * then.
  *
  * Every feature is a cold [Flow] of [Answer]s: nothing is sent until it is collected, and leaving
- * the screen (cancelling the collection) stops the request. It emits [Answer.Waiting] first, then
- * [Answer.Arriving] with all the text so far as it grows, and ends with [Answer.Done],
- * [Answer.Failed] or [Answer.PastYourPlace]. The limit an answer stops at is [CompanionState.limit]
+ * the screen (cancelling the collection) stops the request. It emits [Answer.Waiting] first,
+ * perhaps [Answer.Preparing] while recaps are built, then [Answer.Arriving] with all the text so
+ * far as it grows, and ends with [Answer.Done], [Answer.Failed], [Answer.PastYourPlace] or
+ * [Answer.NotInBookYet]. The limit an answer stops at is [CompanionState.limit]
  * at the moment of the call; the screens name it above the answer.
  */
 interface ReadingCompanion {
@@ -127,6 +128,9 @@ enum class NoPlace {
 
     /** The book has a text, and the person has no place in it yet. */
     NOT_STARTED,
+
+    /** The place is in another edition of the text, or names a sentence this text does not include. */
+    NOT_IN_THIS_TEXT,
 }
 
 sealed interface AccountState {
@@ -160,6 +164,9 @@ enum class SignInProblem {
 sealed interface Answer {
     data object Waiting : Answer
 
+    /** Recaps are being built before the answer: [done] of [total] requests (the total may grow). */
+    data class Preparing(val done: Int, val total: Int) : Answer
+
     /** [text]: everything that has arrived so far. */
     data class Arriving(val text: String) : Answer
 
@@ -170,6 +177,9 @@ sealed interface Answer {
 
     /** The passage asked about is after the limit: nothing was sent. The screen offers "Move my place here". */
     data object PastYourPlace : Answer
+
+    /** Who is this? on a name the book has not mentioned up to the limit: nothing was sent. */
+    data object NotInBookYet : Answer
 }
 
 /** Why an answer did not come; the screens word it. */

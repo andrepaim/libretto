@@ -248,7 +248,7 @@ class CompanionViewModel(
     fun send() {
         val page = _state.value.page as? CompanionPage.Ask ?: return
         val question = page.draft.trim()
-        if (question.isEmpty() || page.turns.lastOrNull()?.answer.let { it is Answer.Waiting || it is Answer.Arriving }) return
+        if (question.isEmpty() || page.turns.lastOrNull()?.answer.let { it is Answer.Waiting || it is Answer.Preparing || it is Answer.Arriving }) return
         val c = companion()
         val index = page.turns.size
         _state.update { it.copy(page = page.copy(turns = page.turns + Turn(question, Answer.Waiting), draft = "")) }

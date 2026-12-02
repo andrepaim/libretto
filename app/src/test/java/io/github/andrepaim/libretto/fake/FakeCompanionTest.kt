@@ -78,6 +78,21 @@ class FakeCompanionTest {
         assertEquals(listOf("explain 40 en", "whoIs White Rabbit 3"), fake.requests)
     }
 
+    @Test fun aNameTheBookHasNotMentionedYetSendsNothing() = runTest {
+        val fake = FakeCompanion(backgroundScope, MutableStateFlow(place), signedIn = true)
+        fake.script.notYetNamed = setOf("Mock Turtle")
+        assertEquals(listOf(Answer.NotInBookYet), fake.whoIs("Mock Turtle", 3).toList())
+        assertTrue(fake.requests.isEmpty())
+    }
+
+    @Test fun aLongRecapSaysHowFarItHasGot() = runTest {
+        val fake = FakeCompanion(backgroundScope, MutableStateFlow(place), signedIn = true)
+        fake.script.preparing = 3
+        val states = fake.storySoFar().toList()
+        assertEquals(listOf(Answer.Waiting, Answer.Preparing(1, 3), Answer.Preparing(2, 3), Answer.Preparing(3, 3)), states.take(4))
+        assertTrue(states.last() is Answer.Done)
+    }
+
     @Test fun theConversationKeepsFinishedExchanges() = runTest {
         val fake = FakeCompanion(backgroundScope, MutableStateFlow(place), signedIn = true)
         fake.script.ask = { q -> "An answer to: $q" }

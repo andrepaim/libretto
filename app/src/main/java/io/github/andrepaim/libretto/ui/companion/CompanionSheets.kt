@@ -184,7 +184,13 @@ private fun NoPlaceContent(why: NoPlace) {
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.no_place_title), style = AnswerType, color = c.text)
         Text(
-            stringResource(if (why == NoPlace.NOT_STARTED) R.string.no_place_not_started else R.string.no_place_no_text),
+            stringResource(
+                when (why) {
+                    NoPlace.NOT_STARTED -> R.string.no_place_not_started
+                    NoPlace.NO_TEXT -> R.string.no_place_no_text
+                    NoPlace.NOT_IN_THIS_TEXT -> R.string.no_place_not_in_text
+                },
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = c.muted,
         )

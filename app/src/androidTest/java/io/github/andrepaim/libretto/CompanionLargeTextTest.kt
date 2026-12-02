@@ -206,6 +206,14 @@ class CompanionLargeTextTest {
         compose.runOnIdle { r.vm.closeSheet(); r.vm.explain(41, "And she went on planning to herself how she would manage it.") {} }
         waitUntil { (r.vm.state.value.sheet as? CompanionSheet.Explain)?.answer == Answer.PastYourPlace }
         check("Explain, past the place")
+        r.fake.script.notYetNamed = setOf("Mock Turtle")
+        compose.runOnIdle { r.vm.closeSheet(); r.vm.whoIs(3, "Mock Turtle") {} }
+        waitUntil { (r.vm.state.value.sheet as? CompanionSheet.WhoIs)?.answer == Answer.NotInBookYet }
+        check("Who is this?, not named yet")
+        r.fake.script.preparing = 1_000
+        compose.runOnIdle { r.vm.closeSheet(); r.vm.openStorySoFar() }
+        waitUntil { (r.vm.state.value.page as? CompanionPage.StorySoFar)?.answer is Answer.Preparing }
+        check("The story so far, recaps being built")
     }
 
     @Test fun theSparkInThePlayerAndTheReader() {

@@ -92,7 +92,7 @@ private fun StorySoFar(page: CompanionPage.StorySoFar, vm: CompanionViewModel, a
 private fun Ask(page: CompanionPage.Ask, vm: CompanionViewModel, actions: AnswerActions, modifier: Modifier) {
     val c = Libretto.colors
     val list = rememberLazyListState()
-    val inFlight = page.turns.lastOrNull()?.answer.let { it is Answer.Waiting || it is Answer.Arriving }
+    val inFlight = page.turns.lastOrNull()?.answer.let { it is Answer.Waiting || it is Answer.Preparing || it is Answer.Arriving }
     val last = page.turns.lastOrNull()?.answer
     // The newest question and its answer stay in view as they grow.
     LaunchedEffect(page.turns.size, (last as? Answer.Arriving)?.text?.length, last?.javaClass) {

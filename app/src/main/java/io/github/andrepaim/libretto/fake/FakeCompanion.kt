@@ -55,6 +55,12 @@ class FakeCompanion(
             else "$STAND_IN An explanation of the passage, its old words and references, would be given here."
         }
 
+        /** Names Who is this? answers [Answer.NotInBookYet] for. */
+        var notYetNamed: Set<String> = emptySet()
+
+        /** Recap requests before the answer, each shown as [Answer.Preparing]. */
+        var preparing: Int = 0
+
         /** While set, every request fails with it (after [failAfterPieces] pieces, if set). */
         var problem: Problem? = null
         var failAfterPieces: Int? = null
@@ -138,7 +144,11 @@ class FakeCompanion(
     override fun ask(question: String): Flow<Answer> = answer("ask $question", magic(question)) { script.ask(question) }
 
     override fun whoIs(name: String, sentence: Int): Flow<Answer> =
-        if (past(sentence)) flow { emit(Answer.PastYourPlace) } else answer("whoIs $name $sentence", null) { script.whoIs(name) }
+        when {
+            past(sentence) -> flow { emit(Answer.PastYourPlace) }
+            name in script.notYetNamed -> flow { emit(Answer.NotInBookYet) }
+            else -> answer("whoIs $name $sentence", null) { script.whoIs(name) }
+        }
 
     override fun explain(sentence: Int, language: String): Flow<Answer> =
         if (past(sentence)) flow { emit(Answer.PastYourPlace) } else answer("explain $sentence $language", null) { script.explain(language) }
@@ -167,6 +177,10 @@ class FakeCompanion(
             requests += request
             emit(Answer.Waiting)
             delay(stepMs * 3)
+            for (i in 1..script.preparing) {
+                emit(Answer.Preparing(i, script.preparing))
+                delay(stepMs * 3)
+            }
             val problem = named ?: script.problem
             val after = script.failAfterPieces
             if (problem != null && after == null) {
