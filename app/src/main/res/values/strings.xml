@@ -65,4 +65,12 @@
     <!-- Reader -->
     <string name="reader_text_pending">The text of the book appears here in the next build, with the sentence being read lit.</string>
     <string name="part_of">%1$s · %2$s of %3$s</string>
+
+    <!-- Download notification (download/DownloadWorker.kt) -->
+    <string name="download_channel">Downloads</string>
+    <string name="download_channel_description">The book\'s audio while it downloads</string>
+    <string name="download_notification_title">Downloading the audio</string>
+    <string name="download_notification_progress">Part %1$d of %2$d · %3$s of %4$s</string>
+    <string name="download_notification_waiting">Waiting to start</string>
+    <string name="download_pause">Pause</string>
 </resources>
