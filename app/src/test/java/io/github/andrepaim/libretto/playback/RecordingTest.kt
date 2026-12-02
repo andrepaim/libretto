@@ -20,6 +20,16 @@ class RecordingTest {
         AudioFile(it.name, if (it.index == 0) "Chapter One" else null, it.size, it.sha1, it.durationMs)
     }
 
+    @Test fun aPartIsOnThePhoneStreamedFromItsAddressOrWaitingForItsDownload() {
+        val withUrls = files.mapIndexed { i, f -> f.copy(url = "https://example.invalid/$i.mp3") }
+        val waiting = Recording.of("90001", "The Lantern", null, withUrls, timeline, locate = { i, _ -> if (i == 0) File("/books/0.mp3") else null })
+        assertEquals(listOf(PartSource.OnPhone("/books/0.mp3"), PartSource.Waiting), waiting.files.map { it.source })
+        // Streaming, when it comes, is a policy given to Recording.of; a streamed part is never linked.
+        val streamed = Recording.of("90001", "The Lantern", null, withUrls, timeline, locate = { _, _ -> null }, stream = { it == 1 })
+        assertEquals(listOf(PartSource.Waiting, PartSource.Stream("https://example.invalid/1.mp3")), streamed.files.map { it.source })
+        assertFalse(streamed.files[1].linked)
+    }
+
     @Test fun aFileOnThePhoneWithTimingsIsLinkedAndCarriesItsSkips() {
         val r = Recording.of("90001", "The Lantern", "Ada Example", files, timeline, locate = { i, _ -> File("/books/$i.mp3") })
         assertEquals("/books/0.mp3", r.files[0].path)

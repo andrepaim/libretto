@@ -13,8 +13,9 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
 
 /**
- * Where the player's media come from. A part that is on the phone is its file. A part that is not
- * is a placeholder media item ([MissingPart]) that keeps its place in the playlist; the player is
+ * Where the player's media come from ([PartSource]). A part that is on the phone is its file; a
+ * streamed one is its address (the default factory reads it over HTTP). A part waiting for its
+ * download is a placeholder media item ([MissingPart]) that keeps its place in the playlist; the player is
  * never asked to play it (PlaybackDirector), but it does read ahead into the next part while the
  * current one plays, and a placeholder pointing at a file that is not there failed there: a
  * "Playback error" near the end of the part before it, or a player stuck buffering in the part's
@@ -39,7 +40,7 @@ internal class PartSources(private val files: MediaSource.Factory) : MediaSource
     }
 }
 
-/** The placeholder of a part that is not on the phone: an address that names no file, with the part's length. */
+/** The placeholder of a part waiting for its download ([PartSource.Waiting]): an address that names no file, with the part's length. */
 internal object MissingPart {
     private const val PREFIX = "file:///libretto-not-downloaded/"
 
