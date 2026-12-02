@@ -194,4 +194,35 @@ class JsonReaderTest {
         assertEquals(2, (v["l"] as JsonValue.Arr).items.size)
         assertEquals("{\"a\":\"x\\\"\\n\\u0001é😀\",\"n\":-5,\"b\":true,\"z\":null,\"l\":[1,2]}", w.toString())
     }
+
+    /** The writer's strings as it wrote them one character at a time: the bytes a store holds must not change. */
+    private fun referenceString(s: String): String {
+        val out = StringBuilder("\"")
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            val paired = Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1])
+            when {
+                paired -> { out.append(c).append(s[i + 1]); i++ }
+                c == '"' -> out.append("\\\"")
+                c == '\\' -> out.append("\\\\")
+                c == '\n' -> out.append("\\n")
+                c == '\r' -> out.append("\\r")
+                c == '\t' -> out.append("\\t")
+                c < ' ' || c.isSurrogate() -> out.append("\\u").append(String.format(java.util.Locale.ROOT, "%04x", c.code))
+                else -> out.append(c)
+            }
+            i++
+        }
+        return out.append('"').toString()
+    }
+
+    @Test
+    fun writerStringsAreWrittenAsBefore() {
+        val pieces = listOf("a", "é", "😀", "\ud83d", "\ude00", "\"", "\\", "\n", "\r", "\t", "\u0000", "\u001f", " ", "\u007f", " ", "abc def")
+        val random = java.util.Random(11)
+        val samples = (0 until 3000).map { buildString { repeat(random.nextInt(12)) { append(pieces[random.nextInt(pieces.size)]) } } } +
+            listOf("", "plain text only", "\ud83d😀", "\ude00\ud83d", "x\ud83d")
+        for (s in samples) assertEquals(s, referenceString(s), JsonWriter().value(s).toString())
+    }
 }

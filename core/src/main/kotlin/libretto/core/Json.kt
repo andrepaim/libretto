@@ -467,6 +467,15 @@ class JsonWriter {
         out.append('"')
         var i = 0
         while (i < s.length) {
+            // A run of characters written as they are, appended in one step, compared as whole numbers.
+            val start = i
+            while (i < s.length) {
+                val k = s[i].code
+                if (k < 0x20 || k == '"'.code || k == '\\'.code || (k >= 0xD800 && k <= 0xDFFF)) break
+                i++
+            }
+            if (i > start) out.append(s, start, i)
+            if (i == s.length) break
             val c = s[i]
             val paired = Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1])
             when {
