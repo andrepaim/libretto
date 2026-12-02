@@ -105,7 +105,7 @@ class ContainerDownloadTest {
     private fun <T> onMain(block: () -> T): T = runBlocking(mainDispatcher) { block() }
 
     private fun until(what: String, condition: () -> Boolean) = runBlocking {
-        withTimeout(10_000) { while (!withContext(mainDispatcher) { condition() }) delay(10) }
+        kotlinx.coroutines.withTimeoutOrNull(10_000) { while (!withContext(mainDispatcher) { condition() }) delay(10) } ?: throw AssertionError("waited 10 s for: $what")
     }
 
     @Test fun aPartBecomesPlayableAndLinkedWhenItsDownloadVerifiesWithoutARestart() {
@@ -131,6 +131,21 @@ class ContainerDownloadTest {
         // The part waited for plays by itself once it is checked.
         assertTrue(onMain { r.player.state.value.isPlaying })
         assertNull(onMain { r.player.issue.value })
+    }
+
+    @Test fun atTheNextLaunchADownloadedBookIsLoadedWithItsFilesAtOnceAndNothingIsAnnounced() {
+        val first = rig()
+        until("loaded") { first.player.recording != null }
+        onMain { first.container.books.startDownload() }
+        until("downloaded") { first.container.books.download.value == DownloadState.Downloaded }
+        scopes.forEach { it.cancel() }
+        scopes.clear()
+
+        val again = rig()
+        until("loaded") { again.player.recording != null }
+        assertEquals("the first recording the player is given has the files", listOf(true, true), again.player.recordings.first().files.map { it.path != null })
+        assertEquals(DownloadState.Downloaded, onMain { again.container.books.download.value })
+        assertNull(onMain { again.container.player.notice.value })
     }
 
     @Test fun theBundledFilesAreReadOnceForTheScreensAndTheDownload() {

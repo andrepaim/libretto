@@ -7,6 +7,7 @@ import io.github.andrepaim.libretto.data.BookRepository
 import io.github.andrepaim.libretto.data.BookSource
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.BundledBookRepository
+import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.data.Downloads
 import io.github.andrepaim.libretto.data.FilePositionStore
 import io.github.andrepaim.libretto.data.FileSettings
@@ -84,6 +85,9 @@ class DefaultAppContainer(
         scope.launch {
             val ready = books.book.filterIsInstance<BookState.Ready>().first()
             positions.loaded.first { it }
+            // What is on the phone, before the player is given anything: a downloaded book is
+            // loaded with its files at once, and no part is taken for one just checked.
+            downloads.state.first { it != DownloadState.Checking }
             val installed = ready.installed
             val info = ready.book
             // Once the book and the stored place are known (P16): nothing plays; the text place
