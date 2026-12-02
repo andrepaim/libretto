@@ -132,7 +132,7 @@ class ContainerStreamingTest {
         assertTrue(archive.requests.isEmpty())
         // The one answer per recording that downloads ask for covers streaming too.
         onMain { r.container.books.answerMobileData(true) }
-        // (The answer also starts the download, as it does from the download's own question.)
+        // (The part waited for then plays, and being a prepared recording's, its download starts too.)
         until("streamed, or on the phone") { r.plays()?.none { it == PartPlay.WAITS_FOR_WIFI } == true }
     }
 

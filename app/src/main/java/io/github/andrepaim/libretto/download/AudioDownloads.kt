@@ -237,11 +237,18 @@ class AudioDownloads(
         }
     }
 
-    /** The answer to the mobile-data question ([NetworkDecision.ASK_MOBILE_DATA]); kept for the book. */
+    /**
+     * The answer to the mobile-data question ([NetworkDecision.ASK_MOBILE_DATA]); kept for the book.
+     * The same answer lets the book stream over mobile data (playback/StreamRule): given when no
+     * download was asked for or is waiting, it is only kept, and starts none.
+     */
     override fun answerMobileData(allow: Boolean) {
         val s = ready() ?: return
         answers[s.target.recording] = if (allow) MobileDataAnswer.ALLOWED else MobileDataAnswer.DECLINED
+        val d = _detail.value
         publish { it.copy(mobileAllowed = allow) }
+        val asked = d.network == NetworkDecision.ASK_MOBILE_DATA || d.network == NetworkDecision.WAIT_FOR_WIFI || d.queued || d.running
+        if (!asked) return
         if (allow) {
             publish { it.copy(network = null) }
             background?.cancel()
