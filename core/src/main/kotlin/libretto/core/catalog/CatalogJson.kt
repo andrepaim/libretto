@@ -3,7 +3,7 @@ package libretto.core.catalog
 import libretto.core.JsonWriter
 
 /** A recording written back as the catalog's JSON (docs/formats.md section 15), for a store that keeps it so. */
-internal object CatalogJson {
+object CatalogJson {
     fun recording(r: CatalogRecording): String {
         val w = JsonWriter().beginObject()
         w.name("id").value(r.id)

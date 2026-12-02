@@ -20,7 +20,7 @@ import java.io.File
  * Registers `bundleCatalog`, which copies a published catalog (docs/formats.md, section 15) into a
  * folder the app adds to its assets: `catalog/prepared.json` for the small catalog of the prepared
  * recordings and `catalog/all.json` for the catalog of every recording, both in shape 1. The app
- * takes them in on its first launch (app/README.md).
+ * takes them in on its first launch (docs/formats.md section 16).
  *
  * The catalog is named by the Gradle property `librettoCatalog` or, failing that, the environment
  * variable `LIBRETTO_CATALOG`; a relative path is read from the repository root. It is either a
