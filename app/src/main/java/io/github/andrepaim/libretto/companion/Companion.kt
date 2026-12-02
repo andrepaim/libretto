@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * The AI companion as its screens need it (design/mockups/screens/companion.html; proposal.md
  * section 6; position-rules.md P36): what it may use now, the account, the four features, and
- * reporting an answer. In tests and until the engine exists it is
+ * reporting an answer. In the app it is [AppCompanion] (core's driver over the ChatGPT account);
+ * in the screens' tests, and in a container made without it, the stand-in
  * [io.github.andrepaim.libretto.fake.FakeCompanion].
  *
  * Nothing here runs before the person opens the companion: the app makes it on first use
