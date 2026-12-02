@@ -2,7 +2,10 @@ package io.github.andrepaim.libretto.ui.companion
 
 import io.github.andrepaim.libretto.companion.AccountState
 import io.github.andrepaim.libretto.companion.Answer
+import io.github.andrepaim.libretto.companion.AnswerRef
+import io.github.andrepaim.libretto.companion.Exchange
 import io.github.andrepaim.libretto.companion.Feature
+import io.github.andrepaim.libretto.companion.ReadingCompanion
 import io.github.andrepaim.libretto.companion.Limit
 import io.github.andrepaim.libretto.companion.NoPlace
 import io.github.andrepaim.libretto.companion.Problem
@@ -13,7 +16,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -193,6 +202,115 @@ class CompanionViewModelTest {
         r.vm.openAsk()
         assertEquals(listOf("Why does Alice keep changing size?", "And the key?"), page().turns.map { it.question })
         assertTrue(page().turns.all { it.answer is Answer.Done })
+    }
+
+    /**
+     * A companion whose kept conversation is read [loaded] late, as the app's is read from its file a
+     * moment after the companion is made: the conversation is what was read, then the fake's new
+     * exchanges, less those in [hidden] (gone past the limit when the place moves back).
+     */
+    private class LateRig(scope: CoroutineScope) {
+        val limits = MutableStateFlow<Limit?>(Limit.TextPlace(40, "Chapter II", "Curiouser and curiouser!"))
+        val fake = FakeCompanion(scope, limits, bookTitle = "Alice’s Adventures in Wonderland")
+        val loaded = MutableStateFlow<List<Exchange>>(emptyList())
+        val hidden = MutableStateFlow<Set<AnswerRef>>(emptySet())
+        val companion = object : ReadingCompanion by fake {
+            override val conversation: StateFlow<List<Exchange>> =
+                combine(loaded, fake.conversation, hidden) { l, f, h -> (l + f).filter { it.ref !in h } }
+                    .stateIn(scope, SharingStarted.Eagerly, emptyList())
+        }
+        val vm = CompanionViewModel({ companion }, languages = { listOf("en") })
+        val pages = mutableListOf<CompanionPage.Ask>()
+        val page get() = vm.state.value.page as CompanionPage.Ask
+    }
+
+    private fun TestScope.lateRig(): LateRig {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val r = LateRig(backgroundScope)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            r.vm.state.collect { u -> (u.page as? CompanionPage.Ask)?.let { r.pages += it } }
+        }
+        return r
+    }
+
+    private val earlier = listOf(
+        Exchange("Who is the White Rabbit?", "A rabbit in a waistcoat, always late.", AnswerRef("turn-1-10")),
+        Exchange("Why is Alice crying?", "She is too big to go through the little door.", AnswerRef("turn-2-30")),
+    )
+
+    @Test fun keptExchangesReadAfterThePageOpenedAreShown() = runTest {
+        val r = lateRig()
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openAsk()
+        runCurrent()
+        assertTrue(r.page.turns.isEmpty())
+        r.loaded.value = earlier
+        runCurrent()
+        assertEquals(earlier.map { it.question }, r.page.turns.map { it.question })
+        assertEquals(earlier.map { Answer.Done(it.answer, it.ref) }, r.page.turns.map { it.answer })
+    }
+
+    @Test fun aQuestionAskedBeforeTheKeptOnesAreReadStaysLastAndOnce() = runTest {
+        val r = lateRig()
+        r.fake.script.ask = { "Because of what she drinks and eats." }
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openAsk()
+        r.vm.setDraft("Why does Alice keep changing size?")
+        r.vm.send()
+        settle(250)
+        assertTrue(r.page.turns.single().answer is Answer.Arriving)
+        r.loaded.value = earlier
+        runCurrent()
+        assertEquals(earlier.map { it.question } + "Why does Alice keep changing size?", r.page.turns.map { it.question })
+        assertTrue("still being written", r.page.turns.last().answer is Answer.Arriving)
+        settle()
+        assertEquals(earlier.map { it.question } + "Why does Alice keep changing size?", r.page.turns.map { it.question })
+        assertEquals(Answer.Done("Because of what she drinks and eats.", r.fake.conversation.value.single().ref), r.page.turns.last().answer)
+
+        // At no moment was an exchange shown twice, or the answer being written anywhere but last, or shorter than before.
+        var written = 0
+        for (p in r.pages) {
+            assertEquals(p.turns.toString(), p.turns.map { it.question }.distinct().size, p.turns.size)
+            val mine = p.turns.indexOfFirst { it.question == "Why does Alice keep changing size?" }
+            if (mine >= 0) {
+                assertEquals(p.turns.toString(), p.turns.size - 1, mine)
+                val text = when (val a = p.turns[mine].answer) {
+                    is Answer.Arriving -> a.text
+                    is Answer.Done -> a.text
+                    else -> ""
+                }
+                assertTrue(p.turns.toString(), text.length >= written)
+                written = text.length
+            }
+        }
+
+        // Opened again: the same exchanges, in the same order, once.
+        r.vm.closePage()
+        r.vm.openAsk()
+        runCurrent()
+        assertEquals(earlier.map { it.question } + "Why does Alice keep changing size?", r.page.turns.map { it.question })
+    }
+
+    @Test fun exchangesPastThePlaceLeaveTheOpenPageWhenThePlaceMovesBack() = runTest {
+        val r = lateRig()
+        r.loaded.value = earlier
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openAsk()
+        r.vm.setDraft("And the key?")
+        r.vm.send()
+        settle()
+        assertEquals(earlier.map { it.question } + "And the key?", r.page.turns.map { it.question })
+        val mine = r.fake.conversation.value.single().ref
+        // The place moves back before both the second kept exchange and the one just made.
+        val back = Limit.TextPlace(20, "Chapter I", "Down the Rabbit-Hole")
+        r.limits.value = back
+        r.hidden.value = setOf(earlier[1].ref, mine)
+        runCurrent()
+        assertEquals(listOf(earlier[0].question), r.page.turns.map { it.question })
+        assertEquals(back, r.page.limit)
     }
 
     @Test fun whoIsThisAnswersInASheetAndAskMoreOpensTheConversation() = runTest {

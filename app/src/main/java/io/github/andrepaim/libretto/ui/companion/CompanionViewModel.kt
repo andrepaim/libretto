@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -235,15 +237,59 @@ class CompanionViewModel(
         ask()
     }
 
+    /**
+     * A question asked on the open Ask page. [before]: the conversation's exchanges when it was
+     * sent, to tell its own exchange from those read since. [kept]: its exchange has been in the
+     * conversation, so if it leaves it (the place moved back before it) it leaves the page too.
+     */
+    private class Asked(val question: String, var answer: Answer, val before: Set<AnswerRef>, var kept: Boolean = false)
+
+    /** The questions of this visit to the Ask page, oldest first. */
+    private var asked = mutableListOf<Asked>()
+
+    /** Follows the conversation and the limit while the Ask page is open. */
+    private var askPage: Job? = null
+
+    /**
+     * Ask about the book. The kept exchanges are followed while the page is open, so that those
+     * read a moment after the companion is made still come; the questions of this visit stay after
+     * them in the order asked. When the place moves back, exchanges past it leave the page, those
+     * of this visit too, as they leave what the companion uses.
+     */
     fun openAsk(draft: String = "") {
         val c = companion()
         stop()
-        val kept = c.conversation.value.map { Turn(it.question, Answer.Done(it.answer, it.ref)) }
-        _state.update { it.copy(sheet = null, page = CompanionPage.Ask(c.state.value.limit, kept, draft)) }
+        askPage?.cancel()
+        asked = mutableListOf()
+        _state.update { it.copy(sheet = null, page = CompanionPage.Ask(c.state.value.limit, emptyList(), draft)) }
+        showAsk()
+        askPage = viewModelScope.launch {
+            combine(c.state, c.conversation) { s, talk -> s.limit to talk }.distinctUntilChanged().collect { showAsk() }
+        }
+    }
+
+    /** The Ask page's turns: the kept exchanges, then this visit's questions. */
+    private fun showAsk() {
+        val c = companion ?: return
+        if (_state.value.page !is CompanionPage.Ask) return
+        val talk = c.conversation.value
+        val inTalk = talk.mapTo(HashSet()) { it.ref }
+        for (a in asked) if ((a.answer as? Answer.Done)?.ref in inTalk) a.kept = true
+        val mine = asked.mapNotNullTo(HashSet()) { (it.answer as? Answer.Done)?.ref }
+        // An answer still being written may already be kept: shown once, where it was asked.
+        val writing = asked.filter { it.answer !is Answer.Done }
+        val kept = talk.filter { e -> e.ref !in mine && writing.none { w -> e.question == w.question && e.ref !in w.before } }
+        val shown = asked.filter { a -> !a.kept || (a.answer as Answer.Done).ref in inTalk }
+        val turns = kept.map { Turn(it.question, Answer.Done(it.answer, it.ref)) } + shown.map { Turn(it.question, it.answer) }
+        val limit = c.state.value.limit
+        _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(limit = limit, turns = turns)) } ?: u }
     }
 
     fun closePage() {
         stop()
+        askPage?.cancel()
+        askPage = null
+        asked = mutableListOf()
         _state.update { it.copy(page = null, report = null) }
     }
 
@@ -254,15 +300,14 @@ class CompanionViewModel(
         val question = page.draft.trim()
         if (question.isEmpty() || page.turns.lastOrNull()?.answer.let { it is Answer.Waiting || it is Answer.Preparing || it is Answer.Arriving }) return
         val c = companion()
-        val index = page.turns.size
-        _state.update { it.copy(page = page.copy(turns = page.turns + Turn(question, Answer.Waiting), draft = "")) }
+        val mine = Asked(question, Answer.Waiting, c.conversation.value.mapTo(HashSet()) { it.ref })
+        asked += mine
+        _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(draft = "")) } ?: u }
+        showAsk()
         fun ask() {
             run(c.ask(question)) { a ->
-                _state.update { u ->
-                    val p = u.page as? CompanionPage.Ask ?: return@update u
-                    if (index !in p.turns.indices) return@update u
-                    u.copy(page = p.copy(limit = c.state.value.limit, turns = p.turns.toMutableList().also { it[index] = Turn(question, a) }))
-                }
+                mine.answer = a
+                showAsk()
             }
         }
         again = ::ask
