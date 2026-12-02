@@ -271,6 +271,13 @@ interface Player {
 
     fun dismissNotice() {}
 
+    /**
+     * The caller has decided a move with the position rules and stores the Position they returned
+     * (a tap on a sentence, "Mark my place here", Undo): the save point of the seek it is about to
+     * ask for, at [place], stores nothing over that Position. Call it just before the seek.
+     */
+    fun willMoveTo(place: AudioPlace) {}
+
     fun sleepAfter(minutes: Int) {}
     fun sleepAtEndOfChapter() {}
     fun extendSleep() {}
@@ -286,6 +293,12 @@ data class PlayerState(
     /** Each file's length, in playlist order, so the screens can show the whole book's progress. */
     val fileDurationsMs: List<Long> = emptyList(),
     val speed: Float = 1f,
+    /**
+     * When [positionMs] was true, on `SystemClock.elapsedRealtime` (0: not known). While playing,
+     * the position now is about `positionMs + (now - positionAtMs) * speed`, so a late report
+     * need not delay the highlight.
+     */
+    val positionAtMs: Long = 0,
 ) {
     val fileDurationMs: Long get() = fileDurationsMs.getOrElse(fileIndex) { 0 }
     val bookPositionMs: Long get() = fileDurationsMs.take(fileIndex).sum() + positionMs

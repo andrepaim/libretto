@@ -43,9 +43,22 @@ import libretto.core.Position
  * With [requireFiles], a part whose file is not on the phone (no path in the [Recording]) does not
  * play: the issue says so, and it plays once [update] brings its file, as the service does.
  */
-class FakePlayer(private val requireFiles: Boolean = false) : AudiobookPlayer {
-    private val _state = MutableStateFlow(PlayerState())
-    override val state: StateFlow<PlayerState> = _state.asStateFlow()
+class FakePlayer(private val requireFiles: Boolean = false, private val clock: () -> Long = { 0 }) : AudiobookPlayer {
+    private val stamped = MutableStateFlow(PlayerState())
+    override val state: StateFlow<PlayerState> = stamped.asStateFlow()
+
+    /** Every state is stamped with [clock], as the service stamps its with the monotonic clock. */
+    private val _state = object {
+        var value: PlayerState
+            get() = stamped.value
+            set(v) {
+                stamped.value = v.copy(positionAtMs = clock())
+            }
+
+        fun update(f: (PlayerState) -> PlayerState) {
+            value = f(value)
+        }
+    }
     private val _issue = MutableStateFlow<PlaybackIssue?>(null)
     override val issue: StateFlow<PlaybackIssue?> = _issue.asStateFlow()
     private val _skipped = MutableStateFlow<SkippedNotice?>(null)

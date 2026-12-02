@@ -319,7 +319,10 @@ private fun ReaderTopBar(title: String?, subtitle: String?, onBack: () -> Unit, 
 @Composable
 private fun Banner(state: ReaderUiState.Ready) {
     val c = Libretto.colors
-    val download = state.download as? DownloadState.Downloading
+    // The playing part's bytes when the download says them (P21: "3.1 of 15.6 MB"), else the whole recording's.
+    val whole = state.download as? DownloadState.Downloading
+    val part = state.part?.takeIf { whole != null && it.sizeBytes > 0 }
+    val download = whole?.let { if (part != null) it.copy(bytesDone = part.bytesOnPhone, bytesTotal = part.sizeBytes) else it }
     val words = when (state.readAlong) {
         ReadAlongMode.WAITING ->
             if (download != null) stringResource(R.string.reader_waiting_progress, Format.megabytes(download.bytesDone), Format.megabytes(download.bytesTotal))

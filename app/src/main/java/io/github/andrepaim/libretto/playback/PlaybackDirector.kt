@@ -496,6 +496,7 @@ internal class PlaybackDirector(
             positionMs = if (loaded) exo.currentPosition.coerceAtLeast(0) else 0,
             fileDurationsMs = durations,
             speed = exo.playbackParameters.speed,
+            positionAtMs = now(),
         )
     }
 

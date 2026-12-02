@@ -270,6 +270,39 @@ class AppContainerTest {
         assertEquals(marked, store.position.value)
     }
 
+    @Test fun aMoveTheRulesDecidedIsStoredAsTheRuleSaidAndItsSeekStoresNothingOverIt() = scope.run {
+        // P10 from the reader: a tap on a sentence. The reader stores the rule's Position (last set
+        // is text, by reading); the seek it asks of the player stores nothing over it, in whatever
+        // order the two arrive.
+        val store = InMemoryPositionStore()
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), store)
+        val book = app.books.rulesBook.value!!
+        val o = libretto.core.PositionRules.tapSentence(libretto.core.Position(), book, 7, 5, playing = false)
+        val target = (o.play as libretto.core.PlayCommand.PlayFrom).place
+        app.player.willMoveTo(target)
+        app.player.seekTo(target.file, target.ms)
+        app.player.play()
+        advanceUntilIdle() // the seek's save point arrives first
+        launch { store.save(o.position) }
+        advanceUntilIdle()
+        assertEquals(o.position, store.position.value)
+        assertEquals(1, store.saves)
+        assertEquals(LastSet(Which.TEXT, SetBy.READING, 5), store.position.value?.lastSet)
+        // Playback then saves as usual.
+        fake.advance(10_000)
+        advanceUntilIdle()
+        assertEquals(target.ms + 10_000, store.position.value?.audio?.ms)
+    }
+
+    @Test fun thePlayersStateSaysWhenItsPositionWasTrue() = scope.run {
+        val fake = FakePlayer(clock = { 777 })
+        val app = app(process(), fake)
+        app.player.play()
+        fake.advance(1_000)
+        assertEquals(777L, app.player.state.value.positionAtMs)
+    }
+
     @Test fun inALinkedFileTheSavedTextPlaceFollowsTheAudio() = scope.run {
         val app = app(process(), downloads = linked())
         app.player.play()

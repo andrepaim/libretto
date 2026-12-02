@@ -37,7 +37,7 @@ class LitTracker(
 
     init {
         scope.launch {
-            combine(book, player.map { PlayerSample(it, clock()) }) { b, s -> b to s }.collectLatest { (b, s) ->
+            combine(book, player.map { PlayerSample(it, stamp(it)) }) { b, s -> b to s }.collectLatest { (b, s) ->
                 latest = b to s
                 while (true) {
                     val step = LitSchedule.step(b, s, clock())
@@ -47,6 +47,16 @@ class LitTracker(
                 }
             }
         }
+    }
+
+    /**
+     * When the reported position was true: the player's own stamp ([PlayerState.positionAtMs], on
+     * the same clock as [clock] in the app), so a late report does not delay the highlight; else
+     * the moment it arrived.
+     */
+    private fun stamp(s: PlayerState): Long {
+        val now = clock()
+        return if (s.positionAtMs > 0) s.positionAtMs.coerceAtMost(now) else now
     }
 
     /** Where the audio is now, by the last report and the clock; null before the first report. */

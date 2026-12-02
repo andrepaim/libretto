@@ -99,6 +99,8 @@ sealed interface ReaderUiState {
         val text: ReaderText?,
         val readAlong: ReadAlongMode,
         val download: DownloadState,
+        /** The playing part's own download (P21's banner), or null before the files were looked at. */
+        val part: io.github.andrepaim.libretto.data.PartDownload? = null,
         val partNumber: Int,
         val partCount: Int,
         val positionMs: Long,
@@ -165,7 +167,8 @@ class ReaderViewModel(
     private val player: Player,
     private val positions: PositionStore,
     private val wallClock: () -> Long = System::currentTimeMillis,
-    ticks: () -> Long = { System.nanoTime() / 1_000_000 },
+    // The player stamps its position on SystemClock.elapsedRealtime (PlayerState.positionAtMs); on the JVM there is none.
+    ticks: () -> Long = { runCatching { android.os.SystemClock.elapsedRealtime() }.getOrElse { System.nanoTime() / 1_000_000 } },
 ) : ViewModel(), ReaderActions {
 
     private val tracker = LitTracker(viewModelScope, ticks, books.rulesBook, player.state)
@@ -199,7 +202,7 @@ class ReaderViewModel(
 
     private val mode = lit.map { it.linked to it.waiting }.distinctUntilChanged()
 
-    val state: StateFlow<ReaderUiState> = combine(snapshots(books, player, positions), text, mode, view) { s, text, (linked, waiting), v ->
+    val state: StateFlow<ReaderUiState> = combine(snapshots(books, player, positions), text, mode, view, books.parts) { s, text, (linked, waiting), v, parts ->
         when (val b = s.book) {
             BookState.Loading -> ReaderUiState.Loading
             BookState.NoBook, is BookState.Unreadable -> ReaderUiState.NoBook
@@ -227,6 +230,7 @@ class ReaderViewModel(
                         else -> ReadAlongMode.UNTIMED_PART
                     },
                     download = s.download,
+                    part = parts.getOrNull(index),
                     partNumber = index + 1,
                     partCount = b.book.files.size,
                     positionMs = s.player.positionMs,
@@ -268,14 +272,13 @@ class ReaderViewModel(
 
     /** Does what [o] asks: moves the player, stores the Position, sets follow; offers its Undo with [chip]. */
     private fun apply(o: Outcome, before: Position, chip: ReaderChip?) {
+        // The seek below is the rule's: its save point stores nothing over the Position stored here.
         when (val c = o.play) {
-            is PlayCommand.PlayFrom -> { player.seekTo(c.place.file, c.place.ms); player.play() }
-            is PlayCommand.Load -> { player.seekTo(c.place.file, c.place.ms); if (playing) player.pause() }
-            is PlayCommand.SkipTo -> player.seekTo(c.to.file, c.to.ms)
+            is PlayCommand.PlayFrom -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); player.play() }
+            is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (playing) player.pause() }
+            is PlayCommand.SkipTo -> { player.willMoveTo(c.to); player.seekTo(c.to.file, c.to.ms) }
             is PlayCommand.ToDownloadedFile, null -> Unit
         }
-        // After the player: a player that saves on a seek (SavingPlayer) stores its own Position
-        // first, and this one, which the rule decided, is the one kept.
         if (o.position != before) viewModelScope.launch { positions.save(o.position) }
         when (o.follow) {
             Follow.ON -> view.update { it.copy(following = true) }
@@ -300,7 +303,11 @@ class ReaderViewModel(
         val text = text.value
         val p = current(book)
         val lit = lit.value
-        val target = PositionRules.readerOpens(p, book, playing, lit.sentence)
+        // P21: the part playing, or waiting to play until it has downloaded, while it is not linked.
+        val file = player.state.value.fileIndex
+        val waits = (player.issue.value as? io.github.andrepaim.libretto.playback.PlaybackIssue.FileMissing)?.takeIf { it.playsWhenDownloaded }?.file
+        val waitingFor = waits ?: file.takeIf { playing && !book.linked(it) }
+        val target = PositionRules.readerOpens(p, book, playing, lit.sentence, waitingFor)
         val viewPlace = text?.let { p.views[ViewKey.Edition(it.version)]?.sentence }
         view.update {
             it.copy(following = playing && lit.linked, menu = null, contentsOpen = false, controlsVisible = true, openedAway = target.offerMoveHere || target.backToPlace)

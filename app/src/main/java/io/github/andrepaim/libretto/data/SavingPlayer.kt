@@ -61,6 +61,9 @@ class SavingPlayer(
     /** The audio place this object last stored from a save point of the player; main thread only. */
     private var lastFromPlayer: AudioPlace? = null
 
+    /** A move decided by the rules elsewhere ([willMoveTo]): its save point is not stored over the rule's Position. */
+    private var ruled: AudioPlace? = null
+
     init {
         scope.launch { inner.saves.collect { keep(it) } }
         scope.launch { settings.skipNotices.collect { inner.setSkipNotices(it) } }
@@ -71,6 +74,14 @@ class SavingPlayer(
     private fun keep(point: SavePoint) {
         val book = books.rulesBook.value ?: return
         if (point.place.recording != book.recording) return // not this book's (a test's tones, an old recording)
+        val decided = ruled
+        if (decided != null) {
+            if (sameSpot(point.place, decided)) {
+                lastFromPlayer = decided
+                return
+            }
+            ruled = null
+        }
         val passive = point.reason == PlayerSaveReason.BACKGROUND || point.reason == PlayerSaveReason.SERVICE_STOPPED
         if (passive && !point.isPlaying && point.place == lastFromPlayer) return
         val now = positions.position.value ?: Position()
@@ -85,6 +96,12 @@ class SavingPlayer(
         lastFromPlayer = next.audio
         if (next.audio == now.audio && next.text == now.text && next.recording == now.recording) return
         store(next)
+    }
+
+    private fun sameSpot(a: AudioPlace, b: AudioPlace) = a.recording == b.recording && a.file == b.file && a.ms == b.ms
+
+    override fun willMoveTo(place: AudioPlace) {
+        ruled = place
     }
 
     /** Hands [p] to the store; on the main thread the store has it before this returns. */
@@ -117,6 +134,11 @@ class SavingPlayer(
             inner.play()
             return
         }
+        // A move the caller has just decided with the rules (a tap on a sentence, Undo): play from there.
+        if (ruled != null) {
+            _notice.value = null
+            return inner.play()
+        }
         val stored = positions.position.value ?: Position()
         // P20 is applied by the player when it starts inside a checked skip, so not here.
         val out = PositionRules.play(stored, book, clock(), Playback(playing = false, skipsOn = false))
@@ -128,10 +150,14 @@ class SavingPlayer(
             // P3 without timings for the text place: this build has no section chooser; play where the player is.
             return inner.play()
         }
-        if (stored.audio != null && out.position != stored) store(out.position) // P17, P24, P25
+        val decided = stored.audio != null && out.position != stored
+        if (decided) store(out.position) // P17, P24, P25
         // The rules kept the place the player itself saved: the player is there, or ahead by what is not saved yet.
         val keep = target == stored.audio && stored.audio == lastFromPlayer
-        if (!keep && (s.fileIndex != target.file || s.positionMs != target.ms)) inner.seekTo(target.file, target.ms)
+        if (!keep && (s.fileIndex != target.file || s.positionMs != target.ms)) {
+            if (decided) ruled = target
+            inner.seekTo(target.file, target.ms)
+        }
         inner.play()
     }
 
@@ -149,6 +175,7 @@ class SavingPlayer(
         val target = (out.play as? PlayCommand.PlayFrom)?.place ?: return
         _notice.value = null
         store(out.position)
+        ruled = target
         inner.seekTo(target.file, target.ms)
         inner.play()
     }
@@ -162,6 +189,7 @@ class SavingPlayer(
                 ?: Skip(notice.startMs, notice.endMs, notice.kind ?: "notice")
             val out = PositionRules.playSkip(positions.position.value ?: Position(), book, notice.file, skip, clock())
             store(out.position)
+            out.position.audio?.let { ruled = it }
         }
         inner.playSkipped()
     }
