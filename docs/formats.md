@@ -547,6 +547,15 @@ files/catalog/catalog-<date>-<sha12>-<selection>-<ms>.lbcat   the catalog in use
 | Header | The published file's fields but `recordings` (15), with `recordings` the number of recordings |
 | End | The offsets of the parts (8 bytes each, 8 of them) and `LBCATEND` |
 
+**Made beforehand.** The file depends only on the catalog it was made from (the same catalog gives the same bytes on a desktop and on a phone; the records are deflated with zlib's default level, whose output Android's and the JDK's zlib agree on for this data, checked on a cut-down catalog of 1,500 recordings), so the build can make it on the desktop and the app can carry it instead of the published JSON: `bundleCatalog` (gradle/build-logic) runs core's `BundledStore` and puts two files in the app's assets:
+
+```
+assets/catalog/all.lbcat        the file above, for the catalog of every recording
+assets/catalog/all.lbcat.json   its manifest
+```
+
+The manifest is one JSON object: `kind` `"libretto-catalog-store"`, `store_version` (the file's version, 1), `bytes` and `sha256` (lower-case hex) of the file, and `catalog`, the header part above. `CatalogKeeper.takeInStore` reads the manifest first and skips a store whose `catalog` is already in use, older, or a smaller selection, by the rules of taking in, without opening the file; otherwise it copies the file to `incoming-<n>.lbcat`, keeps it only if its size and SHA-256 are the manifest's and it opens with the manifest's header, and then names it and switches to it as above. A store of another version, or one that does not match its manifest, is refused and changes nothing. Taking in JSON stays for a catalog downloaded later.
+
 A search puts each word of the query in N1's form, takes the recordings with a word that begins with it, keeps those with every word, groups them by `work` and orders the works: first those matched in a title or a name, then those matched only through a description, each by the best `rank` among its matching recordings. The `work` and `rank` numbers are used only while the catalog is in use; nothing stores them.
 
 ## Commands
