@@ -176,25 +176,28 @@ One file per recording-and-edition pair, built by `pack build` from a timing fil
 - `notices` is the edition's `notices`, whole.
 - Sentence identifiers in `timing` are the edition's identifiers, and each one must be among the included `sentences`.
 
-Checksums: `sha1` is 40 lower-case hex digits; `source_sha256`, `text_sha256` and `included_sha256` are 64.
+Checksums: `sha1` is 40 lower-case hex digits; `source_sha256`, `text_sha256`, `included_sha256` and `review.record_sha256` are 64, and nothing else (no line break after them).
 
-A validator must refuse a pack when:
+Two validators implement the rules below, `libretto_tools.pack_validate` (Python, which `pack build` and `pack validate` use) and `PackReader` in `core` (Kotlin, which the app uses), and the shared vectors in `testdata/pack/` (`expected.json`, written by `make_vectors.py`) hold them to the same answer, problem by problem. A pack is read as strict JSON, UTF-8, without `NaN`, `Infinity` or `-Infinity` (which Python's `json` would otherwise accept); a file that is not is refused as not JSON. A "whole number" is a JSON number written without a fraction or an exponent: `1.0` and `true` are not whole numbers. A validator must refuse a pack when:
 
-- the format is unknown, or a field listed above is missing or of the wrong kind;
-- a checksum is missing or malformed, or an `etag` is a weak one;
+- the file is not a JSON object, or `format` is not the whole number `1`;
+- a field listed above is missing or of the wrong kind. In detail: `version` is not a whole number of at least 1; `tool` lacks a string `name` or `version`; `recording`, `text`, `timing` or `review` is not an object; `recording.librivox_id` is missing, null or empty, `ia_identifier` is not a string, or `files` is not a non-empty list; a recording file has no string `name`, its `size` or `duration_ms` is not a positive whole number, or it has no `etag` (null is allowed) or one that is not a string; `text.source_url` or `importer` is not a non-empty string, `gutenberg_id` is not a whole number of at least 1, `sentence_count` not a whole number of at least 0, `included` not true or false; with the text included, `text`, `blocks`, `chapters`, `sentences` or `notices` is missing or not of its kind (a string, and four lists), `start` is not a whole number of at least 0, or an item of `notices` is not a string; an included block's `kind` is not `"heading"`, `"paragraph"`, `"verse"` or `"other"`; an included chapter's `title` is not a string or its `level` is not a whole number of at least 1; an included sentence's `first_word` and `last_word` are not whole numbers with 0 ≤ `first_word` ≤ `last_word`; `timing.method` is not a string or `config` not an object; `timing.unread` is not a list of pairs `[first, last]` of whole numbers with 0 ≤ first ≤ last < `sentence_count`; `timing.files` is not a list, or one of its entries has no string `name`, no `sentences` and `skips` lists, or a `state` that is not `"matched"`, `"partly_matched"`, `"not_matched"` or `"no_book_text"`; a timed sentence or skip is not an object with whole-number `start_ms` and `end_ms` (a sentence also with a whole-number `id`); a skip's `kind` is not `"notice"`, `"closing"` or `"other"`; `review.reviewed` is not true or false, `problems` not a list of strings, `verdict` missing or not `"accepted"`, `"rejected"` or null, `record_sha256` missing or not null or a checksum, `refused_skips` not a list of `{ "file", "start_ms", "end_ms", "kind" }` (a string, whole-number times with 0 ≤ start ≤ end, and a skip's kind), `restored` not a list of `{ "file", "id", "start_ms", "end_ms" }` (a string, an `id` of at least 0 and such times); a `checklist`, `reviewed_at` or `minutes` that is given (not null) is not a non-empty string, a string, and a finite number of at least 0 respectively;
+- a checksum is missing or malformed, or an `etag` is a weak one (`W/…`);
 - the timing names an audio file the recording does not list, or names one twice;
 - a time lies outside its audio file (below 0 or above `duration_ms`), or a sentence or skip ends before it starts;
 - sentence times overlap or are out of order within a file;
 - a sentence identifier does not exist in the text;
 - a sentence appears in two files, or twice in one;
 - a skip overlaps a sentence of the same file (sharing an end point is not an overlap);
-- an included text does not have the checksum `included_sha256`, or `end - start` is not its length;
-- an included block, chapter or sentence has no whole-number `id`, the identifiers do not increase, or its offsets lie outside the included text;
-- an included sentence's `block`, or a block's `chapter`, is not among the included rows, or an included sentence's `id` is not below `sentence_count`;
+- an included text holds a lone surrogate (a `\ud800`-style escape that is not half of a pair: it is not Unicode text and has no UTF-8 checksum), does not have the checksum `included_sha256`, or `end - start` is not its length;
+- an included block, chapter or sentence has no whole-number `id` of at least 0, the identifiers do not increase, or its offsets are not whole numbers with 0 ≤ `start` ≤ `end` ≤ the included text's length;
+- an included sentence's `block`, or a block's `chapter` (when not null), is not the whole-number `id` of an included row, or an included sentence's `id` is not below `sentence_count`;
 - a sentence of `timing` is not among the included sentences, when the text is included;
 - the audio files are not in text order: a file's lowest placed sentence comes before the lowest placed sentence of a file listed earlier;
 - `review.reviewed` is true and `checklist`, `reviewed_at` or `minutes` is missing;
 - `review.reviewed` is not true, unless the caller asked to accept a pack built for inspection.
+
+Nothing else is checked. In particular a validator does not compare `review.reviewed` with `verdict`, `restored` and `refused_skips` with the timing, `unread` with the timed sentences, or a recording file's `size` and `duration_ms` with the audio; the app refuses, besides, an identifier or count it cannot hold (above 2,147,483,647).
 
 ## 6. Labels: `labels/<librivox_id>.json`
 

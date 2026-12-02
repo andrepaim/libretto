@@ -1,19 +1,46 @@
 """The prepared-edition validator, docs/formats.md section 5.
 
 ``validate_pack`` returns every problem it finds as a sentence a person can act on; an empty list
-means the pack is valid. It never raises on bad input.
+means the pack is valid. It never raises on bad input. ``loads_pack`` reads a pack's bytes as JSON
+the way the app does: strictly, without the ``NaN`` and ``Infinity`` Python's ``json`` accepts.
+
+The app's validator (``core``, ``PackReader.kt``) makes the same checks; the shared vectors in
+``testdata/pack/`` hold the two to the same answers.
 """
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import re
 
-from .text16 import length16
-
 FORMAT = 1
-_HEX40 = re.compile(r"^[0-9a-f]{40}$")
-_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+# fullmatch, not match: "$" also matches before a final line break.
+_HEX40 = re.compile(r"[0-9a-f]{40}")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
 _REBUILD = "Rebuild the pack with `pack build`; do not edit a pack by hand."
+
+FILE_STATES = ("matched", "partly_matched", "not_matched", "no_book_text")
+SKIP_KINDS = ("notice", "closing", "other")
+BLOCK_KINDS = ("heading", "paragraph", "verse", "other")
+VERDICTS = ("accepted", "rejected")
+
+
+class PackJsonError(ValueError):
+    """The bytes are not a JSON document (or not UTF-8)."""
+
+
+def _no_constant(name: str):
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def loads_pack(data: bytes | str):
+    """The JSON value in ``data``, read as strictly as the app reads it, or ``PackJsonError``."""
+    try:
+        text = data.decode("utf-8") if isinstance(data, bytes) else data
+        return json.loads(text, parse_constant=_no_constant)
+    except (ValueError, UnicodeDecodeError) as error:  # JSONDecodeError is a ValueError
+        raise PackJsonError(str(error)) from None
 
 
 def _is_int(value) -> bool:
@@ -21,7 +48,25 @@ def _is_int(value) -> bool:
 
 
 def _is_number(value) -> bool:
-    return (isinstance(value, (int, float))) and not isinstance(value, bool)
+    return _is_int(value) or (isinstance(value, float) and math.isfinite(value))
+
+
+def _is_hex(pattern: re.Pattern, value) -> bool:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _lone_surrogate(text: str) -> int | None:
+    """The index of the first lone surrogate in ``text``, or None. JSON's ``\\ud800`` escapes can
+    make one; a pair written as two escapes is joined into one character by the JSON reader."""
+    for index, char in enumerate(text):
+        if "\ud800" <= char <= "\udfff":
+            return index
+    return None
+
+
+def _length16(text: str) -> int:
+    """The length in UTF-16 code units, counting a lone surrogate as one, as Kotlin does."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def validate_pack(pack, *, allow_unreviewed: bool = False) -> list[str]:
@@ -33,7 +78,7 @@ def validate_pack(pack, *, allow_unreviewed: bool = False) -> list[str]:
     problems: list[str] = []
     if not isinstance(pack, dict):
         return ["The file is not a JSON object, so it is not a prepared edition."]
-    if pack.get("format") != FORMAT:
+    if not (_is_int(pack.get("format")) and pack.get("format") == FORMAT):
         problems.append(
             f"Unknown format {pack.get('format')!r}: this validator understands format {FORMAT}. "
             "Use a tool that knows this format, or rebuild the pack."
@@ -75,7 +120,7 @@ def _check_recording(recording, problems: list[str]) -> dict[str, int | None]:
         sha1 = row.get("sha1")
         if sha1 is None:
             problems.append(f"Audio file '{name}': the `sha1` checksum is missing. {_REBUILD}")
-        elif not isinstance(sha1, str) or not _HEX40.match(sha1):
+        elif not _is_hex(_HEX40, sha1):
             problems.append(
                 f"Audio file '{name}': the `sha1` checksum {sha1!r} is malformed; it must be 40 lower-case "
                 f"hex digits. {_REBUILD}"
@@ -115,10 +160,15 @@ def _check_text(text, problems: list[str]) -> tuple[int | None, set[int] | None]
         value = text.get(field)
         if value is None:
             problems.append(f"`text.{field}` checksum is missing. {_REBUILD}")
-        elif not isinstance(value, str) or not _HEX64.match(value):
+        elif not _is_hex(_HEX64, value):
             problems.append(
                 f"`text.{field}` checksum {value!r} is malformed; it must be 64 lower-case hex digits. {_REBUILD}"
             )
+    gutenberg_id = text.get("gutenberg_id")
+    if not _is_int(gutenberg_id) or gutenberg_id < 1:
+        problems.append(
+            f"`text.gutenberg_id` is {gutenberg_id!r}; it must be the book's Project Gutenberg number. {_REBUILD}"
+        )
     count = text.get("sentence_count")
     if not _is_int(count) or count < 0:
         problems.append(f"`text.sentence_count` is {count!r}; it must be a whole number. {_REBUILD}")
@@ -140,13 +190,19 @@ def _check_included(text: dict, count: int | None, problems: list[str]) -> set[i
     if not isinstance(body, str):
         problems.append(f"The text is marked as included but `text.text` is missing. {_REBUILD}")
         return None
-    length = length16(body)
+    length = _length16(body)
+    lone = _lone_surrogate(body)
+    if lone is not None:
+        problems.append(
+            f"`text.text` holds a lone surrogate (at character {lone}), so it is not Unicode text and has "
+            f"no checksum. {_REBUILD}"
+        )
     digest = text.get("included_sha256")
-    if not isinstance(digest, str) or not _HEX64.match(digest):
+    if not _is_hex(_HEX64, digest):
         problems.append(
             f"`text.included_sha256` is {digest!r}; it must be the 64-digit checksum of the included text. {_REBUILD}"
         )
-    else:
+    elif lone is None:
         actual = hashlib.sha256(body.encode("utf-8")).hexdigest()
         if actual != digest:
             problems.append(
@@ -161,10 +217,13 @@ def _check_included(text: dict, count: int | None, problems: list[str]) -> set[i
             f"`text.end` is {end!r}, but the included text starts at {start} and is {length} code units long, "
             f"so it must be {start + length}. {_REBUILD}"
         )
+    for number, notice in enumerate(text.get("notices") if isinstance(text.get("notices"), list) else []):
+        if not isinstance(notice, str):
+            problems.append(f"`text.notices` item {number} is {notice!r}; every notice must be a string. {_REBUILD}")
     if missing:
         return None
 
-    def rows(field: str, what: str) -> dict[int, dict]:
+    def rows(field: str, what: str, check_row) -> dict[int, dict]:
         found: dict[int, dict] = {}
         previous = None
         for row in text[field]:
@@ -183,19 +242,42 @@ def _check_included(text: dict, count: int | None, problems: list[str]) -> set[i
                     f"{what.capitalize()} {rid} runs from {a!r} to {b!r}, outside the included text (0 to {length}). "
                     f"{_REBUILD}"
                 )
+            check_row(rid, row)
             found[rid] = row
         return found
 
-    blocks = rows("blocks", "block")
-    chapters = rows("chapters", "chapter")
-    sentences = rows("sentences", "sentence")
+    def block_row(bid: int, row: dict) -> None:
+        if row.get("kind") not in BLOCK_KINDS:
+            problems.append(
+                f"Block {bid}: `kind` is {row.get('kind')!r}; it must be one of {', '.join(BLOCK_KINDS)}. {_REBUILD}"
+            )
+
+    def chapter_row(cid: int, row: dict) -> None:
+        if not isinstance(row.get("title"), str):
+            problems.append(f"Chapter {cid} has no `title` string. {_REBUILD}")
+        level = row.get("level")
+        if not _is_int(level) or level < 1:
+            problems.append(f"Chapter {cid}: `level` is {level!r}; it must be a whole number of at least 1. {_REBUILD}")
+
+    def sentence_row(sid: int, row: dict) -> None:
+        first, last = row.get("first_word"), row.get("last_word")
+        if not _is_int(first) or not _is_int(last) or not 0 <= first <= last:
+            problems.append(
+                f"Sentence {sid}: `first_word` and `last_word` are {first!r} and {last!r}; they must be the "
+                f"edition's word numbers, whole numbers from 0, the first not after the last. {_REBUILD}"
+            )
+
+    blocks = rows("blocks", "block", block_row)
+    chapters = rows("chapters", "chapter", chapter_row)
+    sentences = rows("sentences", "sentence", sentence_row)
     for bid, block in blocks.items():
         chapter = block.get("chapter")
-        if chapter is not None and chapter not in chapters:
+        # _is_int: Python's dict lookup would find 0.0 or True among whole-number keys.
+        if chapter is not None and (not _is_int(chapter) or chapter not in chapters):
             problems.append(f"Block {bid} belongs to chapter {chapter!r}, which is not included. {_REBUILD}")
     for sid, sentence in sentences.items():
         block = sentence.get("block")
-        if block not in blocks:
+        if not _is_int(block) or block not in blocks:
             problems.append(f"Sentence {sid} lies in block {block!r}, which is not included. {_REBUILD}")
         if count is not None and sid >= count:
             problems.append(
@@ -224,12 +306,31 @@ def _interval_problem(where: str, row, duration: int | None) -> tuple[str | None
     return None, start, end
 
 
+def _check_unread(unread, sentence_count: int | None, problems: list[str]) -> None:
+    if not isinstance(unread, list):
+        problems.append(f"`timing.unread` is {unread!r}; it must be a list of `[first, last]` sentence pairs. {_REBUILD}")
+        return
+    for number, pair in enumerate(unread):
+        ok = (
+            isinstance(pair, list) and len(pair) == 2 and _is_int(pair[0]) and _is_int(pair[1])
+            and 0 <= pair[0] <= pair[1] and (sentence_count is None or pair[1] < sentence_count)
+        )
+        if not ok:
+            problems.append(
+                f"`timing.unread` entry {number} is {pair!r}; it must be a pair `[first, last]` of sentence "
+                f"identifiers of the text, the first not after the last. {_REBUILD}"
+            )
+
+
 def _check_timing(timing, durations, sentence_count, included, problems: list[str]) -> None:
     if not isinstance(timing, dict):
         problems.append(f"The `timing` section is missing. {_REBUILD}")
         return
     if not isinstance(timing.get("method"), str):
         problems.append(f"`timing.method` is missing. {_REBUILD}")
+    if not isinstance(timing.get("config"), dict):
+        problems.append(f"`timing.config` must be an object: the settings the timing was made with. {_REBUILD}")
+    _check_unread(timing.get("unread"), sentence_count, problems)
     files = timing.get("files")
     if not isinstance(files, list):
         problems.append(f"`timing.files` is missing. {_REBUILD}")
@@ -249,6 +350,11 @@ def _check_timing(timing, durations, sentence_count, included, problems: list[st
             problems.append(
                 f"The timing names audio file '{name}', which the recording does not list. "
                 "The timing belongs to another recording or the file list is wrong."
+            )
+        if entry.get("state") not in FILE_STATES:
+            problems.append(
+                f"Timing file '{name}': `state` is {entry.get('state')!r}; it must be one of "
+                f"{', '.join(FILE_STATES)}. {_REBUILD}"
             )
         duration = durations.get(name)
         sentences = entry.get("sentences")
@@ -306,6 +412,10 @@ def _check_timing(timing, durations, sentence_count, included, problems: list[st
             first_of_file.append((name, min(row[0] for row in placed)))
         for number, row in enumerate(skips):
             where = f"In '{name}', skip {number}"
+            if isinstance(row, dict) and row.get("kind") not in SKIP_KINDS:
+                problems.append(
+                    f"{where}: `kind` is {row.get('kind')!r}; it must be one of {', '.join(SKIP_KINDS)}. {_REBUILD}"
+                )
             problem, start, end = _interval_problem(where, row, duration)
             if problem:
                 problems.append(problem)
@@ -323,6 +433,11 @@ def _check_timing(timing, durations, sentence_count, included, problems: list[st
                 f"(from sentence {first_after}) comes before (from sentence {first_before}). Put the files in "
                 "listening order as the recording lists them, or reject the recording."
             )
+
+
+def _times_ok(row: dict) -> bool:
+    start, end = row.get("start_ms"), row.get("end_ms")
+    return _is_int(start) and _is_int(end) and 0 <= start <= end
 
 
 def _check_review(review, allow_unreviewed: bool, problems: list[str]) -> None:
@@ -343,8 +458,45 @@ def _check_review(review, allow_unreviewed: bool, problems: list[str]) -> None:
     minutes = review.get("minutes")
     if (checked or minutes is not None) and (not _is_number(minutes) or minutes < 0):
         problems.append(f"`review.minutes` is {minutes!r}; it must be the minutes spent checking.")
+    review_problems = review.get("problems")
+    if not isinstance(review_problems, list) or not all(isinstance(p, str) for p in review_problems):
+        problems.append(f"`review.problems` must be a list of sentences (empty when there is none). {_REBUILD}")
+    verdict = review.get("verdict", ...)
+    if verdict is not None and verdict not in VERDICTS:
+        shown = "missing" if verdict is ... else repr(verdict)
+        problems.append(f"`review.verdict` is {shown}; it must be \"accepted\", \"rejected\" or null. {_REBUILD}")
+    record = review.get("record_sha256", ...)
+    if record is not None and not _is_hex(_HEX64, record):
+        shown = "missing" if record is ... else repr(record)
+        problems.append(
+            f"`review.record_sha256` is {shown}; it must be the 64-digit checksum of the review record, or null. "
+            f"{_REBUILD}"
+        )
+    refused = review.get("refused_skips")
+    if not isinstance(refused, list):
+        problems.append(f"`review.refused_skips` must be a list of the skips the person refused. {_REBUILD}")
+    else:
+        for number, row in enumerate(refused):
+            if not (isinstance(row, dict) and isinstance(row.get("file"), str) and _times_ok(row)
+                    and row.get("kind") in SKIP_KINDS):
+                problems.append(
+                    f"`review.refused_skips` entry {number} must be `{{file, start_ms, end_ms, kind}}` with "
+                    f"whole-number times. {_REBUILD}"
+                )
+    restored = review.get("restored")
+    if not isinstance(restored, list):
+        problems.append(f"`review.restored` must be a list of the sentences the check restored. {_REBUILD}")
+    else:
+        for number, row in enumerate(restored):
+            if not (isinstance(row, dict) and isinstance(row.get("file"), str) and _is_int(row.get("id"))
+                    and row["id"] >= 0 and _times_ok(row)):
+                problems.append(
+                    f"`review.restored` entry {number} must be `{{file, id, start_ms, end_ms}}` with whole numbers. "
+                    f"{_REBUILD}"
+                )
     if reviewed is not True and not allow_unreviewed:
-        why = "; ".join(str(p) for p in review.get("problems") or []) or "no reason recorded"
+        listed = review_problems if isinstance(review_problems, list) else []
+        why = "; ".join(str(p) for p in listed) or "no reason recorded"
         problems.append(
             f"The pack is marked as not reviewed (built anyway for inspection: {why}). "
             "It may be previewed but not published or installed."

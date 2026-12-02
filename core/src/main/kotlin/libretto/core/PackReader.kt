@@ -8,11 +8,8 @@ import java.io.InputStream
  *
  * The refusals are those of the Python validator, `tools/libretto_tools/pack_validate.py`, check
  * for check, each with a stable code; the shared vectors in `testdata/pack/` hold the two to the
- * same answers. Where that validator is lenient (it does not look at `unread`, `gutenberg_id`,
- * a block's `kind`, a chapter's `title` and `level`, or a file's `state`), this reader is lenient
- * too and the model leaves the value out or null. Beyond it, this reader refuses only what the
- * app cannot represent: an identifier or count above 2^31 - 1 (code `too_large`). It also does not
- * accept a checksum followed by a line break, which Python's `re.match(r"...$")` lets through.
+ * same answers, and docs/formats.md section 5 lists every check. Beyond them, this reader refuses
+ * only what the app cannot represent: an identifier or count above 2^31 - 1 (code `too_large`).
  *
  * Memory: the document is read through a fixed buffer, one table row at a time, into primitive
  * arrays. What stays is the included text and a few numbers per sentence and block; no tree of the
@@ -69,13 +66,6 @@ internal fun JsonValue?.isNumber(): Boolean = this is JsonValue.Num
 internal fun JsonValue?.str(): String? = (this as? JsonValue.Str)?.value
 internal fun JsonValue?.numberValue(): Double? = (this as? JsonValue.Num)?.let { if (it.isInt) it.long.toDouble() else it.double }
 
-/** The value as Python's `==` against an int sees it: an int, a whole float, or a bool (True == 1). */
-internal fun JsonValue?.pyIntKey(): Long? = when (this) {
-    is JsonValue.Num -> if (isInt) long else if (double == Math.floor(double) && !double.isInfinite() && Math.abs(double) < 9.0e18) double.toLong() else null
-    is JsonValue.Bool -> if (value) 1L else 0L
-    else -> null
-}
-
 /** Python's repr of a value, for messages. */
 internal fun repr(v: JsonValue?): String = when (v) {
     null, JsonValue.Null -> "None"
@@ -96,12 +86,18 @@ internal class TextRows {
     val end = LongList()
     val startRepr = ArrayList<String>()
     val endRepr = ArrayList<String>()
-    val refKind = ByteList()     // the block's chapter or the sentence's block: 0 None, 1 an int key, 2 anything else
+    val refKind = ByteList()     // the block's chapter or the sentence's block: 0 None, 1 a whole number, 2 anything else
     val ref = LongList()
     val refRepr = ArrayList<String>()
     val kind = ByteList()        // blocks
-    val title = ArrayList<String?>() // chapters
+    val title = ArrayList<String?>() // chapters; null when missing or not a string
     val level = LongList()       // chapters
+    val firstWord = LongList()   // sentences
+    val lastWord = LongList()    // sentences
+    val titleRepr = ArrayList<String>()
+    val kindRepr = ArrayList<String>()
+    val levelRepr = ArrayList<String>()
+    val wordsRepr = ArrayList<String>()
 
     fun add(row: JsonValue, refName: String) {
         val o = row as? JsonValue.Obj
@@ -113,13 +109,19 @@ internal class TextRows {
         val r = o?.get(refName)
         when {
             r == null || r == JsonValue.Null -> { refKind.add(0); ref.add(0) }
-            r.pyIntKey() != null -> { refKind.add(1); ref.add(r.pyIntKey()!!) }
+            r.intOrNull() != null -> { refKind.add(1); ref.add(r.intOrNull()!!) }
             else -> { refKind.add(2); ref.add(0) }
         }
         refRepr += repr(r)
         kind.add(when (o?.get("kind").str()) { "heading" -> 0; "paragraph" -> 1; "verse" -> 2; "other" -> 3; else -> 4 })
         title += o?.get("title").str()
         level.add(o?.get("level").asInt())
+        firstWord.add(o?.get("first_word").asInt())
+        lastWord.add(o?.get("last_word").asInt())
+        titleRepr += repr(o?.get("title"))
+        kindRepr += repr(o?.get("kind"))
+        levelRepr += repr(o?.get("level"))
+        wordsRepr += repr(o?.get("first_word")) + " and " + repr(o?.get("last_word"))
     }
 
     val size get() = id.size
@@ -135,6 +137,7 @@ internal class TimeRows {
     val startRepr = ArrayList<String>()
     val endRepr = ArrayList<String>()
     val kind = ArrayList<String?>()
+    val kindRepr = ArrayList<String>()
 
     fun add(row: JsonValue, withId: Boolean) {
         val o = row as? JsonValue.Obj
@@ -142,7 +145,7 @@ internal class TimeRows {
         if (withId) { id.add(o?.get("id").asInt()); idRepr += repr(o?.get("id")) }
         start.add(o?.get("start_ms").asInt()); startRepr += repr(o?.get("start_ms"))
         end.add(o?.get("end_ms").asInt()); endRepr += repr(o?.get("end_ms"))
-        if (!withId) kind += o?.get("kind").str()
+        if (!withId) { kind += o?.get("kind").str(); kindRepr += repr(o?.get("kind")) }
     }
 
     val size get() = start.size
@@ -169,6 +172,7 @@ internal class TextSection {
 internal class TimingSection {
     var isDict = false
     var method: JsonValue? = null
+    var configIsObject = false
     var files: ArrayList<TimingEntry>? = null
     var unread: JsonValue? = null
 }
@@ -249,6 +253,7 @@ internal class Document {
             while (r.hasNext()) {
                 when (r.nextName()) {
                     "method" -> s.method = r.readValue()
+                    "config" -> { s.configIsObject = r.peek() == JsonReader.Kind.BEGIN_OBJECT; r.skipValue() }
                     "unread" -> s.unread = r.readValue()
                     "files" -> if (r.peek() == JsonReader.Kind.BEGIN_ARRAY) {
                         val files = ArrayList<TimingEntry>()
@@ -292,6 +297,27 @@ private val HEX40 = Regex("[0-9a-f]{40}")
 private val HEX64 = Regex("[0-9a-f]{64}")
 private const val REBUILD = "Rebuild the pack with `pack build`; do not edit a pack by hand."
 
+// The values formats.md allows; the order is the one the messages list.
+private val FILE_STATES = listOf("matched", "partly_matched", "not_matched", "no_book_text")
+private val SKIP_KINDS = listOf("notice", "closing", "other")
+private val BLOCK_KINDS = listOf("heading", "paragraph", "verse", "other")
+private val VERDICTS = listOf("accepted", "rejected")
+
+/** The code unit of the first surrogate in [s] that is not half of a pair, or null. */
+internal fun loneSurrogate(s: String): Int? {
+    var i = 0
+    while (i < s.length) {
+        val c = s[i]
+        if (Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1])) {
+            i += 2
+            continue
+        }
+        if (Character.isSurrogate(c)) return i
+        i++
+    }
+    return null
+}
+
 /** Sorted, distinct identifiers, for membership in O(log n). */
 private class IdSet(values: LongArray, n: Int) {
     private val sorted: LongArray = values.copyOf(n).also { it.sort() }.let { a ->
@@ -320,8 +346,8 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
     fun run() {
         val top = d.top
         val format = top["format"]
-        // Python's `pack.get("format") != 1`: 1.0 and even true compare equal to 1.
-        if (format.pyIntKey() != 1L) {
+        // The whole number 1: not 1.0, not true.
+        if (format.intOrNull() != 1L) {
             p("format", "Unknown format ${repr(format)}: this validator understands format ${PackReader.FORMAT}. Use a tool that knows this format, or rebuild the pack.")
         }
         val version = top["version"].intOrNull()
@@ -405,6 +431,10 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
                 p("checksum_malformed", "`text.$field` checksum ${repr(v)} is malformed; it must be 64 lower-case hex digits. $REBUILD")
             }
         }
+        val gutenbergId = t.fields["gutenberg_id"]
+        if ((gutenbergId.intOrNull() ?: 0) < 1) {
+            p("gutenberg_id", "`text.gutenberg_id` is ${repr(gutenbergId)}; it must be the book's Project Gutenberg number. $REBUILD")
+        }
         var count = t.fields["sentence_count"].intOrNull()
         if (count == null || count < 0) {
             p("sentence_count", "`text.sentence_count` is ${repr(t.fields["sentence_count"])}; it must be a whole number. $REBUILD")
@@ -430,10 +460,14 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
             return null
         }
         val length = body.length.toLong()
+        val lone = loneSurrogate(body)
+        if (lone != null) {
+            p("included_text_not_unicode", "`text.text` holds a lone surrogate (at code unit $lone), so it is not Unicode text and has no checksum. $REBUILD")
+        }
         val digest = t.fields["included_sha256"]
         if (digest.str()?.let { HEX64.matches(it) } != true) {
             p("included_sha256_malformed", "`text.included_sha256` is ${repr(digest)}; it must be the 64-digit checksum of the included text. $REBUILD")
-        } else {
+        } else if (lone == null) {
             val actual = Checksums.sha256Hex(Checksums.utf8(body))
             if (actual != digest.str()) {
                 p("included_sha256_mismatch", "`text.included_sha256` is ${digest.str()} but the included text has checksum $actual: the text was changed after the pack was built. $REBUILD")
@@ -446,11 +480,25 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
         } else if (end == null || end - start != length) {
             p("text_end", "`text.end` is ${repr(t.fields["end"])}, but the included text starts at $start and is $length code units long, so it must be ${start + length}. $REBUILD")
         }
+        (t.fields["notices"] as? JsonValue.Arr)?.items?.forEachIndexed { number, notice ->
+            if (notice !is JsonValue.Str) p("notice_type", "`text.notices` item $number is ${repr(notice)}; every notice must be a string. $REBUILD")
+        }
         if (missing.isNotEmpty()) return null
 
-        val blocks = rows(t.blocks!!, "blocks", "block", length)
-        val chapters = rows(t.chapters!!, "chapters", "chapter", length)
-        val sentences = rows(t.sentences!!, "sentences", "sentence", length)
+        val blocks = rows(t.blocks!!, "blocks", "block", length) { r, i, id ->
+            if (r.kind[i] >= BLOCK_KINDS.size) p("block_kind", "Block $id: `kind` is ${r.kindRepr[i]}; it must be one of ${BLOCK_KINDS.joinToString(", ")}. $REBUILD")
+        }
+        val chapters = rows(t.chapters!!, "chapters", "chapter", length) { r, i, id ->
+            if (r.title[i] == null) p("chapter_title", "Chapter $id has no `title` string. $REBUILD")
+            if (r.level[i] == NOT_INT || r.level[i] < 1) p("chapter_level", "Chapter $id: `level` is ${r.levelRepr[i]}; it must be a whole number of at least 1. $REBUILD")
+        }
+        val sentences = rows(t.sentences!!, "sentences", "sentence", length) { r, i, id ->
+            val first = r.firstWord[i]
+            val last = r.lastWord[i]
+            if (first == NOT_INT || last == NOT_INT || !(0 <= first && first <= last)) {
+                p("sentence_words", "Sentence $id: `first_word` and `last_word` are ${r.wordsRepr[i]}; they must be the edition's word numbers, whole numbers from 0, the first not after the last. $REBUILD")
+            }
+        }
         val b = t.blocks!!
         for (i in blocks.order) {
             if (b.refKind[i] != 0 && !(b.refKind[i] == 1 && b.ref[i] in chapters.ids)) {
@@ -469,7 +517,7 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
         return sentences.ids
     }
 
-    private fun rows(r: TextRows, field: String, what: String, length: Long): Found {
+    private fun rows(r: TextRows, field: String, what: String, length: Long, checkRow: (TextRows, Int, Long) -> Unit): Found {
         var previous: Long? = null
         val firstAt = HashMap<Long, Int>()
         val lastRow = HashMap<Long, Int>()
@@ -492,6 +540,7 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
             if (a == NOT_INT || b == NOT_INT || !(0 <= a && a <= b && b <= length)) {
                 p("row_outside", "${what.replaceFirstChar { it.uppercase() }} $rid runs from ${r.startRepr[i]} to ${r.endRepr[i]}, outside the included text (0 to $length). $REBUILD")
             }
+            checkRow(r, i, rid)
             if (rid in firstAt) duplicates = true else { firstAt[rid] = i; firstOrder += rid }
             lastRow[rid] = i
             valid[n++] = rid
@@ -522,12 +571,29 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
         else -> "time_outside"
     }
 
+    private fun checkUnread(unread: JsonValue?, count: Long?) {
+        val list = (unread as? JsonValue.Arr)?.items
+        if (list == null) {
+            p("unread", "`timing.unread` is ${repr(unread)}; it must be a list of `[first, last]` sentence pairs. $REBUILD")
+            return
+        }
+        for ((number, pair) in list.withIndex()) {
+            val items = (pair as? JsonValue.Arr)?.items
+            val first = items?.getOrNull(0).intOrNull()
+            val last = items?.getOrNull(1).intOrNull()
+            val ok = items?.size == 2 && first != null && last != null && 0 <= first && first <= last && (count == null || last < count)
+            if (!ok) p("unread", "`timing.unread` entry $number is ${repr(pair)}; it must be a pair `[first, last]` of sentence identifiers of the text, the first not after the last. $REBUILD")
+        }
+    }
+
     private fun checkTiming(timing: TimingSection?, durations: Map<String, Long?>, count: Long?, included: IdSet?) {
         if (timing == null || !timing.isDict) {
             p("timing_missing", "The `timing` section is missing. $REBUILD")
             return
         }
         if (timing.method !is JsonValue.Str) p("method", "`timing.method` is missing. $REBUILD")
+        if (!timing.configIsObject) p("timing_config", "`timing.config` must be an object: the settings the timing was made with. $REBUILD")
+        checkUnread(timing.unread, count)
         val files = timing.files
         if (files == null) {
             p("timing_files_missing", "`timing.files` is missing. $REBUILD")
@@ -546,6 +612,9 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
             seen += name
             if (name !in durations) {
                 p("timing_file_unlisted", "The timing names audio file '$name', which the recording does not list. The timing belongs to another recording or the file list is wrong.")
+            }
+            if (entry.state.str() !in FILE_STATES) {
+                p("file_state", "Timing file '$name': `state` is ${repr(entry.state)}; it must be one of ${FILE_STATES.joinToString(", ")}. $REBUILD")
             }
             val duration = durations[name]
             val sentences = entry.sentences
@@ -604,6 +673,9 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
             }
             for (number in 0 until skips.size) {
                 val where = "In '$name', skip $number"
+                if (skips.isDict[number] == 1 && skips.kind[number] !in SKIP_KINDS) {
+                    p("skip_kind", "$where: `kind` is ${skips.kindRepr[number]}; it must be one of ${SKIP_KINDS.joinToString(", ")}. $REBUILD")
+                }
                 val problem = interval(where, skips, number, duration)
                 if (problem != null) {
                     p(intervalCode(problem), problem)
@@ -643,11 +715,50 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
         val at = review["reviewed_at"]
         if ((checked || (at != null && at != JsonValue.Null)) && at !is JsonValue.Str) p("reviewed_at", "`review.reviewed_at` must be the date and time of the check.")
         val minutes = review["minutes"]
-        if ((checked || (minutes != null && minutes != JsonValue.Null)) && (!minutes.isNumber() || minutes.numberValue()!! < 0)) {
+        if ((checked || (minutes != null && minutes != JsonValue.Null)) && (!minutes.isNumber() || !minutes.numberValue()!!.isFinite() || minutes.numberValue()!! < 0)) {
             p("minutes", "`review.minutes` is ${repr(minutes)}; it must be the minutes spent checking.")
         }
+        val reviewProblems = (review["problems"] as? JsonValue.Arr)?.items
+        if (reviewProblems == null || reviewProblems.any { it !is JsonValue.Str }) {
+            p("review_problems", "`review.problems` must be a list of sentences (empty when there is none). $REBUILD")
+        }
+        val verdict = review["verdict"]
+        if (verdict != JsonValue.Null && verdict.str() !in VERDICTS) {
+            p("verdict", "`review.verdict` is ${if (verdict == null) "missing" else repr(verdict)}; it must be \"accepted\", \"rejected\" or null. $REBUILD")
+        }
+        val record = review["record_sha256"]
+        if (record != JsonValue.Null && record.str()?.let { HEX64.matches(it) } != true) {
+            p("record_sha256", "`review.record_sha256` is ${if (record == null) "missing" else repr(record)}; it must be the 64-digit checksum of the review record, or null. $REBUILD")
+        }
+        fun times(o: JsonValue.Obj): Boolean {
+            val a = o["start_ms"].intOrNull()
+            val b = o["end_ms"].intOrNull()
+            return a != null && b != null && 0 <= a && a <= b
+        }
+        val refused = (review["refused_skips"] as? JsonValue.Arr)?.items
+        if (refused == null) {
+            p("refused_skips", "`review.refused_skips` must be a list of the skips the person refused. $REBUILD")
+        } else {
+            refused.forEachIndexed { number, row ->
+                val o = row as? JsonValue.Obj
+                if (o == null || o["file"] !is JsonValue.Str || !times(o) || o["kind"].str() !in SKIP_KINDS) {
+                    p("refused_skips", "`review.refused_skips` entry $number must be `{file, start_ms, end_ms, kind}` with whole-number times. $REBUILD")
+                }
+            }
+        }
+        val restored = (review["restored"] as? JsonValue.Arr)?.items
+        if (restored == null) {
+            p("restored", "`review.restored` must be a list of the sentences the check restored. $REBUILD")
+        } else {
+            restored.forEachIndexed { number, row ->
+                val o = row as? JsonValue.Obj
+                if (o == null || o["file"] !is JsonValue.Str || (o["id"].intOrNull() ?: -1) < 0 || !times(o)) {
+                    p("restored", "`review.restored` entry $number must be `{file, id, start_ms, end_ms}` with whole numbers. $REBUILD")
+                }
+            }
+        }
         if (!checked && !allowUnreviewed) {
-            val why = ((review["problems"] as? JsonValue.Arr)?.items ?: emptyList()).joinToString("; ") { it.str() ?: repr(it) }.ifEmpty { "no reason recorded" }
+            val why = (reviewProblems ?: emptyList()).joinToString("; ") { it.str() ?: repr(it) }.ifEmpty { "no reason recorded" }
             p("not_reviewed", "The pack is marked as not reviewed (built anyway for inspection: $why). It may be previewed but not published or installed.")
         }
     }
@@ -708,7 +819,7 @@ internal class Builder(private val d: Document) {
             sourceSha256 = f["source_sha256"].str()!!,
             importer = f["importer"].str()!!,
             textSha256 = f["text_sha256"].str()!!,
-            gutenbergId = f["gutenberg_id"].intOrNull(),
+            gutenbergId = f["gutenberg_id"].intOrNull()!!,
             sentenceCount = f["sentence_count"].intOrNull()!!.toInt(),
             included = included,
         )
@@ -727,8 +838,7 @@ internal class Builder(private val d: Document) {
             Array(b.size) { kinds[b.kind[it]] },
         )
         val chapters = (0 until c.size).map {
-            val level = c.level[it]
-            Chapter(c.id[it].toInt(), c.title[it], c.start[it].toInt(), c.end[it].toInt(), if (level == NOT_INT || level > Int.MAX_VALUE || level < Int.MIN_VALUE) null else level.toInt())
+            Chapter(c.id[it].toInt(), c.title[it]!!, c.start[it].toInt(), c.end[it].toInt(), minOf(c.level[it], Int.MAX_VALUE.toLong()).toInt())
         }
         val sentences = Sentences(ints(s.id, s.size), ints(s.start, s.size), ints(s.end, s.size), ints(s.ref, s.size))
         val notices = (t.fields["notices"] as JsonValue.Arr).items.map { it.str() ?: repr(it) }
@@ -743,17 +853,16 @@ internal class Builder(private val d: Document) {
             val s = e.sentences!!
             val k = e.skips!!
             FileTiming(
-                e.name.str()!!, e.state.str(),
+                e.name.str()!!, e.state.str()!!,
                 TimedSentences(ints(s.id, s.size), s.start.a.copyOf(s.size), s.end.a.copyOf(s.size)),
-                (0 until k.size).map { Skip(k.start[it], k.end[it], k.kind[it]) },
+                (0 until k.size).map { Skip(k.start[it], k.end[it], k.kind[it]!!) },
             )
         }
-        val unread = (t.unread as? JsonValue.Arr)?.items?.mapNotNull { pair ->
-            val items = (pair as? JsonValue.Arr)?.items
-            val a = items?.getOrNull(0).intOrNull()
-            val b = items?.getOrNull(1).intOrNull()
-            if (items?.size == 2 && a != null && b != null && a in 0..b && b <= Int.MAX_VALUE) a.toInt()..b.toInt() else null
-        } ?: emptyList()
+        // Validated: pairs of whole numbers below sentence_count, which fits an Int.
+        val unread = (t.unread as JsonValue.Arr).items.map { pair ->
+            val items = (pair as JsonValue.Arr).items
+            items[0].intOrNull()!!.toInt()..items[1].intOrNull()!!.toInt()
+        }
         return Timing(t.method.str()!!, files, unread)
     }
 

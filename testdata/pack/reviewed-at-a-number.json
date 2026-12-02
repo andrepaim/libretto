@@ -288,6 +288,17 @@
   "checklist": "1",
   "reviewed_at": 20261201,
   "minutes": 3.5,
-  "problems": []
+  "problems": [],
+  "verdict": "accepted",
+  "record_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "refused_skips": [
+   {
+    "file": "a.mp3",
+    "start_ms": 55000,
+    "end_ms": 60000,
+    "kind": "closing"
+   }
+  ],
+  "restored": []
  }
 }

@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 from . import paths
-from .pack_validate import FORMAT, validate_pack
+from .pack_validate import FORMAT, PackJsonError, loads_pack, validate_pack
 from .text16 import length16, slice16
 
 __all__ = ["PackError", "build_pack", "build_from_review", "record_checksum", "included_text", "validate_pack",
@@ -322,6 +322,12 @@ def build_pack(
             ),
             "minutes": minutes,
             "problems": review_problems,
+            # With no review record these say so; build_from_review gives the record's own.
+            "verdict": None,
+            "record_sha256": None,
+            "refused_skips": [],
+            "restored": [{"file": r.get("file"), "id": r.get("id"), "start_ms": r.get("start_ms"),
+                          "end_ms": r.get("end_ms")} for r in restored],
             **(review_extra or {}),
         },
     }
@@ -472,11 +478,11 @@ def _build(args) -> int:
 def _validate(args) -> int:
     path = Path(args.file)
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = loads_pack(path.read_bytes())
     except FileNotFoundError:
         print(f"{path}: no such file.")
         return 1
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+    except PackJsonError as error:
         print(f"{path}: not valid JSON ({error}). The file is damaged or not a prepared edition.")
         return 1
     problems = validate_pack(value, allow_unreviewed=args.allow_unreviewed)

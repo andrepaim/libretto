@@ -574,3 +574,16 @@ def test_cli_validate_reports_unreadable_json(data, capsys):
     path.write_text("{not json")
     assert pack.main(["validate", str(path)]) == 1
     assert "JSON" in capsys.readouterr().out
+
+
+def test_cli_validate_refuses_nan_as_the_app_does(data, good, capsys):
+    path = data / "nan.json"
+    path.write_text(json.dumps(good).replace('"minutes": 4.5', '"minutes": NaN'))
+    assert "NaN" in path.read_text()
+    assert pack.main(["validate", str(path)]) == 1
+    assert "not valid JSON" in capsys.readouterr().out
+
+
+def test_a_pack_built_without_a_record_says_so_in_its_review(good):
+    review = good["review"]
+    assert (review["verdict"], review["record_sha256"], review["refused_skips"], review["restored"]) == (None, None, [], [])

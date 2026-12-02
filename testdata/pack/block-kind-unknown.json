@@ -1,5 +1,5 @@
 {
- "format": 1.0,
+ "format": 1,
  "version": 1,
  "tool": {
   "name": "libretto_tools.pack",
@@ -61,7 +61,7 @@
    },
    {
     "id": 6,
-    "kind": "paragraph",
+    "kind": "chapter",
     "start": 337,
     "end": 672,
     "chapter": 0
@@ -288,6 +288,17 @@
   "checklist": "1",
   "reviewed_at": "2026-12-01T12:00:00+00:00",
   "minutes": 3.5,
-  "problems": []
+  "problems": [],
+  "verdict": "accepted",
+  "record_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "refused_skips": [
+   {
+    "file": "a.mp3",
+    "start_ms": 55000,
+    "end_ms": 60000,
+    "kind": "closing"
+   }
+  ],
+  "restored": []
  }
 }

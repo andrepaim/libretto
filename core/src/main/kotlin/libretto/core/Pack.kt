@@ -41,8 +41,7 @@ class PackText internal constructor(
     val sourceSha256: String,
     val importer: String,
     val textSha256: String,
-    /** Not checked by the validator (formats.md lists it; pack_validate.py does not look at it). */
-    val gutenbergId: Long?,
+    val gutenbergId: Long,
     /** The number of sentences of the whole edition. */
     val sentenceCount: Int,
     /** The part of the text the recording covers, or null when the pack does not carry it. */
@@ -51,7 +50,7 @@ class PackText internal constructor(
     val edition: EditionVersion get() = EditionVersion(textSha256, importer)
 }
 
-enum class BlockKind { HEADING, PARAGRAPH, VERSE, OTHER, UNKNOWN }
+enum class BlockKind { HEADING, PARAGRAPH, VERSE, OTHER }
 
 /**
  * The part of the edition's text the pack carries. Offsets count UTF-16 code units from the
@@ -122,24 +121,20 @@ class Sentences internal constructor(
     fun block(i: Int) = blockIds[i]
 }
 
-/** [title] and [level] are not checked by the validator, so they may be missing (null). */
-data class Chapter(val id: Int, val title: String?, val start: Int, val end: Int, val level: Int?)
+data class Chapter(val id: Int, val title: String, val start: Int, val end: Int, val level: Int)
 
 class Timing internal constructor(
     val method: String,
     /** One entry per audio file the timing names, in the timing's order. */
     val files: List<FileTiming>,
-    /**
-     * Stretches `[first, last]` of sentences no audio was paired with. The validator does not
-     * check this field; entries that are not two whole numbers in order are left out here.
-     */
+    /** Stretches `[first, last]` of sentences no audio was paired with. */
     val unread: List<IntRange>,
 )
 
 class FileTiming internal constructor(
     val name: String,
-    /** Copied from the timing file; not checked by the validator. */
-    val state: String?,
+    /** Copied from the timing file: "matched", "partly_matched", "not_matched" or "no_book_text". */
+    val state: String,
     /** In time order, not overlapping. */
     val sentences: TimedSentences,
     /** Checked skips, in the order the pack gives them. */
@@ -158,7 +153,7 @@ class TimedSentences internal constructor(
 }
 
 /** A checked skip: audio a person listened to and confirmed, `[startMs, endMs)`. */
-data class Skip(val startMs: Long, val endMs: Long, val kind: String?)
+data class Skip(val startMs: Long, val endMs: Long, val kind: String)
 
 data class Review(
     val reviewed: Boolean,

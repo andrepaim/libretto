@@ -81,7 +81,7 @@ object World {
         return Pack(
             1, 1, Tool("test", "1"),
             PackRecording(recording, "ia-$recording", files.mapIndexed { i, f -> PackAudioFile(i, f.name, 1000, f.sha1, f.durationMs, null) }),
-            PackText("u", "a".repeat(64), edition.version.importer, edition.version.textSha256, null, inc.sentences.size, inc),
+            PackText("u", "a".repeat(64), edition.version.importer, edition.version.textSha256, 1L, inc.sentences.size, inc),
             Timing("C", files.map { f ->
                 FileTiming(f.name, "matched", TimedSentences(
                     f.sentences.map { it.first }.toIntArray(), f.sentences.map { it.second }.toLongArray(), f.sentences.map { it.third }.toLongArray(),

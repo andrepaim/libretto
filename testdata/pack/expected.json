@@ -11,13 +11,21 @@
   "allow_unreviewed": false,
   "problems": []
  },
- "valid-format-float": {
+ "valid-restored-listed": {
   "allow_unreviewed": false,
   "problems": []
  },
- "valid-unread-not-checked": {
+ "format-float": {
   "allow_unreviewed": false,
-  "problems": []
+  "problems": [
+   "format"
+  ]
+ },
+ "format-true": {
+  "allow_unreviewed": false,
+  "problems": [
+   "format"
+  ]
  },
  "not-json": {
   "allow_unreviewed": false,
@@ -196,7 +204,8 @@
    "sentence_count_low",
    "sentence_unknown",
    "sentence_unknown",
-   "sentence_unknown"
+   "sentence_unknown",
+   "unread"
   ]
  },
  "included-not-boolean": {
@@ -433,6 +442,258 @@
   "allow_unreviewed": false,
   "problems": [
    "not_reviewed"
+  ]
+ },
+ "sha1-line-break": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sha1_malformed"
+  ]
+ },
+ "text-sha256-line-break": {
+  "allow_unreviewed": false,
+  "problems": [
+   "checksum_malformed"
+  ]
+ },
+ "included-sha256-line-break": {
+  "allow_unreviewed": false,
+  "problems": [
+   "included_sha256_malformed"
+  ]
+ },
+ "included-text-lone-surrogate": {
+  "allow_unreviewed": false,
+  "problems": [
+   "included_text_not_unicode"
+  ]
+ },
+ "minutes-nan": {
+  "allow_unreviewed": false,
+  "problems": [
+   "not_json"
+  ]
+ },
+ "minutes-infinity": {
+  "allow_unreviewed": false,
+  "problems": [
+   "not_json"
+  ]
+ },
+ "minutes-too-large": {
+  "allow_unreviewed": false,
+  "problems": [
+   "minutes"
+  ]
+ },
+ "block-chapter-float": {
+  "allow_unreviewed": false,
+  "problems": [
+   "block_chapter"
+  ]
+ },
+ "sentence-block-float": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_block"
+  ]
+ },
+ "gutenberg-id-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "gutenberg_id"
+  ]
+ },
+ "gutenberg-id-string": {
+  "allow_unreviewed": false,
+  "problems": [
+   "gutenberg_id"
+  ]
+ },
+ "timing-config-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "timing_config"
+  ]
+ },
+ "timing-config-string": {
+  "allow_unreviewed": false,
+  "problems": [
+   "timing_config"
+  ]
+ },
+ "unread-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "unread"
+  ]
+ },
+ "unread-not-a-list": {
+  "allow_unreviewed": false,
+  "problems": [
+   "unread"
+  ]
+ },
+ "unread-pair-reversed": {
+  "allow_unreviewed": false,
+  "problems": [
+   "unread"
+  ]
+ },
+ "unread-beyond-the-text": {
+  "allow_unreviewed": false,
+  "problems": [
+   "unread"
+  ]
+ },
+ "unread-pair-of-three": {
+  "allow_unreviewed": false,
+  "problems": [
+   "unread"
+  ]
+ },
+ "file-state-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "file_state"
+  ]
+ },
+ "file-state-unknown": {
+  "allow_unreviewed": false,
+  "problems": [
+   "file_state"
+  ]
+ },
+ "skip-kind-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "skip_kind"
+  ]
+ },
+ "skip-kind-unknown": {
+  "allow_unreviewed": false,
+  "problems": [
+   "skip_kind"
+  ]
+ },
+ "block-kind-unknown": {
+  "allow_unreviewed": false,
+  "problems": [
+   "block_kind"
+  ]
+ },
+ "block-kind-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "block_kind"
+  ]
+ },
+ "chapter-title-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "chapter_title"
+  ]
+ },
+ "chapter-title-null": {
+  "allow_unreviewed": false,
+  "problems": [
+   "chapter_title"
+  ]
+ },
+ "chapter-level-string": {
+  "allow_unreviewed": false,
+  "problems": [
+   "chapter_level"
+  ]
+ },
+ "chapter-level-zero": {
+  "allow_unreviewed": false,
+  "problems": [
+   "chapter_level"
+  ]
+ },
+ "sentence-first-word-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_words"
+  ]
+ },
+ "sentence-words-reversed": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_words"
+  ]
+ },
+ "sentence-last-word-float": {
+  "allow_unreviewed": false,
+  "problems": [
+   "sentence_words"
+  ]
+ },
+ "notice-not-a-string": {
+  "allow_unreviewed": false,
+  "problems": [
+   "notice_type"
+  ]
+ },
+ "review-problems-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "review_problems"
+  ]
+ },
+ "review-problems-not-sentences": {
+  "allow_unreviewed": false,
+  "problems": [
+   "review_problems"
+  ]
+ },
+ "verdict-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "verdict"
+  ]
+ },
+ "verdict-unknown": {
+  "allow_unreviewed": false,
+  "problems": [
+   "verdict"
+  ]
+ },
+ "record-sha256-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "record_sha256"
+  ]
+ },
+ "record-sha256-malformed": {
+  "allow_unreviewed": false,
+  "problems": [
+   "record_sha256"
+  ]
+ },
+ "refused-skips-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "refused_skips"
+  ]
+ },
+ "refused-skip-without-file": {
+  "allow_unreviewed": false,
+  "problems": [
+   "refused_skips"
+  ]
+ },
+ "restored-missing": {
+  "allow_unreviewed": false,
+  "problems": [
+   "restored"
+  ]
+ },
+ "restored-id-string": {
+  "allow_unreviewed": false,
+  "problems": [
+   "restored"
   ]
  }
 }

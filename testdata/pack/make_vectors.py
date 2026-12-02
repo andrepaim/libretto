@@ -132,8 +132,11 @@ def make_timing(edition: dict) -> dict:
 def base() -> dict:
     edition = make_edition()
     confirmed = [(name, a, b) for name, (_, skips, _) in TIMING_FILES.items() for a, b, _ in skips]
+    refused = [{"file": name, "start_ms": a, "end_ms": b, "kind": k}
+               for name, (_, _, skips) in TIMING_FILES.items() for a, b, k in skips]
+    record = {"verdict": "accepted", "record_sha256": "d" * 64, "refused_skips": refused}
     pack = build_pack(edition, RECORDING, make_timing(edition), reviewed=True, checklist="1", minutes=3.5,
-                      confirmed_skips=confirmed, reviewed_at="2026-12-01T12:00:00+00:00")
+                      confirmed_skips=confirmed, reviewed_at="2026-12-01T12:00:00+00:00", review_extra=record)
     pack["tool"]["version"] = "0.1.0"
     return pack
 
@@ -178,13 +181,16 @@ def vectors():
             del t[key]
         t["included"] = False
 
-    @v("valid-format-float", [])
+    @v("valid-restored-listed", [])
     def _(p):
-        p["format"] = 1.0  # Python's 1.0 == 1
+        p["review"]["restored"] = [{"file": "a.mp3", "id": 7, "start_ms": 30_000, "end_ms": 32_000}]
 
-    @v("valid-unread-not-checked", [])
-    def _(p):
-        p["timing"]["unread"] = "anything"  # the Python validator does not look at `unread`
+    # Python's 1.0 == 1 and True == 1 once let these through.
+    @v("format-float", ["format"])
+    def _(p): p["format"] = 1.0
+
+    @v("format-true", ["format"])
+    def _(p): p["format"] = True
 
     @v("not-json", ["not_json"])
     def _(p): return "truncated"
@@ -267,7 +273,8 @@ def vectors():
     @v("sentence-count-string", ["sentence_count"])
     def _(p): p["text"]["sentence_count"] = "14"
 
-    @v("sentence-count-too-low", ["sentence_count_low"] * 3 + ["sentence_unknown"] * 3)
+    # The unread stretch [13, 13] then lies beyond the text too.
+    @v("sentence-count-too-low", ["sentence_count_low"] * 3 + ["sentence_unknown"] * 3 + ["unread"])
     def _(p): p["text"]["sentence_count"] = 10
 
     @v("included-not-boolean", ["included_flag"])
@@ -394,12 +401,149 @@ def vectors():
     @v("not-reviewed", ["not_reviewed"])
     def _(p): p["review"].update(reviewed=False, problems=["The check rejected this recording."])
 
+    # --- where the two validators once differed (2 December 2026) ---------------------------
+
+    # A checksum followed by a line break: Python's re.match("^...$") let it through.
+    @v("sha1-line-break", ["sha1_malformed"])
+    def _(p): rec(p, "a.mp3")["sha1"] += "\n"
+
+    @v("text-sha256-line-break", ["checksum_malformed"])
+    def _(p): p["text"]["text_sha256"] += "\n"
+
+    @v("included-sha256-line-break", ["included_sha256_malformed"])
+    def _(p): p["text"]["included_sha256"] += "\n"
+
+    # A lone surrogate is not Unicode text: Python raised on it, Kotlin saw a changed text.
+    @v("included-text-lone-surrogate", ["included_text_not_unicode"])
+    def _(p): return ("replace", "Alice was beginning", "\\ud800lice was beginning")
+
+    # NaN and Infinity are not JSON; Python's json module reads them unless told not to.
+    @v("minutes-nan", ["not_json"])
+    def _(p): return ("replace", '"minutes": 3.5', '"minutes": NaN')
+
+    @v("minutes-infinity", ["not_json"])
+    def _(p): return ("replace", '"minutes": 3.5', '"minutes": Infinity')
+
+    # 1e400 is JSON, but no number of minutes: both read it as infinity.
+    @v("minutes-too-large", ["minutes"])
+    def _(p): return ("replace", '"minutes": 3.5', '"minutes": 1e400')
+
+    # Python's dict lookup found 0.0 and True among whole-number identifiers.
+    @v("block-chapter-float", ["block_chapter"])
+    def _(p): next(b for b in p["text"]["blocks"] if b["id"] == 5)["chapter"] = 0.0
+
+    @v("sentence-block-float", ["sentence_block"])
+    def _(p): sentence(p, 5)["block"] = 5.0
+
+    # Fields formats.md lists that neither validator looked at.
+    @v("gutenberg-id-missing", ["gutenberg_id"])
+    def _(p): del p["text"]["gutenberg_id"]
+
+    @v("gutenberg-id-string", ["gutenberg_id"])
+    def _(p): p["text"]["gutenberg_id"] = "11"
+
+    @v("timing-config-missing", ["timing_config"])
+    def _(p): del p["timing"]["config"]
+
+    @v("timing-config-string", ["timing_config"])
+    def _(p): p["timing"]["config"] = "fixture"
+
+    @v("unread-missing", ["unread"])
+    def _(p): del p["timing"]["unread"]
+
+    @v("unread-not-a-list", ["unread"])
+    def _(p): p["timing"]["unread"] = "anything"
+
+    @v("unread-pair-reversed", ["unread"])
+    def _(p): p["timing"]["unread"][1] = [7, 6]
+
+    @v("unread-beyond-the-text", ["unread"])
+    def _(p): p["timing"]["unread"][2] = [13, 14]
+
+    @v("unread-pair-of-three", ["unread"])
+    def _(p): p["timing"]["unread"][0] = [0, 1, 3]
+
+    @v("file-state-missing", ["file_state"])
+    def _(p): del files(p)["a.mp3"]["state"]
+
+    @v("file-state-unknown", ["file_state"])
+    def _(p): files(p)["b.mp3"]["state"] = "done"
+
+    @v("skip-kind-missing", ["skip_kind"])
+    def _(p): del files(p)["a.mp3"]["skips"][0]["kind"]
+
+    @v("skip-kind-unknown", ["skip_kind"])
+    def _(p): files(p)["notice.mp3"]["skips"][0]["kind"] = "intro"
+
+    @v("block-kind-unknown", ["block_kind"])
+    def _(p): next(b for b in p["text"]["blocks"] if b["id"] == 6)["kind"] = "chapter"
+
+    @v("block-kind-missing", ["block_kind"])
+    def _(p): del next(b for b in p["text"]["blocks"] if b["id"] == 6)["kind"]
+
+    @v("chapter-title-missing", ["chapter_title"])
+    def _(p): del p["text"]["chapters"][0]["title"]
+
+    @v("chapter-title-null", ["chapter_title"])
+    def _(p): p["text"]["chapters"][1]["title"] = None
+
+    @v("chapter-level-string", ["chapter_level"])
+    def _(p): p["text"]["chapters"][0]["level"] = "1"
+
+    @v("chapter-level-zero", ["chapter_level"])
+    def _(p): p["text"]["chapters"][1]["level"] = 0
+
+    @v("sentence-first-word-missing", ["sentence_words"])
+    def _(p): del sentence(p, 9)["first_word"]
+
+    @v("sentence-words-reversed", ["sentence_words"])
+    def _(p): sentence(p, 9).update(first_word=3, last_word=2)
+
+    @v("sentence-last-word-float", ["sentence_words"])
+    def _(p): sentence(p, 10)["last_word"] = 0.5
+
+    @v("notice-not-a-string", ["notice_type"])
+    def _(p): p["text"]["notices"].append(5)
+
+    @v("review-problems-missing", ["review_problems"])
+    def _(p): del p["review"]["problems"]
+
+    @v("review-problems-not-sentences", ["review_problems"])
+    def _(p): p["review"]["problems"] = [1]
+
+    @v("verdict-missing", ["verdict"])
+    def _(p): del p["review"]["verdict"]
+
+    @v("verdict-unknown", ["verdict"])
+    def _(p): p["review"]["verdict"] = "maybe"
+
+    @v("record-sha256-missing", ["record_sha256"])
+    def _(p): del p["review"]["record_sha256"]
+
+    @v("record-sha256-malformed", ["record_sha256"])
+    def _(p): p["review"]["record_sha256"] = "D" * 64
+
+    @v("refused-skips-missing", ["refused_skips"])
+    def _(p): del p["review"]["refused_skips"]
+
+    @v("refused-skip-without-file", ["refused_skips"])
+    def _(p): del p["review"]["refused_skips"][0]["file"]
+
+    @v("restored-missing", ["restored"])
+    def _(p): del p["review"]["restored"]
+
+    @v("restored-id-string", ["restored"])
+    def _(p): p["review"]["restored"] = [{"file": "a.mp3", "id": "7", "start_ms": 30_000, "end_ms": 32_000}]
+
     return out
 
 
 def main() -> None:
     expected = {}
     good = base()
+    # Vectors no longer made are removed, so the folder holds exactly what expected.json lists.
+    for old in HERE.glob("*.json"):
+        old.unlink()
     for name, allow, codes, change in vectors():
         p = copy.deepcopy(good)
         result = change(p)
@@ -409,6 +553,12 @@ def main() -> None:
             path.write_text(body[: len(body) // 2], encoding="utf-8")
         elif result == "array":
             path.write_text(json.dumps([p], ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        elif isinstance(result, tuple):
+            # A change JSON itself cannot express, made in the written text: once, and it must apply.
+            _, old, new = result
+            body = json.dumps(p, ensure_ascii=False, indent=1) + "\n"
+            assert body.count(old) == 1, (name, old)
+            path.write_text(body.replace(old, new), encoding="utf-8")
         else:
             path.write_text(json.dumps(p, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         expected[name] = {"allow_unreviewed": allow, "problems": sorted(codes)}

@@ -107,29 +107,23 @@ class PackReaderTest {
     }
 
     @Test
-    fun whereThePythonValidatorSlipsThisOneDoesNot() {
+    fun aLoneSurrogateIsNotTextAndAPairIs() {
         val valid = Fixtures.packFile("valid").readText()
-        // Python's re.match("^[0-9a-f]{40}$") accepts a line break after the digits.
-        val newline = PackReader.read(valid.replace("\"${"1".repeat(40)}\"", "\"${"1".repeat(40)}\\n\"")) as PackResult.Refused
-        assertEquals(listOf("sha1_malformed"), newline.problems.map { it.code })
-        // Python raises on a lone surrogate (it cannot encode it to UTF-8); here it is a changed text.
         val surrogate = PackReader.read(valid.replaceFirst("Alice was", "\\ud800lice was")) as PackResult.Refused
-        assertEquals(listOf("included_sha256_mismatch"), surrogate.problems.map { it.code })
+        assertEquals(listOf("included_text_not_unicode"), surrogate.problems.map { it.code })
+        assertEquals(null, loneSurrogate("a𝔄b"))
+        assertEquals(1, loneSurrogate("a\uDD04\uD835"))
+        assertEquals(2, loneSurrogate("ab\uD835"))
     }
 
     @Test
-    fun whereThePythonValidatorIsLenientThisOneIsToo() {
-        // Python's 1 == True: the format check passes, as it does there.
-        assertTrue(PackReader.read(Fixtures.packFile("valid").readText().replace("\"format\": 1", "\"format\": true")) is PackResult.Valid)
-        // Fields the Python validator does not look at are not refused; the model leaves them out.
-        val text = Fixtures.packFile("valid").readText()
-            .replace("\"gutenberg_id\": 11", "\"gutenberg_id\": \"x\"")
-            .replace("\"title\": \"CHAPTER I. Down the Rabbit-Hole\"", "\"title\": null")
-            .replace("\"kind\": \"heading\"", "\"kind\": 5")
-        val p = (PackReader.read(text) as PackResult.Valid).pack
-        assertNull(p.text.gutenbergId)
-        assertNull(p.text.included!!.chapters[0].title)
-        assertEquals(BlockKind.UNKNOWN, p.text.included!!.blocks.kind(0))
+    fun theFieldsFormatsListsAreInTheModel() {
+        val p = Fixtures.validPack()
+        assertEquals(11L, p.text.gutenbergId)
+        assertEquals("CHAPTER I. Down the Rabbit-Hole", p.text.included!!.chapters[0].title)
+        assertEquals(1, p.text.included!!.chapters[0].level)
+        assertEquals(BlockKind.HEADING, p.text.included!!.blocks.kind(0))
+        assertEquals(listOf("matched", "matched", "no_book_text"), p.timing.files.map { it.state })
     }
 
     /** A made-up pack of [n] sentences in one file, produced as it is read, never held whole. */
@@ -143,11 +137,12 @@ class PackReaderTest {
             yield("\"timing\":{\"method\":\"C\",\"config\":{},\"unread\":[],\"files\":[{\"name\":\"a.mp3\",\"state\":\"matched\",\"skips\":[],\"sentences\":[")
             for (i in 0 until n) yield((if (i > 0) "," else "") + "{\"id\":$i,\"start_ms\":${i * 3000L},\"end_ms\":${i * 3000L + 2500}}")
             yield("]}]},")
-            yield("\"review\":{\"reviewed\":true,\"checklist\":\"1\",\"reviewed_at\":\"x\",\"minutes\":1},")
+            yield("\"review\":{\"reviewed\":true,\"checklist\":\"1\",\"reviewed_at\":\"x\",\"minutes\":1,\"problems\":[],")
+            yield("\"verdict\":\"accepted\",\"record_sha256\":null,\"refused_skips\":[],\"restored\":[]},")
             val body = StringBuilder()
             for (i in 0 until n) { if (i > 0) body.append(' '); body.append(sentenceText) }
             val sha = Checksums.sha256Hex(body.toString().toByteArray())
-            yield("\"text\":{\"source_url\":\"u\",\"importer\":\"0.3.0\",\"source_sha256\":\"${"b".repeat(64)}\",\"text_sha256\":\"${"c".repeat(64)}\",")
+            yield("\"text\":{\"source_url\":\"u\",\"importer\":\"0.3.0\",\"source_sha256\":\"${"b".repeat(64)}\",\"text_sha256\":\"${"c".repeat(64)}\",\"gutenberg_id\":11,")
             yield("\"sentence_count\":$n,\"included\":true,\"start\":0,\"end\":${body.length},\"included_sha256\":\"$sha\",\"notices\":[],")
             yield("\"text\":\"$body\",\"chapters\":[],\"blocks\":[{\"id\":0,\"kind\":\"paragraph\",\"start\":0,\"end\":${body.length},\"chapter\":null}],\"sentences\":[")
             for (i in 0 until n) {
