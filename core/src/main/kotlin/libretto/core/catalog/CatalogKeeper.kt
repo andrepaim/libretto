@@ -4,6 +4,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.security.MessageDigest
 
 sealed class TakeInResult {
     /** The catalog was checked, kept and switched to; [catalog] is open. */
@@ -102,15 +103,86 @@ class CatalogKeeper(val dir: File) {
             if (result is CatalogReadResult.Refused) return TakeInResult.Refused(result.problems)
             val header = (result as CatalogReadResult.Read).header
             CatalogChoice.whyNot(installed, header.identity)?.let { incoming.delete(); return TakeInResult.Unchanged(it) }
-            val name = "catalog-${header.catalogDate}-${header.copySha256.take(12)}-${header.selection.value}-${System.currentTimeMillis()}$SUFFIX"
-            val kept = File(dir, name)
-            if (!incoming.renameTo(kept)) { incoming.delete(); return TakeInResult.Failed("Cannot name the new catalog $kept") }
-            val catalog = try {
-                CompactCatalog.open(kept)
-            } catch (e: IOException) {
-                kept.delete()
-                return TakeInResult.Failed("The new catalog does not read back: ${e.message}")
+            return keep(incoming, header)
+        } catch (e: IOException) {
+            incoming.delete()
+            return TakeInResult.Failed("The catalog could not be taken in: ${e.message}")
+        }
+    }
+
+    /**
+     * Takes in a store made beforehand ([BundledStore]): [manifest] is read first, and a store
+     * already in use, older, or of a smaller selection is skipped without calling [store]. Otherwise
+     * the store is copied beside the one in use and kept only if its size and SHA-256 are the
+     * manifest's and it opens with the manifest's header; then it is switched to as [takeIn] does.
+     * A store of another version, or one that does not match its manifest, is refused.
+     */
+    fun takeInStore(manifest: () -> InputStream, store: () -> InputStream): TakeInResult = synchronized(lock) {
+        if (!dir.isDirectory && !dir.mkdirs()) return TakeInResult.Failed("Cannot create $dir")
+        clean()
+        val installed = open()?.use { it.header.identity }
+        val m = try {
+            manifest().use { BundledStore.readManifest(it) }
+        } catch (e: IOException) {
+            return TakeInResult.Failed("The store's manifest could not be read: ${e.message}")
+        } ?: return refused("not_store", "The file is not the manifest of a catalog store.")
+        if (m.storeVersion != CompactCatalog.VERSION) {
+            return refused("format", "The store is of version ${m.storeVersion}; this app reads version ${CompactCatalog.VERSION}.")
+        }
+        CatalogChoice.whyNot(installed, m.header.identity)?.let { return TakeInResult.Unchanged(it) }
+        val incoming = File(dir, "incoming-${System.nanoTime()}$SUFFIX")
+        try {
+            val sha = MessageDigest.getInstance("SHA-256")
+            var count = 0L
+            store().use { input ->
+                FileOutputStream(incoming).use { out ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        count += n
+                        if (count > m.bytes) break
+                        sha.update(buf, 0, n)
+                        out.write(buf, 0, n)
+                    }
+                    out.fd.sync()
+                }
             }
+            if (count != m.bytes || BundledStore.hex(sha.digest()) != m.sha256) {
+                incoming.delete()
+                return refused("damaged", "The store is not the one its manifest describes: it is damaged.")
+            }
+            val header = try {
+                CompactCatalog.open(incoming).header
+            } catch (e: IOException) {
+                incoming.delete()
+                return refused("damaged", "The store does not read: ${e.message}")
+            }
+            if (header != m.header) {
+                incoming.delete()
+                return refused("damaged", "The store holds another catalog than its manifest names.")
+            }
+            return keep(incoming, header)
+        } catch (e: IOException) {
+            incoming.delete()
+            return TakeInResult.Failed("The store could not be taken in: ${e.message}")
+        }
+    }
+
+    private fun refused(code: String, message: String) = TakeInResult.Refused(listOf(CatalogProblem(code, message)))
+
+    /** Names [incoming], checked and holding [header], as a kept catalog, opens it and switches to it. */
+    private fun keep(incoming: File, header: CatalogHeader): TakeInResult {
+        val name = "catalog-${header.catalogDate}-${header.copySha256.take(12)}-${header.selection.value}-${System.currentTimeMillis()}$SUFFIX"
+        val kept = File(dir, name)
+        if (!incoming.renameTo(kept)) { incoming.delete(); return TakeInResult.Failed("Cannot name the new catalog $kept") }
+        val catalog = try {
+            CompactCatalog.open(kept)
+        } catch (e: IOException) {
+            kept.delete()
+            return TakeInResult.Failed("The new catalog does not read back: ${e.message}")
+        }
+        try {
             val next = File(dir, "$CURRENT.tmp")
             FileOutputStream(next).use { out ->
                 out.write(name.toByteArray(Charsets.UTF_8))
@@ -120,12 +192,12 @@ class CatalogKeeper(val dir: File) {
                 next.delete(); kept.delete()
                 return TakeInResult.Failed("Cannot switch to the new catalog")
             }
-            clean()
-            return TakeInResult.Taken(catalog)
         } catch (e: IOException) {
-            incoming.delete()
-            return TakeInResult.Failed("The catalog could not be taken in: ${e.message}")
+            kept.delete()
+            return TakeInResult.Failed("Cannot switch to the new catalog: ${e.message}")
         }
+        clean()
+        return TakeInResult.Taken(catalog)
     }
 
     /** Removes everything in the folder but `current` and the file it names. */

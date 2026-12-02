@@ -1,5 +1,7 @@
 package libretto.core.catalog
 
+import libretto.core.JsonReader
+import libretto.core.JsonValue
 import libretto.core.JsonWriter
 
 /** A recording written back as the catalog's JSON (docs/formats.md section 15), for a store that keeps it so. */
@@ -84,5 +86,22 @@ object CatalogJson {
         w.name("left_out").beginObject().name("no_audio").value(h.leftOutNoAudio).name("rights").value(h.leftOutRights).endObject()
         w.name("recordings").value(h.recordings)
         return w.endObject().toString()
+    }
+
+    /** A header [header] wrote, read back; a [RuntimeException] when it is not one. */
+    internal fun readHeader(json: String): CatalogHeader = readHeader(JsonReader.fromString(json).readValue() as JsonValue.Obj)
+
+    internal fun readHeader(o: JsonValue.Obj): CatalogHeader {
+        fun s(name: String, from: JsonValue.Obj = o) = (from[name] as JsonValue.Str).value
+        fun i(name: String, from: JsonValue.Obj = o) = (from[name] as JsonValue.Num).long.toInt()
+        val tool = o["tool"] as JsonValue.Obj
+        val rights = o["rights"] as JsonValue.Obj
+        val left = o["left_out"] as JsonValue.Obj
+        return CatalogHeader(
+            CatalogShape.entries.first { it.kind == s("kind") }, s("catalog_date"), s("copy_sha256"), s("downloads_read_at"),
+            s("name", tool), s("version", tool), Selection.entries.first { it.value == s("selection") },
+            RightsRule(s("rule", rights), (rights["term_years"] as? JsonValue.Num)?.long?.toInt(), (rights["year"] as? JsonValue.Num)?.long?.toInt()),
+            i("no_audio", left), i("rights", left), i("recordings"),
+        )
     }
 }
