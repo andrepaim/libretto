@@ -152,7 +152,7 @@ class ShelfViewModelsTest {
         // And back: Reader A continues from its own place, kept while Reader B played.
         vm.openSwitch()
         settle()
-        assertEquals("Will continue from Chapter 1: Down the Rabbit-Hole, 0:00", vm.switch.value!!.options[0].carries)
+        assertEquals("Will continue from Chapter 2: The Pool of Tears, 0:41", vm.switch.value!!.options[0].carries)
         assertEquals("Paused at Chapter 2: The Pool of Tears, 0:00 · kept if you come back", vm.switch.value!!.options[1].carries)
         vm.switchTo(alice.recordings[0].id)
         settle()

@@ -59,6 +59,7 @@ class FakeCatalog(
             genres = GENRES.filter { g -> WORKS.any { g in it.genres } },
             readAlong = WORKS.any { w -> w.recordings.any { it.offers.readAlong } },
             transcripts = WORKS.any { w -> w.recordings.any { it.offers.transcript } },
+            texts = WORKS.any { w -> w.recordings.any { it.offers.text } },
         ),
     ).asStateFlow()
 

@@ -99,6 +99,8 @@ data class FilterChoices(
     val readAlong: Boolean = false,
     /** Some recording has a transcript: the switch "Has a transcript" is offered. None has in Phase 4. */
     val transcripts: Boolean = false,
+    /** Some recording has a text to read by eye ("Text available", from Phase 5). */
+    val texts: Boolean = false,
 )
 
 /** A work as a search result and a shelf tile show it. */

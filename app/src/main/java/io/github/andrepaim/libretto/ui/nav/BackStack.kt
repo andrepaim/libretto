@@ -1,11 +1,19 @@
 package io.github.andrepaim.libretto.ui.nav
 
-/** The four screens of this build. Phase 2 has no catalog, search or companion. */
-enum class Screen { Home, Book, Player, Reader }
+/**
+ * The screens. Home, Search and My books are the tabs of the bottom bar; the others open over
+ * them. Book is the build's own book; Work is a work of the catalog.
+ */
+enum class Screen {
+    Home, Book, Player, Reader, Search, MyBooks, Work;
+
+    val isTab: Boolean get() = this == Home || this == Search || this == MyBooks
+}
 
 /**
  * Where the person is and how Back unwinds. Home is always the root; opening a screen that is
- * already in the stack returns to it instead of stacking a second copy.
+ * already in the stack returns to it instead of stacking a second copy. A tab replaces what was
+ * over Home, so Back from Search or My books returns Home.
  */
 class BackStack private constructor(initial: List<Screen>) {
     constructor() : this(listOf(Screen.Home))
@@ -15,6 +23,9 @@ class BackStack private constructor(initial: List<Screen>) {
     val entries: List<Screen> get() = stack.toList()
     val current: Screen get() = stack.last()
 
+    /** The tab the screens on top were opened from. */
+    val tab: Screen get() = stack.lastOrNull { it.isTab } ?: Screen.Home
+
     fun open(screen: Screen) {
         val at = stack.indexOf(screen)
         if (at >= 0) {
@@ -22,6 +33,12 @@ class BackStack private constructor(initial: List<Screen>) {
         } else {
             stack += screen
         }
+    }
+
+    /** The bottom bar: [screen] alone over Home (or Home itself). */
+    fun tab(screen: Screen) {
+        while (stack.size > 1) stack.removeAt(stack.lastIndex)
+        if (screen != Screen.Home) stack += screen
     }
 
     /** False at Home: the system then handles Back, which leaves the app. */

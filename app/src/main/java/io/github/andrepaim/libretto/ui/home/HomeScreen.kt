@@ -14,6 +14,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import io.github.andrepaim.libretto.library.ShelfKind
+import io.github.andrepaim.libretto.ui.shelves.HomeLibrary
+import io.github.andrepaim.libretto.ui.shelves.OpenedContinueCard
+import io.github.andrepaim.libretto.ui.shelves.OpenedMiniPlayer
+import io.github.andrepaim.libretto.ui.shelves.catalogShelf
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -63,14 +70,20 @@ fun HomeScreen(
     onTogglePlay: () -> Unit,
     onDismissTrouble: () -> Unit = {},
     onPause: () -> Unit = onTogglePlay,
+    /** The catalog's shelves, the library's recording open in the player, and the bottom bar; none in a one-book build. */
+    library: HomeLibrary? = null,
+    list: LazyListState = rememberLazyListState(),
 ) {
     val c = Libretto.colors
     val ask = rememberNotificationAsk()
+    val opened = library?.opened
     Column(Modifier.fillMaxSize().background(c.bg).testTag("home")) {
         TopBar(title = null, navigation = {
             Text(stringResource(R.string.app_name), style = ReadingType.wordmark, modifier = Modifier.padding(start = 12.dp))
         })
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
+            // A recording of the library opened after the build's book: Continue is that one (one place to resume).
+            if (opened != null) item { OpenedContinueCard(opened, library) }
             when (state) {
                 HomeUiState.Loading -> Unit
                 HomeUiState.NoBook -> item {
@@ -82,17 +95,29 @@ fun HomeScreen(
                 is HomeUiState.Ready -> {
                     // A stored place that could not be read is said once, plainly.
                     state.trouble?.let { trouble -> item { TroubleCard(trouble, onDismissTrouble) } }
-                    if (state.resume != null) {
+                    if (state.resume != null && opened == null) {
                         item { ContinueCard(state.book, state.readBy, state.resume, state.buttons, onOpenBook, { ask(onResume) }, onRead, onPause) }
                     }
-                    item { Shelf(state.book, onOpenBook) }
+                    if (library == null || library.shelves.none { it.kind == ShelfKind.READ_ALONG_READY }) item { Shelf(state.book, onOpenBook) }
+                }
+            }
+            if (library != null) {
+                val book = (state as? HomeUiState.Ready)?.book
+                for (shelf in library.shelves) {
+                    // The build's own book leads the read-along shelf.
+                    val leading: (@Composable () -> Unit)? = if (shelf.kind == ShelfKind.READ_ALONG_READY && book != null) ({ BookTile(book, onOpenBook) }) else null
+                    catalogShelf(shelf, library, leading)
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
         val mini = (state as? HomeUiState.Ready)?.mini
-        if (mini != null) MiniPlayerBar((state as HomeUiState.Ready).book, mini, onOpenPlayer, onTogglePlay)
-        else Spacer(Modifier.navigationBarsPadding())
+        when {
+            opened != null -> OpenedMiniPlayer(opened, library.onOpenPlayer, library.onToggleOpened)
+            mini != null -> MiniPlayerBar((state as HomeUiState.Ready).book, mini, onOpenPlayer, onTogglePlay, navigationBars = library == null)
+            library == null -> Spacer(Modifier.navigationBarsPadding())
+        }
+        library?.bottomBar?.invoke()
     }
 }
 
@@ -167,17 +192,25 @@ private fun TroubleCard(trouble: PlaceTrouble, onDismiss: () -> Unit) {
 
 @Composable
 private fun Shelf(book: BookCard, onOpenBook: () -> Unit) {
-    val c = Libretto.colors
     Column {
         Text(
             stringResource(if (book.readAlongReady) R.string.shelf_read_along_ready else R.string.shelf_your_book),
             style = SectionHeading,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp).padding(vertical = 13.dp),
         )
+        Box(Modifier.padding(horizontal = 16.dp)) { BookTile(book, onOpenBook) }
+    }
+}
+
+/** The build's book as a tile of 104 dp, or as a row at the largest text. */
+@Composable
+private fun BookTile(book: BookCard, onOpenBook: () -> Unit) {
+    val c = Libretto.colors
+    Column {
         if (Libretto.largeText) {
             // At the largest text a 104 dp tile cannot hold a word of the title; the book becomes a row.
             Row(
-                Modifier.padding(horizontal = 16.dp).fillMaxWidth().clickable(role = Role.Button, onClick = onOpenBook).testTag("shelf-book"),
+                Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenBook).testTag("shelf-book"),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Small)
@@ -189,7 +222,7 @@ private fun Shelf(book: BookCard, onOpenBook: () -> Unit) {
             return@Column
         }
         Column(
-            Modifier.padding(horizontal = 16.dp).width(CoverSize.Shelf.width).clickable(role = Role.Button, onClick = onOpenBook).testTag("shelf-book"),
+            Modifier.width(CoverSize.Shelf.width).clickable(role = Role.Button, onClick = onOpenBook).testTag("shelf-book"),
         ) {
             Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Shelf, ready = book.readAlongReady)
             Text(book.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
@@ -202,10 +235,10 @@ private fun Shelf(book: BookCard, onOpenBook: () -> Unit) {
 }
 
 @Composable
-private fun MiniPlayerBar(book: BookCard, mini: MiniPlayer, onOpenPlayer: () -> Unit, onTogglePlay: () -> Unit) {
+fun MiniPlayerBar(book: BookCard, mini: MiniPlayer, onOpenPlayer: () -> Unit, onTogglePlay: () -> Unit, navigationBars: Boolean = true) {
     val c = Libretto.colors
     Box(
-        Modifier.navigationBarsPadding().padding(start = 8.dp, end = 8.dp, bottom = 8.dp).fillMaxWidth()
+        Modifier.then(if (navigationBars) Modifier.navigationBarsPadding() else Modifier).padding(start = 8.dp, end = 8.dp, bottom = 8.dp).fillMaxWidth()
             .clip(RoundedCornerShape(16.dp)).background(c.s3).testTag("mini-player"),
     ) {
         Box(Modifier.fillMaxWidth(mini.progress.coerceIn(0f, 1f)).height(2.dp).background(c.accent))

@@ -112,6 +112,16 @@ class SearchViewModel(private val catalog: Catalog) : ViewModel() {
         s.copy(filters = next)
     }
 
+    fun clearFilters() = input.update { it.copy(filters = Filters()) }
+
+    /** What the screen calls. */
+    val actions: SearchActions by lazy {
+        SearchActions(
+            onText = ::setText, onClear = ::clear, onChip = ::toggle, onOpenSheet = ::openSheet, onPending = ::setPending,
+            onApply = ::applySheet, onCloseSheet = ::closeSheet, onClearFilters = ::clearFilters, onRefresh = ::refreshCatalog,
+        )
+    }
+
     fun openSheet() {
         input.update { it.copy(sheet = FilterSheet(it.filters, null)) }
         count()
