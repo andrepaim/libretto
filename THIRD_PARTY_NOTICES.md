@@ -15,6 +15,10 @@ The Android app ships this file and `LICENSE` in its assets (`assets/licenses/`)
 | `app/src/main/res/drawable/ic_launcher_background.xml` | `app/src/main/res/drawable/ic_launcher_background.xml` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: the same radial ink plate, with the stops of `design/icon.svg` |
 | `app/src/main/res/font/*.ttf` | `app/src/main/res/font/*.ttf` | `8b204f715d3d175b49089420c0f31e17b79effee` | Copied unchanged. The fonts themselves are under the SIL Open Font License, below |
 | `.github/workflows/ci.yml` | `.github/workflows/ci.yml` | `8b204f715d3d175b49089420c0f31e17b79effee` | Rebuilt small: the same pinned actions and the JDK and SDK set-up |
+| `app/src/main/java/io/github/andrepaim/libretto/download/FileTransfer.kt` | `app/src/main/java/dev/distillpod/android/data/ResumableDownloader.kt` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: the resumable transfer with If-Range and its checks on a 206 answer; the SHA-1 computed while writing, the pack's check, kept validators and the back-off are new |
+| `app/src/main/java/io/github/andrepaim/libretto/download/SystemNetwork.kt` | `app/src/main/java/dev/distillpod/android/work/DownloadNetwork.kt` | `8b204f715d3d175b49089420c0f31e17b79effee` | Copied: the default-network callback that tells a blocked network from a missing one |
+| `app/src/main/java/io/github/andrepaim/libretto/download/DownloadWorker.kt` | `app/src/main/java/dev/distillpod/android/work/AppJobs.kt` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: unique WorkManager work, the dataSync foreground notification with its Pause action, the refused foreground start tolerated |
+| `app/src/main/java/io/github/andrepaim/libretto/download/LibrettoHttp.kt` | `app/src/main/java/dev/distillpod/android/DistillPodApplication.kt` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: the User-Agent interceptor on an OkHttp client |
 
 ## Fonts
 
@@ -24,6 +28,7 @@ The Android app ships this file and `LICENSE` in its assets (`assets/licenses/`)
 
 - **AndroidX and Jetpack Compose** (Activity, Lifecycle, Compose UI, Foundation and Material 3): Apache License 2.0, from their upstream Maven publications.
 - **Kotlin standard library and Kotlin coroutines**: Apache License 2.0, upstream JetBrains distributions.
+- **OkHttp** and **Okio** (Square): Apache License 2.0, for downloading the audio. **AndroidX WorkManager**: Apache License 2.0, for running the download in the background. **MockWebServer** (tests only, does not ship): Apache License 2.0.
 - **JUnit 4** (tests only): Eclipse Public License 1.0. **org.json** (JVM tests only; Android provides it at run time): the JSON License as published by JSON-java. Neither ships in the app.
 
 ## Design
