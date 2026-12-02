@@ -84,7 +84,7 @@ class MyBooksViewModel(private val library: Library) : ViewModel() {
         fun row(e: ShelfEntry) = ShelfRow(
             entry = e,
             placeLines = LibraryWords.placeLines(e),
-            audioLine = LibraryWords.audioLine(e.audio, e.bytesOnPhone),
+            audioLine = LibraryWords.audioLine(e),
             progress = if (e.finished) 1f else if (e.recording.durationMs > 0) e.bookPositionMs.toFloat() / e.recording.durationMs else 0f,
             actions = actionsFor(e).filter { it != RecordingAction.REMOVE },
         )

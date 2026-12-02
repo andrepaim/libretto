@@ -102,6 +102,14 @@ class RecordingLibrary(
     /** Called just before [id]'s audio is deleted, when it is open, so that nothing plays a file that is going. */
     var stopPlayback: (String) -> Unit = {}
 
+    /**
+     * The recordings on the shelf the catalog in use no longer lists (docs/formats.md section 15,
+     * "Recordings that disappear"), set by the container as the catalog changes. They stay on the
+     * shelf with their places and what is downloaded, and play that; their parts' addresses are
+     * withheld, so nothing of them streams or downloads, until a catalog lists them again.
+     */
+    val unlisted = MutableStateFlow<Set<String>>(emptySet())
+
     init {
         scope.launch {
             val build = bundled()
@@ -168,6 +176,7 @@ class RecordingLibrary(
             } else {
                 val installed = (bookOf(entry) as? BookState.Ready)?.installed
                 when {
+                    id in unlisted.value -> RecordingSource.of(entry.recording.copy(prepared = installed != null).withoutAddresses(), installed?.pack)
                     installed != null && installed.list != null -> RecordingSource.of(installed)
                     else -> RecordingSource.of(entry.recording.copy(prepared = installed != null), installed?.pack)
                 }

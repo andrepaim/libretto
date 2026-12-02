@@ -121,6 +121,23 @@ class SavingPlayer(
     }
 
     /**
+     * P32 on the open recording: the person chose part [file] (counted from 0) to start at. The
+     * rules' place, the start of that part, is stored, and the player moves there; Play then plays
+     * from it.
+     */
+    fun chooseSection(file: Int) {
+        val book = books.rulesBook.value
+        val s = inner.state.value
+        if (book == null || !s.loaded) return inner.seekTo(file, 0)
+        val out = PositionRules.chooseSection(positions.position.value ?: Position(), book, file, clock())
+        store(out.position)
+        val target = (out.play as? PlayCommand.PlayFrom)?.place ?: return
+        _notice.value = null
+        ruled = target
+        inner.seekTo(target.file, target.ms)
+    }
+
+    /**
      * Another recording is about to be opened (the library asks): the place of the one open now is
      * taken from where the player is and stored, as at a pause, and the player pauses. A save point
      * of this recording that arrives after the switch is not stored over another recording's place

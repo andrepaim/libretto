@@ -107,7 +107,7 @@ class FakeLibrary(
     }
 
     /** Opens it, in name only: nothing plays a made-up recording. Its place is where it starts. */
-    override fun open(recording: RecordingSummary, work: WorkSummary, start: StartAt) {
+    override fun open(recording: RecordingSummary, work: WorkSummary, start: StartAt, play: Boolean) {
         add(recording, work)
         change(recording.id) { e ->
             val place = when (start) {

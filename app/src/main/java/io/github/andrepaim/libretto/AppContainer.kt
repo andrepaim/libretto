@@ -50,6 +50,8 @@ import io.github.andrepaim.libretto.playback.StreamWiring
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +60,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeoutOrNull
 import libretto.core.AudioPlace
 import libretto.core.PositionRules
 import libretto.core.SetBy
@@ -179,6 +183,27 @@ class DefaultAppContainer(
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
     val started = CompletableDeferred<AudioPlace?>()
 
+    /** The id of the recording the player was last given, once it has it. */
+    private val inPlayer = MutableStateFlow<String?>(null)
+    private val containerScope = scope
+    private var pending: Job? = null
+
+    /**
+     * After the library opened recording [id]: once the player has it, move to the start of [part]
+     * (counted from 1; a part chosen for the recording already open, P32) and play it ([play]: the
+     * work page's Play and Resume, through the rules). Given up after [AFTER_OPEN_WAIT_MS], or when
+     * another recording is opened meanwhile.
+     */
+    fun afterOpen(id: String, part: Int?, play: Boolean) {
+        pending?.cancel()
+        pending = containerScope.launch {
+            withTimeoutOrNull(AFTER_OPEN_WAIT_MS) { inPlayer.first { it == id } } ?: return@launch
+            if (recordings.open.value != id) return@launch
+            if (part != null) saving.chooseSection(part - 1)
+            if (play) saving.play()
+        }
+    }
+
     init {
         saving = SavingPlayer(player, openPlace, openBook, scope, settings, clock)
         this.player = saving
@@ -199,6 +224,19 @@ class DefaultAppContainer(
                 recordings.played(id, set.at)
             }
         }
+        // The recordings on the shelf the catalog no longer lists: their addresses are withheld
+        // (docs/formats.md section 15). The build's own recording is described by the build, not
+        // the catalog, and is never withheld.
+        scope.launch {
+            val own = recordings.bundledInfo()?.id
+            combine(
+                recordings.shelf.map { s -> s.map { it.recording.id } }.distinctUntilChanged(),
+                this@DefaultAppContainer.catalog.state.map { it.source to it.recordings }.distinctUntilChanged(),
+                ::Pair,
+            ).collectLatest { (ids, _) ->
+                recordings.unlisted.value = ids.filter { it != own && !this@DefaultAppContainer.catalog.listed(it) }.toSet()
+            }
+        }
         scope.launch {
             player.issue.collect { issue ->
                 if (issue == PlaybackIssue.RecordingEnded) recordings.opened.value?.id?.let { recordings.setFinished(it, true) }
@@ -208,6 +246,7 @@ class DefaultAppContainer(
 
     /** Wires the open recording [o] to the screens and the player, until another is opened. */
     private suspend fun wire(o: OpenRecording?, player: AudiobookPlayer) {
+        inPlayer.value = null
         openBook.attach(o, o?.book ?: recordings.openBook.value)
         openPlace.attach(o?.positions)
         if (o == null) {
@@ -240,7 +279,11 @@ class DefaultAppContainer(
         // Streaming (playback/StreamRule): each part not on the phone streams or waits, as the network and the person allow.
         val given = MutableStateFlow<Recording?>(null)
         if (installed != null) CoroutineScope(currentCoroutineContext()).launch { StreamWiring.downloadWhileStreaming(player.state, given, downloads.state) { openBook.startDownload() } }
-        combine(downloads.onPhone, StreamWiring.conditions(downloads), ::Pair).collect { (onPhone, streaming) ->
+        val withheld = recordings.unlisted.map { o.id in it }.distinctUntilChanged()
+        combine(downloads.onPhone, StreamWiring.conditions(downloads), withheld) { onPhone, conditions, unlisted ->
+            // A recording no longer listed does not stream: its parts wait for a download that cannot come.
+            onPhone to conditions.takeUnless { unlisted }
+        }.collect { (onPhone, streaming) ->
             val recording = if (installed != null) Recording.of(installed, onPhone, downloads::pathOf, streaming)
             else Recording.of(info.librivoxId, info.title, info.author, info.files, null, locate = { i, _ -> downloads.pathOf(i)?.let(::File) }, streaming = streaming)
             given.value = recording
@@ -251,6 +294,7 @@ class DefaultAppContainer(
             if (before == null) {
                 player.load(recording, start)
                 started.complete(start)
+                inPlayer.value = o.id
             } else {
                 player.update(recording)
                 if (installed != null && (now - before).isNotEmpty()) saving.partsLinked(now - before, installed.rules(onPhone))
@@ -261,6 +305,9 @@ class DefaultAppContainer(
 
     companion object {
         const val SETTINGS_FILE = "settings.properties"
+
+        /** How long Play waits for the player to have the recording just opened. */
+        const val AFTER_OPEN_WAIT_MS = 60_000L
 
         /** A library of the one recording of [source]: the shelf in memory, every place in [positions], the download [downloads]. */
         fun single(source: BookSource, scope: CoroutineScope, positions: PositionStore, downloads: Downloads, clock: () -> Long): RecordingLibrary =
@@ -275,7 +322,7 @@ class DefaultAppContainer(
             )
 
         /** The screens' shelf over the container's [recordings] and [catalog]: the app's ([ShelfLibrary]). */
-        val SHELF: (DefaultAppContainer, CoroutineScope) -> Library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog) }
+        val SHELF: (DefaultAppContainer, CoroutineScope) -> Library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog, afterOpen = c::afterOpen) }
 
         /** fake/'s made-up catalog with the build's own prepared recording in it, until the catalog on the phone is joined. */
         val CATALOG_WITH_BUNDLED: (DefaultAppContainer, CoroutineScope) -> Catalog = { c, s -> FakeCatalog(s, bundled = { c.recordings.bundledInfo() }) }
@@ -295,7 +342,7 @@ class DefaultAppContainer(
                 ai = { ChatGptGateway(chatGpt.session, aiSettings) },
                 companion = AppCompanion.factory(File(app.filesDir, AppCompanion.DIR), Dispatchers.IO, report = { Log.w("Libretto", it) }),
                 catalog = CATALOG_WITH_BUNDLED,
-                library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog, freeBytes = { app.filesDir.usableSpace }) },
+                library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog, freeBytes = { app.filesDir.usableSpace }, afterOpen = c::afterOpen) },
             )
         }
     }

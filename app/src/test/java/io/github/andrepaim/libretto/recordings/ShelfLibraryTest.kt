@@ -124,6 +124,37 @@ class ShelfLibraryTest {
         assertEquals(r.partCount, a.shelfStore.shelf.value[r.id]!!.recording.parts.size)
     }
 
+    @Test fun playOnTheWorkPageOpensTheRecordingAndStartsPlayingIt() = test.run {
+        val a = app()
+        val work = a.work("w-white-nights")
+        val r = work.recordings[0]
+        a.library.open(r, work.summary, play = true)
+        advanceUntilIdle()
+        assertEquals(r.id, a.player.recording!!.id)
+        assertTrue("it plays", a.player.state.value.isPlaying)
+        // Play on the recording already open plays it too.
+        a.container.player.pause()
+        advanceUntilIdle()
+        a.library.open(r, work.summary, play = true)
+        advanceUntilIdle()
+        assertTrue(a.player.state.value.isPlaying)
+    }
+
+    @Test fun aPartChosenForTheRecordingAlreadyOpenIsWhereItPlaysFromP32() = test.run {
+        val a = app()
+        val work = a.work("w-white-nights")
+        val r = work.recordings[0]
+        a.library.open(r, work.summary)
+        advanceUntilIdle()
+        assertEquals(0, a.player.state.value.fileIndex)
+        a.library.open(r, work.summary, StartAt.Part(3), play = true)
+        advanceUntilIdle()
+        assertEquals(2, a.player.state.value.fileIndex)
+        assertEquals(0L, a.player.state.value.positionMs)
+        assertTrue(a.player.state.value.isPlaying)
+        assertEquals(AudioPlace(r.id, 2, "", 0), a.container.positions.position.value!!.audio)
+    }
+
     @Test fun downloadPauseAndDeleteActOnTheRecordingsOwnDownload() = test.run {
         val a = app()
         val work = a.work("w-white-nights")

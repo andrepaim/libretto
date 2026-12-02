@@ -69,6 +69,13 @@ data class ShelfEntry(
     val finished: Boolean = false,
     /** When it was last played or opened (wall clock), 0 never; the shelf is ordered by it. */
     val lastOpenedAt: Long = 0,
+    /**
+     * False when the catalog no longer lists it (docs/formats.md section 15): it stays here, plays
+     * what is downloaded, and neither streams nor downloads.
+     */
+    val listed: Boolean = true,
+    /** A part not on the phone can stream: it is listed and every part's address is known. */
+    val canStream: Boolean = true,
 ) {
     val started: Boolean get() = listening != null || reading != null
     val inProgress: Boolean get() = started && !finished
@@ -118,11 +125,13 @@ interface Library {
     fun deleteAudio(recordingId: String)
 
     /**
-     * Opens [recording] in the player, paused, at its own stored place, or at [start]: the one
-     * recording the player has. Puts it on the shelf if it is not there. When the recording open
-     * before is another recording of the same [work], this is switching recordings
-     * (position-rules.md P31 to P35): the place is worked out from the one open before. The screen
-     * then shows the player.
+     * Opens [recording] in the player, at its own stored place, or at [start]: the one recording
+     * the player has. Puts it on the shelf if it is not there. When the recording open before is
+     * another recording of the same [work], this is switching recordings (position-rules.md P31 to
+     * P35): the place is worked out from the one open before. A part chosen for the recording
+     * already open moves it there (P32). It waits paused unless [play] (the work page's Play and
+     * Resume), which plays it through the rules once the player has it. The screen then shows the
+     * player.
      */
-    fun open(recording: RecordingSummary, work: WorkSummary, start: StartAt = StartAt.Resume)
+    fun open(recording: RecordingSummary, work: WorkSummary, start: StartAt = StartAt.Resume, play: Boolean = false)
 }
