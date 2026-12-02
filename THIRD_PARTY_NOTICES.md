@@ -15,6 +15,7 @@ The Android app ships this file and `LICENSE` in its assets (`assets/licenses/`)
 | `app/src/main/res/drawable/ic_launcher_background.xml` | `app/src/main/res/drawable/ic_launcher_background.xml` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: the same radial ink plate, with the stops of `design/icon.svg` |
 | `app/src/main/res/font/*.ttf` | `app/src/main/res/font/*.ttf` | `8b204f715d3d175b49089420c0f31e17b79effee` | Copied unchanged. The fonts themselves are under the SIL Open Font License, below |
 | `.github/workflows/ci.yml` | `.github/workflows/ci.yml` | `8b204f715d3d175b49089420c0f31e17b79effee` | Rebuilt small: the same pinned actions and the JDK and SDK set-up |
+| `app/src/main/java/io/github/andrepaim/libretto/playback/` (`SleepTimer.kt`, `SaveCadence.kt`, `NoticeSkips.kt`, `PlaybackService.kt`, `PlaybackDirector.kt`) | `core/.../SleepTimer.kt`, `app/.../playback/ProgressPersistence.kt`, `core/.../ReviewedAdSkipping.kt`, `app/.../PlaybackService.kt`, `app/.../playback/SleepTimerController.kt` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: the sleep timer's countdown and fade, the 10-second save cadence, sparing a skip the person sought into, the player's audio focus, unplug and wake settings; end of chapter, linked files and the book playlist are new |
 
 ## Fonts
 
@@ -23,6 +24,7 @@ The Android app ships this file and `LICENSE` in its assets (`assets/licenses/`)
 ## Libraries
 
 - **AndroidX and Jetpack Compose** (Activity, Lifecycle, Compose UI, Foundation and Material 3): Apache License 2.0, from their upstream Maven publications.
+- **AndroidX Media3** (ExoPlayer and Session, 1.5.1) and **Guava**, which it brings: Apache License 2.0, from their upstream Maven publications.
 - **Kotlin standard library and Kotlin coroutines**: Apache License 2.0, upstream JetBrains distributions.
 - **JUnit 4** (tests only): Eclipse Public License 1.0. **org.json** (JVM tests only; Android provides it at run time): the JSON License as published by JSON-java. Neither ships in the app.
 

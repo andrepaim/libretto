@@ -1,0 +1,47 @@
+package io.github.andrepaim.libretto.playback
+
+import androidx.annotation.OptIn
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+
+/**
+ * The player the media session exposes. Every command from outside the service (the app's
+ * controller, the notification, the lock screen, a headset, Bluetooth) passes through here, so a
+ * seek is known to be the person's (P20), seeking back and forward crosses file boundaries, a
+ * chosen part has its opening notice skipped, and the speed stays between 0.5× and 3× with pitch kept.
+ */
+@OptIn(UnstableApi::class)
+internal class SessionPlayer(private val exo: ExoPlayer, private val director: PlaybackDirector) : ForwardingPlayer(exo) {
+    override fun play() {
+        if (director.readyToPlay()) super.play()
+    }
+
+    override fun seekTo(positionMs: Long) = director.personSeek(FilePoint(currentMediaItemIndex, positionMs))
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) = director.personSeek(FilePoint(mediaItemIndex, positionMs))
+    override fun seekBack() = director.seekBy(-SEEK_BACK_MS)
+    override fun seekForward() = director.seekBy(SEEK_FORWARD_MS)
+
+    override fun seekToDefaultPosition() = director.chooseFile(currentMediaItemIndex)
+    override fun seekToDefaultPosition(mediaItemIndex: Int) = director.chooseFile(mediaItemIndex)
+
+    override fun seekToNextMediaItem() {
+        if (hasNextMediaItem()) director.chooseFile(nextMediaItemIndex)
+    }
+
+    override fun seekToPreviousMediaItem() {
+        if (hasPreviousMediaItem()) director.chooseFile(previousMediaItemIndex)
+    }
+
+    override fun seekToNext() = seekToNextMediaItem()
+
+    /** As Media3's: back to the start of the part, or to the previous part within its first seconds. */
+    override fun seekToPrevious() {
+        if (hasPreviousMediaItem() && currentPosition <= maxSeekToPreviousPosition) director.chooseFile(previousMediaItemIndex)
+        else director.chooseFile(currentMediaItemIndex)
+    }
+
+    override fun setPlaybackSpeed(speed: Float) = director.setSpeed(speed)
+    override fun setPlaybackParameters(playbackParameters: PlaybackParameters) = director.setSpeed(playbackParameters.speed)
+}
