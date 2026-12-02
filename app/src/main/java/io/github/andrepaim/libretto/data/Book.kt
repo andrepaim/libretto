@@ -56,6 +56,9 @@ enum class ReadAlong {
 
     /** A pack built for inspection only. The app refuses to install one (core's `not_reviewed`); kept for the label. */
     NOT_CHECKED,
+
+    /** No prepared edition for this recording: it plays as audio only, with no text and no companion. */
+    AUDIO_ONLY,
 }
 
 sealed interface BookState {

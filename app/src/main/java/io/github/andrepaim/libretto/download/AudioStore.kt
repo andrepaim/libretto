@@ -2,7 +2,6 @@ package io.github.andrepaim.libretto.download
 
 import libretto.core.Checksums
 import libretto.core.FileFit
-import libretto.core.Fit
 import libretto.core.LocalFile
 import libretto.core.Pack
 import java.io.File
@@ -26,10 +25,15 @@ sealed interface OnPhone {
 }
 
 /**
- * The recording's audio in app-private storage: `root/<librivoxId>/`, one file per part named
+ * Each recording's audio in app-private storage: `root/<librivoxId>/`, one file per part named
  * `NNN-<name>`, with `.part` and `.part.meta` beside a file still downloading, and [RECORD]
  * remembering each finished file's checksum, size and modification time, so that a 15 MB file is
  * not read again at every start. A file whose size or time differs from the record is read again.
+ *
+ * A finished file is checked against its [DownloadTarget] ([TargetFile.check]): the pack's size and
+ * checksum for a prepared recording, what the catalog knows for an audio-only one, and, where the
+ * catalog knows no checksum, the one recorded when the file was downloaded. The layout is the
+ * same as alpha 2's, so the audio it downloaded is found where it is.
  *
  * Not safe for two writers at once; [AudioDownloads] runs one download at a time.
  */
@@ -39,89 +43,121 @@ class AudioStore(
 ) {
     private data class Record(val sha1: String, val size: Long, val modified: Long)
 
-    fun dir(pack: Pack): File = File(root, safe(pack.recording.librivoxId))
+    fun dir(recording: String): File = File(root, safe(recording))
+    fun dir(target: DownloadTarget): File = dir(target.recording)
+    fun dir(pack: Pack): File = dir(pack.recording.librivoxId)
 
     /** The name a part is stored under: its index first, so two parts never share a name. */
     fun fileName(index: Int, name: String): String = index.toString().padStart(3, '0') + "-" + safe(name)
 
-    fun file(pack: Pack, index: Int): File = File(dir(pack), fileName(index, pack.recording.files[index].name))
-    fun partial(pack: Pack, index: Int): File = File(dir(pack), fileName(index, pack.recording.files[index].name) + ".part")
-    fun partialMeta(pack: Pack, index: Int): File = File(dir(pack), fileName(index, pack.recording.files[index].name) + ".part.meta")
-    fun recordFile(pack: Pack): File = File(dir(pack), RECORD)
+    fun file(t: DownloadTarget, index: Int): File = File(dir(t), fileName(index, t.files[index].name))
+    fun partial(t: DownloadTarget, index: Int): File = File(dir(t), fileName(index, t.files[index].name) + ".part")
+    fun partialMeta(t: DownloadTarget, index: Int): File = File(dir(t), fileName(index, t.files[index].name) + ".part.meta")
+    fun recordFile(t: DownloadTarget): File = File(dir(t), RECORD)
+
+    fun file(pack: Pack, index: Int): File = file(DownloadTarget.layout(pack), index)
+    fun partial(pack: Pack, index: Int): File = partial(DownloadTarget.layout(pack), index)
+    fun partialMeta(pack: Pack, index: Int): File = partialMeta(DownloadTarget.layout(pack), index)
 
     /** Makes the folder; throws [IOException] when it cannot be made or written. */
-    fun prepare(pack: Pack) {
-        val dir = dir(pack)
+    fun prepare(t: DownloadTarget) {
+        val dir = dir(t)
         dir.mkdirs()
         if (!dir.isDirectory || !dir.canWrite()) throw IOException("the folder for the audio cannot be written")
     }
 
-    /** Each file of the pack, in order, as it is on the phone. Reads only files the record does not vouch for. */
+    /** Each file of the recording, in order, as it is on the phone. Reads only files the record does not vouch for. */
     @Synchronized
-    fun inventory(pack: Pack): List<OnPhone> {
-        val records = load(pack)
+    fun inventory(t: DownloadTarget): List<OnPhone> {
+        val records = load(t)
         var changed = false
-        val out = pack.recording.files.indices.map { i ->
-            val f = file(pack, i)
-            val part = partial(pack, i)
+        val out = t.files.indices.map { i ->
+            val f = file(t, i)
+            val part = partial(t, i)
             when {
                 f.isFile -> {
                     val name = f.name
-                    val known = records[name]?.takeIf { it.size == f.length() && it.modified == f.lastModified() }
-                    val local = if (known != null) {
-                        LocalFile(known.sha1, known.size)
-                    } else {
-                        LocalFile.of(hash(f)).also {
-                            records[name] = Record(it.sha1, it.size, f.lastModified())
-                            changed = true
-                        }
+                    val before = records[name]
+                    val known = before?.takeIf { it.size == f.length() && it.modified == f.lastModified() }
+                    val local = known?.let { LocalFile(it.sha1, it.size) } ?: LocalFile.of(hash(f))
+                    // Without a checksum from elsewhere, the one recorded at download is the reference.
+                    val fit = t.files[i].check(local, recorded = before?.sha1)
+                    if (known == null && (fit.linked || t.files[i].sha1 != null)) {
+                        records[name] = Record(local.sha1, local.size, f.lastModified())
+                        changed = true
                     }
-                    OnPhone.Present(local, Fit.file(pack, i, local))
+                    OnPhone.Present(local, fit)
                 }
                 part.isFile -> OnPhone.Partial(part.length())
                 else -> OnPhone.Absent
             }
         }
-        if (changed) runCatching { save(pack, records) }
+        if (changed) runCatching { save(t, records) }
         return out
     }
 
+    // A prepared recording's files, by its pack alone (the tests', and the layout of alpha 2).
+    fun inventory(pack: Pack): List<OnPhone> = inventory(DownloadTarget.layout(pack))
+    fun facts(pack: Pack): List<LocalFile?> = facts(DownloadTarget.layout(pack))
+    fun remember(pack: Pack, index: Int, local: LocalFile) = remember(DownloadTarget.layout(pack), index, local)
+    fun recordFile(pack: Pack): File = recordFile(DownloadTarget.layout(pack))
+    fun deleteAll(pack: Pack) = deleteAll(DownloadTarget.layout(pack))
+
     /** The facts `Fit.recording` needs: each file's checksum and size, null where there is no finished file. */
-    fun facts(pack: Pack): List<LocalFile?> = inventory(pack).map { (it as? OnPhone.Present)?.local }
+    fun facts(t: DownloadTarget): List<LocalFile?> = inventory(t).map { (it as? OnPhone.Present)?.local }
+
+    /** The checksum recorded for part [index] when it was downloaded, or null. */
+    @Synchronized
+    fun recorded(t: DownloadTarget, index: Int): String? = load(t)[file(t, index).name]?.sha1
 
     /** Called once [file] holds the verified bytes [local]. */
     @Synchronized
-    fun remember(pack: Pack, index: Int, local: LocalFile) {
-        val f = file(pack, index)
-        val records = load(pack)
+    fun remember(t: DownloadTarget, index: Int, local: LocalFile) {
+        val f = file(t, index)
+        val records = load(t)
         records[f.name] = Record(local.sha1, local.size, f.lastModified())
-        save(pack, records)
+        save(t, records)
     }
 
     /** Deletes one part: the finished file, a partial, and what was remembered of it. */
     @Synchronized
-    fun discard(pack: Pack, index: Int) {
-        val f = file(pack, index)
+    fun discard(t: DownloadTarget, index: Int) {
+        val f = file(t, index)
         f.delete()
-        partial(pack, index).delete()
-        partialMeta(pack, index).delete()
-        val records = load(pack)
-        if (records.remove(f.name) != null) runCatching { save(pack, records) }
+        partial(t, index).delete()
+        partialMeta(t, index).delete()
+        val records = load(t)
+        if (records.remove(f.name) != null) runCatching { save(t, records) }
     }
 
-    /** Deletes the book's audio: every file, partial and record of this recording. */
+    /** Deletes the unfinished downloads of the recording (Cancel); finished files stay. */
     @Synchronized
-    fun deleteAll(pack: Pack) {
-        dir(pack).deleteRecursively()
+    fun discardPartials(t: DownloadTarget) {
+        for (i in t.files.indices) {
+            partial(t, i).delete()
+            partialMeta(t, i).delete()
+        }
     }
+
+    /** Deletes the recording's audio: every file, partial and record of it. */
+    @Synchronized
+    fun deleteAll(t: DownloadTarget) {
+        dir(t).deleteRecursively()
+    }
+
+    /** The bytes the recording's folder holds on the phone: finished files and partials. No hashing. */
+    fun bytesOf(recording: String): Long = dir(recording).listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
+
+    /** The bytes every recording's audio holds on the phone. */
+    fun totalBytes(): Long = root.listFiles()?.filter { it.isDirectory }?.sumOf { d -> d.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0 } ?: 0
 
     /** Moves a verified partial to its final name in one step. */
-    fun promote(pack: Pack, index: Int) {
-        Files.move(partial(pack, index).toPath(), file(pack, index).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    fun promote(t: DownloadTarget, index: Int) {
+        Files.move(partial(t, index).toPath(), file(t, index).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
-    private fun load(pack: Pack): MutableMap<String, Record> {
-        val f = recordFile(pack)
+    private fun load(t: DownloadTarget): MutableMap<String, Record> {
+        val f = recordFile(t)
         val out = HashMap<String, Record>()
         if (!f.isFile) return out
         runCatching {
@@ -137,8 +173,8 @@ class AudioStore(
         return out
     }
 
-    private fun save(pack: Pack, records: Map<String, Record>) {
-        val f = recordFile(pack)
+    private fun save(t: DownloadTarget, records: Map<String, Record>) {
+        val f = recordFile(t)
         val tmp = File(f.parentFile, "$RECORD.tmp")
         tmp.writeText(records.entries.sortedBy { it.key }.joinToString("") { (name, r) -> "$name\t${r.sha1}\t${r.size}\t${r.modified}\n" })
         Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

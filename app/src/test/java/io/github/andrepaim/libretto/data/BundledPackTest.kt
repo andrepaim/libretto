@@ -145,7 +145,7 @@ class BundledPackTest {
         assertEquals(listOf("\"5797-1\"", null), list.files.map { it.etag })
         assertEquals(installed.files.map { it.url }, list.files.map { it.url })
         val source = io.github.andrepaim.libretto.download.RecordingSource.of(installed) as io.github.andrepaim.libretto.download.RecordingSource.Ready
-        assertTrue(source.pack === installed.pack)
+        assertTrue(source.target.pack === installed.pack)
     }
 
     @Test fun twoPacksAreRefused() {
@@ -183,7 +183,7 @@ class BundledPackTest {
             assertTrue(state.book.files.all { it.url != null && it.title != null })
             // The download's source is the same installed book, and its pack fits the listed audio.
             val source = io.github.andrepaim.libretto.download.RecordingSource.of(state.installed) as io.github.andrepaim.libretto.download.RecordingSource.Ready
-            assertEquals(libretto.core.PackFit.Verdict.FITS, source.list.fit(source.pack).verdict)
+            assertEquals(null, source.target.refusal)
             println("BundledPackTest: $id installs as '${state.book.title}' by ${state.book.author}, ${state.book.files.size} files")
         }
     }

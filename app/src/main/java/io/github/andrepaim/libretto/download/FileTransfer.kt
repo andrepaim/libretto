@@ -4,7 +4,7 @@
 // (Content-Range start and total, the validator unchanged), the call cancelled when the coroutine
 // is, Accept-Encoding identity, the free-space check and the fsync before the file is finished.
 // New here: the SHA-1 is computed while the bytes are written (with the partial's bytes read
-// once when resuming), the pack decides through core's Fit.file, a file that does not verify is
+// once when resuming), the file is checked against its TargetFile (the pack's size and checksum, or what the catalog knows), a file that does not verify is
 // deleted, the partial's validators are kept in a file so that a restarted app can resume, and
 // the back-off on 429/5xx with Retry-After.
 package io.github.andrepaim.libretto.download
@@ -18,10 +18,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import libretto.core.Checksums
 import libretto.core.FileFit
-import libretto.core.Fit
 import libretto.core.LocalFile
 import libretto.core.Pack
-import libretto.core.PackAudioFile
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,11 +34,16 @@ import java.util.Properties
 import kotlin.coroutines.coroutineContext
 
 /**
- * Downloads one audio file of a recording into an [AudioStore], verifying it against the pack.
+ * Downloads one audio file of a recording into an [AudioStore], verifying it against its
+ * [TargetFile]: the pack's size and SHA-1 for a prepared recording, what the catalog knows for an
+ * audio-only one.
  *
  * The bytes go to `<name>.part`; their SHA-1 and count are computed as they are written. Only when
- * `Fit.file` says they are the pack's file is the partial moved to its final name, so a partial or
- * failed file never looks like a finished one. Before the first byte of a fresh download the
+ * [TargetFile.check] accepts them is the partial moved to its final name, so a partial or failed
+ * file never looks like a finished one. When neither the size nor the checksum is known, what is
+ * checked is what HTTP gives: the body's length against `Content-Length`, a resumed answer's
+ * `Content-Range` against the total first served and the validator unchanged; the SHA-1 is
+ * recorded for the file on the phone, so a later change to it is found. Before the first byte of a fresh download the
  * server's validators are written to `<name>.part.meta`; a later start (even after the app was
  * killed) resumes from the partial's length with `Range` and `If-Range`, reading the partial's
  * bytes once into the digest first, so the checksum always covers every byte of the file.
@@ -67,7 +70,7 @@ class FileTransfer(
     }
 
     /** The validators of the bytes in a partial file, and what they were fetched as. */
-    private data class Meta(val url: String, val sha1: String, val etag: String?, val lastModified: String?) {
+    private data class Meta(val url: String, val sha1: String, val etag: String?, val lastModified: String?, val total: Long? = null) {
         /** `If-Range` needs a strong validator: a weak ETag is not one, so Last-Modified stands in. */
         val validator: String? get() = etag?.takeUnless { it.startsWith("W/") } ?: lastModified
 
@@ -77,6 +80,7 @@ class FileTransfer(
             p["sha1"] = sha1
             etag?.let { p["etag"] = it }
             lastModified?.let { p["lastModified"] = it }
+            total?.let { p["total"] = it.toString() }
             f.outputStream().use { p.store(it, null) }
         }
 
@@ -85,7 +89,10 @@ class FileTransfer(
                 if (!f.isFile) return null
                 val p = Properties()
                 runCatching { f.inputStream().use { p.load(it) } }.getOrElse { return null }
-                return Meta(p.getProperty("url") ?: return null, p.getProperty("sha1") ?: return null, p.getProperty("etag"), p.getProperty("lastModified"))
+                return Meta(
+                    p.getProperty("url") ?: return null, p.getProperty("sha1") ?: return null, p.getProperty("etag"), p.getProperty("lastModified"),
+                    p.getProperty("total")?.toLongOrNull(),
+                )
             }
         }
     }
@@ -95,19 +102,26 @@ class FileTransfer(
      * it continues. [progress] gets the number of the file's bytes on the phone.
      */
     suspend fun fetch(pack: Pack, file: RemoteFile, store: AudioStore, progress: (Long) -> Unit = {}): LocalFile {
-        val index = file.index
-        val expected = pack.recording.files.getOrNull(index) ?: throw DownloadFailure.NotTheAudio(index, FileFit.NotInPack)
+        val layout = DownloadTarget.layout(pack)
+        if (file.index !in layout.files.indices) throw DownloadFailure.NotTheAudio(file.index, FileFit.NotInPack)
+        val files = layout.files.map { if (it.index == file.index) it.copy(url = file.url) else it }
+        return fetch(layout.copy(files = files), file.index, store, progress)
+    }
+
+    /** Fetches file [index] of [target], or continues it when an earlier attempt left part of it. */
+    suspend fun fetch(target: DownloadTarget, index: Int, store: AudioStore, progress: (Long) -> Unit = {}): LocalFile {
+        val expected = target.files.getOrNull(index) ?: throw DownloadFailure.NotTheAudio(index, FileFit.NotInPack)
         try {
-            withContext(Dispatchers.IO) { store.prepare(pack) }
+            withContext(Dispatchers.IO) { store.prepare(target) }
         } catch (e: IOException) {
-            throw DownloadFailure.Storage(index, noSpace = false, neededBytes = expected.size, cause = e)
+            throw DownloadFailure.Storage(index, noSpace = false, neededBytes = expected.size ?: 0, cause = e)
         }
         var busy = 0
         var broken = 0
         var restarts = 0
         while (true) {
             coroutineContext.ensureActive()
-            val attempt = withContext(Dispatchers.IO) { attempt(pack, file, expected, store, progress) }
+            val attempt = withContext(Dispatchers.IO) { attempt(target, expected, store, progress) }
             when (attempt) {
                 is Attempt.Finished -> return attempt.local
                 is Attempt.Busy -> {
@@ -124,8 +138,8 @@ class FileTransfer(
                     sleep(wait)
                 }
                 Attempt.StartOver -> {
-                    store.partial(pack, index).delete()
-                    store.partialMeta(pack, index).delete()
+                    store.partial(target, index).delete()
+                    store.partialMeta(target, index).delete()
                     if (++restarts > politeness.maxRestarts) {
                         throw DownloadFailure.Network(index, IOException("the server's answers to a resumed download did not fit together"))
                     }
@@ -135,23 +149,27 @@ class FileTransfer(
     }
 
     /** One request, on an IO thread. Cancelling the coroutine cancels the call, which ends a blocked read. */
-    private suspend fun attempt(pack: Pack, file: RemoteFile, expected: PackAudioFile, store: AudioStore, progress: (Long) -> Unit): Attempt {
-        val index = file.index
-        val part = store.partial(pack, index)
-        val metaFile = store.partialMeta(pack, index)
+    private suspend fun attempt(target: DownloadTarget, expected: TargetFile, store: AudioStore, progress: (Long) -> Unit): Attempt {
+        val index = expected.index
+        val part = store.partial(target, index)
+        val metaFile = store.partialMeta(target, index)
         val partLength = if (part.isFile) part.length() else 0L
         val meta = Meta.read(metaFile)?.takeIf {
-            it.url == file.url && it.sha1 == expected.sha1 && it.validator != null && partLength in 1 until expected.size
+            val total = expected.size ?: it.total ?: Long.MAX_VALUE
+            it.url == expected.url && it.sha1 == (expected.sha1 ?: "") && it.validator != null && partLength in 1 until total
         }
         if (meta == null) {
             part.delete()
             metaFile.delete()
         }
         val offset = if (meta != null) partLength else 0L
-        val needed = expected.size - offset + politeness.spaceMarginBytes
-        if (usableSpace(store.dir(pack)) < needed) throw DownloadFailure.Storage(index, noSpace = true, neededBytes = needed)
+        val known = expected.size ?: meta?.total
+        if (known != null) {
+            val needed = known - offset + politeness.spaceMarginBytes
+            if (usableSpace(store.dir(target)) < needed) throw DownloadFailure.Storage(index, noSpace = true, neededBytes = needed)
+        }
 
-        val request = Request.Builder().url(file.url).header("Accept-Encoding", "identity").apply {
+        val request = Request.Builder().url(expected.url).header("Accept-Encoding", "identity").apply {
             if (meta != null) {
                 header("Range", "bytes=$offset-")
                 header("If-Range", meta.validator!!)
@@ -160,7 +178,7 @@ class FileTransfer(
         val call = http.newCall(request)
         return cancellable(call) {
             try {
-                call.execute().use { response -> answer(response, pack, file, expected, store, meta, offset, progress, call) }
+                call.execute().use { response -> answer(response, target, expected, store, meta, offset, progress, call) }
             } catch (e: IOException) {
                 if (call.isCanceled()) throw CancellationException("the download was stopped").apply { initCause(e) }
                 Attempt.Interrupted(e)
@@ -169,12 +187,12 @@ class FileTransfer(
     }
 
     private fun answer(
-        response: Response, pack: Pack, file: RemoteFile, expected: PackAudioFile, store: AudioStore,
+        response: Response, target: DownloadTarget, expected: TargetFile, store: AudioStore,
         meta: Meta?, offset: Long, progress: (Long) -> Unit, call: Call,
     ): Attempt {
-        val index = file.index
-        val part = store.partial(pack, index)
-        val metaFile = store.partialMeta(pack, index)
+        val index = expected.index
+        val part = store.partial(target, index)
+        val metaFile = store.partialMeta(target, index)
         val code = response.code
         when {
             code == 429 || code in 500..599 -> return Attempt.Busy(retryAfter(response.header("Retry-After")))
@@ -191,6 +209,8 @@ class FileTransfer(
         val etag = response.header("ETag")
         val lastModified = response.header("Last-Modified")
         val append = code == 206
+        // The size the file must have: the target's, else the total first served (a resumed answer must agree with it).
+        var size: Long? = expected.size ?: meta?.total
         if (append) {
             if (meta == null) return Attempt.StartOver
             val range = CONTENT_RANGE.matchEntire(response.header("Content-Range") ?: "") ?: return Attempt.StartOver
@@ -200,14 +220,21 @@ class FileTransfer(
             val same = (meta.etag == null || etag == null || meta.etag == etag) &&
                 (meta.etag != null || meta.lastModified == null || lastModified == null || meta.lastModified == lastModified)
             val length = body.contentLength()
-            if (start != offset || total != expected.size || end != total - 1 || !same || (length >= 0 && length != end - start + 1)) return Attempt.StartOver
+            if (start != offset || (size != null && total != size) || end != total - 1 || !same || (length >= 0 && length != end - start + 1)) return Attempt.StartOver
+            size = total
         } else {
             val total = body.contentLength()
-            if (total >= 0) notTheAudioIf(pack, index, LocalFile("", total), store)
+            size = expected.size ?: total.takeIf { it >= 0 }
+            if (total >= 0) {
+                notTheAudioIf(target, expected, LocalFile("", total), store)
+                if (expected.size == null && usableSpace(store.dir(target)) < total + politeness.spaceMarginBytes) {
+                    throw DownloadFailure.Storage(index, noSpace = true, neededBytes = total + politeness.spaceMarginBytes)
+                }
+            }
             try {
-                Meta(file.url, expected.sha1, etag, lastModified).write(metaFile)
+                Meta(expected.url, expected.sha1 ?: "", etag, lastModified, size).write(metaFile)
             } catch (e: IOException) {
-                throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = expected.size, cause = e)
+                throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = size ?: 0, cause = e)
             }
         }
 
@@ -229,7 +256,7 @@ class FileTransfer(
         val output = try {
             openOutput(part, append)
         } catch (e: IOException) {
-            throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = expected.size - bytes, cause = e)
+            throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = (size ?: bytes) - bytes, cause = e)
         }
         output.use { out ->
             body.byteStream().use { input ->
@@ -241,14 +268,14 @@ class FileTransfer(
                         return Attempt.Interrupted(e)
                     }
                     if (n < 0) break
-                    if (bytes + n > expected.size) {
+                    if (expected.size != null && bytes + n > expected.size) {
                         out.close()
-                        notTheAudioIf(pack, index, LocalFile("", bytes + n), store)
+                        notTheAudioIf(target, expected, LocalFile("", bytes + n), store)
                     }
                     try {
                         out.write(buffer, 0, n)
                     } catch (e: IOException) {
-                        throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = expected.size - bytes, cause = e)
+                        throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = (size ?: bytes) - bytes, cause = e)
                     }
                     sink.update(buffer, 0, n)
                     bytes += n
@@ -259,32 +286,33 @@ class FileTransfer(
                 out.flush()
                 (out as? FileOutputStream)?.fd?.sync()
             } catch (e: IOException) {
-                throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = expected.size - bytes, cause = e)
+                throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = (size ?: bytes) - bytes, cause = e)
             }
         }
         val local = LocalFile.of(sink.finish())
-        notTheAudioIf(pack, index, local, store)
+        // Without a known size, a body shorter than the total served is a broken connection, not a file.
+        if (expected.size == null && size != null && local.size != size) return Attempt.Interrupted(IOException("the answer ended after ${local.size} of $size bytes"))
+        notTheAudioIf(target, expected, local, store)
         try {
-            store.promote(pack, index)
+            store.promote(target, index)
         } catch (e: IOException) {
             throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = 0, cause = e)
         }
-        runCatching { store.remember(pack, index, local) }
+        runCatching { store.remember(target, index, local) }
         metaFile.delete()
         return Attempt.Finished(local)
     }
 
     /**
-     * Throws [DownloadFailure.NotTheAudio], deleting the partial, unless [local] is the pack's file.
-     * With an empty checksum only the size is compared, which `Fit.file` does first.
+     * Throws [DownloadFailure.NotTheAudio], deleting the partial, unless [local] is the file
+     * expected. With an empty checksum only the size is compared, which [TargetFile.check] does first.
      */
-    private fun notTheAudioIf(pack: Pack, index: Int, local: LocalFile, store: AudioStore) {
-        val fit = Fit.file(pack, index, local)
-        val failed = if (local.sha1.isEmpty()) fit is FileFit.SizeDiffers || fit is FileFit.NotInPack else !fit.linked
-        if (failed) {
-            store.partial(pack, index).delete()
-            store.partialMeta(pack, index).delete()
-            throw DownloadFailure.NotTheAudio(index, fit)
+    private fun notTheAudioIf(target: DownloadTarget, expected: TargetFile, local: LocalFile, store: AudioStore) {
+        val fit = expected.check(local)
+        if (!fit.linked) {
+            store.partial(target, expected.index).delete()
+            store.partialMeta(target, expected.index).delete()
+            throw DownloadFailure.NotTheAudio(expected.index, fit)
         }
     }
 

@@ -46,6 +46,9 @@ interface BookRepository {
 
     /** Stops playback, stops the download and deletes the book's audio from the phone. The place stays. */
     fun deleteAudio() {}
+
+    /** Cancel during a download ([Downloads.cancel]): the parts already downloaded and checked stay, and so does playback. */
+    fun cancelDownload() = pauseDownload()
 }
 
 /**
@@ -74,6 +77,12 @@ interface Downloads {
 
     /** Deletes the book's audio and everything remembered of it; the mobile-data answer stays. */
     suspend fun deleteAudio() {}
+
+    /**
+     * Cancel during a download: stops it and deletes the part under way; the parts already
+     * downloaded and checked stay (the reading of 2 December 2026). The next start fetches the rest.
+     */
+    suspend fun cancel() = pause()
 
     /** Where the finished file of part [index] is on the phone (whatever its checksum), or null. */
     fun pathOf(index: Int): String? = null

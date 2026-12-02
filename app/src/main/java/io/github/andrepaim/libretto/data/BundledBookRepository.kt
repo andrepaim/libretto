@@ -49,4 +49,8 @@ class BundledBookRepository(
         stopPlayback()
         scope.launch { downloads.deleteAudio() }
     }
+
+    override fun cancelDownload() {
+        scope.launch { downloads.cancel() }
+    }
 }

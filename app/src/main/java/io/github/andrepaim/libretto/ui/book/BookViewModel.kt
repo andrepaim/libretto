@@ -146,7 +146,8 @@ class BookViewModel(private val books: BookRepository, private val player: Playe
     fun act(action: DownloadAction) = when (action) {
         DownloadAction.PAUSE -> books.pauseDownload()
         DownloadAction.CONTINUE, DownloadAction.TRY_AGAIN -> books.startDownload()
-        DownloadAction.CANCEL, DownloadAction.DELETE -> books.deleteAudio()
+        DownloadAction.CANCEL -> books.cancelDownload()
+        DownloadAction.DELETE -> books.deleteAudio()
         DownloadAction.USE_MOBILE_DATA -> books.answerMobileData(true)
         DownloadAction.WAIT_FOR_WIFI -> books.answerMobileData(false)
     }

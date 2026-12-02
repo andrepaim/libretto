@@ -2,6 +2,7 @@ package io.github.andrepaim.libretto.download
 
 import io.github.andrepaim.libretto.data.DownloadProblem
 import io.github.andrepaim.libretto.data.InstalledBook
+import io.github.andrepaim.libretto.library.RecordingInfo
 import libretto.core.Fit
 import libretto.core.JsonException
 import libretto.core.JsonReader
@@ -88,9 +89,12 @@ data class RecordingList(val librivoxId: String, val files: List<RemoteFile>, va
     }
 }
 
-/** What [AudioDownloads] downloads from: the pack and the recording's list, or why there is none. */
+/** What [AudioDownloads] downloads: one recording's files and what they are checked against, or why there is none. */
 sealed interface RecordingSource {
-    data class Ready(val pack: Pack, val list: RecordingList) : RecordingSource
+    data class Ready(val target: DownloadTarget) : RecordingSource {
+        /** A prepared recording: the pack, with the addresses of the recording's list. */
+        constructor(pack: Pack, list: RecordingList) : this(DownloadTarget.prepared(pack, list))
+    }
 
     /** Why the book's audio cannot be downloaded at all; the screens word it. */
     data class Unavailable(val problem: DownloadProblem) : RecordingSource
@@ -105,5 +109,8 @@ sealed interface RecordingSource {
             val list = book.list ?: return Unavailable(DownloadProblem.NoList(book.listProblem))
             return Ready(book.pack, list)
         }
+
+        /** The download's source for [info]: fitted to [pack] when the recording is prepared. */
+        fun of(info: RecordingInfo, pack: Pack? = null): RecordingSource = Ready(DownloadTarget.of(info, pack))
     }
 }

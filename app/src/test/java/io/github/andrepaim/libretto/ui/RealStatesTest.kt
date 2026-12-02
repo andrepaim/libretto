@@ -55,6 +55,14 @@ class RealStatesTest {
         override fun pauseDownload() { calls += "pause" }
         override fun answerMobileData(allow: Boolean) { calls += "mobile $allow" }
         override fun deleteAudio() { calls += "delete" }
+        override fun cancelDownload() { calls += "cancel" }
+    }
+
+    @Test fun cancelKeepsWhatIsCheckedAndDeleteDeletesTheAudio() {
+        val vm = run { books.download.value = DownloadState.Downloading(1, 2, 1_200_000, 2_000_000); BookViewModel(books, player, store) }
+        vm.act(DownloadAction.CANCEL)
+        vm.act(DownloadAction.DELETE)
+        assertEquals(listOf("cancel", "delete"), books.calls)
     }
 
     private class Store(trouble: PlaceTrouble?) : PositionStore {
