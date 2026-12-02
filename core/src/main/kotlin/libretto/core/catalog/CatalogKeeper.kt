@@ -47,6 +47,7 @@ object CatalogChoice {
  * stays mapped), so a search in progress finishes on the old catalog.
  */
 class CatalogKeeper(val dir: File) {
+    /** Held while a catalog is taken in or the folder cleaned; opening never waits for it. */
     private val lock = Any()
     private val pointer get() = File(dir, CURRENT)
 
@@ -55,14 +56,21 @@ class CatalogKeeper(val dir: File) {
         private const val SUFFIX = ".lbcat"
     }
 
-    /** The catalog in use, opened, or null when there is none or its file is damaged. */
-    fun open(): Catalog? = synchronized(lock) {
-        val file = currentFile() ?: return null
-        try {
-            CompactCatalog.open(file)
-        } catch (e: IOException) {
-            null
+    /**
+     * The catalog in use, opened, or null when there is none or its file is damaged. It does not
+     * wait for a take-in in progress: `current` is only ever replaced whole, by a rename.
+     */
+    fun open(): Catalog? {
+        repeat(2) {
+            val file = currentFile() ?: return null
+            try {
+                return CompactCatalog.open(file)
+            } catch (e: IOException) {
+                // The file may have been switched away between reading `current` and opening it.
+                if (currentFile() == file) return null
+            }
         }
+        return null
     }
 
     /** The header of the catalog in use, or null. */

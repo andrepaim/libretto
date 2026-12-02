@@ -146,6 +146,34 @@ class CatalogKeeperTest {
         assertEquals("2026-11-30", old.header.catalogDate)
     }
 
+    @Test fun theCatalogInUseOpensWhileANewOneIsBeingTakenIn() {
+        val k = keeper()
+        k.takeIn(source(full))
+        val newer = withDate(full, "2027-01-15")
+        val reading = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val slow = Thread {
+            k.takeIn {
+                object : InputStream() {
+                    val inner = newer.inputStream()
+                    var n = 0
+                    override fun read(): Int {
+                        if (n++ == 2000) { reading.countDown(); release.await() }
+                        return inner.read()
+                    }
+                }
+            }
+        }
+        slow.start()
+        assertTrue(reading.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val t = System.nanoTime()
+        assertEquals("2026-11-30", k.open()!!.header.catalogDate)
+        assertTrue("open waited for the take-in", System.nanoTime() - t < 2_000_000_000L)
+        release.countDown()
+        slow.join(10_000)
+        assertEquals("2027-01-15", k.open()!!.header.catalogDate)
+    }
+
     @Test fun aRecordingTheNewCatalogLacksIsNotInIt() {
         val k = keeper()
         k.takeIn(source(full))
