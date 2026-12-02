@@ -3,7 +3,7 @@ package io.github.andrepaim.libretto.ai
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -75,7 +75,7 @@ fun interface Browser {
  * when nothing can open a web page.
  */
 fun Context.browser(): Browser = Browser { url ->
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+    val intent = Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
     if (this !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     startActivity(intent)
 }
