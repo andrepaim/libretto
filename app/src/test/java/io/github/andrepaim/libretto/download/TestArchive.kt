@@ -57,7 +57,7 @@ class TestArchive : Dispatcher() {
 
     fun url(path: String): String = server.url(path).toString()
 
-    fun shutdown() = server.shutdown()
+    fun close() = server.shutdown()
 
     override fun dispatch(request: RecordedRequest): MockResponse {
         requests += request

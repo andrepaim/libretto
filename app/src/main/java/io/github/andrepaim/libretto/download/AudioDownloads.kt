@@ -1,0 +1,342 @@
+package io.github.andrepaim.libretto.download
+
+import io.github.andrepaim.libretto.data.Book
+import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.data.Downloads
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import libretto.core.Fit
+import libretto.core.PackFit
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+/** What runs a download when the app is not in front: WorkManager in the app, nothing in the JVM tests. */
+interface Background {
+    /** Arranges for [AudioDownloads.run] to be called, now or once the network allows; keeps one already arranged. */
+    fun schedule(unmeteredOnly: Boolean)
+
+    /** Stops the arranged or running download. Its partial file is kept. */
+    fun cancel()
+}
+
+enum class FileState {
+    NOT_DOWNLOADED,
+
+    /** Part of the file is on the phone, from a download that stopped; the next one continues it. */
+    PARTLY,
+    DOWNLOADING,
+
+    /** On the phone and its checksum is the pack's: identity established, a linked file. */
+    VERIFIED,
+
+    /** Was verified, and its bytes on the phone have changed since. Plays as audio only (P23); a download replaces it. */
+    CHANGED,
+
+    /** The archive's file is not the one the read-along was prepared for. Nothing of it was kept. */
+    NOT_THE_AUDIO,
+
+    /** The last download of it failed for another reason, given in [FileDownload.failure]. */
+    FAILED,
+}
+
+data class FileDownload(
+    val index: Int,
+    val name: String,
+    val sizeBytes: Long,
+    val bytesOnPhone: Long,
+    val state: FileState,
+    val failure: DownloadFailure? = null,
+)
+
+/** Everything the book page and the player can know about the book's audio; [toState] is the seam's summary. */
+data class BookDownload(
+    val files: List<FileDownload> = emptyList(),
+    /** True until the files on the phone have been looked at once. */
+    val checking: Boolean = true,
+    /** Handed to [Background] and not running yet (waiting for a network, or for Android to start it). */
+    val queued: Boolean = false,
+    val running: Boolean = false,
+    /** The failure that ended the last run, or the first part that failed in it. */
+    val failure: DownloadFailure? = null,
+    /** In words: why this book's audio cannot be downloaded at all (no list, or a pack for other audio). */
+    val refusal: String? = null,
+    /** What the network rule decided at the last start, when it kept the download from going ahead now. */
+    val network: NetworkDecision? = null,
+    /** `Fit.recording` over the files on the phone; null until known or when refused. */
+    val fit: PackFit.Verdict? = null,
+    /** The linked files: downloaded and verified. */
+    val linked: Set<Int> = emptySet(),
+) {
+    val bytesTotal: Long get() = files.sumOf { it.sizeBytes }
+    val filesDone: Int get() = files.count { it.state == FileState.VERIFIED }
+    val bytesDone: Long get() = files.sumOf {
+        when (it.state) {
+            FileState.VERIFIED -> it.sizeBytes
+            FileState.DOWNLOADING, FileState.PARTLY -> it.bytesOnPhone.coerceAtMost(it.sizeBytes)
+            else -> 0
+        }
+    }
+    val allVerified: Boolean get() = files.isNotEmpty() && files.all { it.state == FileState.VERIFIED }
+
+    fun toState(): DownloadState = when {
+        refusal != null -> DownloadState.Failed(refusal)
+        running || queued -> DownloadState.Downloading(filesDone, files.size, bytesDone, bytesTotal)
+        allVerified -> DownloadState.Downloaded
+        failure != null -> DownloadState.Failed(FailureWords.of(failure))
+        files.any { it.state == FileState.CHANGED } -> DownloadState.Failed(FailureWords.changedOnPhone(files.first { it.state == FileState.CHANGED }.index))
+        else -> DownloadState.NotDownloaded
+    }
+}
+
+/** How a run ended, for the background runner: [RETRY] when only the network stood in the way. */
+enum class RunOutcome { DONE, RETRY, FAILED }
+
+/**
+ * The real [Downloads]: the recording's files, one at a time and in order, each verified against
+ * the pack, into [store]. [detail] says per file what is on the phone and why something failed;
+ * [state] is the same in the seam's terms.
+ *
+ * At construction it reads [source] and looks at the files on the phone (without downloading or
+ * re-reading verified files). [start] applies the network rule and hands the work to [background]
+ * (WorkManager in the app), or runs it in [scope] when there is none. The work itself is [run].
+ */
+class AudioDownloads(
+    private val source: suspend () -> RecordingSource,
+    private val store: AudioStore,
+    private val transfer: FileTransfer,
+    private val network: () -> NetworkAccess?,
+    private val answers: MobileDataAnswers,
+    private val scope: CoroutineScope,
+    private val background: Background? = null,
+) : Downloads {
+    private val _detail = MutableStateFlow(BookDownload())
+    val detail: StateFlow<BookDownload> = _detail.asStateFlow()
+    private val _state = MutableStateFlow<DownloadState>(DownloadState.NotDownloaded)
+    override val state: StateFlow<DownloadState> = _state.asStateFlow()
+
+    private val recording = CompletableDeferred<RecordingSource>()
+    @Volatile private var known: RecordingSource? = null
+    private val runLock = Mutex()
+    private val failures = ConcurrentHashMap<Int, DownloadFailure>()
+    @Volatile private var inProcess: Job? = null
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            val s = try {
+                source()
+            } catch (e: Exception) {
+                RecordingSource.Unavailable("The book's audio cannot be downloaded: ${e.message}")
+            }
+            if (s is RecordingSource.Ready) answers[s.list.librivoxId] // read the stored answers off the main thread
+            known = s
+            recording.complete(s)
+            val look = look()
+            publish { it.with(look) }
+        }
+    }
+
+    override fun start(book: Book) {
+        if (_detail.value.checking) {
+            scope.launch {
+                _detail.first { !it.checking }
+                decideAndGo()
+            }
+        } else {
+            decideAndGo()
+        }
+    }
+
+    /** The answer to the mobile-data question ([NetworkDecision.ASK_MOBILE_DATA]); kept for the book. */
+    fun answerMobileData(allow: Boolean) {
+        val s = ready() ?: return
+        answers[s.list.librivoxId] = if (allow) MobileDataAnswer.ALLOWED else MobileDataAnswer.DECLINED
+        if (allow) {
+            publish { it.copy(network = null) }
+            background?.cancel()
+            go(unmeteredOnly = false)
+        } else {
+            publish { it.copy(network = NetworkDecision.WAIT_FOR_WIFI) }
+            if (background != null) {
+                background.cancel()
+                go(unmeteredOnly = true)
+            }
+        }
+    }
+
+    /** Stops the download; what is downloaded, and the partial file, stay for the next start. */
+    fun pause() {
+        background?.cancel()
+        inProcess?.cancel()
+        publish { it.copy(queued = false) }
+    }
+
+    /** Deletes the book's audio and everything remembered of it. The mobile-data answer stays. */
+    suspend fun deleteAudio() {
+        pause()
+        inProcess?.join()
+        runLock.withLock {
+            val s = recording.await() as? RecordingSource.Ready ?: return
+            failures.clear()
+            val look = withContext(Dispatchers.IO) {
+                store.deleteAll(s.pack)
+                look()
+            }
+            publish { it.with(look).copy(failure = null, network = null) }
+        }
+    }
+
+    /** The verified files on the phone, in listening order, null where a part is not verified: what playback may link. */
+    suspend fun verifiedFiles(): List<File?> {
+        val s = recording.await() as? RecordingSource.Ready ?: return emptyList()
+        return withContext(Dispatchers.IO) {
+            store.inventory(s.pack).mapIndexed { i, on -> if (on is OnPhone.Present && on.fit.linked) store.file(s.pack, i) else null }
+        }
+    }
+
+    /**
+     * Downloads every file that is not verified on the phone, in order. A part that is not the
+     * audio, or is missing on the archive, is recorded and the next part is fetched; a network,
+     * busy or storage failure ends the run. Called by the background worker, or in [scope].
+     */
+    suspend fun run(): RunOutcome = runLock.withLock {
+        val s = recording.await()
+        if (s !is RecordingSource.Ready || _detail.value.refusal != null) {
+            val look = withContext(Dispatchers.IO) { look() }
+            publish { it.with(look).copy(queued = false) }
+            return RunOutcome.FAILED
+        }
+        failures.clear()
+        publish { it.copy(running = true, queued = false, failure = null) }
+        var stop: DownloadFailure? = null
+        try {
+            val inventory = withContext(Dispatchers.IO) { store.inventory(s.pack) }
+            for (remote in s.list.files) {
+                val i = remote.index
+                val on = inventory.getOrNull(i) ?: continue
+                if (on is OnPhone.Present && on.fit.linked) continue
+                if (on is OnPhone.Present) withContext(Dispatchers.IO) { store.discard(s.pack, i) }
+                setFile(i, FileState.DOWNLOADING, (on as? OnPhone.Partial)?.bytes ?: 0)
+                try {
+                    transfer.fetch(s.pack, remote, store) { bytes -> setFile(i, FileState.DOWNLOADING, bytes) }
+                    setFile(i, FileState.VERIFIED, remote.size)
+                } catch (f: DownloadFailure) {
+                    failures[i] = f
+                    if (f is DownloadFailure.NotTheAudio || f is DownloadFailure.Unavailable) continue
+                    stop = f
+                    break
+                }
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                val failure = stop ?: failures.entries.minByOrNull { it.key }?.value
+                val look = look()
+                publish { it.with(look).copy(running = false, failure = failure) }
+            }
+        }
+        val after = _detail.value
+        when {
+            after.allVerified -> RunOutcome.DONE
+            stop is DownloadFailure.Network -> RunOutcome.RETRY
+            else -> RunOutcome.FAILED
+        }
+    }
+
+    private fun ready(): RecordingSource.Ready? = known as? RecordingSource.Ready
+
+    private fun decideAndGo() {
+        val d = _detail.value
+        val s = ready()
+        if (s == null || d.refusal != null || d.running || d.queued || d.allVerified) return
+        val answer = answers[s.list.librivoxId]
+        when (val decision = NetworkRule.decide(network(), answer)) {
+            NetworkDecision.ASK_MOBILE_DATA -> publish { it.copy(network = decision) }
+            else -> {
+                publish { it.copy(network = decision.takeUnless { it == NetworkDecision.GO }, failure = null) }
+                go(NetworkRule.unmeteredOnly(answer))
+            }
+        }
+    }
+
+    private fun go(unmeteredOnly: Boolean) {
+        val bg = background
+        if (bg != null) {
+            bg.schedule(unmeteredOnly)
+            publish { it.copy(queued = true) }
+        } else if (inProcess?.isActive != true) {
+            inProcess = scope.launch { run() }
+        }
+    }
+
+    private fun setFile(index: Int, state: FileState, bytes: Long) = publish { d ->
+        d.copy(files = d.files.map { if (it.index == index) it.copy(state = state, bytesOnPhone = bytes, failure = null) else it })
+    }
+
+    /** What [look] found on the phone, to be merged into the state in one step. */
+    private class Look(
+        val refusal: String?,
+        val files: List<FileDownload>?,
+        val fit: PackFit.Verdict?,
+        val linked: Set<Int>,
+    )
+
+    private fun BookDownload.with(look: Look): BookDownload =
+        copy(checking = false, refusal = look.refusal, files = look.files ?: files, fit = look.fit, linked = look.linked)
+
+    /** The files as the phone has them now (on an IO thread), with the last run's failures for files it does not have. */
+    private fun look(): Look {
+        val s = known ?: return Look(null, null, null, emptySet())
+        if (s is RecordingSource.Unavailable) return Look(s.reason, null, null, emptySet())
+        s as RecordingSource.Ready
+        val listFit = s.list.fit(s.pack)
+        if (listFit.verdict == PackFit.Verdict.DOES_NOT_FIT) return Look(refusalWords(s, listFit), null, null, emptySet())
+        val inventory = store.inventory(s.pack)
+        val files = s.pack.recording.files.mapIndexed { i, f ->
+            val failure = failures[i]
+            when (val on = inventory[i]) {
+                is OnPhone.Present ->
+                    if (on.fit.linked) FileDownload(i, f.name, f.size, f.size, FileState.VERIFIED)
+                    else FileDownload(i, f.name, f.size, on.local.size, FileState.CHANGED)
+                is OnPhone.Partial -> FileDownload(i, f.name, f.size, on.bytes, if (failure != null) FileState.FAILED else FileState.PARTLY, failure)
+                OnPhone.Absent -> FileDownload(
+                    i, f.name, f.size, 0,
+                    when (failure) {
+                        null -> FileState.NOT_DOWNLOADED
+                        is DownloadFailure.NotTheAudio -> FileState.NOT_THE_AUDIO
+                        else -> FileState.FAILED
+                    },
+                    failure,
+                )
+            }
+        }
+        val fit = Fit.recording(s.pack, s.list.librivoxId, inventory.map { (it as? OnPhone.Present)?.local })
+        return Look(null, files, fit.verdict, fit.linked)
+    }
+
+    private fun refusalWords(s: RecordingSource.Ready, fit: PackFit): String {
+        val why = fit.reasons.joinToString("; ") { reason ->
+            when (reason) {
+                PackFit.Reason.OTHER_RECORDING -> "it was made for LibriVox recording ${s.pack.recording.librivoxId}, and the audio listed is recording ${s.list.librivoxId}"
+                PackFit.Reason.FILE_COUNT -> "it has ${s.pack.recording.files.size} parts, and the recording has ${s.list.files.size}"
+                PackFit.Reason.NO_FILE_MATCHES -> "none of the recording's files is one the read-along was made from"
+            }
+        }
+        return "This prepared edition is not for this recording: $why. It was refused, and nothing was downloaded."
+    }
+
+    private fun publish(transform: (BookDownload) -> BookDownload) {
+        val d = _detail.updateAndGet(transform)
+        _state.value = d.toState()
+    }
+}

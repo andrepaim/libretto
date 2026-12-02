@@ -6,6 +6,7 @@ import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.data.ReadAlong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -31,6 +32,7 @@ class AudioDownloadsTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private lateinit var archive: TestArchive
+    private lateinit var root: File
     private lateinit var dir: File
     private lateinit var answersFile: File
     private val scopes = mutableListOf<CoroutineScope>()
@@ -51,14 +53,15 @@ class AudioDownloadsTest {
         archive = TestArchive()
         archive.put("/a.mp3", Fixtures.first, etag = "\"e0\"")
         archive.put("/b.mp3", Fixtures.second, etag = "\"e1\"")
-        dir = File(tmp.root, "audio/90001")
+        root = File(tmp.root, "audio")
+        dir = File(root, "90001")
         answersFile = File(tmp.root, "download-answers.properties")
     }
 
     @After
     fun tearDown() {
         scopes.forEach { it.cancel() }
-        archive.shutdown()
+        archive.close()
     }
 
     private fun listJson(librivoxId: String = "90001") = Fixtures.recordingJson(listOf(archive.url("/a.mp3"), archive.url("/b.mp3")), librivoxId = librivoxId)
@@ -70,7 +73,7 @@ class AudioDownloadsTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
         return AudioDownloads(
             source = { source },
-            store = AudioStore(dir),
+            store = AudioStore(root),
             transfer = FileTransfer(LibrettoHttp.client("test"), sleep = {}),
             network = { network },
             answers = MobileDataAnswers(answersFile),
@@ -100,8 +103,8 @@ class AudioDownloadsTest {
         assertTrue("some progress was reported: $seen", running.isNotEmpty())
         assertTrue(running.all { it.fileCount == 2 && it.bytesTotal == (Fixtures.first.size + Fixtures.second.size).toLong() })
         assertTrue("files done only grows", running.zipWithNext().all { (a, b) -> b.filesDone >= a.filesDone && b.bytesDone >= a.bytesDone })
-        assertArrayEquals(Fixtures.first, AudioStore(dir).file(pack, 0).readBytes())
-        assertArrayEquals(Fixtures.second, AudioStore(dir).file(pack, 1).readBytes())
+        assertArrayEquals(Fixtures.first, AudioStore(root).file(pack, 0).readBytes())
+        assertArrayEquals(Fixtures.second, AudioStore(root).file(pack, 1).readBytes())
         assertEquals(listOf(FileState.VERIFIED, FileState.VERIFIED), d.detail.value.files.map { it.state })
     }
 
@@ -125,8 +128,9 @@ class AudioDownloadsTest {
         val first = downloads()
         first.settled()
         first.start(book)
-        runBlocking { withTimeout(10_000) { while (AudioStore(dir).partial(pack, 1).length() < 2048) delay(10) } }
+        runBlocking { withTimeout(10_000) { while (AudioStore(root).partial(pack, 1).length() < 2048) delay(10) } }
         scopes.forEach { it.cancel() } // the process dies; nothing is told
+        runBlocking { scopes.forEach { it.coroutineContext[Job]!!.join() } }
         archive.slow.clear()
         val before = archive.requests.size
 
@@ -160,7 +164,7 @@ class AudioDownloadsTest {
     }
 
     @Test
-    fun `a part that is not the audio the text was prepared for is deleted and named; the other parts are kept`() {
+    fun `a part that is not the audio the text was prepared for is deleted and named, and the other parts are kept`() {
         archive.put("/b.mp3", Fixtures.bytes(9, Fixtures.second.size), etag = "\"e1\"")
         val d = downloads()
         d.settled()
@@ -171,8 +175,9 @@ class AudioDownloadsTest {
         val detail = d.detail.value
         assertEquals(listOf(FileState.VERIFIED, FileState.NOT_THE_AUDIO), detail.files.map { it.state })
         assertTrue(detail.files[1].failure is DownloadFailure.NotTheAudio)
-        assertFalse(AudioStore(dir).file(pack, 1).exists())
-        assertEquals(PackFit.Verdict.PARTLY, detail.fit)
+        assertFalse(AudioStore(root).file(pack, 1).exists())
+        assertEquals("what is on the phone fits; only part 1 is linked", PackFit.Verdict.FITS, detail.fit)
+        assertEquals(setOf(0), detail.linked)
     }
 
     @Test
@@ -195,7 +200,10 @@ class AudioDownloadsTest {
         val failed = d.await { it is DownloadState.Failed } as DownloadState.Failed
         assertTrue(failed.reason, failed.reason.contains("connection"))
         assertFalse("the second file is not attempted", paths().contains("/b.mp3"))
-        assertEquals(FileState.PARTLY, d.detail.value.files[0].state)
+        val part = d.detail.value.files[0]
+        assertEquals(FileState.FAILED, part.state)
+        assertTrue(part.failure is DownloadFailure.Network)
+        assertTrue("its bytes so far are kept", part.bytesOnPhone > 0)
     }
 
     @Test
@@ -204,7 +212,7 @@ class AudioDownloadsTest {
         first.settled()
         first.start(book)
         first.await { it == DownloadState.Downloaded }
-        val f = AudioStore(dir).file(pack, 0)
+        val f = AudioStore(root).file(pack, 0)
         val time = f.lastModified()
         f.writeBytes(Fixtures.bytes(77, Fixtures.first.size))
         f.setLastModified(time + 5_000)
@@ -266,12 +274,12 @@ class AudioDownloadsTest {
     }
 
     @Test
-    fun `on Wi-Fi the download is handed to the background runner on any network, and pause cancels it`() {
+    fun `on Wi-Fi, not yet asked about mobile data, the background runner is held to unmetered networks, and pause cancels it`() {
         val runner = RecordingBackground()
         val d = downloads(background = runner)
         d.settled()
         d.start(book)
-        assertEquals(listOf(false), runner.scheduled)
+        assertEquals("mobile data is not used before the person allows it", listOf(true), runner.scheduled)
         assertTrue(d.detail.value.queued)
         d.pause()
         assertEquals(1, runner.cancelled)

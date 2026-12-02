@@ -44,7 +44,7 @@ class FileTransferTest {
     }
 
     @After
-    fun tearDown() = archive.shutdown()
+    fun tearDown() = archive.close()
 
     private fun transfer(
         usableSpace: (File) -> Long = { it.usableSpace },
@@ -184,7 +184,7 @@ class FileTransferTest {
     }
 
     @Test
-    fun `a file changed between the two halves is never stitched: If-Range gets the new file whole, and it does not verify`() {
+    fun `a file changed between the two halves is never stitched, If-Range gets the new file whole, and it does not verify`() {
         archive.dropOnce += "/a.mp3"
         archive.onRequest = { n -> if (n == 2) archive.put("/a.mp3", Fixtures.bytes(42, Fixtures.first.size), etag = "\"e0-new\"") }
         val e = fails<DownloadFailure.NotTheAudio> { fetch() }
@@ -327,7 +327,7 @@ class FileTransferTest {
 
         archive.slow.clear()
         // A new process: new store and transfer over the same folder.
-        store = AudioStore(store.dir)
+        store = AudioStore(store.root)
         val local = fetch()
         assertEquals(Checksums.sha1Hex(Fixtures.first), local.sha1)
         assertArrayEquals(Fixtures.first, store.file(pack, 0).readBytes())

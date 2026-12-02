@@ -92,6 +92,7 @@ class AudioStoreTest {
     fun `a final file that was never remembered (killed after the move) is read once`() {
         val dir = tmp.newFolder("audio")
         val store = AudioStore(dir, counting)
+        store.file(pack, 0).parentFile!!.mkdirs()
         store.file(pack, 0).writeBytes(Fixtures.first)
         assertEquals(FileFit.Linked, (store.inventory(pack)[0] as OnPhone.Present).fit)
         assertEquals(1, hashes)
@@ -103,7 +104,7 @@ class AudioStoreTest {
     fun `a damaged record is ignored and the files are read again`() {
         val dir = tmp.newFolder("audio")
         place(AudioStore(dir), 0, Fixtures.first)
-        dir.listFiles()!!.single { it.name == AudioStore.RECORD }.writeText("\u0000garbage\nmore\tgarbage")
+        AudioStore(dir).recordFile(pack).writeText("\u0000garbage\nmore\tgarbage")
         assertEquals(FileFit.Linked, (AudioStore(dir, counting).inventory(pack)[0] as OnPhone.Present).fit)
         assertEquals(1, hashes)
     }
@@ -111,6 +112,7 @@ class AudioStoreTest {
     @Test
     fun `a partial file is reported with its length and never as present`() {
         val store = AudioStore(tmp.newFolder("audio"))
+        store.partial(pack, 1).parentFile!!.mkdirs()
         store.partial(pack, 1).writeBytes(ByteArray(1234))
         assertEquals(OnPhone.Partial(1234), store.inventory(pack)[1])
         assertEquals(listOf(null, null), store.facts(pack))
@@ -123,7 +125,7 @@ class AudioStoreTest {
         place(store, 0, Fixtures.first)
         store.partial(pack, 1).writeBytes(ByteArray(10))
         store.partialMeta(pack, 1).writeText("url=x\n")
-        store.deleteAll()
+        store.deleteAll(pack)
         assertEquals(listOf(OnPhone.Absent, OnPhone.Absent), store.inventory(pack))
         assertTrue(dir.listFiles().isNullOrEmpty())
     }
