@@ -55,6 +55,15 @@ class WorkManagerBackground(private val context: Context) : QueueRunner {
         WorkManager.getInstance(context).enqueueUniqueWork(WORK, policy, request)
     }
 
+    override fun ensure(anyNetwork: Boolean) {
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(if (anyNetwork) NetworkType.CONNECTED else NetworkType.UNMETERED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .addTag(WORK)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.KEEP, request)
+    }
+
     override fun cancel() {
         WorkManager.getInstance(context).cancelUniqueWork(WORK)
     }

@@ -35,6 +35,9 @@ interface QueueRunner {
      */
     fun schedule(anyNetwork: Boolean, running: Boolean = false)
 
+    /** At start, with recordings queued: makes sure a run is arranged, keeping one that is (it may be this very run). */
+    fun ensure(anyNetwork: Boolean) = schedule(anyNetwork)
+
     /** Nothing is queued any more: the arranged run is not needed. */
     fun cancel()
 
@@ -86,6 +89,7 @@ class DownloadQueue(
             val stored = read()
             synchronized(lock) { items.value = (stored + items.value).distinctBy { it.id } }
             loaded.complete(Unit)
+            if (stored.isNotEmpty()) runner?.ensure(anyNetwork = stored.any { !it.unmeteredOnly })
         }
         runner?.let { r ->
             scope.launch {

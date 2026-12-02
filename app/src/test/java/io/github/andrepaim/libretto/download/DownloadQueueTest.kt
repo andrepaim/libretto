@@ -102,6 +102,37 @@ class DownloadQueueTest {
         assertTrue(archive.requests.any { it.path == "/1-a.mp3" && it.getHeader("Range") != null })
     }
 
+    @Test fun onMobileDataARecordingThatKeepsToWifiWaitsAndTheNextAllowedGoesFirst() {
+        network = NetworkAccess(blocked = false, metered = true)
+        val scheduled = java.util.Collections.synchronizedList(mutableListOf<Pair<Boolean, Boolean>>())
+        val runner = object : QueueRunner {
+            override fun schedule(anyNetwork: Boolean, running: Boolean) { scheduled += anyNetwork to running }
+            override fun cancel() = Unit
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+        val engines = ConcurrentHashMap<String, AudioDownloads>()
+        val queue = DownloadQueue(null, scope, { network }, runner) { engines[it] }
+        val answers = MobileDataAnswers(File(tmp.root, "answers.properties")).apply { set("70002", MobileDataAnswer.ALLOWED) }
+        for (id in listOf("1", "2")) {
+            engines["7000$id"] = AudioDownloads(
+                { RecordingSource.of(info(id)) }, AudioStore(File(tmp.root, "audio")), FileTransfer(LibrettoHttp.client("test"), sleep = {}),
+                { network }, answers, scope, queue.backgroundFor("7000$id"),
+            )
+        }
+        engines.values.forEach { it.await { s -> s != DownloadState.Checking } }
+        // 1 was never asked about mobile data: it asks; told no, it waits for Wi-Fi. 2 may use mobile data.
+        engines.getValue("70001").start(emptyList())
+        engines.getValue("70001").await { it is DownloadState.AskMobileData }
+        engines.getValue("70001").answerMobileData(false)
+        engines.getValue("70002").start(emptyList())
+        runBlocking { withTimeout(5_000) { queue.queued.first { it == listOf("70001", "70002") } } }
+        assertEquals(RunOutcome.DONE, runBlocking { queue.runAll(retry = true) })
+        assertEquals(DownloadState.Downloaded, engines.getValue("70002").await { it == DownloadState.Downloaded })
+        assertEquals(listOf("70001"), runBlocking { withTimeout(5_000) { queue.queued.first { it == listOf("70001") } } })
+        assertEquals("asked again for Wi-Fi only, from inside the run", false to true, scheduled.last())
+        assertTrue(archive.requests.none { it.path!!.startsWith("/1-") })
+    }
+
     @Test fun theQueueSurvivesARestart() {
         network = null
         val r = Rig()
