@@ -593,6 +593,8 @@ Built on the one-book app of Phase 2, before the catalog, because it is one of t
 
 Not done: the measurement on three famous books of how often the model reveals later events from its own knowledge, which needs a real account. Not yet tried anywhere: the real sign-in and the return from the browser, real answers and real errors, the keyboard over the question box, "Who is this?" on a name by hand. Reports of an answer are kept on the phone and sent nowhere until the endpoint of Phase 7 exists; the screen says so.
 
+**On the phone (2 December 2026).** Alpha 2 was installed on the owner's Galaxy S22 Ultra over alpha 1. The owner reported the same evening: "Tested all features, all worked well". That covers the real sign-in and the companion's features as the owner used them on *The Crocodile*; no item-by-item result was given. The planted-facts part of the check is covered by the tests above. The measurement on three famous books has not been done.
+
 ### Phase 4: Catalog and full player (large)
 
 - The rights rule is decided and applied before the catalog is published.
