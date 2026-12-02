@@ -195,13 +195,16 @@ class PositionRulesTest {
         assertEquals(t(3), o.position.text)
         assertEquals(LastSet(Which.TEXT, SetBy.READING, now), o.position.lastSet)
         assertEquals(at(0, 25_000), o.position.audio)
-        assertNull(o.play)
+        // Playback does not start, but the paused player must wait at the new audio place, or
+        // the next Play (and the next save of P4) would take the old one back.
+        assertEquals(PlayCommand.Load(at(0, 25_000)), o.play)
         assertTrue(o.undo != null)
-        // Not linked: the audio place does not change.
+        // Not linked: the audio place does not change, and the player is left where it is.
         val q = pos(r3a, t(2))
         val m = R.markPlace(q, book3(), 6, now, playing = false)
         assertEquals(t(6), m.position.text)
         assertEquals(r3a, m.position.audio)
+        assertNull(m.play)
         // While a linked file plays, the menu offers "Play from here" instead.
         assertEquals(R.LongPress.PLAY_FROM_HERE, R.longPress(p, book1(), playing = true))
         assertEquals(R.LongPress.MARK_MY_PLACE, R.longPress(p, book1(), playing = false))

@@ -4,71 +4,474 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.andrepaim.libretto.data.BookRepository
 import io.github.andrepaim.libretto.data.BookState
+import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.data.Player
 import io.github.andrepaim.libretto.data.PositionStore
+import io.github.andrepaim.libretto.data.RulesBook
+import io.github.andrepaim.libretto.reader.LitTracker
+import io.github.andrepaim.libretto.reader.LitView
+import io.github.andrepaim.libretto.reader.Playhead
+import io.github.andrepaim.libretto.reader.ReaderText
 import io.github.andrepaim.libretto.ui.snapshots
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import libretto.core.ChapterRef
+import libretto.core.Follow
+import libretto.core.Notice
+import libretto.core.Outcome
+import libretto.core.Pill
+import libretto.core.PlayCommand
+import libretto.core.Playback
+import libretto.core.Position
+import libretto.core.PositionRules
+import libretto.core.Undo
+import libretto.core.ViewKey
+
+/** How the text and the audio stand to each other for the part being played. */
+enum class ReadAlongMode {
+    /** The part is linked: the spoken sentence is lit (P4). */
+    LINKED,
+
+    /** The part has timings but is not on the phone yet: read-along waits for it (P21). */
+    WAITING,
+
+    /** This part of the recording has no timings for the text (a part the timing map leaves out). */
+    UNTIMED_PART,
+
+    /** The recording has no timing map for this text: the text keeps its own place (P2, P5, P11). */
+    NO_TIMINGS,
+
+    /** The pack carries no text of the book. */
+    NO_TEXT,
+}
+
+/** Where the text place is marked (P13, P29): the lit sentence, or a margin bar. */
+data class PlaceMarkView(val sentence: Int, val kind: PositionRules.PlaceMark)
+
+/** What a chip above the dock says; the screen words it. */
+sealed interface ReaderChip {
+    /** P10: "Moved from Part 1, 1:41" (or the chapter, when there was no audio place). */
+    data class Moved(val fromPart: Int?, val fromMs: Long?, val fromChapter: String?) : ReaderChip
+
+    /** P13: "Your place is Chapter II". */
+    data class PlaceMarked(val chapter: String?) : ReaderChip
+}
+
+data class ChipView(val chip: ReaderChip, val undo: Boolean)
+
+enum class SentenceAction { PLAY_FROM_HERE, MARK_MY_PLACE }
+
+/** The long-press menu of P13 on [sentence], titled with its [opening] words. */
+data class SentenceMenu(val sentence: Int, val opening: String, val actions: List<SentenceAction>)
+
+enum class Anchor {
+    /** The sentence's first line at the top third: where follow puts the lit sentence. */
+    TOP_THIRD,
+
+    /** The sentence's first line at the top of the text: the reading line. */
+    READING_LINE,
+}
+
+data class ScrollTarget(val sentence: Int, val anchor: Anchor)
+
+/** A move of the view the screen makes once, then reports with [ReaderActions.scrollDone]. */
+data class ScrollRequest(val serial: Long, val target: ScrollTarget)
+
+/** What the screen reports of its view: the reading line, and whether the place is on screen. */
+data class ReaderViewport(val readingLine: Int?, val placeOnScreen: Boolean, val screensAway: Double)
 
 sealed interface ReaderUiState {
     data object Loading : ReaderUiState
     data object NoBook : ReaderUiState
 
-    /**
-     * The reader's frame: its top bar and dock. The text itself comes with the next step, from the
-     * pack through `core`; until then the column holds the first chapter's heading only.
-     */
     data class Ready(
         val bookTitle: String,
-        /** The chapter at the reading line: for now the first innermost chapter of the text. */
-        val chapterTitle: String?,
-        /** The top-level chapter that holds it, when it is a chapter inside a story or part. */
-        val partOf: String?,
+        /** The book's text, laid out by block; null when the pack carries none. */
+        val text: ReaderText?,
+        val readAlong: ReadAlongMode,
+        val download: DownloadState,
         val partNumber: Int,
         val partCount: Int,
         val positionMs: Long,
         val partDurationMs: Long,
         val isPlaying: Boolean,
+        /** The text place as the reader marks it, when it is in this text. */
+        val place: PlaceMarkView? = null,
+        val following: Boolean = false,
+        val pill: Pill? = null,
+        val offerMoveHere: Boolean = false,
+        val chip: ChipView? = null,
+        /** P11: a tap where there are no timings shows or hides the top bar and the dock. */
+        val controlsVisible: Boolean = true,
+        val menu: SentenceMenu? = null,
+        val contentsOpen: Boolean = false,
+        val scroll: ScrollRequest? = null,
     ) : ReaderUiState
 }
 
-class ReaderViewModel(books: BookRepository, private val player: Player, positions: PositionStore) : ViewModel() {
-    val state: StateFlow<ReaderUiState> = snapshots(books, player, positions).map { s ->
+/** What the reader's screen can ask of its view model. */
+interface ReaderActions {
+    fun opened()
+    fun left()
+    fun viewMoved(view: ReaderViewport)
+    fun scrolledByHand()
+    fun scrollDone(serial: Long)
+    fun tap(sentence: Int)
+    fun longPress(sentence: Int)
+    fun dismissMenu()
+    fun playFrom(sentence: Int)
+    fun markPlace(sentence: Int)
+    fun moveMyPlaceHere()
+    fun undo()
+    fun backToTheVoice()
+    fun backToYourPlace()
+    fun openContents()
+    fun closeContents()
+    fun chooseChapter(index: Int)
+    fun togglePlay()
+    fun back15()
+    fun forward30()
+    fun previousSentence()
+    fun nextSentence()
+
+    /** Where the audio is now, for following a sentence taller than the screen; null when nothing is loaded. */
+    fun playheadNow(): Playhead?
+}
+
+/**
+ * The reader (design/mockups/screens/reader.html and read-along.html). Every decision about a
+ * place is core's [PositionRules]: this view model asks it, does what the [Outcome] says (moves the
+ * player, stores the Position, turns follow on or off, offers Undo) and keeps the view settings
+ * the rules leave to the screen (follow, the pill, the chip, the menus).
+ *
+ * The rules are asked about the Position as P4 says it is now: while audio plays, the stored
+ * Position (saved every 10 s) is brought to the playing position with [PositionRules.listen]
+ * first, without storing it; that is what the stored one would be if it were saved this instant.
+ *
+ * [wallClock] stamps the Position (the clock [io.github.andrepaim.libretto.data.SavingPlayer]
+ * uses); [ticks] is monotonic, for the highlight and the chip's five seconds.
+ */
+class ReaderViewModel(
+    private val books: BookRepository,
+    private val player: Player,
+    private val positions: PositionStore,
+    private val wallClock: () -> Long = System::currentTimeMillis,
+    ticks: () -> Long = { System.nanoTime() / 1_000_000 },
+) : ViewModel(), ReaderActions {
+
+    private val tracker = LitTracker(viewModelScope, ticks, books.rulesBook, player.state)
+
+    /** What is lit now; it changes once per sentence, apart from [state], so that only the blocks it touches are drawn again. */
+    val lit: StateFlow<LitView> = tracker.view
+
+    private val text: StateFlow<ReaderText?> = books.rulesBook
+        .map { it?.edition to it?.map }
+        .distinctUntilChanged { a, b -> a.first === b.first && a.second === b.second }
+        .map { (edition, map) -> edition?.let { ReaderText(it, map) } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The view settings: none of them is stored in the Position. */
+    private data class View(
+        val following: Boolean = false,
+        val controlsVisible: Boolean = true,
+        val chip: ChipView? = null,
+        val undo: Undo? = null,
+        val menu: SentenceMenu? = null,
+        val contentsOpen: Boolean = false,
+        val scroll: ScrollRequest? = null,
+        val viewport: ReaderViewport = ReaderViewport(null, placeOnScreen = true, screensAway = 0.0),
+        /** P14: the reader opened at its view place, away from the text place. */
+        val openedAway: Boolean = false,
+    )
+
+    private val view = MutableStateFlow(View())
+    private var serial = 0L
+    private var chipTimer: Job? = null
+
+    private val mode = lit.map { it.linked to it.waiting }.distinctUntilChanged()
+
+    val state: StateFlow<ReaderUiState> = combine(snapshots(books, player, positions), text, mode, view) { s, text, (linked, waiting), v ->
         when (val b = s.book) {
             BookState.Loading -> ReaderUiState.Loading
             BookState.NoBook, is BookState.Unreadable -> ReaderUiState.NoBook
             is BookState.Ready -> {
-                val chapters = b.book.chapters
-                val top = chapters.firstOrNull { it.level == 1 }
-                val inner = chapters.firstOrNull { it.level > 1 }
+                val rules = s.rulesBook ?: b.book.withoutTimings()
                 val index = s.player.fileIndex.coerceIn(0, b.book.files.lastIndex)
+                val playing = s.player.isPlaying
+                val voice = playing && linked
+                val p = s.position ?: Position()
+                val placeSentence = p.text?.takeIf { text != null && it.edition == text.version }?.sentence
+                val pill = when {
+                    voice -> if (!v.following) PositionRules.pill(true) else null
+                    placeSentence != null && !v.viewport.placeOnScreen -> PositionRules.pill(false)
+                    else -> null
+                }
+                val offer = text != null && (PositionRules.offerMoveHere(voice, v.viewport.screensAway) || (v.openedAway && !voice && !v.viewport.placeOnScreen))
                 ReaderUiState.Ready(
                     bookTitle = b.book.title,
-                    chapterTitle = (inner ?: top)?.title,
-                    partOf = if (inner != null) top?.title else null,
+                    text = text,
+                    readAlong = when {
+                        text == null -> ReadAlongMode.NO_TEXT
+                        rules.map == null -> ReadAlongMode.NO_TIMINGS
+                        linked -> ReadAlongMode.LINKED
+                        waiting -> ReadAlongMode.WAITING
+                        else -> ReadAlongMode.UNTIMED_PART
+                    },
+                    download = s.download,
                     partNumber = index + 1,
                     partCount = b.book.files.size,
                     positionMs = s.player.positionMs,
                     partDurationMs = b.book.files[index].durationMs,
-                    isPlaying = s.player.isPlaying,
+                    isPlaying = playing,
+                    place = placeSentence?.let { PlaceMarkView(it, PositionRules.placeMark(p, rules)) },
+                    following = v.following,
+                    pill = pill,
+                    offerMoveHere = offer,
+                    chip = v.chip,
+                    controlsVisible = v.controlsVisible,
+                    menu = v.menu,
+                    contentsOpen = v.contentsOpen,
+                    scroll = v.scroll,
                 )
             }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ReaderUiState.Loading)
 
-    fun togglePlay() = if (player.state.value.isPlaying) player.pause() else player.play()
-    fun back15() = player.seekBy(-15_000)
-    fun forward30() = player.seekBy(30_000)
+    // --- the rules' context ----------------------------------------------------------------------
 
-    fun previousPart() {
-        val p = player.state.value
-        if (p.fileIndex > 0) player.skipToFile(p.fileIndex - 1)
+    private fun rules(): RulesBook? = books.rulesBook.value ?: (books.book.value as? BookState.Ready)?.book?.withoutTimings()
+
+    private val playing get() = player.state.value.isPlaying
+
+    /** The Position now: the stored one, brought to the playing position while audio plays (P4, P5). */
+    private fun current(book: RulesBook): Position {
+        val stored = positions.position.value ?: Position()
+        val s = player.state.value
+        if (!s.loaded || !s.isPlaying) return stored
+        val head = tracker.playheadNow() ?: Playhead(s.fileIndex, s.positionMs)
+        return PositionRules.listen(stored, book, head.file, head.ms, wallClock(), Playback(playing = true)).position
     }
 
-    fun nextPart() {
-        val p = player.state.value
-        if (p.fileIndex < p.fileDurationsMs.lastIndex) player.skipToFile(p.fileIndex + 1)
+    private fun request(target: ScrollTarget) {
+        val next = ScrollRequest(++serial, target)
+        view.update { it.copy(scroll = next) }
     }
+
+    /** Does what [o] asks: moves the player, stores the Position, sets follow; offers its Undo with [chip]. */
+    private fun apply(o: Outcome, before: Position, chip: ReaderChip?) {
+        when (val c = o.play) {
+            is PlayCommand.PlayFrom -> { player.seekTo(c.place.file, c.place.ms); player.play() }
+            is PlayCommand.Load -> { player.seekTo(c.place.file, c.place.ms); if (playing) player.pause() }
+            is PlayCommand.SkipTo -> player.seekTo(c.to.file, c.to.ms)
+            is PlayCommand.ToDownloadedFile, null -> Unit
+        }
+        // After the player: a player that saves on a seek (SavingPlayer) stores its own Position
+        // first, and this one, which the rule decided, is the one kept.
+        if (o.position != before) viewModelScope.launch { positions.save(o.position) }
+        when (o.follow) {
+            Follow.ON -> view.update { it.copy(following = true) }
+            Follow.OFF -> view.update { it.copy(following = false) }
+            null -> Unit
+        }
+        chipTimer?.cancel()
+        val undo = o.undo
+        view.update { it.copy(chip = chip?.let { c -> ChipView(c, undo != null) }, undo = undo) }
+        if (chip != null) {
+            chipTimer = viewModelScope.launch {
+                delay(Undo.SHOWN_MS)
+                view.update { it.copy(chip = null, undo = null) }
+            }
+        }
+    }
+
+    // --- P14: opening and leaving ------------------------------------------------------------------
+
+    override fun opened() {
+        val book = rules() ?: return
+        val text = text.value
+        val p = current(book)
+        val lit = lit.value
+        val target = PositionRules.readerOpens(p, book, playing, lit.sentence)
+        val viewPlace = text?.let { p.views[ViewKey.Edition(it.version)]?.sentence }
+        view.update {
+            it.copy(following = playing && lit.linked, menu = null, contentsOpen = false, controlsVisible = true, openedAway = target.offerMoveHere || target.backToPlace)
+        }
+        val s = target.sentence ?: return
+        if (text == null || text.blockOf(s) < 0) return
+        val anchor = if (s == lit.sentence || (s == p.text?.sentence && s != viewPlace)) Anchor.TOP_THIRD else Anchor.READING_LINE
+        request(ScrollTarget(s, anchor))
+    }
+
+    override fun left() {
+        val text = text.value ?: return
+        val s = view.value.viewport.readingLine ?: return
+        val p = positions.position.value ?: Position()
+        val saved = PositionRules.readerLeft(p, ViewKey.Edition(text.version), s, wallClock())
+        viewModelScope.launch { positions.save(saved) }
+    }
+
+    override fun viewMoved(view: ReaderViewport) {
+        this.view.update { it.copy(viewport = view, openedAway = it.openedAway && !view.placeOnScreen) }
+    }
+
+    override fun scrollDone(serial: Long) {
+        view.update { if (it.scroll?.serial == serial) it.copy(scroll = null) else it }
+    }
+
+    // --- P8, P9, P15: the view ---------------------------------------------------------------------
+
+    override fun scrolledByHand() {
+        val book = rules() ?: return
+        val o = PositionRules.scroll(current(book), playing)
+        if (o.follow == Follow.OFF) view.update { it.copy(following = false) }
+    }
+
+    override fun backToTheVoice() {
+        val book = rules() ?: return
+        val o = PositionRules.backToTheVoice(current(book))
+        if (o.follow == Follow.ON) view.update { it.copy(following = true) }
+        lit.value.sentence?.let { request(ScrollTarget(it, Anchor.TOP_THIRD)) }
+    }
+
+    override fun backToYourPlace() {
+        val book = rules() ?: return
+        val t = current(book).text?.takeIf { it.edition == text.value?.version } ?: return
+        view.update { it.copy(openedAway = false) }
+        request(ScrollTarget(t.sentence, Anchor.TOP_THIRD))
+    }
+
+    override fun openContents() = view.update { it.copy(contentsOpen = true, menu = null) }
+
+    override fun closeContents() = view.update { it.copy(contentsOpen = false) }
+
+    override fun chooseChapter(index: Int) {
+        val book = rules() ?: return
+        val text = text.value ?: return
+        val entry = text.contents.getOrNull(index) ?: return
+        val (o, sentence) = PositionRules.contents(current(book), book, ChapterRef(entry.chapter.title, entry.chapter.level), playing)
+        view.update { it.copy(contentsOpen = false, following = if (o.follow == Follow.OFF) false else it.following) }
+        // The rules find a chapter by its title; where two chapters share one, they find none, and
+        // the view goes to the chosen entry's own first sentence (see the report).
+        val target = sentence ?: text.sentenceIds(entry.firstBlock).firstOrNull() ?: return
+        request(ScrollTarget(target, Anchor.READING_LINE))
+    }
+
+    // --- P10 to P13: a sentence --------------------------------------------------------------------
+
+    override fun tap(sentence: Int) {
+        val book = rules() ?: return
+        val p = current(book)
+        val o = PositionRules.tapSentence(p, book, sentence, wallClock(), playing)
+        if (o.toggleControls) {
+            view.update { it.copy(controlsVisible = !it.controlsVisible) }
+            return
+        }
+        val moved = o.notice as? Notice.Moved
+        val chip = ReaderChip.Moved(
+            fromPart = moved?.fromAudio?.let { it.file + 1 },
+            fromMs = moved?.fromAudio?.ms,
+            fromChapter = moved?.fromText?.chapter?.title,
+        )
+        view.update { it.copy(menu = null) }
+        apply(o, p, chip)
+    }
+
+    override fun longPress(sentence: Int) {
+        val book = rules() ?: return
+        val text = text.value ?: return
+        val p = current(book)
+        val actions = when (PositionRules.longPress(p, book, playing)) {
+            PositionRules.LongPress.PLAY_FROM_HERE -> listOf(SentenceAction.PLAY_FROM_HERE)
+            PositionRules.LongPress.MARK_MY_PLACE -> {
+                // The mockup's paused menu also offers Play from here: only where a tap would play.
+                val plays = PositionRules.tapSentence(p, book, sentence, wallClock(), playing).play != null
+                if (plays) listOf(SentenceAction.PLAY_FROM_HERE, SentenceAction.MARK_MY_PLACE) else listOf(SentenceAction.MARK_MY_PLACE)
+            }
+        }
+        val opening = text.edition.included.sentenceText(sentence) ?: return
+        view.update { it.copy(menu = SentenceMenu(sentence, opening, actions)) }
+    }
+
+    override fun dismissMenu() = view.update { it.copy(menu = null) }
+
+    override fun playFrom(sentence: Int) {
+        view.update { it.copy(menu = null) }
+        val book = rules() ?: return
+        if (PositionRules.tapSentence(current(book), book, sentence, wallClock(), playing).play == null) return
+        tap(sentence)
+    }
+
+    override fun markPlace(sentence: Int) {
+        view.update { it.copy(menu = null) }
+        val book = rules() ?: return
+        val p = current(book)
+        val o = PositionRules.markPlace(p, book, sentence, wallClock(), playing)
+        if (o.undo == null) return // nothing was marked (a linked file plays: the menu offers Play from here)
+        view.update { it.copy(openedAway = false) }
+        apply(o, p, ReaderChip.PlaceMarked(o.position.text?.chapter?.title))
+    }
+
+    override fun moveMyPlaceHere() {
+        val s = view.value.viewport.readingLine ?: return
+        markPlace(s)
+    }
+
+    override fun undo() {
+        val u = view.value.undo ?: return
+        val book = rules() ?: return
+        val p = current(book)
+        val o = PositionRules.undo(p, u, wallClock())
+        chipTimer?.cancel()
+        view.update { it.copy(chip = null, undo = null) }
+        if (o.position == p && o.play == null) return // too late
+        apply(o, p, null)
+    }
+
+    // --- the dock ----------------------------------------------------------------------------------
+
+    override fun togglePlay() {
+        if (playing) {
+            player.pause() // P15: pausing does not change follow
+        } else {
+            player.play()
+            if (lit.value.linked || rules()?.linked(player.state.value.fileIndex) == true) view.update { it.copy(following = true) } // P15: playback starts from Play
+        }
+    }
+
+    override fun back15() = player.seekBy(-15_000)
+    override fun forward30() = player.seekBy(30_000)
+
+    /** The sentence after the lit one (or the next one after a gap), from its start: a seek (P4). */
+    override fun nextSentence() {
+        val book = rules() ?: return
+        val m = book.map ?: return
+        val head = playheadNow() ?: return
+        val now = lit.value.sentence
+        val next = if (now != null) m.firstTimedAfter(now) else m.textAt(head.file, head.ms)
+        val t = next?.let { m.timeOf(it) } ?: return
+        if (book.linked(t.file)) player.seekTo(t.file, t.startMs)
+    }
+
+    /** Back to the start of the lit sentence, or, within half a second of it, to the one before: a seek (P4). */
+    override fun previousSentence() {
+        val book = rules() ?: return
+        val m = book.map ?: return
+        val head = playheadNow() ?: return
+        val now = lit.value.sentence ?: m.textAt(head.file, head.ms)
+        val time = now?.let { m.timeOf(it) }
+        val target = if (now != null && time != null && time.file == head.file && head.ms > time.startMs + 500 && lit.value.sentence != null) now else now?.let { m.lastTimedBefore(it) }
+        val t = target?.let { m.timeOf(it) } ?: return
+        if (book.linked(t.file)) player.seekTo(t.file, t.startMs)
+    }
+
+    override fun playheadNow(): Playhead? = tracker.playheadNow()
 }

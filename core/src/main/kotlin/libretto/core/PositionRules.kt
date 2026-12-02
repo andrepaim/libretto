@@ -163,14 +163,19 @@ object PositionRules {
     fun placeMark(p: Position, book: Book) =
         if (book.linkedAudio(p.audio) && book.mapsText(p.text)) PlaceMark.LIT_SENTENCE else PlaceMark.MARGIN_BAR
 
-    /** P13: "Mark my place here" on [sentence], or "Move my place here" (then [sentence] is the reading line). */
+    /**
+     * P13: "Mark my place here" on [sentence], or "Move my place here" (then [sentence] is the reading line).
+     * Playback does not start; when the audio place moves (audio(s) in a linked file), the paused
+     * player is asked to wait there ([PlayCommand.Load]), so that Play starts from the new place.
+     */
     fun markPlace(p: Position, book: Book, sentence: Int, now: Long, playing: Boolean): Outcome {
         if (longPress(p, book, playing) == LongPress.PLAY_FROM_HERE) return Outcome(p)
         val edition = book.edition ?: return Outcome(p)
         val text = edition.place(sentence)
         val audio = if (book.mapsText(text)) book.audioOf(text) ?: p.audio else p.audio
         val q = p.changed(audio, text, LastSet(Which.TEXT, SetBy.READING, now), now).copy(recording = p.recording ?: book.recording)
-        return Outcome(q, undo = undoOf(p, playing, now))
+        val load = audio?.takeIf { it != p.audio }?.let { PlayCommand.Load(it) }
+        return Outcome(q, load, undo = undoOf(p, playing, now))
     }
 
     /** P14: the view place is saved when the reader is left. It is a view setting: no place changes. */

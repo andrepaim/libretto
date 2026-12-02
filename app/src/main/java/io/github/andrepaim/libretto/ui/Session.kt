@@ -73,7 +73,9 @@ private fun reading(t: TextPlace) = Reading(t.chapter?.title, t.quote.opening.ta
 data class MiniPlayer(val partNumber: Int, val isPlaying: Boolean, val progress: Float)
 
 internal fun miniPlayer(player: PlayerState, position: Position?): MiniPlayer? {
-    if (!player.loaded || (position == null && !player.isPlaying)) return null
+    // A Position holding only the reader's view place (P14) is no place to resume.
+    val place = position?.audio != null || position?.text != null
+    if (!player.loaded || (!place && !player.isPlaying)) return null
     val progress = if (player.fileDurationMs > 0) player.positionMs.toFloat() / player.fileDurationMs else 0f
     return MiniPlayer(player.fileIndex + 1, player.isPlaying, progress)
 }

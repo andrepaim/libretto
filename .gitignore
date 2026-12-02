@@ -25,4 +25,4 @@ local.properties
 # source tree; this catches one copied by hand.
 /app/src/main/assets/pack/
 *.edition-pack.json
-!/app/src/test/resources/pack/*.edition-pack.json
+!/app/src/test/resources/*/*.edition-pack.json
