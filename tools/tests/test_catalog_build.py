@@ -1,0 +1,402 @@
+"""The catalog builder (docs/formats.md section 15), on a small invented catalog copy."""
+import gzip
+import json
+import os
+import shutil
+
+import pytest
+
+from libretto_tools import catalog, catalog_build as cb, pack_validate
+from support_catalog import book
+from support_catalog_build import (DATE, READ_AT, REPO, books, items, pack_for, write_copy, write_pack)
+
+FIXTURES = REPO / "testdata" / "catalog"
+NO_CORRECTIONS = {"format": 1, "split": [], "join": []}
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRETTO_DATA", str(tmp_path))
+    write_copy(tmp_path)
+    write_pack(tmp_path, 1, "item1_librivox", ["file_01_64kb.mp3", "file_02_64kb.mp3", "file_03_64kb.mp3"])
+    return tmp_path
+
+
+def build(data, **options):
+    options.setdefault("corrections", NO_CORRECTIONS)
+    return cb.build(catalog.load(data / "catalog" / DATE), cb.load_packs(data), **options)
+
+
+def by_id(cat):
+    return {r["id"]: r for r in cat["recordings"]}
+
+
+# --- the format -------------------------------------------------------------------------------------
+
+def test_the_invented_pack_is_valid():
+    assert pack_validate.validate_pack(pack_for(1, "x", ["a", "b", "c"])) == []
+
+
+def test_the_main_file_names_its_input_and_its_rule(data):
+    cat = build(data).catalog
+    assert list(cat)[:2] == ["format", "kind"]
+    assert cat["format"] == 1 and cat["kind"] == "libretto-catalog"
+    assert cat["catalog_date"] == DATE
+    manifest = (data / "catalog" / DATE / "manifest.json").read_bytes()
+    assert cat["copy_sha256"] == catalog.hashlib.sha256(manifest).hexdigest()
+    assert cat["downloads_read_at"] == READ_AT
+    assert cat["tool"] == {"name": "libretto_tools.catalog_build", "version": cb.VERSION}
+    assert cat["selection"] == "all"
+    assert cat["rights"] == {"rule": "none"}
+    assert cat["left_out"] == {"no_audio": 1, "rights": 0}
+    assert [r["id"] for r in cat["recordings"]] == [1, 2, 3, 4, 5, 6, 7, 9]
+
+
+def test_a_recording_has_what_the_screens_and_the_player_need(data):
+    r = by_id(build(data).catalog)[1]
+    assert list(r) == ["id", "title", "sort_title", "authors", "translators", "language", "readers", "one_reader",
+                       "seconds", "file_count", "missing_files", "files", "genres", "description", "ia_identifier",
+                       "downloads", "downloads_month", "rank", "work", "text_source", "offers", "librivox_url"]
+    assert r["title"] == "The Quiet Garden" and r["sort_title"] == "Quiet Garden"
+    assert r["authors"] == [{"id": r["authors"][0]["id"], "first_name": "Ann", "last_name": "Author",
+                             "born": "1800", "died": "1870", "death_year": 1870}]
+    assert isinstance(r["authors"][0]["id"], int)
+    assert r["translators"] == []
+    assert r["language"] == "English"
+    assert r["readers"] == [{"id": 10, "name": "Reader 10"}] and r["one_reader"] is True
+    assert r["seconds"] == 7200 and r["file_count"] == 3 and r["missing_files"] == 0
+    assert r["genres"] == ["Children's Fiction"]
+    assert r["description"] == "A girl finds a garden & a key.\n(Summary by a reader)"
+    assert r["ia_identifier"] == "item1_librivox"
+    assert r["downloads"] == 5000 and r["downloads_month"] == 40
+    assert r["text_source"] == {"url": "https://www.gutenberg.org/ebooks/5001", "kind": "gutenberg", "gutenberg_id": 5001}
+    assert r["offers"] == {"read_along": True, "transcript": False, "text": False}
+    assert r["librivox_url"] == "https://librivox.org/the-quiet-garden-by-ann-author/"
+
+
+def test_files_carry_their_address_length_readers_and_what_the_pack_knows(data):
+    cat = by_id(build(data).catalog)
+    pack = pack_for(1, "item1_librivox", ["file_01_64kb.mp3", "file_02_64kb.mp3", "file_03_64kb.mp3"])
+    first = cat[1]["files"][0]
+    assert first == {"title": "Chapter 1", "seconds": 2400, "readers": [10], "name": "file_01_64kb.mp3",
+                     "size": pack["recording"]["files"][0]["size"], "sha1": pack["recording"]["files"][0]["sha1"]}
+    two = cat[2]["files"]
+    assert [f["readers"] for f in two] == [[11], [12]]
+    assert all(f["size"] is None and f["sha1"] is None for f in two)
+    assert cat[2]["one_reader"] is False
+    # a file kept in another Archive item keeps LibriVox's whole address
+    nine = cat[9]["files"]
+    assert nine[0]["name"] == "file_01_64kb.mp3" and "url" not in nine[0]
+    assert nine[1]["url"] == "https://www.archive.org/download/item9b_librivox/poem, part 2_64kb.mp3"
+    assert "name" not in nine[1]
+    assert cat[9]["description"] == "Songs of the sea.\nRead in one sitting."
+
+
+def test_a_section_without_an_address_is_counted_not_listed_and_a_project_without_audio_is_left_out(data):
+    cat = by_id(build(data).catalog)
+    assert cat[6]["file_count"] == 2 and cat[6]["missing_files"] == 1 and len(cat[6]["files"]) == 2
+    assert 8 not in cat
+
+
+def test_titles_lose_the_version_marker_and_regain_the_article(data):
+    cat = by_id(build(data).catalog)
+    assert (cat[7]["title"], cat[7]["sort_title"]) == ("The Quiet garden", "Quiet garden")
+    assert (cat[4]["title"], cat[4]["sort_title"]) == ("The Crocodile Tale", "Crocodile Tale")
+    assert (cat[5]["title"], cat[5]["sort_title"]) == ("Крокодил", "Крокодил")
+    assert cat[6]["title"] == "Short Poetry Collection 001"
+
+
+@pytest.mark.parametrize("title,address,expected", [
+    ("Secret Garden", "https://librivox.org/the-secret-garden-by-frances-hodgson-burnett/", "The Secret Garden"),
+    ("Tale of Two Cities", "https://librivox.org/a-tale-of-two-cities-by-charles-dickens/", "A Tale of Two Cities"),
+    ("Ideal Husband", "https://librivox.org/an-ideal-husband-by-oscar-wilde/", "An Ideal Husband"),
+    ("Theory of Moral Sentiments", "https://librivox.org/the-theory-of-moral-sentiments-by-adam-smith/",
+     "The Theory of Moral Sentiments"),
+    ("Theodore", "https://librivox.org/theodore-by-someone/", "Theodore"),
+    ("Alice's Adventures", "https://librivox.org/the-alices-adventures/", "The Alice's Adventures"),
+    ("Anne of Green Gables", "https://librivox.org/anne-of-green-gables-by-lucy-maud-montgomery/",
+     "Anne of Green Gables"),
+    ("The Raven", "https://librivox.org/the-raven-by-poe/", "The Raven"),
+    ("Garden", "https://librivox.org/the-quiet-garden/", "Garden"),
+    ("Garden", "", "Garden"),
+])
+def test_the_article_comes_back_only_when_the_address_has_it_before_the_title(title, address, expected):
+    assert cb.display_title(title, address) == expected
+
+
+@pytest.mark.parametrize("text,year", [
+    ("1924", 1924), (" c. 1850", 1850), ("ca. 1850", 1850), ("450 BCE", -450), ("c. 450 BCE", -450),
+    ("1850/1851", 1851), ("c. 500/450 BCE", -450), ("c. 9th cen", 900), ("12th cen", 1200), ("fl.1890", None),
+    ("fl. 1890", None), ("?", None), ("", None), (None, None), ("99", 99), ("5", 5),
+])
+def test_death_years_are_read_as_the_latest_year_the_text_allows(text, year):
+    assert cb.death_year(text) == year
+
+
+@pytest.mark.parametrize("html,text", [
+    ("Plain.", "Plain."),
+    ("<p>One</p><p>Two  words</p>", "One\nTwo words"),
+    ("a<br />b<br/>c", "a\nb\nc"),
+    ("<ul><li>x</li><li>y &eacute; &#233; &quot;q&quot;</li></ul>", "x\ny é é \"q\""),
+    ("<p> </p>\n<p>Kept</p>\n\n", "Kept"),
+    ("Tom &amp; Jerry <a href='x'>link</a>", "Tom & Jerry link"),
+    ("", ""), (None, ""),
+])
+def test_descriptions_become_plain_text(html, text):
+    assert cb.plain_text(html) == text
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("", None),
+    ("https://www.gutenberg.org/ebooks/113", {"kind": "gutenberg", "gutenberg_id": 113}),
+    ("http://www.gutenberg.org/etext/40745", {"kind": "gutenberg", "gutenberg_id": 40745}),
+    ("https://gutenberg.org/files/11/11-h/11-h.htm", {"kind": "gutenberg", "gutenberg_id": 11}),
+    ("https://www.gutenberg.org/cache/epub/1342/pg1342.txt", {"kind": "gutenberg", "gutenberg_id": 1342}),
+    ("http://www.gutenberg.org/1/2/3/1234/", {"kind": "gutenberg", "gutenberg_id": None}),
+    ("http://www.gutenberg.org/77", {"kind": "gutenberg", "gutenberg_id": 77}),
+    ("https://www.gutenberg.org/browse/authors/a", {"kind": "gutenberg", "gutenberg_id": None}),
+    ("https://archive.org/details/x", {"kind": "archive", "gutenberg_id": None}),
+    ("http://www.archive.org/stream/x", {"kind": "archive", "gutenberg_id": None}),
+    ("http://www.projekt-gutenberg.org/x", {"kind": "other", "gutenberg_id": None}),
+])
+def test_the_text_source_is_classified(url, expected):
+    got = cb.text_source(url)
+    assert got == (None if expected is None else dict(url=url, **expected))
+
+
+# --- grouping ---------------------------------------------------------------------------------------
+
+def test_recordings_are_grouped_only_when_the_rule_is_sure(data):
+    cat = by_id(build(data).catalog)
+    assert cat[1]["work"] == cat[7]["work"] == 1
+    # other translations, an unresolved translation, another language, a collection: each alone
+    for i in (2, 3, 4, 5, 6, 9):
+        assert cat[i]["work"] == i
+
+
+def test_untranslated_recordings_group_on_the_same_text_even_when_the_author_is_translated(data, tmp_path):
+    records = books()
+    twin = book(10, "Crocodile Tale", author=("Iván", "Novelist", "1821", "1881"), readers=("20",))
+    twin["url_text_source"] = "https://example.org/same"
+    records[3]["url_text_source"] = "https://example.org/same"  # recording 4
+    write_copy(data, records + [twin], items())
+    cat = by_id(build(data).catalog)
+    assert cat[10]["work"] == 4 and cat[4]["work"] == 4
+
+
+def test_multilingual_and_anonymous_recordings_are_never_grouped_by_the_rule(data):
+    anon = ("", "Anonymous", "", "")
+    records = [book(1, "Beowulf", author=anon), book(2, "Beowulf", author=anon),
+               book(3, "Songs", language="Multilingual"), book(4, "Songs", language="Multilingual"),
+               book(5, "Tale", authors=[("A", "B", "1", "2"), ("C", "D", "1", "2")]),
+               book(6, "Tale", authors=[("C", "D", "1", "2"), ("A", "B", "1", "2")])]
+    write_copy(data, records, [])
+    cat = by_id(build(data).catalog)
+    assert [cat[i]["work"] for i in range(1, 7)] == [1, 2, 3, 4, 5, 5]
+
+
+def test_the_corrections_file_overrides_the_rule_both_ways(data):
+    corrections = {"format": 1, "split": [{"recordings": [7], "why": "abridged"}],
+                   "join": [{"recordings": [2, 3, 999], "why": "one work after all"}]}
+    result = build(data, corrections=corrections)
+    cat = by_id(result.catalog)
+    assert cat[1]["work"] == 1 and cat[7]["work"] == 7
+    assert cat[2]["work"] == cat[3]["work"] == 2
+    assert result.report["grouping"]["corrections_unknown_ids"] == [999]
+
+
+def test_a_split_then_join_of_the_same_recording_is_refused(data):
+    corrections = {"format": 1, "split": [{"recordings": [7], "why": "a"}], "join": [{"recordings": [7, 2], "why": "b"}]}
+    with pytest.raises(cb.BuildError, match="7"):
+        build(data, corrections=corrections)
+
+
+def test_the_corrections_file_in_the_repository_is_valid():
+    corrections = cb.load_corrections(cb.CORRECTIONS)
+    assert corrections["format"] == 1
+    for entry in corrections["split"] + corrections["join"]:
+        assert entry["why"].strip() and entry["recordings"]
+
+
+def test_the_report_counts_works_and_samples_groups_and_near_misses(data):
+    grouping = build(data).report["grouping"]
+    assert grouping["recordings"] == 8 and grouping["works"] == 7 and grouping["works_with_several"] == 1
+    assert [g["recordings"] for g in grouping["groups_sample"]] == [[1, 7]]
+    misses = {tuple(m["recordings"]): m["why"] for m in grouping["near_misses_sample"]}
+    assert set(misses) == {(2, 3, 4)}
+    assert "translators" in misses[(2, 3, 4)]
+
+
+# --- ranking ----------------------------------------------------------------------------------------
+
+def test_ranking_is_by_download_count_with_no_count_last_and_ties_by_id(data):
+    result = build(data)
+    cat = by_id(result.catalog)
+    order = sorted(cat, key=lambda i: cat[i]["rank"])
+    assert order == [6, 2, 1, 7, 3, 4, 9, 5]
+    assert [cat[i]["rank"] for i in order] == list(range(1, 9))
+    assert cat[5]["downloads"] is None and cat[5]["downloads_month"] is None
+    top = result.report["ranking"]["top"]
+    assert [t["id"] for t in top] == order
+    assert top[0]["publicdate"] == "2006-01-01T00:00:00Z"
+    assert [t["id"] for t in result.report["ranking"]["top_english"]] == [6, 2, 1, 7, 3, 4, 9]
+
+
+# --- rights -----------------------------------------------------------------------------------------
+
+def test_by_default_no_rights_rule_is_applied_but_the_plan_rule_is_reported(data):
+    result = build(data)
+    assert len(result.catalog["recordings"]) == 8
+    rights = result.report["rights"]
+    assert rights["rule"] == {"rule": "death-year", "term_years": 70, "year": 2026}
+    assert rights["would_leave_out"] == 4
+    assert rights["by_reason"] == {"no_death_year": 2, "died_too_recently": 1, "translation_unresolved": 1}
+    assert {e["id"]: e["reasons"] for e in rights["sample"]} == {
+        3: ["died_too_recently"], 4: ["translation_unresolved"], 6: ["no_death_year"], 9: ["no_death_year"]}
+
+
+def test_the_death_year_rule_leaves_recordings_out_when_asked(data):
+    cat = build(data, rights="death-year").catalog
+    assert cat["rights"] == {"rule": "death-year", "term_years": 70, "year": 2026}
+    assert [r["id"] for r in cat["recordings"]] == [1, 2, 5, 7]
+    assert cat["left_out"] == {"no_audio": 1, "rights": 4}
+    assert cb.validate(cat) == []
+
+
+def test_a_shorter_term_leaves_out_less(data):
+    cat = build(data, rights="death-year", term_years=50).catalog
+    assert [r["id"] for r in cat["recordings"]] == [1, 2, 3, 5, 7]
+
+
+# --- shapes, sameness, validation -------------------------------------------------------------------
+
+def test_a_rebuild_gives_the_same_bytes(data):
+    one = build(data)
+    two = build(data)
+    assert cb.dumps(one.catalog) == cb.dumps(two.catalog)
+    assert cb.dumps(one.catalog).endswith(b"}\n") and b"\n" not in cb.dumps(one.catalog)[:-1]
+    assert b": " not in cb.dumps(one.catalog) and "é".encode() in cb.dumps({"a": "é"})
+
+
+def test_the_two_shapes_hold_the_same_values(data):
+    cat = build(data).catalog
+    index, details = cb.split(cat)
+    assert index["kind"] == "libretto-catalog-index"
+    assert all("files" not in r for r in index["recordings"])
+    assert sorted(details) == [r["id"] for r in cat["recordings"]]
+    for r in cat["recordings"]:
+        d = details[r["id"]]
+        assert d == {"format": 1, "kind": "libretto-catalog-detail", "catalog_date": DATE, "id": r["id"],
+                     "files": r["files"]}
+    joined = cb.join(index, details)
+    assert cb.dumps(joined) == cb.dumps(cat)
+    assert cb.validate(index, details) == []
+
+
+def test_the_prepared_catalog_holds_only_prepared_recordings_with_the_full_ranks(data):
+    cat = build(data).catalog
+    small = cb.prepared(cat)
+    assert small["selection"] == "prepared"
+    assert [r["id"] for r in small["recordings"]] == [1]
+    assert small["recordings"][0] == by_id(cat)[1]
+    assert cb.validate(small) == []
+
+
+def test_validate_refuses_what_the_format_forbids(data):
+    cat = build(data).catalog
+    assert cb.validate(cat) == []
+
+    def broken(change):
+        c = json.loads(cb.dumps(cat))
+        change(c)
+        return cb.validate(c)
+
+    assert broken(lambda c: c.update(format=2))
+    assert broken(lambda c: c.update(kind="other"))
+    assert broken(lambda c: c["recordings"].reverse())
+    assert broken(lambda c: c["recordings"][1].update(rank=c["recordings"][0]["rank"]))
+    assert broken(lambda c: c["recordings"][0].update(file_count=9))
+    assert broken(lambda c: c["recordings"][0]["files"][0].update(url="https://x"))
+    assert broken(lambda c: c["recordings"][0]["files"][0].pop("name"))
+    assert broken(lambda c: c["recordings"][0]["files"][0].update(sha1="ABC"))
+    assert broken(lambda c: c["recordings"][0]["files"][0].update(readers=[999]))
+    assert broken(lambda c: c["recordings"][1].update(one_reader=True))
+    assert broken(lambda c: c["recordings"][0].update(seconds=1.0))
+    assert broken(lambda c: c["recordings"][0].update(id=True))
+    assert broken(lambda c: c["recordings"][0].update(work=12345))
+    assert broken(lambda c: c["recordings"][0].pop("offers"))
+    assert broken(lambda c: c["recordings"][0]["text_source"].update(kind="web"))
+    assert broken(lambda c: c["recordings"][0]["authors"][0].update(death_year="1870"))
+    assert cb.validate_bytes(b'{"format": 1, "x": NaN}')
+    assert cb.validate_bytes(b"\xff")
+
+
+# --- writing, sizes, previous catalogs --------------------------------------------------------------
+
+def test_write_puts_both_shapes_the_prepared_catalog_and_the_report_under_published(data):
+    result = build(data)
+    folder = cb.write(result, data / "published" / DATE)
+    assert (folder / "one-file" / "catalog.json").read_bytes() == cb.dumps(result.catalog)
+    assert json.loads((folder / "split" / "index.json").read_bytes())["kind"] == "libretto-catalog-index"
+    assert len(list((folder / "split" / "recordings").glob("*.json"))) == 8
+    assert json.loads((folder / "prepared" / "catalog.json").read_bytes())["selection"] == "prepared"
+    report = json.loads((folder / "report.json").read_text())
+    sizes = report["sizes"]
+    one = sizes["one_file"]
+    assert one["files"] == 1 and one["bytes"] == len(cb.dumps(result.catalog))
+    assert one["gzip"] == len(gzip.compress(cb.dumps(result.catalog), 9, mtime=0))
+    assert sizes["split"]["files"] == 9
+    assert sizes["split"]["index_bytes"] < one["bytes"]
+    assert sizes["search_text"]["bytes"] > 0 and "description_bytes" in sizes["search_text"]
+    for name in ("groups-sample.txt", "near-misses-sample.txt", "ranking.txt", "rights.txt"):
+        assert (folder / name).read_text().strip()
+    # written twice, the same bytes
+    before = (folder / "one-file" / "catalog.json").read_bytes()
+    cb.write(build(data), data / "published" / DATE)
+    assert (folder / "one-file" / "catalog.json").read_bytes() == before
+
+
+def test_a_rebuild_removes_detail_files_of_recordings_that_went(data):
+    folder = cb.write(build(data), data / "published" / DATE)
+    write_copy(data, [b for b in books() if int(b["id"]) != 9], items())
+    cb.write(build(data), folder)
+    assert not (folder / "split" / "recordings" / "9.json").exists()
+
+
+def test_a_catalog_that_lost_too_many_recordings_is_refused_unless_allowed(data):
+    previous = build(data).catalog
+    write_copy(data, [b for b in books() if int(b["id"]) not in (2, 3)], items())
+    with pytest.raises(cb.BuildError, match="lost 2"):
+        build(data, previous=previous)
+    result = build(data, previous=previous, allow_loss=True)
+    assert result.report["previous"]["removed"] == [2, 3]
+
+
+def test_the_command_line_builds_from_the_copy_in_the_data_directory(data, capsys):
+    assert cb.main(["build", "--catalog", DATE]) == 0
+    folder = data / "published" / DATE
+    assert cb.main(["validate", str(folder / "one-file" / "catalog.json")]) == 0
+    assert cb.main(["validate", str(folder / "split" / "index.json")]) == 0
+    (folder / "split" / "recordings" / "1.json").write_text("{}")
+    assert cb.main(["validate", str(folder / "split" / "index.json")]) == 1
+
+
+# --- the shared fixtures ----------------------------------------------------------------------------
+
+def test_the_fixtures_in_testdata_are_what_the_builder_makes_of_the_invented_copy(data):
+    """Set LIBRETTO_WRITE_FIXTURES=1 to write them again after a deliberate change."""
+    result = build(data, corrections=cb.load_corrections(cb.CORRECTIONS))
+    index, details = cb.split(result.catalog)
+    want = {"one-file/catalog.json": cb.dumps(result.catalog), "split/index.json": cb.dumps(index),
+            "prepared/catalog.json": cb.dumps(cb.prepared(result.catalog))}
+    for i, d in details.items():
+        want[f"split/recordings/{i}.json"] = cb.dumps(d)
+    if os.environ.get("LIBRETTO_WRITE_FIXTURES"):
+        shutil.rmtree(FIXTURES, ignore_errors=True)
+        for name, body in want.items():
+            (FIXTURES / name).parent.mkdir(parents=True, exist_ok=True)
+            (FIXTURES / name).write_bytes(body)
+    have = {str(p.relative_to(FIXTURES)): p.read_bytes() for p in FIXTURES.rglob("*.json")}
+    assert have == want
+    for name in ("one-file/catalog.json", "prepared/catalog.json", "split/index.json"):
+        assert cb.validate_file(FIXTURES / name) == []
