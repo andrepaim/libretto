@@ -90,6 +90,11 @@ dependencies {
     // org.json is part of Android; download/RecordingList uses it, and the JVM tests need the real
     // classes, not the SDK's stubs.
     testImplementation("org.json:json:20240303")
+    // Playback (the playback package): DistillPod's Media3 version. lifecycle-process tells the
+    // player when the app goes to the background, one of the moments the place is saved (P4).
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-session:1.5.1")
+    implementation("androidx.lifecycle:lifecycle-process:2.8.7")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")

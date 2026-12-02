@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No permissions yet: nothing in this build uses the network. Downloading the audio (the next
-     step) will add INTERNET, and playback its foreground service. -->
+<!-- The permissions are those of the audio download and of playback, each explained where it is
+     declared. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Downloading the audio (download/): the network, its type for the mobile-data rule, and
@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Playback (playback/PlaybackService.kt): a foreground service while the book plays (it shares
+         FOREGROUND_SERVICE with the download), and a wake lock so it goes on with the screen off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application
         android:name=".LibrettoApplication"
         android:label="@string/app_name"
@@ -34,5 +38,15 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+        <!-- Playback: exported so the system's media controls can connect; only the app may change
+             what is in the playlist (PlaybackService.Callback.onConnect). -->
+        <service
+            android:name=".playback.PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

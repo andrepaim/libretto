@@ -19,6 +19,7 @@ The Android app ships this file and `LICENSE` in its assets (`assets/licenses/`)
 | `app/src/main/java/io/github/andrepaim/libretto/download/SystemNetwork.kt` | `app/src/main/java/dev/distillpod/android/work/DownloadNetwork.kt` | `8b204f715d3d175b49089420c0f31e17b79effee` | Copied: the default-network callback that tells a blocked network from a missing one |
 | `app/src/main/java/io/github/andrepaim/libretto/download/DownloadWorker.kt` | `app/src/main/java/dev/distillpod/android/work/AppJobs.kt` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: unique WorkManager work, the dataSync foreground notification with its Pause action, the refused foreground start tolerated |
 | `app/src/main/java/io/github/andrepaim/libretto/download/LibrettoHttp.kt` | `app/src/main/java/dev/distillpod/android/DistillPodApplication.kt` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: the User-Agent interceptor on an OkHttp client |
+| `app/src/main/java/io/github/andrepaim/libretto/playback/` (`SleepTimer.kt`, `SaveCadence.kt`, `NoticeSkips.kt`, `PlaybackService.kt`, `PlaybackDirector.kt`) | `core/.../SleepTimer.kt`, `app/.../playback/ProgressPersistence.kt`, `core/.../ReviewedAdSkipping.kt`, `app/.../PlaybackService.kt`, `app/.../playback/SleepTimerController.kt` | `8b204f715d3d175b49089420c0f31e17b79effee` | Adapted: the sleep timer's countdown and fade, the 10-second save cadence, sparing a skip the person sought into, the player's audio focus, unplug and wake settings; end of chapter, linked files and the book playlist are new |
 
 ## Fonts
 
@@ -27,6 +28,7 @@ The Android app ships this file and `LICENSE` in its assets (`assets/licenses/`)
 ## Libraries
 
 - **AndroidX and Jetpack Compose** (Activity, Lifecycle, Compose UI, Foundation and Material 3): Apache License 2.0, from their upstream Maven publications.
+- **AndroidX Media3** (ExoPlayer and Session, 1.5.1) and **Guava**, which it brings: Apache License 2.0, from their upstream Maven publications.
 - **Kotlin standard library and Kotlin coroutines**: Apache License 2.0, upstream JetBrains distributions.
 - **OkHttp** and **Okio** (Square): Apache License 2.0, for downloading the audio. **AndroidX WorkManager**: Apache License 2.0, for running the download in the background. **MockWebServer** (tests only, does not ship): Apache License 2.0.
 - **JUnit 4** (tests only): Eclipse Public License 1.0. **org.json** (JVM tests only; Android provides it at run time): the JSON License as published by JSON-java. Neither ships in the app.
