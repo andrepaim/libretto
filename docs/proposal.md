@@ -1,6 +1,6 @@
 # Libretto: proposal and plan
 
-Status: proposal, revision 3, 30 November 2026. On 1 December 2026 the owner ended Phase 0 without running its test (what it did and did not show is under [Phase 0](#phase-0-feasibility-medium-to-large) in section 11) and approved the Phase 1 design. Phase 2, the first build, has begun.
+Status: proposal, revision 3, 30 November 2026. On 1 December 2026 the owner ended Phase 0 without running its test (what it did and did not show is under [Phase 0](#phase-0-feasibility-medium-to-large) in section 11) and approved the Phase 1 design. Phase 2's build, alpha 1, went onto the owner's phone on 2 December 2026. The owner started Phase 3, the AI companion, the same day, with the rest of the Phase 2 check running alongside it.
 
 This revision follows three rounds of review against the DistillPod code (commit `8b204f7`, version 0.39.0-alpha.1) and the speech library it pins (whisper.cpp `482279b`). What changed is listed in [appendix B](#appendix-b-what-changed-since-the-first-version). The owner's first decisions, made the same day, are recorded in [section 12](#12-decisions-for-the-owner).
 
@@ -570,6 +570,8 @@ The other accepted editions from Phase 0 can be loaded the same way, to confirm 
 
 **Built (2 December 2026).** The build is ready for this check and has not yet been on a phone. On the Android 15 emulator, offline, with the audio of *The Crocodile* copied in by hand, the app verified the four files against the prepared edition, played them, lit the sentence the stored times name at each of the six positions looked at, moved to a tapped sentence's stored start exactly, reopened at the exact place after a pause and a kill, and 2.4 seconds behind after a kill during playback. The emulator has no sound and plays at about 0.4 of real speed, so none of this says whether the highlight matches what is heard. Not yet tried anywhere: a real download, the sleep timer at the end of a chapter, the lock screen itself, double speed.
 
+**On the phone (2 December 2026).** Alpha 1 was installed on the owner's Galaxy S22 Ultra. A few minutes later the owner reported that all worked, without saying which items were tried. The whole book cannot have been heard in that time, and none of the items listed above has a written result yet. The owner decided to start Phase 3 and to do the remaining checks alongside it. A wrong highlight found later is corrected in the prepared edition, not in anything Phase 3 builds.
+
 ### Phase 3: AI companion (medium)
 
 Built on the one-book app of Phase 2, before the catalog, because it is one of the two features that make the product. Listening and reading must keep working fully for someone who never signs in.
@@ -659,6 +661,15 @@ The decisions are grouped by when they are needed.
 | The pilot: checking | Done by the owner on three tuning recordings, all accepted (section 11, "How it ended"). Checklist version 2 from here on |
 | The pilot: marking sentences | Not done. The owner declined it |
 | The Phase 0 test on the ten works | Not run. The owner chose to go on to Phase 1 without it and accepted the risk. The ten works stay unopened so that it can be run later unchanged |
+
+**Decided by the owner, 2 December 2026**
+
+| Decision | Outcome |
+|---|---|
+| Start Phase 3 before the Phase 2 check is complete | Yes. The remaining checks on the phone are done alongside |
+| ChatGPT plan use in Libretto | The same approach as DistillPod: the documented sign-in for open-source apps, with listening and reading independent of it. OpenAI has not been asked whether a phone app is covered |
+| The small faults found in alpha 1 | Fix them at the start of Phase 3 |
+| Title and author as the LibriVox catalog gives them, or as the title page does | No preference. They stay as the catalog gives them |
 
 **Only if the Phase 0 test is run later, before the test books are opened**
 
