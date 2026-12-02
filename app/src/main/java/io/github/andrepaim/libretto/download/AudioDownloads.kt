@@ -8,11 +8,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,6 +30,9 @@ interface Background {
 
     /** Stops the arranged or running download. Its partial file is kept. */
     fun cancel()
+
+    /** Whether a download is arranged or running, as the runner knows it, also across a restart of the app. */
+    val pending: Flow<Boolean> get() = emptyFlow()
 }
 
 enum class FileState {
@@ -132,6 +136,9 @@ class AudioDownloads(
     private val failures = ConcurrentHashMap<Int, DownloadFailure>()
     @Volatile private var inProcess: Job? = null
 
+    /** Declared before init: the coroutines started there publish at once. */
+    private val publishing = Any()
+
     init {
         scope.launch(Dispatchers.IO) {
             val s = try {
@@ -144,6 +151,9 @@ class AudioDownloads(
             recording.complete(s)
             val look = look()
             publish { it.with(look) }
+        }
+        background?.let { bg ->
+            scope.launch { bg.pending.collect { pending -> publish { it.copy(queued = pending && !it.running) } } }
         }
     }
 
@@ -212,7 +222,7 @@ class AudioDownloads(
      */
     suspend fun run(): RunOutcome = runLock.withLock {
         val s = recording.await()
-        if (s !is RecordingSource.Ready || _detail.value.refusal != null) {
+        if (s !is RecordingSource.Ready || s.list.fit(s.pack).verdict == PackFit.Verdict.DOES_NOT_FIT) {
             val look = withContext(Dispatchers.IO) { look() }
             publish { it.with(look).copy(queued = false) }
             return RunOutcome.FAILED
@@ -335,8 +345,10 @@ class AudioDownloads(
         return "This prepared edition is not for this recording: $why. It was refused, and nothing was downloaded."
     }
 
-    private fun publish(transform: (BookDownload) -> BookDownload) {
-        val d = _detail.updateAndGet(transform)
+    /** One change to [detail], with [state] following it, never reordered by two threads. */
+    private fun publish(transform: (BookDownload) -> BookDownload) = synchronized(publishing) {
+        val d = transform(_detail.value)
+        _detail.value = d
         _state.value = d.toState()
     }
 }

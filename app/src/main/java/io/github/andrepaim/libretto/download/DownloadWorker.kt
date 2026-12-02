@@ -29,6 +29,8 @@ import io.github.andrepaim.libretto.data.DownloadState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
@@ -48,6 +50,10 @@ class WorkManagerBackground(private val context: Context) : Background {
     override fun cancel() {
         WorkManager.getInstance(context).cancelUniqueWork(WORK)
     }
+
+    /** Enqueued, blocked or running: WorkManager keeps it across restarts and runs it when the network allows. */
+    override val pending: Flow<Boolean>
+        get() = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(WORK).map { infos -> infos.any { !it.state.isFinished } }
 
     companion object {
         const val WORK = "libretto-audio-download"

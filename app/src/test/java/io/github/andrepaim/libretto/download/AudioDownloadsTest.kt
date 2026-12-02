@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -85,7 +86,8 @@ class AudioDownloadsTest {
     private fun AudioDownloads.await(predicate: (DownloadState) -> Boolean): DownloadState =
         runBlocking { withTimeout(10_000) { state.first(predicate) } }
 
-    private fun AudioDownloads.settled(): BookDownload = runBlocking { withTimeout(10_000) { detail.first { !it.checking && !it.running } } }
+    private fun AudioDownloads.settled(): BookDownload =
+        runBlocking { withTimeoutOrNull(10_000) { detail.first { !it.checking && !it.running } } } ?: error("not settled: ${detail.value}")
 
     private fun paths() = archive.requests.map { it.path }
 
@@ -290,6 +292,30 @@ class AudioDownloadsTest {
     }
 
     @Test
+    fun `after a restart, work the background runner still holds shows as under way`() {
+        val runner = RecordingBackground()
+        runner.pending.value = true // WorkManager kept the request across the restart, waiting for Wi-Fi
+        val d = downloads(background = runner)
+        d.settled()
+        assertTrue(runBlocking { withTimeout(10_000) { d.detail.first { it.queued } }.queued })
+        assertTrue(d.state.value is DownloadState.Downloading)
+        d.start(book)
+        assertTrue("already arranged: not scheduled again", runner.scheduled.isEmpty())
+        runner.pending.value = false
+        runBlocking { withTimeout(10_000) { d.detail.first { !it.queued } } }
+        assertEquals(DownloadState.NotDownloaded, d.state.value)
+    }
+
+    @Test
+    fun `a worker started in a fresh process does not download for a refused pack, however soon it runs`() {
+        repeat(20) {
+            val d = downloads(RecordingSource.Ready(pack, RecordingList.parse(listJson(librivoxId = "90002"))))
+            assertEquals(RunOutcome.FAILED, runBlocking { d.run() })
+        }
+        assertTrue(archive.requests.isEmpty())
+    }
+
+    @Test
     fun `the network rule`() {
         val wifi = NetworkAccess(blocked = false, metered = false)
         val mobile = NetworkAccess(blocked = false, metered = true)
@@ -313,6 +339,7 @@ class AudioDownloadsTest {
     private class RecordingBackground : Background {
         val scheduled = mutableListOf<Boolean>()
         var cancelled = 0
+        override val pending = kotlinx.coroutines.flow.MutableStateFlow(false)
         override fun schedule(unmeteredOnly: Boolean) {
             scheduled += unmeteredOnly
         }
