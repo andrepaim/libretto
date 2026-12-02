@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -67,8 +68,15 @@ val LibrettoTypography = Typography(
 
 /** Type for text people read rather than scan. */
 object ReadingType {
-    /** Book text: 18 sp serif at a line height of 1.6 (design/README.md, "Reader"). */
-    val book = TextStyle(fontFamily = LibrettoFonts.Newsreader, fontWeight = FontWeight.Normal, fontSize = 18.sp, lineHeight = 28.8.sp)
+    /**
+     * Book text: 18 sp serif at a line height of 1.6 (design/README.md, "Reader"). The leading is
+     * kept above the first line and below the last, as CSS keeps it, so one paragraph follows
+     * another at the line height (each paragraph is its own Text).
+     */
+    val book = TextStyle(
+        fontFamily = LibrettoFonts.Newsreader, fontWeight = FontWeight.Normal, fontSize = 18.sp, lineHeight = 28.8.sp,
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+    )
     val chapterTitle = TextStyle(fontFamily = LibrettoFonts.Newsreader, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp)
     /** "CHAPTER" over a chapter's title: interface type, small capitals, wide tracking. */
     val chapterNumber = inter(11.0, 1.3, FontWeight.Bold, 0.14.em)
