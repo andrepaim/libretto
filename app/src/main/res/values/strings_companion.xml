@@ -38,6 +38,7 @@
     <string name="continue_with_chatgpt">Continue with ChatGPT</string>
     <string name="co_not_now">Not now</string>
     <string name="signing_in">Signing in with ChatGPT</string>
+    <string name="checking_sign_in">Checking your ChatGPT sign-in…</string>
     <string name="signing_in_body">Finish signing in where ChatGPT asks, then come back to Libretto.</string>
     <string name="co_cancel">Cancel</string>
     <string name="co_sign_in">Sign in</string>
@@ -55,6 +56,7 @@
     <string name="no_place_title">The companion needs a place in the text.</string>
     <string name="no_place_no_text">This recording has no linked text and no transcript yet, so Libretto cannot tell where you are in the book.</string>
     <string name="no_place_not_in_text">Your place is in another edition of the text, or not in this one, so Libretto cannot tell where the companion should stop.</string>
+    <string name="no_place_transcript">Your place is in what you have heard, and this version of Libretto cannot use a transcript yet, so the companion has nowhere to stop.</string>
     <string name="no_place_not_started">You have no place in the book yet. Start listening or reading, and the companion can tell you about the part you have reached.</string>
 
     <!-- Answers -->
