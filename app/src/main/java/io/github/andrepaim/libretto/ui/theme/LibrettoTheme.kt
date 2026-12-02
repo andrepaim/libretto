@@ -7,6 +7,7 @@ package io.github.andrepaim.libretto.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -142,7 +143,11 @@ fun LibrettoColors.toColorScheme(): ColorScheme {
 fun LibrettoTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val colors = if (dark) LibrettoPalette.Dark else LibrettoPalette.Light
     CompositionLocalProvider(LocalLibrettoColors provides colors) {
-        MaterialTheme(colorScheme = colors.toColorScheme(), typography = LibrettoTypography, shapes = LibrettoShapes, content = content)
+        MaterialTheme(colorScheme = colors.toColorScheme(), typography = LibrettoTypography, shapes = LibrettoShapes) {
+            // Text given no colour of its own takes the theme's, not Compose's black (no Surface is
+            // drawn under the screens): in dark theme it was black on the dark page.
+            CompositionLocalProvider(LocalContentColor provides colors.text, content = content)
+        }
     }
 }
 
