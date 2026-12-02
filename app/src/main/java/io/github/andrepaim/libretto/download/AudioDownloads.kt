@@ -82,7 +82,7 @@ data class BookDownload(
     val bytesDone: Long get() = files.sumOf {
         when (it.state) {
             FileState.VERIFIED -> it.sizeBytes
-            FileState.DOWNLOADING, FileState.PARTLY -> it.bytesOnPhone.coerceAtMost(it.sizeBytes)
+            FileState.DOWNLOADING, FileState.PARTLY, FileState.FAILED -> it.bytesOnPhone.coerceAtMost(it.sizeBytes)
             else -> 0
         }
     }
@@ -176,7 +176,7 @@ class AudioDownloads(
 ) : Downloads {
     private val _detail = MutableStateFlow(BookDownload())
     val detail: StateFlow<BookDownload> = _detail.asStateFlow()
-    private val _state = MutableStateFlow<DownloadState>(DownloadState.NotDownloaded)
+    private val _state = MutableStateFlow<DownloadState>(BookDownload().toState()) // Checking, until the phone has been looked at
     override val state: StateFlow<DownloadState> = _state.asStateFlow()
     private val _onPhone = MutableStateFlow<List<LocalFile?>>(emptyList())
     override val onPhone: StateFlow<List<LocalFile?>> = _onPhone.asStateFlow()
@@ -255,7 +255,7 @@ class AudioDownloads(
     override fun pause() {
         background?.cancel()
         inProcess?.cancel()
-        publish { it.copy(queued = false, network = it.network.takeUnless { n -> n == NetworkDecision.ASK_MOBILE_DATA }) }
+        publish { it.copy(queued = false, network = null) }
     }
 
     /** Where part [index]'s finished file is, when the phone has one (checked or not); no disk access. */

@@ -89,7 +89,7 @@ class AppContainerTest {
         DefaultAppContainer(once, this, io = dispatcher)
         advanceUntilIdle()
         val afterScreens = reads
-        assertEquals(BookState.Ready::class, once.load()::class)
+        assertEquals(BookState.Ready::class, kotlinx.coroutines.runBlocking { once.load() }::class)
         assertEquals("a second reader of the same source reads nothing again", afterScreens, reads)
     }
 

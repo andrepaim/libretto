@@ -277,7 +277,7 @@ class ViewModelsTest {
 
     @Test fun aFailedDownloadOffersTheDownloadAgain() {
         ready()
-        books.download.value = DownloadState.Failed("No connection")
+        books.download.value = DownloadState.Failed(io.github.andrepaim.libretto.data.DownloadProblem.Connection(listOf(0)))
         assertEquals(PrimaryAction.DOWNLOAD, (BookViewModel(books, player, positions).state.value as BookUiState.Ready).primary)
     }
 

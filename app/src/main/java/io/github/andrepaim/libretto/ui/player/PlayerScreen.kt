@@ -181,6 +181,7 @@ fun PlayerScreen(
             Spacer(Modifier.navigationBarsPadding())
         }
     }
+    val ready = state as? PlayerUiState.Ready
     if (sheet && ready != null) PlaybackSheet(ready, actions) { sheet = false }
 }
 
