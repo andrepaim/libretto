@@ -65,9 +65,6 @@
     <string name="ask_hint">Ask about the book…</string>
     <string name="ask_empty">Ask anything about the book so far. Answers use only the text before your place, and say so when the book has not told yet.</string>
     <string name="co_send">Send</string>
-    <string name="you_asked">You asked: %1$s</string>
-    <string name="companion_answered">The companion answered: %1$s</string>
-    <string name="go_to_text">Long-press in the text to ask about it.</string>
 
     <string name="co_problem_allowance">Your ChatGPT allowance is used up.</string>
     <string name="co_problem_allowance_body">It comes back on your plan’s schedule. Listening and reading work as before.</string>

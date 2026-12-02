@@ -267,6 +267,22 @@ class CompanionViewModelTest {
         assertTrue("the page stays", r.ui.page is CompanionPage.StorySoFar)
     }
 
+    @Test fun dismissingAReportOverAPageLeavesThePageWorking() = runTest {
+        val r = rig()
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openStorySoFar()
+        settle()
+        val done = (r.ui.page as CompanionPage.StorySoFar).answer as Answer.Done
+        r.vm.report(done.ref, Feature.STORY_SO_FAR)
+        // The sheet is swiped away: the screen closes the report and any sheet.
+        r.vm.closeReport()
+        r.vm.closeSheet()
+        r.vm.tryAgain()
+        settle()
+        assertEquals("Try again still asks", listOf("storySoFar", "storySoFar"), r.fake.requests)
+    }
+
     @Test fun aReportThatCannotBeKeptSaysSo() = runTest {
         val r = rig()
         r.fake.script.keepsReports = false

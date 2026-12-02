@@ -30,7 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -96,7 +97,7 @@ private fun Ask(page: CompanionPage.Ask, vm: CompanionViewModel, actions: Answer
     LaunchedEffect(page.turns.size, (last as? Answer.Arriving)?.text?.length, last?.javaClass) {
         if (page.turns.isNotEmpty()) list.animateScrollToItem(page.turns.size)
     }
-    val maxBubble = (LocalConfiguration.current.screenWidthDp * 0.85f).dp
+    val maxBubble = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.width * 0.85f).toDp() }
     Column(modifier.fillMaxWidth().imePadding()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("conversation"), state = list) {
             item(key = "limit") {

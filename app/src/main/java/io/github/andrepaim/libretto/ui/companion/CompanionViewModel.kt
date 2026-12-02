@@ -166,7 +166,9 @@ class CompanionViewModel(
     }
 
     fun closeSheet() {
-        if (_state.value.sheet !is CompanionSheet.Menu) stop()
+        // A sheet's own answer stops with it; a page's goes on under a report or the menu.
+        val sheet = _state.value.sheet
+        if (sheet is CompanionSheet.WhoIs || sheet is CompanionSheet.Explain) stop()
         waiting = null
         move = null
         _state.update { it.copy(sheet = null) }
