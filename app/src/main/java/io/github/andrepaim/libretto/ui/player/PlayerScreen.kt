@@ -68,6 +68,7 @@ import io.github.andrepaim.libretto.ui.components.SkipButton
 import io.github.andrepaim.libretto.ui.components.SpriteIcon
 import io.github.andrepaim.libretto.ui.components.TextAction
 import io.github.andrepaim.libretto.ui.components.TopBar
+import io.github.andrepaim.libretto.ui.companion.CompanionSpark
 import io.github.andrepaim.libretto.ui.rememberNotificationAsk
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import kotlinx.coroutines.delay
@@ -92,8 +93,8 @@ class PlayerActions(
  * The player (design/mockups/screens/player.html): DistillPod's layout, with Read along as the one
  * filled action, the line that says what plays (on this phone, the notice skipped with Play it, a
  * part that is not on the phone, one that cannot be decoded, the end of the book, what the rules
- * said at Play), and the speed, sleep and notices sheet behind the speed pill and the moon. The
- * companion's ✦ is left out (no AI in Phase 2).
+ * said at Play), and the speed, sleep and notices sheet behind the speed pill and the moon, and
+ * the companion's ✦ beside Read along.
  */
 @Composable
 fun PlayerScreen(
@@ -105,6 +106,8 @@ fun PlayerScreen(
     onSeek: (Float) -> Unit,
     onReadAlong: () -> Unit,
     actions: PlayerActions = PlayerActions(),
+    /** ✦ beside Read along (ui/companion); none without it. */
+    onCompanion: (() -> Unit)? = null,
 ) {
     val c = Libretto.colors
     var sheet by remember { mutableStateOf(false) }
@@ -174,10 +177,14 @@ fun PlayerScreen(
             SleepLine(ready.sleep, actions)
             IssueLine(ready, actions)
             StatusLine(ready, actions)
-            ActionButton(
-                stringResource(R.string.read_along), R.drawable.ic_book, ActionKind.Filled, onReadAlong,
+            Row(
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp).fillMaxWidth(),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ActionButton(stringResource(R.string.read_along), R.drawable.ic_book, ActionKind.Filled, onReadAlong, Modifier.weight(1f))
+                if (onCompanion != null) CompanionSpark(onCompanion, tonal = true)
+            }
             Spacer(Modifier.navigationBarsPadding())
         }
     }

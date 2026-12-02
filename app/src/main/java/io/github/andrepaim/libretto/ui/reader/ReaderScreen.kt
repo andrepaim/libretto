@@ -38,7 +38,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -72,6 +74,9 @@ import io.github.andrepaim.libretto.ui.components.PlayButton
 import io.github.andrepaim.libretto.ui.components.ProgressLine
 import io.github.andrepaim.libretto.ui.components.SkipButton
 import io.github.andrepaim.libretto.ui.components.SpriteIcon
+import io.github.andrepaim.libretto.ui.companion.CompanionSentenceRows
+import io.github.andrepaim.libretto.ui.companion.CompanionSpark
+import io.github.andrepaim.libretto.ui.companion.ReaderCompanion
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.theme.ReadingType
 import kotlinx.coroutines.delay
@@ -91,8 +96,10 @@ import libretto.core.Pill
  * touches, not the screen.
  */
 @Composable
-fun ReaderScreen(state: ReaderUiState, lit: State<LitView>, actions: ReaderActions, onBack: () -> Unit) {
+fun ReaderScreen(state: ReaderUiState, lit: State<LitView>, actions: ReaderActions, onBack: () -> Unit, companion: ReaderCompanion? = null) {
     val c = Libretto.colors
+    // The name under the last long-press, for the companion's "Who is this?" (ui/companion).
+    var pressedName by remember { mutableStateOf<String?>(null) }
     val ready = state as? ReaderUiState.Ready
     val listState = rememberLazyListState()
     val geometry = remember { BlockGeometry() }
@@ -131,17 +138,17 @@ fun ReaderScreen(state: ReaderUiState, lit: State<LitView>, actions: ReaderActio
                 if (text != null) {
                     items(count = text.blockCount, key = { text.blockId(it) }, contentType = { text.kind(it) }) { block ->
                         DisposableEffect(block) { onDispose { geometry.forget(block) } }
-                        BookBlock(text, block, lit, ready.place, geometry, actions::tap, actions::longPress)
+                        BookBlock(text, block, lit, ready.place, geometry, actions::tap, actions::longPress, onLongPressName = { pressedName = it })
                     }
                 }
             }
             Floating(ready, actions, Modifier.align(Alignment.BottomCenter))
         }
-        AnimatedVisibility(visible = ready.controlsVisible) { Dock(ready, actions) }
+        AnimatedVisibility(visible = ready.controlsVisible) { Dock(ready, actions, companion) }
 
         if (text != null) {
             ViewEffects(ready, text, lit, listState, geometry, list, offset, actions)
-            ready.menu?.let { SentenceSheet(it, actions) }
+            ready.menu?.let { menu -> SentenceSheet(menu, actions) { companion?.let { CompanionSentenceRows(menu, pressedName, actions, it) } } }
             if (ready.contentsOpen) ContentsSheet(text, ready, actions)
         }
     }
@@ -397,7 +404,7 @@ private fun chipWords(chip: ReaderChip): String = when (chip) {
 
 /** The reading dock: progress in the part, where the audio is, Move my place here, and the transport. */
 @Composable
-private fun Dock(state: ReaderUiState.Ready, actions: ReaderActions) {
+private fun Dock(state: ReaderUiState.Ready, actions: ReaderActions, companion: ReaderCompanion?) {
     val c = Libretto.colors
     val linked = state.readAlong == ReadAlongMode.LINKED
     Box(Modifier.fillMaxWidth().background(c.s1).testTag("dock")) {
@@ -429,6 +436,7 @@ private fun Dock(state: ReaderUiState.Ready, actions: ReaderActions) {
                         Text(stringResource(R.string.move_my_place_here), style = MaterialTheme.typography.labelLarge)
                     }
                 }
+                if (companion != null) CompanionSpark(companion.open)
             }
             Row(
                 Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
@@ -448,7 +456,7 @@ private fun Dock(state: ReaderUiState.Ready, actions: ReaderActions) {
 /** P13: the long-press menu on a sentence. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SentenceSheet(menu: SentenceMenu, actions: ReaderActions) {
+private fun SentenceSheet(menu: SentenceMenu, actions: ReaderActions, more: @Composable () -> Unit = {}) {
     val c = Libretto.colors
     ModalBottomSheet(onDismissRequest = actions::dismissMenu, containerColor = c.s2) {
         Text(
@@ -466,6 +474,7 @@ private fun SentenceSheet(menu: SentenceMenu, actions: ReaderActions) {
                     SentenceAction.MARK_MY_PLACE -> SheetRow(R.drawable.ic_pin, stringResource(R.string.mark_my_place_here), stringResource(R.string.without_playing)) { actions.markPlace(menu.sentence) }
                 }
             }
+            more()
         }
     }
 }

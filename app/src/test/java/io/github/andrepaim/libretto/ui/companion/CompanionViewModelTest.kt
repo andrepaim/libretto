@@ -288,6 +288,13 @@ class CompanionViewModelTest {
         r.vm.openStorySoFar()
         settle()
         assertEquals(Answer.Failed(Problem.NeedsReconnecting), (r.ui.page as CompanionPage.StorySoFar).answer)
+        r.fake.script.problem = null
+        r.vm.reconnect()
+        settle()
+        assertTrue("asked again once signed in", (r.ui.page as CompanionPage.StorySoFar).answer is Answer.Done)
+        r.fake.script.problem = Problem.NeedsReconnecting
+        r.vm.tryAgain()
+        settle()
         r.vm.closePage()
         r.vm.open(Origin.READER)
         settle()

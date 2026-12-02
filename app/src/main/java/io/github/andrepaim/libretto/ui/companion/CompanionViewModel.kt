@@ -208,6 +208,12 @@ class CompanionViewModel(
 
     fun manageUsage() = companion().manageUsage()
 
+    /** "Continue with ChatGPT" under an answer that needs the sign-in renewed: signs in, then asks again. */
+    fun reconnect() {
+        waiting = again
+        companion().signIn()
+    }
+
     // --- the pages ---------------------------------------------------------------------------------
 
     fun openStorySoFar() {

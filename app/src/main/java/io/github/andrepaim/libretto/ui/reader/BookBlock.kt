@@ -50,6 +50,7 @@ import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.reader.BlockDisplay
 import io.github.andrepaim.libretto.reader.LitView
 import io.github.andrepaim.libretto.reader.ReaderText
+import io.github.andrepaim.libretto.ui.companion.nameAt
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.theme.LibrettoColors
 import io.github.andrepaim.libretto.ui.theme.ReadingType
@@ -120,6 +121,8 @@ internal fun BookBlock(
     geometry: BlockGeometry,
     onTap: (Int) -> Unit,
     onLongPress: (Int) -> Unit,
+    /** Before [onLongPress]: the name under the finger, or null (the companion's "Who is this?"). */
+    onLongPressName: (String?) -> Unit = {},
 ) {
     val c = Libretto.colors
     val display = remember(text, block) { text.display(block) }
@@ -138,6 +141,7 @@ internal fun BookBlock(
     LaunchedEffect(fade) { fade.animateTo(1f, tween(180)) }
     val tap by rememberUpdatedState(onTap)
     val press by rememberUpdatedState(onLongPress)
+    val pressName by rememberUpdatedState(onLongPressName)
     val density = androidx.compose.ui.platform.LocalDensity.current
     val barX = with(density) { -14.dp.toPx() }
     val barWidth = with(density) { 3.dp.toPx() }
@@ -194,7 +198,12 @@ internal fun BookBlock(
                 .pointerInput(text, block) {
                     detectTapGestures(
                         onTap = { at -> sentenceAt(text, block, display, layout.value, at)?.let(tap) },
-                        onLongPress = { at -> sentenceAt(text, block, display, layout.value, at)?.let(press) },
+                        onLongPress = { at ->
+                            sentenceAt(text, block, display, layout.value, at)?.let {
+                                pressName(layout.value?.let { l -> nameAt(display.text, l.getOffsetForPosition(at)) })
+                                press(it)
+                            }
+                        },
                     )
                 },
         )
