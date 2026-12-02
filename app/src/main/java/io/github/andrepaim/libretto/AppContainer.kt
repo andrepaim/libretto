@@ -48,6 +48,8 @@ interface AppContainer {
     val positions: PositionStore
     /** Asks the player for a save point; the activity calls it when the app goes to the background. */
     val savePoints: SavePoints
+    /** The person's settings: the reader's text sheet, and the skipping of notices. */
+    val settings: Settings
 }
 
 /**
@@ -67,7 +69,7 @@ class DefaultAppContainer(
     downloads: Downloads = SimulatedDownloads(scope),
     @Suppress("UNUSED_PARAMETER") io: CoroutineDispatcher = Dispatchers.IO,
     clock: () -> Long = System::currentTimeMillis,
-    settings: Settings = InMemorySettings(),
+    override val settings: Settings = InMemorySettings(),
 ) : AppContainer {
     private val saving: SavingPlayer
     override val books: BundledBookRepository = BundledBookRepository(source, downloads, scope, stopPlayback = { this.player.pause() })

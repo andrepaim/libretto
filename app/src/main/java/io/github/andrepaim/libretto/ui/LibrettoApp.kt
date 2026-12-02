@@ -5,7 +5,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import io.github.andrepaim.libretto.data.ThemeChoice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,7 +41,7 @@ fun LibrettoApp(container: AppContainer) {
         initializer { HomeViewModel(container.books, container.player, container.positions) }
         initializer { BookViewModel(container.books, container.player, container.positions) }
         initializer { PlayerViewModel(container.books, container.player, container.positions) }
-        initializer { ReaderViewModel(container.books, container.player, container.positions) }
+        initializer { ReaderViewModel(container.books, container.player, container.positions, followVoice = container.settings.followVoice) }
     }
     val home: HomeViewModel = viewModel(factory = factory)
     val book: BookViewModel = viewModel(factory = factory)
@@ -54,7 +59,24 @@ fun LibrettoApp(container: AppContainer) {
 
     BackHandler(enabled = stack.entries.size > 1) { back() }
 
-    LibrettoTheme {
+    // The text sheet's Theme (reader.html): the phone's, or light or dark whatever the phone says.
+    val theme by container.settings.theme.collectAsStateWithLifecycle()
+    val dark = when (theme) {
+        ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+        ThemeChoice.LIGHT -> false
+        ThemeChoice.DARK -> true
+    }
+    val view = LocalView.current
+    SideEffect {
+        // The bars' icons follow the app's theme, not only the phone's.
+        val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+
+    LibrettoTheme(dark = dark) {
         AnimatedContent(targetState = stack.current, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { screen ->
             when (screen) {
                 Screen.Home -> HomeScreen(
@@ -94,6 +116,9 @@ fun LibrettoApp(container: AppContainer) {
                     lit = reader.lit.collectAsStateWithLifecycle(),
                     actions = reader,
                     onBack = ::back,
+                    settings = container.settings,
+                    onOpenPlayer = { open(Screen.Player) },
+                    onOpenBook = { open(Screen.Book) },
                 )
             }
         }

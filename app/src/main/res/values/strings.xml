@@ -23,6 +23,21 @@
     <string name="text_size">Text size and theme</string>
     <string name="more">More options</string>
 
+    <!-- The reader's text sheet and More menu (reader.html) -->
+    <string name="text_sheet_title">Text</string>
+    <string name="text_sheet_size">Size</string>
+    <string name="text_sheet_size_phone_default">Libretto’s size is added to your phone’s font size. Your phone is at its default.</string>
+    <string name="text_sheet_size_phone_largest">Your phone’s font size is at its largest. Libretto’s size is added to it.</string>
+    <string name="text_sheet_size_phone">Libretto’s size is added to your phone’s font size.</string>
+    <string name="text_sheet_theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="text_sheet_read_along">Read-along</string>
+    <string name="follow_the_voice">Follow the voice</string>
+    <string name="follow_the_voice_sub">The page moves with the spoken sentence</string>
+    <string name="about_this_book">About this book</string>
+
     <!-- Labels -->
     <string name="label_read_along_ready">Read-along ready</string>
     <string name="label_not_checked">Not checked</string>

@@ -18,37 +18,81 @@ interface Settings {
     /** "Skip checked LibriVox notices" (position-rules.md P20; confirm 15: on by default). */
     val skipNotices: StateFlow<Boolean>
     fun setSkipNotices(on: Boolean)
+
+    /** The reader's text sheet, Size: a step of [ReaderTextSize], added to the phone's font size. */
+    val readerTextSize: StateFlow<Int>
+    fun setReaderTextSize(step: Int)
+
+    /** The reader's text sheet, Theme: the app's light or dark, or the phone's. */
+    val theme: StateFlow<ThemeChoice>
+    fun setTheme(choice: ThemeChoice)
+
+    /** The reader's text sheet, "Follow the voice": the page moves with the spoken sentence (P15). On by default. */
+    val followVoice: StateFlow<Boolean>
+    fun setFollowVoice(on: Boolean)
+}
+
+enum class ThemeChoice { SYSTEM, LIGHT, DARK }
+
+/**
+ * Libretto's own size for the book's text, on top of the phone's font size (design/README.md,
+ * "Large text"): a few steps either side of the phone's own size, which is the default.
+ */
+object ReaderTextSize {
+    val STEPS: List<Float> = listOf(0.8f, 0.9f, 1f, 1.15f, 1.3f, 1.5f)
+    const val DEFAULT = 2
+
+    fun clamp(step: Int): Int = step.coerceIn(0, STEPS.lastIndex)
+    fun scale(step: Int): Float = STEPS[clamp(step)]
 }
 
 /**
  * The settings in a small properties file in app storage, read once at start on [io] (until then
  * the defaults hold) and written on [io] at each change, through a temporary file renamed over the
- * old one. A file that cannot be read gives the defaults.
+ * old one. A file that cannot be read gives the defaults; a setting changed before the file was
+ * read keeps its new value.
  */
 class FileSettings(private val file: File, private val io: CoroutineDispatcher, private val scope: CoroutineScope) : Settings {
     private val _skipNotices = MutableStateFlow(true)
     override val skipNotices: StateFlow<Boolean> = _skipNotices.asStateFlow()
-    @Volatile private var changed = false
+    private val _readerTextSize = MutableStateFlow(ReaderTextSize.DEFAULT)
+    override val readerTextSize: StateFlow<Int> = _readerTextSize.asStateFlow()
+    private val _theme = MutableStateFlow(ThemeChoice.SYSTEM)
+    override val theme: StateFlow<ThemeChoice> = _theme.asStateFlow()
+    private val _followVoice = MutableStateFlow(true)
+    override val followVoice: StateFlow<Boolean> = _followVoice.asStateFlow()
+
+    /** The keys changed since start, which the stored file does not override. */
+    private val changed = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     init {
         scope.launch {
-            val stored = withContext(io) { read() }
-            if (!changed) stored?.let { _skipNotices.value = it }
+            val stored = withContext(io) { read() } ?: return@launch
+            fun has(key: String) = key !in changed
+            stored.getProperty(SKIP_NOTICES)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(SKIP_NOTICES) }?.let { _skipNotices.value = it }
+            stored.getProperty(TEXT_SIZE)?.trim()?.toIntOrNull()?.takeIf { has(TEXT_SIZE) }?.let { _readerTextSize.value = ReaderTextSize.clamp(it) }
+            stored.getProperty(THEME)?.trim()?.let { v -> ThemeChoice.entries.firstOrNull { it.name == v } }?.takeIf { has(THEME) }?.let { _theme.value = it }
+            stored.getProperty(FOLLOW)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(FOLLOW) }?.let { _followVoice.value = it }
         }
     }
 
-    override fun setSkipNotices(on: Boolean) {
-        changed = true
-        _skipNotices.value = on
+    override fun setSkipNotices(on: Boolean) = change(SKIP_NOTICES) { _skipNotices.value = on }
+    override fun setReaderTextSize(step: Int) = change(TEXT_SIZE) { _readerTextSize.value = ReaderTextSize.clamp(step) }
+    override fun setTheme(choice: ThemeChoice) = change(THEME) { _theme.value = choice }
+    override fun setFollowVoice(on: Boolean) = change(FOLLOW) { _followVoice.value = on }
+
+    private fun change(key: String, set: () -> Unit) {
+        changed += key
+        set()
         scope.launch { withContext(io) { write() } }
     }
 
-    private fun read(): Boolean? {
+    private fun read(): Properties? {
         if (!file.isFile) return null
         val p = Properties()
         return try {
             file.inputStream().use { p.load(it) }
-            p.getProperty(SKIP_NOTICES)?.trim()?.toBooleanStrictOrNull()
+            p
         } catch (_: IOException) {
             null
         } catch (_: IllegalArgumentException) {
@@ -60,6 +104,9 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
     private fun write() {
         val p = Properties()
         p[SKIP_NOTICES] = _skipNotices.value.toString()
+        p[TEXT_SIZE] = _readerTextSize.value.toString()
+        p[THEME] = _theme.value.name
+        p[FOLLOW] = _followVoice.value.toString()
         try {
             file.parentFile?.mkdirs()
             val tmp = File(file.path + ".tmp")
@@ -72,5 +119,8 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
 
     private companion object {
         const val SKIP_NOTICES = "skipNotices"
+        const val TEXT_SIZE = "readerTextSize"
+        const val THEME = "theme"
+        const val FOLLOW = "followVoice"
     }
 }

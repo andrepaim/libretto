@@ -1,0 +1,52 @@
+package io.github.andrepaim.libretto.data
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** The reader's text sheet (reader.html, "Text size and theme") is kept across restarts. */
+class FileSettingsTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun settings(file: java.io.File) = FileSettings(file, Dispatchers.Unconfined, CoroutineScope(Dispatchers.Unconfined))
+
+    @Test fun theDefaultsBeforeAnythingIsChosen() {
+        val s = settings(java.io.File(folder.root, "settings.properties"))
+        assertEquals(ReaderTextSize.DEFAULT, s.readerTextSize.value)
+        assertEquals(ThemeChoice.SYSTEM, s.theme.value)
+        assertEquals(true, s.followVoice.value)
+        assertEquals(true, s.skipNotices.value)
+    }
+
+    @Test fun eachChoiceIsReadBackByTheNextStart() {
+        val file = java.io.File(folder.root, "settings.properties")
+        val first = settings(file)
+        first.setReaderTextSize(ReaderTextSize.DEFAULT + 2)
+        first.setTheme(ThemeChoice.DARK)
+        first.setFollowVoice(false)
+        first.setSkipNotices(false)
+        val again = settings(file)
+        assertEquals(ReaderTextSize.DEFAULT + 2, again.readerTextSize.value)
+        assertEquals(ThemeChoice.DARK, again.theme.value)
+        assertEquals(false, again.followVoice.value)
+        assertEquals(false, again.skipNotices.value)
+    }
+
+    @Test fun aSizeOutOfRangeOrAnUnknownThemeGivesTheDefault() {
+        val file = java.io.File(folder.root, "settings.properties")
+        file.writeText("readerTextSize=99\ntheme=PURPLE\n")
+        val s = settings(file)
+        assertEquals(ReaderTextSize.STEPS.lastIndex, s.readerTextSize.value)
+        assertEquals(ThemeChoice.SYSTEM, s.theme.value)
+    }
+
+    @Test fun theStepsGrowAndTheDefaultIsThePhonesOwnSize() {
+        assertEquals(1f, ReaderTextSize.scale(ReaderTextSize.DEFAULT))
+        val steps = ReaderTextSize.STEPS
+        assertEquals(steps.sorted(), steps)
+        assertEquals(ReaderTextSize.STEPS.first(), ReaderTextSize.scale(-3))
+    }
+}

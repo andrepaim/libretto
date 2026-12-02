@@ -169,6 +169,8 @@ class ReaderViewModel(
     private val wallClock: () -> Long = System::currentTimeMillis,
     // The player stamps its position on SystemClock.elapsedRealtime (PlayerState.positionAtMs); on the JVM there is none.
     ticks: () -> Long = { runCatching { android.os.SystemClock.elapsedRealtime() }.getOrElse { System.nanoTime() / 1_000_000 } },
+    /** The text sheet's "Follow the voice" (Settings.followVoice): off, the page never follows (P15). */
+    followVoice: StateFlow<Boolean> = MutableStateFlow(true),
 ) : ViewModel(), ReaderActions {
 
     private val tracker = LitTracker(viewModelScope, ticks, books.rulesBook, player.state)
@@ -202,7 +204,10 @@ class ReaderViewModel(
 
     private val mode = lit.map { it.linked to it.waiting }.distinctUntilChanged()
 
-    val state: StateFlow<ReaderUiState> = combine(snapshots(books, player, positions), text, mode, view, books.parts) { s, text, (linked, waiting), v, parts ->
+    /** The view as shown: follow is on only while "Follow the voice" is. */
+    private val shown = combine(view, followVoice) { v, follow -> if (follow) v else v.copy(following = false) }
+
+    val state: StateFlow<ReaderUiState> = combine(snapshots(books, player, positions), text, mode, shown, books.parts) { s, text, (linked, waiting), v, parts ->
         when (val b = s.book) {
             BookState.Loading -> ReaderUiState.Loading
             BookState.NoBook, is BookState.Unreadable -> ReaderUiState.NoBook
