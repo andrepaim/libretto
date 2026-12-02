@@ -106,5 +106,8 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:core:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    // The same local HTTP server, for the streaming device tests (debug builds allow plain HTTP to
+    // the loopback interface only, src/debug). Tests only; it does not ship.
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
