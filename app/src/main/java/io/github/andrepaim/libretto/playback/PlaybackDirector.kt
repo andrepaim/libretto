@@ -1,6 +1,7 @@
 package io.github.andrepaim.libretto.playback
 
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
@@ -561,7 +562,7 @@ internal class PlaybackDirector(
         fun mediaItem(rec: Recording, index: Int, file: RecordingFile): MediaItem {
             val uri = when (val s = file.source) {
                 is PartSource.OnPhone -> Uri.fromFile(File(s.path))
-                is PartSource.Stream -> Uri.parse(s.url)
+                is PartSource.Stream -> s.url.toUri()
                 PartSource.Waiting -> MissingPart.uri(rec.id, index, file.durationMs)
             }
             val metadata = MediaMetadata.Builder()

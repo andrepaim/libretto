@@ -413,7 +413,7 @@ testrun/<run>/report.md                        the written result
 
 ## 14. Companion stores, on the phone
 
-Not under `data/`: the app keeps these files in its own storage, one of each per installation, written by core's `RecapsJson` and `ConversationJson` (package `libretto.core.companion`) and read back all or nothing (a file that is damaged, of another version or of the other kind is refused with a reason, never half read). Compact JSON, UTF-8, without the top-level `format` of the files above: the version is the value of the first key. In both, `edition` is `{ "text_sha256", "importer" }`, the edition version as position-rules.md names it, and sentence numbers are the edition's sentence identifiers (1).
+Not under `data/`: the app keeps these files in its own storage, one of each per recording (since alpha 3), written by core's `RecapsJson` and `ConversationJson` (package `libretto.core.companion`) and read back all or nothing (a file that is damaged, of another version or of the other kind is refused with a reason, never half read). Compact JSON, UTF-8, without the top-level `format` of the files above: the version is the value of the first key. In both, `edition` is `{ "text_sha256", "importer" }`, the edition version as position-rules.md names it, and sentence numbers are the edition's sentence identifiers (1).
 
 **Recaps**: `{ "libretto_recaps": 1, "recaps": [...] }`, in a fixed order (edition, kind, `from`, `to`), so the same recaps always give the same text.
 
@@ -433,9 +433,9 @@ Not under `data/`: the app keeps these files in its own storage, one of each per
 | `question`, `answer` | What the person asked, and the whole answer |
 | `at` | When the answer was complete, in milliseconds since 1970 |
 
-The app keeps both in its private storage under `companion/` as `recaps.json` and `conversation.json`, read off the main thread when the companion is first opened and written atomically (a temporary file, synced, then renamed over the old one). A file that cannot be read is treated as empty and moved aside to `<name>.refused`. Recaps are found again only by a companion with the same budget (core's `Budget`), since they are matched by the sentences their pieces cover.
+The app keeps both in its private storage under `companion/<librivox id>/` as `recaps.json` and `conversation.json` (alpha 2 kept one pair in `companion/`; alpha 3 moves it under the recording's id at its first start), read off the main thread when the companion is first opened and written atomically (a temporary file, synced, then renamed over the old one). A file that cannot be read is treated as empty and moved aside to `<name>.refused`. Recaps are found again only by a companion with the same budget (core's `Budget`), since they are matched by the sentences their pieces cover.
 
-**Reports**: `companion/reports.jsonl`, written by the app (`AppCompanion`), one compact JSON object per line, appended in the order the reports were made; the whole file is written again atomically for each report. Kept on the phone and sent nowhere until the endpoint of Phase 7 exists.
+**Reports**: `companion/reports.jsonl`, one for the installation, written by the app (`AppCompanion`), one compact JSON object per line, appended in the order the reports were made; the whole file is written again atomically for each report. Kept on the phone and sent nowhere until the endpoint of Phase 7 exists.
 
 | Field | Meaning |
 |---|---|

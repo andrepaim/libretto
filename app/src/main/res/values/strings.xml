@@ -41,6 +41,7 @@
     <!-- Labels -->
     <string name="label_read_along_ready">Read-along ready</string>
     <string name="label_not_checked">Not checked</string>
+    <string name="label_audio_only">Audio only</string>
 
     <!-- Home -->
     <string name="shelf_read_along_ready">Read-along ready</string>
