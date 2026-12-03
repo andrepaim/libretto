@@ -67,7 +67,7 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Install the pinned SDK packages
-        run: sdkmanager --install 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+        run: tools/scripts/sdk-install.sh 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
       - name: Test, lint and build
         run: >
           ./gradlew --no-daemon --stacktrace
@@ -118,7 +118,7 @@ jobs:
         with:
           cache-read-only: true
       - name: Install the pinned SDK packages
-        run: sdkmanager --install 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+        run: tools/scripts/sdk-install.sh 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
       - name: Download and verify the build data
         # The bundle is an asset of a release in this private repository (docs/releases.md).
         # Unpacking fails, and so the job, when it is missing or its size or SHA-256 differ from

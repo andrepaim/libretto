@@ -45,6 +45,9 @@ android {
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
 
     buildTypes {
+        // The published alphas (docs/releases.md): built unsigned, signed by the release workflow.
+        // Not minified: no R8 rules have been written or tested. src/debug/ (plain HTTP to the
+        // loopback interface, for the device tests) is not part of it.
         getByName("release") {
             isDebuggable = false
             isMinifyEnabled = false

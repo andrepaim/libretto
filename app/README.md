@@ -200,7 +200,11 @@ adb -s emulator-5580 pull /sdcard/Android/data/io.github.andrepaim.libretto/file
 adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Debug builds only; no signing key is in the repository.
+No signing key is in the repository.
+
+### Releases
+
+From 0.1.0-alpha.5 the alphas are release builds published by GitHub Actions: pushing a tag `v<version>` on `main` builds the APK with the book and the catalog from a private build-data bundle, signs it with the key of alphas 1 to 4 and publishes it in the repository's Releases. The release build type is not debuggable, not minified, and does not get `src/debug/`. See [docs/releases.md](../docs/releases.md) for the pipeline, the signing key, the build data and the checklist.
 
 ## Layout
 
