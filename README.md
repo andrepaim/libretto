@@ -84,7 +84,7 @@ The ChatGPT sign-in is kept encrypted on the phone. Transcripts are made from th
 
 ## Personal alpha status
 
-This is alpha 4 (0.1.0-alpha.4). Alphas 1 to 3 have run on the owner's phone; alpha 4, with transcripts, has so far run only on the emulator. Not yet tried: a real speech-model download, the Base model on a device, and speed, battery and heat on a phone while a transcript is made. How often the model gives away later events from its own knowledge has not been measured. CI runs the importer, core, app and tool tests and a debug build. The plan, and what was checked in each phase, are in the [proposal](docs/proposal.md#11-plan).
+This is alpha 4 (0.1.0-alpha.4). Alphas 1 to 3 have run on the owner's phone. Alpha 4, with transcripts, was installed there on 3 December 2026 and its check is under way; before that it ran only on the emulator. Not yet reported from the phone: a real speech-model download, the Base model on a device, and speed, battery and heat on a phone while a transcript is made. How often the model gives away later events from its own knowledge has not been measured. CI runs the importer, core, app and tool tests and a debug build. The plan, and what was checked in each phase, are in the [proposal](docs/proposal.md#11-plan).
 
 ## Build from source
 
