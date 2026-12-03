@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
@@ -140,10 +141,13 @@ class PlayerPartsTest {
         val root = Rect(0f, 0f, width, Float.MAX_VALUE)
         val minTarget = with(compose.density) { 47.5f * density }
         val problems = mutableListOf<String>()
+        // A row cut by the list's edge (scrolled partly out of it) is measured only where it shows: it is left out.
+        val list = compose.onAllNodes(hasTestTag("parts-list")).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
         for (node in compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
             val b = node.boundsInRoot
             val name = describe(node)
             if (b.width <= 0f || b.height <= 0f) continue
+            if (list != null && b.left >= list.left - 0.5f && b.right <= list.right + 0.5f && (b.top <= list.top + 0.5f || b.bottom >= list.bottom - 0.5f)) continue
             if (node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Drag handle") } == true) continue
             if (b.left < root.left - 0.5f || b.right > root.right + 0.5f) problems += "$name sticks out of the screen: $b"
             val target = node.touchBoundsInRoot
@@ -182,7 +186,7 @@ class PlayerPartsTest {
         compose.onNodeWithTag("part-99").assertIsDisplayed()
         check("The list of parts, its end")
         compose.onNodeWithTag("parts-list").performScrollToKey(0)
-        compose.onNode(hasText("Transcript ready", substring = true)).assertExists()
+        compose.onNodeWithTag("part-0").assert(hasText("Transcript ready", substring = true))
         check("The list of parts, its start")
     }
 
