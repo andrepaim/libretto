@@ -79,7 +79,7 @@ import libretto.core.catalog.HomeShelf as CoreShelf
  */
 class PhoneCatalog(
     private val catalogs: StateFlow<CoreCatalog?>,
-    status: StateFlow<CatalogStatus>,
+    private val status: StateFlow<CatalogStatus>,
     scope: CoroutineScope,
     /** The ids of the recordings whose prepared edition is on this phone. */
     private val prepared: suspend () -> Set<String>,
@@ -188,7 +188,9 @@ class PhoneCatalog(
         )
     }
 
+    /** Answered once the kept catalog has been opened (it is null before, and could not tell). */
     override suspend fun listed(recordingId: String): Boolean = withContext(io) {
+        status.first { it != CatalogStatus.Starting }
         val c = current() ?: return@withContext true
         val id = recordingId.toIntOrNull() ?: return@withContext true
         c.header.selection != Selection.ALL || id in c

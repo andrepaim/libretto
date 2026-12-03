@@ -82,10 +82,10 @@ class ShelfLibrary(
         }
     }
 
-    override val shelf: StateFlow<List<ShelfEntry>> = combine(recordings.shelf, works, recordings.unlisted) { items, known, unlisted ->
+    override val shelf: StateFlow<List<ShelfEntry>> = combine(recordings.shelf, works, recordings.listing) { items, known, listing ->
         // The recording open in the player first, then the one played (or added) last.
         items.sortedWith(compareByDescending<ShelfItem> { it.open }.thenByDescending { maxOf(it.lastPlayedAt ?: 0, it.addedAt) })
-            .map { entry(it, known[it.recording.id], listed = it.recording.id !in unlisted) }
+            .map { entry(it, known[it.recording.id], listed = it.recording.id !in listing.unlisted) }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     override val storage: StateFlow<Storage> = combine(recordings.storage, catalog.state.map { it.source to it.recordings }.distinctUntilChanged(), ::Pair)

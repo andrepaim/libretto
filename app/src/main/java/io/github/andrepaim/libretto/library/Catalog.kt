@@ -252,7 +252,8 @@ interface Catalog {
      * False when recording [recordingId] is no longer listed (docs/formats.md section 15,
      * "Recordings that disappear"): the catalog in use lists every recording and not this one. Its
      * shelf entry stays, plays what is downloaded and does not stream. True otherwise, also when the
-     * catalog in use is too small to tell.
+     * catalog in use is too small to tell. Suspends while the catalog kept on the phone is still
+     * being opened: until it answers, the app streams nothing but the build's own recording.
      */
     suspend fun listed(recordingId: String): Boolean = true
 

@@ -106,9 +106,11 @@ class RecordingLibrary(
      * The recordings on the shelf the catalog in use no longer lists (docs/formats.md section 15,
      * "Recordings that disappear"), set by the container as the catalog changes. They stay on the
      * shelf with their places and what is downloaded, and play that; their parts' addresses are
-     * withheld, so nothing of them streams or downloads, until a catalog lists them again.
+     * withheld, so nothing of them streams or downloads, until a catalog lists them again. A
+     * recording the catalog has not yet been asked about (the first moments of a launch, one just
+     * added) does not stream either ([Listing.withholds]).
      */
-    val unlisted = MutableStateFlow<Set<String>>(emptySet())
+    val listing = MutableStateFlow(Listing())
 
     init {
         scope.launch {
@@ -176,7 +178,7 @@ class RecordingLibrary(
             } else {
                 val installed = (bookOf(entry) as? BookState.Ready)?.installed
                 when {
-                    id in unlisted.value -> RecordingSource.of(entry.recording.copy(prepared = installed != null).withoutAddresses(), installed?.pack)
+                    id in listing.value.unlisted -> RecordingSource.of(entry.recording.copy(prepared = installed != null).withoutAddresses(), installed?.pack)
                     installed != null && installed.list != null -> RecordingSource.of(installed)
                     else -> RecordingSource.of(entry.recording.copy(prepared = installed != null), installed?.pack)
                 }
@@ -323,4 +325,13 @@ class RecordingLibrary(
         val NOT_DOWNLOADED: StateFlow<DownloadState> = MutableStateFlow<DownloadState>(DownloadState.NotDownloaded).asStateFlow()
         val NO_PARTS: StateFlow<List<PartDownload>> = MutableStateFlow<List<PartDownload>>(emptyList()).asStateFlow()
     }
+}
+
+/**
+ * What the catalog in use has said of the shelf's recordings: [judged] are the ones it was asked
+ * about, and [unlisted] those of them it no longer lists.
+ */
+data class Listing(val judged: Set<String> = emptySet(), val unlisted: Set<String> = emptySet()) {
+    /** Whether [id]'s parts may not stream: it is no longer listed, or the catalog has not said yet. */
+    fun withholds(id: String): Boolean = id !in judged || id in unlisted
 }
