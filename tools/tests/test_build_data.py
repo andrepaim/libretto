@@ -1,0 +1,164 @@
+import hashlib
+import io
+import json
+import tarfile
+
+import pytest
+
+from libretto_tools import build_data
+from libretto_tools.build_data import BuildDataError
+
+
+def data_dir(root):
+    """A made-up data/ layout: one pack with its recording.json, one published catalog folder."""
+    rec = root / "recordings" / "11117"
+    (rec / "pack").mkdir(parents=True)
+    (rec / "recording.json").write_text('{"id": 11117}')
+    (rec / "pack" / "11117.edition-pack.json").write_text('{"format": "libretto-edition-pack"}')
+    (rec / "audio").mkdir()
+    (rec / "audio" / "part1.mp3").write_bytes(b"not taken")
+    pub = root / "published" / "2026-11-30"
+    (pub / "one-file").mkdir(parents=True)
+    (pub / "prepared").mkdir()
+    (pub / "split").mkdir()
+    (pub / "one-file" / "catalog.json").write_text('{"kind": "libretto-catalog", "selection": "all"}' + " " * 5000)
+    (pub / "prepared" / "catalog.json").write_text('{"kind": "libretto-catalog", "selection": "prepared"}')
+    (pub / "split" / "index.json").write_text("{}")
+    (pub / "report.json").write_text("{}")
+    return rec / "pack" / "11117.edition-pack.json", pub
+
+
+def make(tmp_path, out="out"):
+    pack, catalog = data_dir(tmp_path / "data") if not (tmp_path / "data").exists() else (
+        tmp_path / "data/recordings/11117/pack/11117.edition-pack.json", tmp_path / "data/published/2026-11-30")
+    return build_data.make(pack, catalog, tmp_path / out, tag="build-data-2026-11-30")
+
+
+def test_the_bundle_holds_exactly_what_the_build_reads(tmp_path):
+    manifest = make(tmp_path)
+    archive = tmp_path / "out" / manifest["asset"]
+    assert manifest["asset"] == "libretto-build-data-2026-11-30.tar.gz"
+    assert manifest["tag"] == "build-data-2026-11-30"
+    assert manifest["size"] == archive.stat().st_size
+    assert manifest["sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert manifest["pack"] == "recordings/11117/pack/11117.edition-pack.json"
+    assert manifest["catalog"] == "published/2026-11-30"
+    assert manifest["catalogDate"] == "2026-11-30"
+    with tarfile.open(archive) as tar:
+        names = tar.getnames()
+        for member in tar.getmembers():
+            assert member.isfile() and member.mtime == 0 and member.uid == 0 and member.uname == ""
+    assert names == sorted(manifest["files"]) == [
+        "published/2026-11-30/one-file/catalog.json",
+        "published/2026-11-30/prepared/catalog.json",
+        "recordings/11117/pack/11117.edition-pack.json",
+        "recordings/11117/recording.json",
+    ]
+
+
+def test_the_bundle_is_the_same_bytes_every_time(tmp_path):
+    first = make(tmp_path, "one")
+    (tmp_path / "data/recordings/11117/recording.json").touch()  # a new mtime changes nothing
+    second = make(tmp_path, "two")
+    assert first == second
+    assert (tmp_path / "one" / first["asset"]).read_bytes() == (tmp_path / "two" / second["asset"]).read_bytes()
+
+
+def test_a_pack_outside_the_data_layout_or_an_incomplete_catalog_is_refused(tmp_path):
+    pack, catalog = data_dir(tmp_path / "data")
+    (pack.parent.parent / "recording.json").unlink()
+    with pytest.raises(BuildDataError, match="recording.json"):
+        build_data.make(pack, catalog, tmp_path / "out", tag="t")
+    pack2, _ = data_dir(tmp_path / "data2")
+    (catalog / "prepared" / "catalog.json").unlink()
+    with pytest.raises(BuildDataError, match="prepared"):
+        build_data.make(pack2, catalog, tmp_path / "out", tag="t")
+    with pytest.raises(BuildDataError, match="edition-pack"):
+        build_data.make(pack2.parent.parent / "recording.json", tmp_path / "data2/published/2026-11-30", tmp_path / "out", tag="t")
+
+
+def test_unpack_verifies_and_gives_the_two_paths(tmp_path):
+    manifest = make(tmp_path)
+    pack, catalog = build_data.unpack(manifest, tmp_path / "out" / manifest["asset"], tmp_path / "unpacked")
+    assert pack == (tmp_path / "unpacked/recordings/11117/pack/11117.edition-pack.json").resolve()
+    assert catalog == (tmp_path / "unpacked/published/2026-11-30").resolve()
+    assert (pack.parent.parent / "recording.json").read_text() == '{"id": 11117}'
+    assert (catalog / "prepared/catalog.json").is_file()
+
+
+def test_unpack_refuses_an_archive_that_does_not_match(tmp_path):
+    manifest = make(tmp_path)
+    archive = tmp_path / "out" / manifest["asset"]
+    with pytest.raises(BuildDataError, match="size"):
+        build_data.unpack(dict(manifest, size=manifest["size"] + 1), archive, tmp_path / "u1")
+    with pytest.raises(BuildDataError, match="SHA-256"):
+        build_data.unpack(dict(manifest, sha256="0" * 64), archive, tmp_path / "u2")
+    with pytest.raises(BuildDataError, match="missing"):
+        build_data.unpack(manifest, tmp_path / "out" / "nothing.tar.gz", tmp_path / "u3")
+    assert not (tmp_path / "u1").exists() and not (tmp_path / "u2").exists()
+
+
+def tar_of(entries):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, data, kind in entries:
+            info = tarfile.TarInfo(name)
+            if kind == "link":
+                info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+                tar.addfile(info)
+            else:
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("entries,message", [
+    ([("../escape.json", b"x", "file")], "unexpected"),
+    ([("recordings/11117/recording.json", b"", "link")], "regular file"),
+    ([("recordings/11117/recording.json", b"other", "file")], "unexpected|does not match|missing"),
+])
+def test_unpack_refuses_an_archive_whose_members_are_not_the_listed_files(tmp_path, entries, message):
+    data = tar_of(entries)
+    archive = tmp_path / "bad.tar.gz"
+    archive.write_bytes(data)
+    manifest = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                "pack": "recordings/11117/pack/11117.edition-pack.json", "catalog": "published/2026-11-30",
+                "files": {"recordings/11117/recording.json": {"size": 13, "sha256": hashlib.sha256(b'{"id": 11117}').hexdigest()}}}
+    with pytest.raises(BuildDataError, match=message):
+        build_data.unpack(manifest, archive, tmp_path / "u")
+
+
+def test_unpack_wants_a_new_folder(tmp_path):
+    manifest = make(tmp_path)
+    (tmp_path / "busy").mkdir()
+    (tmp_path / "busy" / "x").write_text("")
+    with pytest.raises(BuildDataError, match="empty"):
+        build_data.unpack(manifest, tmp_path / "out" / manifest["asset"], tmp_path / "busy")
+
+
+def test_the_command_line_makes_then_unpacks_into_the_github_env_file(tmp_path, capsys):
+    pack, catalog = data_dir(tmp_path / "data")
+    assert build_data.main(["make", "--pack", str(pack), "--catalog", str(catalog), "--output-dir", str(tmp_path / "out"),
+                            "--tag", "build-data-2026-11-30"]) == 0
+    manifest = json.loads(capsys.readouterr().out)
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    env = tmp_path / "github_env"
+    assert build_data.main(["unpack", "--manifest", str(tmp_path / "manifest.json"), "--archive",
+                            str(tmp_path / "out" / manifest["asset"]), "--dest", str(tmp_path / "u"),
+                            "--github-env", str(env)]) == 0
+    lines = env.read_text().splitlines()
+    assert lines == [f"LIBRETTO_PACK={(tmp_path / 'u' / manifest['pack']).resolve()}",
+                     f"LIBRETTO_CATALOG={(tmp_path / 'u' / manifest['catalog']).resolve()}"]
+    bad = dict(manifest, sha256="1" * 64)
+    (tmp_path / "bad.json").write_text(json.dumps(bad))
+    assert build_data.main(["unpack", "--manifest", str(tmp_path / "bad.json"), "--archive",
+                            str(tmp_path / "out" / manifest["asset"]), "--dest", str(tmp_path / "u2")]) == 1
+
+
+def test_the_committed_manifest_is_well_formed():
+    manifest = json.loads((build_data.ROOT / "release" / "build-data.json").read_text())
+    assert manifest["kind"] == "libretto-build-data"
+    assert manifest["asset"] == f"libretto-build-data-{manifest['catalogDate']}.tar.gz"
+    assert manifest["pack"] in manifest["files"] and len(manifest["sha256"]) == 64
+    assert manifest["catalog"] + "/one-file/catalog.json" in manifest["files"]
+    assert manifest["catalog"] + "/prepared/catalog.json" in manifest["files"]

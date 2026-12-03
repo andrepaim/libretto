@@ -1,0 +1,189 @@
+# Releases
+
+A Libretto alpha is published by pushing a version tag. Pushing `v<version>` for a commit on `main` makes GitHub Actions build the app with its book and catalog, sign it, and publish it as a prerelease in this repository's Releases. The owner downloads the APK on the phone and installs it over the previous alpha. The repository and its releases are private.
+
+The version is `librettoVersionName` and `librettoVersionCode` in `gradle.properties`. The tag is exactly `v` followed by the version name, for example `v0.1.0-alpha.5`. The notes are `docs/releases/current.md`; what has been merged since the last release and is not in its notes yet goes in `docs/releases/unreleased.md`.
+
+## The policy
+
+- A release is cut when there is a build worth installing. Merging to `main` publishes nothing; only a version tag does.
+- Every release has a new, higher version code. A code is never reused, even when a tag failed and published nothing.
+- A published release is never changed and its tag never moved. A mistake is fixed by the next version.
+- The pipeline publishes nothing below the floor in `release/release.json` (`minimumVersionCode`, today 5). Alphas 1 to 4 were debug builds made by hand on the owner's machine and installed over USB; their tags (`v0.1.0-alpha.1` to `v0.1.0-alpha.4`) mark the commits they were built from and have no pipeline release.
+- Installing on the owner's phone is the owner's step, or an agent's only when the owner asks, each time.
+
+## What the pipeline does
+
+`.github/workflows/release.yml` runs on a pushed tag `v*`. GitHub reads the workflow from the tagged commit, so a tag on a commit older than this file starts nothing at all; that is why the four historical tags are safe whenever they are pushed.
+
+1. **Verify tagged source.** The tagged commit is on `main`; the tag equals the version in `gradle.properties`; the version code is not below the floor; `docs/releases/current.md` names the version (`python -m libretto_tools.release_metadata --tag`).
+2. **Validation.** The whole of `.github/workflows/ci.yml`, called with `build_release: true`: the Python tools' tests, the importer, core, build-logic and app unit tests, `lintDebug`, the debug build without data, and the **unsigned release build**. That job downloads the build-data bundle (below), checks its size and SHA-256 against `release/build-data.json`, unpacks it outside the checkout and points `LIBRETTO_PACK` and `LIBRETTO_CATALOG` at it, runs `:app:lintRelease :app:assembleRelease`, checks the APK's package, version, that it is not debuggable and that it carries exactly the bundle's pack, `recording.json` and prepared catalog and a catalog store that matches its manifest, and keeps the APK as an artifact for one day. A missing bundle, a bundle that does not verify, or an APK without its data fails the run: it never ships an empty app.
+3. **Sign and publish** (GitHub environment `alpha-release`). The keystore is decoded from the environment's secrets into a private temporary file, deleted when the step ends. The APK is aligned for 16 KB pages (`zipalign -P 16 -f 4`), signed with `apksigner`, and checked again: alignment, identity, data, and that it has exactly one signer whose certificate SHA-256 is the one pinned in `release/release.json`. A different key fails here, before anything is published. Then the corresponding source is packed (`python -m libretto_tools.source_archive`: every tracked file of the tagged commit and the pinned whisper.cpp source), `SHA256SUMS` is written, and a prerelease named `Libretto v<version>` is published with the notes from `docs/releases/current.md` and five assets:
+   - `libretto-<version>.apk`, the app;
+   - `libretto-<version>-source.tar.gz`, the corresponding source (GPL-3.0);
+   - `build-info.json`: version, application ID, certificate, APK size and SHA-256, the build data used, commit and workflow run;
+   - `THIRD_PARTY_NOTICES.md`;
+   - `SHA256SUMS`, the SHA-256 of the other four.
+
+   The release is created as a draft with its assets, then published. A rerun first looks at the tag's release (`python -m libretto_tools.release_publication`): with none it creates it; with exactly one draft holding no other assets it replaces that draft's assets and publishes it; with a published release, two drafts, foreign assets or a failed lookup it stops and changes nothing.
+
+The scripts are modules of `tools/libretto_tools/` (standard library only), tested in `tools/tests/test_release_*.py`, `test_build_data.py` and `test_source_archive.py`. The workflow runs them with `PYTHONPATH=tools python3 -m ...`; nothing is installed.
+
+## The signing key
+
+<!-- ORCHESTRATOR: the owner decided on 3 December 2026 to keep the debug key ("Keep the debug key"). This section is written for that answer. If the owner ever moves to a dedicated key, replace this section with "Moving to a dedicated key" below and change certificateSha256 in release/release.json in the same commit. -->
+
+**Published alphas are signed with the development key that signed alphas 1 to 4.** That is the Android debug keystore of the owner's machine, which Android Studio and Gradle create by themselves (alias `androiddebugkey`). Its certificate SHA-256 is:
+
+```text
+5f384697c782acfaba9db54bca0149b1a7f59bfb9b21fcef70360b3c392fc5c7
+```
+
+The owner chose it for continuity: Android installs an update only when it is signed with the same key as the app on the phone, so a release signed with this key installs over alpha 4 and keeps the book, the place, the downloaded audio, the transcripts and the ChatGPT connection. A new key would have cost one uninstall and everything stored with it.
+
+It is a development key, a weaker identity than a dedicated one: it was made without a chosen password (Android's default, `android`), it lives as an ordinary file on a development machine, and the same file signs every debug build made there, DistillPod's too, which has the same certificate. Anyone holding a copy can sign an APK that installs over Libretto on the owner's phone. That is acceptable for private alphas installed by their owner and for nothing more.
+
+The fingerprint above is pinned in `release/release.json` (`certificateSha256`). The publish job compares the signed APK's certificate with it and fails if they differ, so a wrong secret can never publish an APK that would not install over the last one.
+
+**Moving to a dedicated key later costs every installed copy one uninstall** (and with it the app's stored data), because Android refuses an update signed by another key. Today that is one phone. It must be done before the app is offered to anyone else, while the cost is one person's, and in any case before Google Play (proposal, section 9, plans a separate upload key there).
+
+The four secrets of the `alpha-release` environment hold the keystore: `ALPHA_KEYSTORE_BASE64` (the file, base64), `ALPHA_KEYSTORE_PASSWORD`, `ALPHA_KEY_ALIAS` and `ALPHA_KEY_PASSWORD`. Keep a private backup of the keystore outside the repository; losing it means the uninstall above.
+
+### Moving to a dedicated key
+
+Run in a private folder outside the repository; `keytool` asks for a password, and a PKCS12 keystore uses the same one for the store and the key.
+
+```sh
+keytool -genkeypair -keystore libretto-alpha.p12 -storetype PKCS12 \
+  -alias libretto-alpha -keyalg RSA -keysize 4096 -sigalg SHA256withRSA \
+  -validity 10000 -dname "CN=Libretto alpha"
+keytool -list -v -keystore libretto-alpha.p12 -alias libretto-alpha \
+  | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d : | tr A-F a-f      # the new fingerprint
+```
+
+Then set the four secrets as in "Before the first release" below, put the new fingerprint in `release/release.json` in the release commit, and say in that release's notes that the app must be uninstalled first (Settings, Apps, Libretto, Uninstall; this deletes the downloaded audio, places, transcripts and the ChatGPT connection). The same steps rotate a key that is lost or exposed. Delete the old keystore and its backups afterwards.
+
+## Before the first release (once)
+
+These change GitHub and are done by the owner or the orchestrator, not by an agent on its own. `gh secret set` without `--body` reads the value from standard input or asks for it without echoing it. `base64 -w0` is GNU coreutils.
+
+```sh
+repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+
+# 1. The environment, which only tags v* may use.
+gh api --method PUT "repos/$repo/environments/alpha-release" --input - <<'EOF'
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+EOF
+gh api --method POST "repos/$repo/environments/alpha-release/deployment-branch-policies" -f name='v*' -f type=tag
+
+# 2. The four secrets. For the debug key: the keystore Gradle uses, alias androiddebugkey, password android.
+keystore=~/.android/debug.keystore
+keytool -list -v -keystore "$keystore" -storepass android | grep 'SHA256:'   # must be the pinned fingerprint
+base64 -w0 "$keystore" | gh secret set ALPHA_KEYSTORE_BASE64 --env alpha-release --repo "$repo"
+gh secret set ALPHA_KEYSTORE_PASSWORD --env alpha-release --repo "$repo"      # android
+gh secret set ALPHA_KEY_ALIAS --env alpha-release --repo "$repo" --body androiddebugkey
+gh secret set ALPHA_KEY_PASSWORD --env alpha-release --repo "$repo"           # android
+gh secret list --env alpha-release --repo "$repo"                             # the four names, no values
+
+# 3. The build data (below), uploaded once under its own tag; main must already be on GitHub.
+gh release create build-data-2026-11-30 --repo "$repo" --target main --prerelease --latest=false \
+  --title "Build data 2026-11-30 (not an app release)" \
+  --notes "The prepared edition and the catalog the release builds read. Not for installing. See docs/releases.md." \
+  <folder>/libretto-build-data-2026-11-30.tar.gz        # the file build_data make wrote; its SHA-256 must be the manifest's
+```
+
+`keytool` prints the fingerprint with colons and in capitals; it is the same value. After step 3, `gh release view build-data-2026-11-30 --repo "$repo" --json assets --jq '.assets[] | [.name, .size]'` must show the asset name and the size in `release/build-data.json`.
+
+Environments and environment secrets on a **private** repository need a paid GitHub plan (Pro, Team or Enterprise). If step 1 is refused for that reason, set the four secrets as repository secrets instead (the same commands without `--env alpha-release`): the workflow reads them unchanged, but then any workflow on any branch of the repository could read them, not only tag runs; forks never can.
+
+## Cutting a release
+
+1. **Scope.** Look at what changed since the last published release (`git log --oneline <last tag>..main`). Unmerged work is not in it.
+2. **Version.** In a branch, set `librettoVersionName` and a higher `librettoVersionCode` in `gradle.properties`.
+3. **Notes.** Move what is ready from `docs/releases/unreleased.md` into `docs/releases/current.md`, rewritten for the person installing it: what is new, what it keeps, how to update, the honest limits. It must name the new version; the workflow checks. Empty `unreleased.md` back to its heading.
+4. **Check locally.** `PYTHONPATH=tools python3 -m libretto_tools.release_metadata --tag v<version>` must print the version, and the usual tests must pass (`CLAUDE.md`, Commands).
+5. **Merge to `main`** and push it. Wait for CI on that commit to pass.
+6. **Tag and push the tag**, only the tag:
+
+   ```sh
+   git tag -a v<version> <commit on main> -m "Libretto v<version>"
+   git push origin refs/tags/v<version>
+   ```
+
+7. **Watch the run**: `gh run watch --repo "$repo" "$(gh run list --repo "$repo" --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"`. It takes about as long as CI twice over (the release build compiles whisper.cpp again).
+8. **Download into a new, empty folder and check**:
+
+   ```sh
+   gh release download v<version> --repo "$repo" --dir "$dir"
+   (cd "$dir" && sha256sum --check SHA256SUMS)       # OK for all four files
+   PYTHONPATH=tools python3 -m libretto_tools.release_metadata --tag v<version> \
+     --apk "$dir/libretto-<version>.apk" --build-tools "$ANDROID_HOME/build-tools/35.0.0" \
+     --build-data release/build-data.json --verify-signature
+   ```
+
+9. **Install on the phone.** On the phone: open the release page in the GitHub app or a browser signed in to GitHub (the repository is private), download `libretto-<version>.apk`, open it, allow the browser to install apps if Android asks, and choose **Update**. Android says "App not installed" or "conflicts with an existing package" if the APK is signed by another key: stop there and do not uninstall without the owner's decision, since that deletes the app's data. Or, only when the owner asks, over USB: `adb -s <the phone's serial> install -r libretto-<version>.apk`.
+10. **Verify on the phone**: Settings, Apps, Libretto shows the new version; the shelf, the place and the downloaded audio are still there; Search finds a book.
+
+## When a run fails half-way
+
+- **Before publish** (source or validation failed): nothing was created on GitHub except the run and, for the release build, a one-day artifact. Read the log. If the fault is in the code, fix it on `main` with a **new version code and tag**; do not move the tag. If it was GitHub's own trouble (a download that broke, a runner lost), rerun the run on the same tag: it builds the same source again.
+- **During publish**, before the release exists: rerun all jobs. Rerunning only the failed job works within a day, while the unsigned APK artifact is kept.
+- **A draft release exists** (the publish job stopped after `gh release create` and before `gh release edit --draft=false`): rerun; the job finds exactly one draft, replaces its assets with newly built ones and publishes it. If it says the draft holds other assets or there are two drafts, look at them on GitHub and delete the stray draft by hand (`gh release delete v<version> --repo "$repo"` on a **draft** only), then rerun.
+- **The release is published**: a rerun stops at once and changes nothing. A fault in it is fixed by the next version.
+- **The certificate check failed**: the secrets hold another key than the one pinned. Fix the secrets, never the pin, unless the owner decided to change keys.
+- **The build data did not verify**: the uploaded bundle is not the one `release/build-data.json` names. Upload the right one under the tag the manifest names (below), or commit the manifest of the bundle that is there, and rerun.
+
+## The build data
+
+A useful build needs one prepared edition and the catalog, and both live in `data/`, which is never committed. The release build gets them from one archive, the **build-data bundle**, kept as an asset of a release in this same private repository and named in the committed manifest `release/build-data.json` (its tag, asset name, size and SHA-256, the two paths, and each file's size and SHA-256).
+
+The bundle holds exactly what the build step reads, in the layout it expects:
+
+| In the bundle | Read by |
+|---|---|
+| `recordings/11117/recording.json` | `bundlePack`, copied beside the pack |
+| `recordings/11117/pack/11117.edition-pack.json` | `LIBRETTO_PACK` |
+| `published/2026-11-30/one-file/catalog.json` | `LIBRETTO_CATALOG`: `bundleCatalog` makes the phone's store from it |
+| `published/2026-11-30/prepared/catalog.json` | `LIBRETTO_CATALOG`: copied as `prepared.json` |
+
+The catalog JSON is not gzipped inside, because the build step reads it plain; the archive itself is gzipped, 22 MB for 105 MB of catalog. The release of 3 December 2026 was checked locally: a release build from the unpacked bundle and one from `data/` directly gave byte-identical unsigned APKs, with the same `assets/catalog/all.lbcat` (`2513aeb5…`, the store alpha 4 carries) and the same pack (`adac6f54…`).
+
+**Refreshing it** when the catalog is published again or the prepared set changes:
+
+```sh
+cd tools
+.venv/bin/python -m libretto_tools.build_data make \
+  --pack ../data/recordings/<id>/pack/<id>.edition-pack.json --catalog ../data/published/<date> \
+  --output-dir <a folder outside the repository> --tag build-data-<date> > ../release/build-data.json
+gh release create build-data-<date> --repo "$repo" --target main --prerelease --latest=false \
+  --title "Build data <date> (not an app release)" --notes "See docs/releases.md." \
+  <that folder>/libretto-build-data-<date>.tar.gz
+```
+
+Commit the new `release/build-data.json` in the release commit; the next tag builds with it. The same inputs always give the same bytes, so making it again from the same `data/` gives the same manifest. A new tag per bundle keeps older release commits buildable: never replace the asset of a tag a manifest on `main` names. Today the bundle carries one pack; more prepared books need `bundlePack` to take more than one first.
+
+## Building and checking locally
+
+```sh
+LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json LIBRETTO_CATALOG=data/published/2026-11-30 \
+  ./gradlew :app:lintRelease :app:assembleRelease      # app/build/outputs/apk/release/app-release-unsigned.apk
+PYTHONPATH=tools python3 -m libretto_tools.release_metadata --apk app/build/outputs/apk/release/app-release-unsigned.apk \
+  --build-tools "$ANDROID_HOME/build-tools/35.0.0" --build-data release/build-data.json
+```
+
+The release build type (`app/build.gradle.kts`) is not debuggable, not minified (no R8 rules have been written or tested; the APK is about 76 MB, of which the catalog store is 37 MB), has no signing configuration in Gradle, and does not get `src/debug/`, whose network security config allows plain HTTP to `localhost` for the device tests. It must be signed before it installs. To try it on an emulator, sign it with a throwaway key made in a scratch folder, never committed:
+
+```sh
+keytool -genkeypair -keystore throwaway.p12 -storetype PKCS12 -alias throwaway -keyalg RSA -keysize 2048 \
+  -validity 30 -dname "CN=Libretto throwaway test key" -storepass throwaway-only
+zipalign -P 16 -f 4 app-release-unsigned.apk aligned.apk
+apksigner sign --ks throwaway.p12 --ks-key-alias throwaway --ks-pass pass:throwaway-only --out signed.apk aligned.apk
+adb -s emulator-<port> uninstall io.github.andrepaim.libretto   # a debug build has another key: Android refuses the update
+adb -s emulator-<port> install signed.apk
+```
+
+`--verify-signature` on such an APK fails, as it should: its certificate is not the pinned one.
+
+## Rights
+
+The repository and its releases are private, and must stay so until the owner decides the rights rule (proposal, section 4). A release carries the catalog of every recording, with LibriVox's summaries, and the full prepared text of one book, so a public release would publish both at a public address, which section 4 says must not happen before the rule is decided and applied. Making the repository public, or moving releases anywhere public, waits for that decision; the build-data bundle's release counts too.
