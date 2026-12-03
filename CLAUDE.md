@@ -1,6 +1,6 @@
 # Libretto
 
-Read-along audiobooks for Android: free LibriVox recordings with the book's text following the voice, and an AI companion. The plan and the decisions made so far are in `docs/proposal.md`. Phase 0 (feasibility) ended on 1 December 2026 without its test being run (proposal, section 11). Phase 1 (design) was approved the same day: the mockups are in `design/mockups/` and the position rules in `docs/position-rules.md`. Phase 2 (the first Android build, one prepared book) produced alpha 1, which is on the owner's phone; its check continues there. Phase 3 (the AI companion, on the user's own ChatGPT account) produced alpha 2, also on the phone. The project is in Phase 4: the catalog and the full player. Nothing is published at a public address until the owner has decided the rights rule.
+Read-along audiobooks for Android: free LibriVox recordings with the book's text following the voice, and an AI companion. The plan and the decisions made so far are in `docs/proposal.md`. Phase 0 (feasibility) ended on 1 December 2026 without its test being run (proposal, section 11). Phase 1 (design) was approved the same day: the mockups are in `design/mockups/` and the position rules in `docs/position-rules.md`. Phase 2 (the first Android build, one prepared book) produced alpha 1, which is on the owner's phone; its check continues there. Phase 3 (the AI companion, on the user's own ChatGPT account) produced alpha 2, also on the phone. Phase 4 (the catalog and the full player) produced alpha 3, also on the phone. The owner then brought transcripts made on the phone forward, ahead of Phase 5 (proposal, section 11, "Transcripts on the phone, brought forward"); that work is on branch `transcripts` and produced alpha 4. Nothing is published at a public address until the owner has decided the rights rule.
 
 ## Layout
 
@@ -31,7 +31,7 @@ git submodule update --init third_party/whisper.cpp && tools/scripts/build_whisp
 # App (also: export ANDROID_HOME=$HOME/.local/share/distillpod-tools/sdk)
 ./gradlew :app:testDebugUnitTest :build-logic:test
 LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json ./gradlew :app:assembleDebug   # without it: no book
-LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json LIBRETTO_CATALOG=data/published/2026-11-30 ./gradlew :app:assembleDebug   # alpha 3: the book and the catalog of every recording; without LIBRETTO_CATALOG: no catalog
+LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json LIBRETTO_CATALOG=data/published/2026-11-30 ./gradlew :app:assembleDebug   # alpha 3 and 4: the book and the catalog of every recording; without LIBRETTO_CATALOG: no catalog
 ANDROID_SERIAL=emulator-<port> ./gradlew :app:connectedDebugAndroidTest   # emulators only; see app/README.md
 ```
 
