@@ -65,9 +65,10 @@ sealed class CatalogStatus {
  *
  * [start] opens the kept catalog; on the first launch it first takes in the small bundled catalog
  * (a few kilobytes, so books show at once), then, in the background on [background], the bundled
- * catalog of every recording, if the build has one and it is not already in use: the store the build
- * made, copied and verified (only its manifest is read to tell), or else the JSON, read and indexed
- * at the lowest thread priority (only its first bytes are read to tell). Nothing here runs on the
+ * catalog of every recording, if the build has one and it is not already in use (the same content,
+ * not only the same copy: a catalog rebuilt with a correction replaces the kept one): the store the
+ * build made, copied and verified (only its manifest is read to tell), or else the JSON, read and
+ * indexed at the lowest thread priority (it is hashed, not parsed, to tell). Nothing here runs on the
  * main thread. The end of each take-in is told to [report] in one line, with how long it took and
  * the catalog then in use (the app writes it to the log, where a first launch can be timed).
  */
