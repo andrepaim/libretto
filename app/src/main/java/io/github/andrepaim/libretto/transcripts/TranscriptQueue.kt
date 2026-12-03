@@ -121,7 +121,17 @@ class TranscriptQueue(
             loaded.complete(Unit)
             for (r in stored) watch(r.id)
         }
-        if (runner == null) scope.launch { for (u in trigger) runAll() }
+        if (runner == null) scope.launch {
+            for (u in trigger) {
+                try {
+                    runAll()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    report("Making transcripts stopped (${e.javaClass.simpleName}: ${e.message}); it goes on at the next change.")
+                }
+            }
+        }
     }
 
     // --- what the screens ask -------------------------------------------------------------
@@ -402,7 +412,28 @@ class TranscriptQueue(
     }
 
     companion object {
+        /** The folder under the app's files, docs/formats.md section 17. */
+        const val DIR = "transcripts"
         const val QUEUE_FILE = "queue.json"
+
+        /**
+         * The app's queue: its files under [filesDir]`/transcripts/`, the audio of [library].
+         * One per process, beside the library ([io.github.andrepaim.libretto.recordings.AppLibrary]),
+         * since the service that runs it may start in a fresh process. [scope] should not be the
+         * main thread's: the recogniser's callbacks and the store's bookkeeping run in it.
+         */
+        fun forApp(
+            filesDir: File,
+            library: io.github.andrepaim.libretto.recordings.RecordingLibrary,
+            recogniser: Recogniser,
+            models: SpeechModels,
+            scope: CoroutineScope,
+            runner: TranscriptRunner?,
+            report: (String) -> Unit,
+        ): TranscriptQueue {
+            val root = File(filesDir, DIR)
+            return TranscriptQueue(File(root, QUEUE_FILE), TranscriptStore(root, Dispatchers.IO, report), LibraryAudio.of(library), recogniser, models, scope, Dispatchers.IO, runner, report)
+        }
 
         /** What the catalog says of a part's audio, for a part not on the phone (streamed). */
         fun catalogIdentity(p: PartInfo) = AudioIdentity(p.sizeBytes, p.sha1)
