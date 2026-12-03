@@ -21,6 +21,8 @@ import io.github.andrepaim.libretto.ui.library.LibraryWords
 import io.github.andrepaim.libretto.ui.library.OfferLabels
 import io.github.andrepaim.libretto.ui.shelves.HomeLibrary
 import io.github.andrepaim.libretto.ui.shelves.catalogShelf
+import io.github.andrepaim.libretto.ui.transcript.TranscriptUi
+import io.github.andrepaim.libretto.ui.transcript.statusOf
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -74,6 +76,8 @@ fun HomeScreen(
     /** The catalog's shelves and the bottom bar; none in a one-book build. */
     library: HomeLibrary? = null,
     list: LazyListState = rememberLazyListState(),
+    /** The open recording's transcript, for the Continue card's label of an audio-only recording; none without transcripts. */
+    transcripts: TranscriptUi? = null,
 ) {
     val c = Libretto.colors
     val ask = rememberNotificationAsk()
@@ -94,7 +98,12 @@ fun HomeScreen(
                     // A stored place that could not be read is said once, plainly.
                     state.trouble?.let { trouble -> item { TroubleCard(trouble, onDismissTrouble) } }
                     if (state.resume != null) {
-                        item { ContinueCard(state.book, state.readBy, state.resume, state.buttons, state.offers, onOpenBook, { ask(onResume) }, onRead, onPause) }
+                        item {
+                            // An audio-only recording with some of its transcript on the phone is labelled as the player labels it.
+                            val status = if (state.offers != null && transcripts != null) transcripts.statusOf(state.book.librivoxId) else null
+                            val offers = state.offers?.let { o -> if (status?.hasText == true && !o.readAlong) o.copy(transcript = true) else o }
+                            ContinueCard(state.book, state.readBy, state.resume, state.buttons, offers, onOpenBook, { ask(onResume) }, onRead, onPause)
+                        }
                     }
                     if (library == null) item { Shelf(state.book, onOpenBook) }
                 }
