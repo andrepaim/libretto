@@ -57,6 +57,11 @@ class ChatGptAccountTest {
     private fun account(vault: Store = Store(null), pending: Store = Store(null), models: (String) -> List<String> = { listOf("gpt-test") }) =
         ChatGptAccount(scope, vault, pending, server.url("/"), models, installationId = { "urn:uuid:00000000-0000-0000-0000-000000000001" },
             foreground = foreground, main = Dispatchers.Unconfined)
+    /** Waits until the account is in [wanted]; fails after ten seconds, naming the state it stayed in. */
+    private suspend fun ChatGptAccount.reaches(wanted: AccountState) {
+        val seen = withTimeoutOrNull(10_000) { state.first { it == wanted } }
+        assertEquals(wanted, seen ?: state.value)
+    }
     private suspend fun ChatGptAccount.settle(): AccountState = withTimeout(10_000) { state.first { it !is AccountState.Checking && it !is AccountState.SigningIn } }
 
     private val key = RSAKeyGenerator(2048).keyID("key").generate()
@@ -167,7 +172,8 @@ class ChatGptAccountTest {
         assertEquals("S256", authorize.queryParameter("code_challenge_method"))
         assertTrue(authorize.queryParameter("redirect_uri")!!.matches(Regex("http://127\\.0\\.0\\.1:\\d+/auth/callback")))
         listOf("state", "nonce", "code_challenge").forEach { assertTrue(it, authorize.queryParameter(it)!!.length >= 43) }
-        assertEquals(AccountState.SigningIn(AccountState.SigningIn.Step.IN_BROWSER), account.state.value)
+        // The step is set after the browser has been opened, on the account's own thread: wait for it.
+        account.reaches(AccountState.SigningIn(AccountState.SigningIn.Step.IN_BROWSER))
         account.cancelSignIn()
         assertPortClosed(authorize.queryParameter("redirect_uri")!!.toHttpUrl())
         // Nothing went to the token server.
@@ -236,7 +242,7 @@ class ChatGptAccountTest {
         val gateway = ChatGptGateway(account.session, { "" }, SubscriptionProvider(server.url("/v1/")))
         val failure = assertThrows(AiFailure::class.java) { runBlocking { gateway.complete("i", "x") } }
         assertEquals(AiProblem.NeedsReconnecting, failure.problem)
-        assertEquals(AccountState.NeedsReconnecting(), account.state.value)
+        account.reaches(AccountState.NeedsReconnecting())
         assertNull(vault.value)
     }
 
