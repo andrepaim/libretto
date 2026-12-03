@@ -155,7 +155,7 @@ class InMemoryConversationStore(initial: List<Turn> = emptyList(), private val o
  * order and a part's numbers do not change when another part grows. In memory only; the files
  * keep the part and the phrase.
  */
-internal object PhraseIds {
+object PhraseIds {
     const val PHRASE_BITS = 18
 
     /** Phrases a part may have: 262,144, a phrase every second for three days. */
