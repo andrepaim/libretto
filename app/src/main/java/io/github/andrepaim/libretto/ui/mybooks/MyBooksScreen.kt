@@ -93,7 +93,14 @@ fun MyBooksScreen(
                             MyBooksTab.FINISHED -> R.string.tab_finished
                         },
                     ),
-                    on = state.tab == t, onClick = { onTab(t) }, modifier = Modifier.testTag("tab-${t.name}"),
+                    on = state.tab == t,
+                    onClick = {
+                        // Another tab starts at its top (Downloaded with its storage line), not at the
+                        // row the list kept in view by its key from the tab before.
+                        if (state.tab != t) list.requestScrollToItem(0)
+                        onTab(t)
+                    },
+                    modifier = Modifier.testTag("tab-${t.name}"),
                 )
             }
         }
