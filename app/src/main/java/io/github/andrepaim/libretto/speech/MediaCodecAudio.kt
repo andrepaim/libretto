@@ -70,6 +70,9 @@ class MediaCodecAudio private constructor(private val file: File, startMs: Long)
     }
 
     override fun read(into: FloatArray, offset: Int, length: Int): Int {
+        // A stall is measured while decoding only: the time the recogniser spent on a window
+        // between two reads (often more than the stall limit on a phone) is not the decoder's.
+        lastProgress = System.nanoTime()
         try {
             while ((toSkip > 0 || queue.size < length) && !outputDone) {
                 step()
