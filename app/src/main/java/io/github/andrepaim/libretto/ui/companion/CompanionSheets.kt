@@ -64,8 +64,8 @@ internal fun CompanionSheets(ui: CompanionUiState, vm: CompanionViewModel, onOpe
             when {
                 report != null -> ReportContent(report, vm)
                 sheet is CompanionSheet.Menu -> MenuSheet(sheet, vm, onOpenReader, browser)
-                sheet is CompanionSheet.WhoIs -> WhoIsSheet(sheet, vm, actions)
-                sheet is CompanionSheet.Explain -> ExplainSheet(sheet, vm, actions)
+                sheet is CompanionSheet.WhoIs -> WhoIsSheet(sheet, ui.heldAudio, vm, actions)
+                sheet is CompanionSheet.Explain -> ExplainSheet(sheet, ui.heldAudio, vm, actions)
             }
         }
     }
@@ -212,9 +212,10 @@ private fun NoPlaceContent(why: NoPlace) {
 
 /** co-4: who a name is, so far. */
 @Composable
-private fun WhoIsSheet(sheet: CompanionSheet.WhoIs, vm: CompanionViewModel, actions: AnswerActions) {
+private fun WhoIsSheet(sheet: CompanionSheet.WhoIs, held: Boolean, vm: CompanionViewModel, actions: AnswerActions) {
     SheetTitle(sheet.name)
     sheet.limit?.let { LimitLine(soFarWords(it)) }
+    HeldAudioLine(held)
     AnswerBody(sheet.answer, actions, Modifier.padding(horizontal = 20.dp)) { done ->
         FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CompanionButton(stringResource(R.string.co_ask_more), ButtonKind.Tonal, vm::askMore, icon = R.drawable.ic_chat)
@@ -230,9 +231,10 @@ private fun soFarWords(limit: Limit): String =
 
 /** co-5: the passage, its explanation, English or the phone's language. */
 @Composable
-private fun ExplainSheet(sheet: CompanionSheet.Explain, vm: CompanionViewModel, actions: AnswerActions) {
+private fun ExplainSheet(sheet: CompanionSheet.Explain, held: Boolean, vm: CompanionViewModel, actions: AnswerActions) {
     SheetTitle(stringResource(R.string.feature_explain))
     sheet.limit?.let { LimitLine(limitWords(it)) }
+    HeldAudioLine(held)
     Quote(sheet.passage, Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp))
     AnswerBody(sheet.answer, actions, Modifier.padding(horizontal = 20.dp))
     if (sheet.languages.size > 1 && sheet.answer !is io.github.andrepaim.libretto.companion.Answer.PastYourPlace) {

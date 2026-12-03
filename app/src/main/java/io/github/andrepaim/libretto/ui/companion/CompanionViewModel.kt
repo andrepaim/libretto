@@ -14,6 +14,7 @@ import io.github.andrepaim.libretto.companion.Limit
 import io.github.andrepaim.libretto.companion.NoPlace
 import io.github.andrepaim.libretto.companion.ReportReason
 import io.github.andrepaim.libretto.companion.SignInProblem
+import io.github.andrepaim.libretto.data.Player
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -122,16 +123,21 @@ data class CompanionUiState(
     val page: CompanionPage? = null,
     /** Over the sheet or the page that showed the answer. */
     val report: ReportSheet? = null,
+    /** The companion paused the book for this answer, and it plays again when the answer is left. */
+    val heldAudio: Boolean = false,
 )
 
 /**
  * The companion's sheets and pages. [provide] gives the companion, and is called the first time
  * the person opens it (✦, or a companion row of the long-press menu), never before: until then this
  * view model holds nothing and runs nothing. [languages] are the languages "Explain" offers.
+ * [player] is the player the screens use: a request started while it plays pauses it, and leaving
+ * the answer plays it again ([AnswerPause]).
  */
 class CompanionViewModel(
     private val provide: () -> ReadingCompanion,
     private val languages: () -> List<String> = ::phoneLanguages,
+    private val player: () -> Player? = { null },
 ) : ViewModel() {
     private val _state = MutableStateFlow(CompanionUiState())
     val state: StateFlow<CompanionUiState> = _state.asStateFlow()
@@ -148,6 +154,11 @@ class CompanionViewModel(
 
     /** What "Move my place here" does for the passage on the sheet. */
     private var move: (() -> Unit)? = null
+
+    private val pause = AnswerPause(player, viewModelScope) { held -> _state.update { it.copy(heldAudio = held) } }
+
+    /** Whether the book plays now, for the long-press menu's move ([moveAction]). */
+    fun audioPlaying(): Boolean = player()?.state?.value?.isPlaying == true
 
     private fun companion(): ReadingCompanion = companion ?: provide().also { c ->
         companion = c
@@ -179,6 +190,13 @@ class CompanionViewModel(
         waiting = null
         move = null
         _state.update { it.copy(sheet = null) }
+        leftIfDone()
+    }
+
+    /** No answer is on the screen any more (a menu sheet may be): the book plays again if the companion paused it. */
+    private fun leftIfDone() {
+        val u = _state.value
+        if (u.page == null && u.sheet !is CompanionSheet.WhoIs && u.sheet !is CompanionSheet.Explain) pause.release()
     }
 
     private fun refreshMenu() = _state.update { u ->
@@ -231,7 +249,7 @@ class CompanionViewModel(
         val limit = c.state.value.limit
         _state.update { it.copy(sheet = null, page = CompanionPage.StorySoFar(limit, Answer.Waiting)) }
         fun ask() {
-            run(c.storySoFar()) { a -> _state.update { u -> (u.page as? CompanionPage.StorySoFar)?.let { u.copy(page = it.copy(answer = a)) } ?: u } }
+            run({ c.storySoFar() }) { a -> _state.update { u -> (u.page as? CompanionPage.StorySoFar)?.let { u.copy(page = it.copy(answer = a)) } ?: u } }
         }
         again = ::ask
         ask()
@@ -291,6 +309,7 @@ class CompanionViewModel(
         askPage = null
         asked = mutableListOf()
         _state.update { it.copy(page = null, report = null) }
+        leftIfDone()
     }
 
     fun setDraft(text: String) = _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(draft = text)) } ?: u }
@@ -305,7 +324,7 @@ class CompanionViewModel(
         _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(draft = "")) } ?: u }
         showAsk()
         fun ask() {
-            run(c.ask(question)) { a ->
+            run({ c.ask(question) }) { a ->
                 mine.answer = a
                 showAsk()
             }
@@ -328,7 +347,7 @@ class CompanionViewModel(
         passage(move) {
             val c = companion()
             _state.update { it.copy(sheet = CompanionSheet.WhoIs(name, sentence, c.state.value.limit, Answer.Waiting)) }
-            run(c.whoIs(name, sentence)) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
+            run({ c.whoIs(name, sentence) }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
         }
     }
 
@@ -342,7 +361,7 @@ class CompanionViewModel(
     private fun explainIn(sentence: Int, passage: String, language: String, choices: List<String>) {
         val c = companion()
         _state.update { it.copy(sheet = CompanionSheet.Explain(sentence, passage, c.state.value.limit, language, choices, Answer.Waiting)) }
-        run(c.explain(sentence, language)) { a -> _state.update { u -> (u.sheet as? CompanionSheet.Explain)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
+        run({ c.explain(sentence, language) }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.Explain)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
     }
 
     fun chooseLanguage(language: String) {
@@ -405,9 +424,15 @@ class CompanionViewModel(
 
     // ---------------------------------------------------------------------------------------------
 
-    private fun run(answers: Flow<Answer>, show: (Answer) -> Unit) {
+    /**
+     * Starts a request: the book is paused first if it plays, then the feature is called (its limit
+     * is the place of that moment) and its answers are shown.
+     */
+    private fun run(answers: () -> Flow<Answer>, show: (Answer) -> Unit) {
         request?.cancel()
-        request = viewModelScope.launch { answers.collect(show) }
+        pause.hold()
+        val flow = answers()
+        request = viewModelScope.launch { flow.collect(show) }
     }
 
     private fun stop() {

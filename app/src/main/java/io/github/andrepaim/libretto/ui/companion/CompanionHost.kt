@@ -53,12 +53,15 @@ class ReaderCompanion(
     val open: () -> Unit,
     val whoIs: (sentence: Int, name: String, move: () -> Unit) -> Unit,
     val explain: (sentence: Int, passage: String, move: () -> Unit) -> Unit,
+    /** Whether the book plays now. */
+    val playing: () -> Boolean = { false },
 ) {
     companion object {
         fun of(vm: CompanionViewModel) = ReaderCompanion(
             open = { vm.open(Origin.READER) },
             whoIs = { s, name, move -> vm.whoIs(s, name, move) },
             explain = { s, passage, move -> vm.explain(s, passage, move) },
+            playing = vm::audioPlaying,
         )
     }
 }
@@ -66,12 +69,15 @@ class ReaderCompanion(
 /**
  * The companion's rows of the long-press menu: "Who is this?" when a name was pressed, and
  * "Explain this passage". A passage past the place is moved to as the menu would move it: Mark my
- * place here, or Play from here while a linked part plays.
+ * place here, or Play from here while a linked part plays ([moveAction]).
  */
 @Composable
 fun CompanionSentenceRows(menu: SentenceMenu, name: String?, actions: ReaderActions, companion: ReaderCompanion) {
     val move = {
-        if (SentenceAction.MARK_MY_PLACE in menu.actions) actions.markPlace(menu.sentence) else actions.playFrom(menu.sentence)
+        when (moveAction(menu, companion.playing())) {
+            SentenceAction.MARK_MY_PLACE -> actions.markPlace(menu.sentence)
+            SentenceAction.PLAY_FROM_HERE -> actions.playFrom(menu.sentence)
+        }
     }
     if (name != null) {
         MenuRow(R.drawable.ic_person, stringResource(R.string.feature_who), name, "menu-who") {
@@ -101,3 +107,12 @@ private fun MenuRow(icon: Int, title: String, sub: String?, tag: String, onClick
         }
     }
 }
+
+/**
+ * How "Move my place here" moves to a passage past the place: as the long-press menu would, but
+ * decided when it is pressed. The menu was opened while the book played, and the companion has
+ * paused it since: then the place is marked without playing, and the companion's Play when the
+ * answer is left goes on from there; if the book plays now, the menu's own move.
+ */
+internal fun moveAction(menu: SentenceMenu, playingNow: Boolean): SentenceAction =
+    if (!playingNow || SentenceAction.MARK_MY_PLACE in menu.actions) SentenceAction.MARK_MY_PLACE else SentenceAction.PLAY_FROM_HERE

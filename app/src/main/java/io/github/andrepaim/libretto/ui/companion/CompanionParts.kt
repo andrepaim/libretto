@@ -99,6 +99,12 @@ internal fun SheetTitle(text: String) {
     )
 }
 
+/** Under the limit while the companion has paused the book for this answer. */
+@Composable
+internal fun HeldAudioLine(held: Boolean) {
+    if (held) Fine(stringResource(R.string.answer_held_audio), Modifier.padding(bottom = 4.dp).testTag("held-audio"))
+}
+
 /** Small muted text under a sheet's rows (`.fine`). */
 @Composable
 internal fun Fine(text: String, modifier: Modifier = Modifier) {
