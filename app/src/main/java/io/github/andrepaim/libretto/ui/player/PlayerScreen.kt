@@ -107,6 +107,8 @@ class PlayerActions(
     val onCancelSleep: () -> Unit = {},
     val onDownload: () -> Unit = {},
     val onUseMobileData: () -> Unit = {},
+    /** A part chosen in the list of parts (counted from 0). */
+    val onChoosePart: (Int) -> Unit = {},
 )
 
 /**
@@ -136,6 +138,7 @@ fun PlayerScreen(
 ) {
     val c = Libretto.colors
     var sheet by remember { mutableStateOf(false) }
+    var partsOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     val ask = rememberNotificationAsk()
     Column(Modifier.fillMaxSize().background(c.bg).testTag("player")) {
@@ -146,7 +149,7 @@ fun PlayerScreen(
             small = true,
             navigation = { IconBtn(R.drawable.ic_down, stringResource(R.string.close_player), onBack) },
             actions = {
-                IconBtn(R.drawable.ic_contents, stringResource(R.string.contents), {})
+                IconBtn(R.drawable.ic_contents, stringResource(R.string.contents), { if (ready != null && ready.parts.isNotEmpty()) partsOpen = true }, Modifier.testTag("player-contents"))
                 val actions = transcript?.status?.actions.orEmpty()
                 OverflowMenu(
                     if (ready?.canSwitch == true) onSwitch else null,
@@ -237,6 +240,7 @@ fun PlayerScreen(
     }
     val ready = state as? PlayerUiState.Ready
     if (sheet && ready != null) PlaybackSheet(ready, actions) { sheet = false }
+    if (partsOpen && ready != null) PartsSheet(ready, transcript?.status?.parts, actions.onChoosePart) { partsOpen = false }
     if (confirmRemove && transcript != null) {
         ConfirmDialog(
             title = stringResource(R.string.transcript_remove_title),
