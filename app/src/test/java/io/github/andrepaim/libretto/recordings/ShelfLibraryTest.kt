@@ -16,13 +16,18 @@ import io.github.andrepaim.libretto.library.AudioProblem
 import io.github.andrepaim.libretto.library.Catalog
 import io.github.andrepaim.libretto.library.ListeningPlace
 import io.github.andrepaim.libretto.library.StartAt
+import io.github.andrepaim.libretto.ui.work.WorkUiState
+import io.github.andrepaim.libretto.ui.work.WorkViewModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import libretto.core.AudioPlace
 import libretto.core.LocalFile
 import libretto.core.SetBy
@@ -59,7 +64,7 @@ class ShelfLibraryTest {
         val catalog: Catalog get() = container.catalog
     }
 
-    private fun TestScope.app(shelf: Shelf = Shelf()): App {
+    private fun TestScope.app(shelf: Shelf = Shelf(), clock: () -> Long = { testScheduler.currentTime }): App {
         val process = CoroutineScope(coroutineContext + Job())
         val source = BookSource.once(files, dispatcher)
         val store = InMemoryShelfStore(shelf)
@@ -73,11 +78,11 @@ class ShelfLibraryTest {
                 if (id == "90001") SimulatedDownloads(process, initial = DownloadState.Downloaded, onPhone = bothOnPhone)
                 else SimulatedDownloads(process, stepMs = 10)
             },
-            clock = { testScheduler.currentTime },
+            clock = clock,
         )
         val player = FakePlayer()
         val c = DefaultAppContainer(
-            recordings, process, player, clock = { testScheduler.currentTime },
+            recordings, process, player, clock = clock,
             catalog = { cc, s -> FakeCatalog(s, searchDelayMs = 0, bundled = { cc.recordings.bundledInfo() }) },
             library = DefaultAppContainer.SHELF,
         )
@@ -230,6 +235,34 @@ class ShelfLibraryTest {
         assertEquals(0L, a.player.state.value.positionMs)
         // The recording switched from keeps its own place.
         assertEquals(before.audio, a.recordings.shelf.value.single { it.recording.id == "90001" }.place!!.audio)
+    }
+
+    @Test fun afterASwitchWhilePlayingTheWorkPageShowsAndResumesTheRecordingSwitchedTo() = test.run {
+        // A clock that moves on at every reading, so that the switch's last save of the recording
+        // switched from comes after the recording switched to was put on the shelf, as on a phone.
+        var now = 0L
+        val a = app(clock = { testScheduler.currentTime + ++now })
+        Dispatchers.setMain(dispatcher)
+        try {
+            a.container.player.play()
+            a.player.advance(5_000)
+            advanceUntilIdle()
+            val croc = a.work(FakeCatalog.BUNDLED_WORK)
+            val other = croc.recordings[1]
+            // Switched while playing, as from the player's menu.
+            a.library.open(other, croc.summary, StartAt.Part(2))
+            advanceUntilIdle()
+            assertEquals(other.id, a.library.opened.value)
+
+            val page = WorkViewModel(a.catalog, a.library)
+            page.show(FakeCatalog.BUNDLED_WORK)
+            advanceUntilIdle()
+            val ui = page.state.value as WorkUiState.Ready
+            assertEquals("the place is the open recording's", io.github.andrepaim.libretto.ui.library.LibraryWords.placeLines(a.entry(other.id)), ui.place)
+            assertEquals("Resume plays the open recording", other.id, ui.rows.single { it.selected }.recording.id)
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test fun switchingBackFindsEachRecordingsOwnLatestPlaceP34() = test.run {
