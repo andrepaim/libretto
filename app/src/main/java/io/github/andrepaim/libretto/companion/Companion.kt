@@ -2,6 +2,7 @@ package io.github.andrepaim.libretto.companion
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * The AI companion as its screens need it (design/mockups/screens/companion.html; proposal.md
@@ -68,6 +69,16 @@ interface ReadingCompanion {
      * phone's language). [Answer.PastYourPlace] when [sentence] is after the limit: nothing is sent.
      */
     fun explain(sentence: Int, language: String): Flow<Answer>
+
+    /**
+     * [whoIs] for a recording followed from its transcript (docs/formats.md section 17): the
+     * name was pressed in phrase [phrase] (its index, from 0) of part [part] (from 0).
+     * [Answer.PastYourPlace] when the phrase ends after what was heard: nothing is sent.
+     */
+    fun whoIsInPhrase(name: String, part: Int, phrase: Int): Flow<Answer> = flowOf(Answer.Failed(Problem.Failed))
+
+    /** [explain] for a recording followed from its transcript: phrase [phrase] of part [part], both from 0. */
+    fun explainPhrase(part: Int, phrase: Int, language: String): Flow<Answer> = flowOf(Answer.Failed(Problem.Failed))
 
     /**
      * Report this answer, from inside the app (Google Play's rule; proposal.md section 9). Until
