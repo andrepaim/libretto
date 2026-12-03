@@ -4,7 +4,10 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
@@ -83,7 +86,8 @@ class LibraryScreensTest {
     @Test fun aChipAndTheSheetFilterAndNothingFoundIsSaid() = launch {
         search("espronceda")
         waitForTag("no-results")
-        compose.onNodeWithText("Clear").performClick()
+        // The field's clear button: an icon, named for TalkBack.
+        compose.onNode(hasContentDescription("Clear")).performClick()
         waitForTag("search-empty")
         compose.onNodeWithTag("chip-filters").performClick()
         waitForTag("filter-sheet")
@@ -108,6 +112,10 @@ class LibraryScreensTest {
         waitForTag("result-w-white-nights")
         compose.onNodeWithTag("result-w-white-nights").performClick()
         waitForTag("work")
+        // The recordings are further down the page's list, which composes only what is shown.
+        val list = hasScrollAction() and hasAnyAncestor(hasTestTag("work"))
+        compose.waitUntilAtLeastOneExists(list, wait)
+        compose.onNode(list).performScrollToNode(hasTestTag("label-AUDIO_ONLY"))
         compose.onAllNodesWithTag("label-AUDIO_ONLY").onFirst().assertExists()
         compose.onAllNodesWithTag("label-TRANSCRIPT").assertCountEquals(0)
         compose.onAllNodesWithTag("label-TEXT_AVAILABLE").assertCountEquals(0)
