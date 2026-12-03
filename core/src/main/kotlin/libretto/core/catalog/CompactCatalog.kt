@@ -142,7 +142,7 @@ class CompactCatalog private constructor(private val file: File, private val buf
         postOffsetsAt = termOffsetsAt + 4 * (termCount + 1)
         termBytesAt = postOffsetsAt + 4 * (termCount + 1)
         postingsAt = section[5]
-        header = readHeader(utf8(section[6], section[7] - section[6]))
+        header = CatalogJson.readHeader(utf8(section[6], section[7] - section[6]))
         require(header.recordings == n) { "the header counts ${header.recordings} recordings, the file holds $n" }
 
         val order = LongArray(n) { (ranks[it].toLong() shl 32) or it.toLong() }
@@ -400,21 +400,6 @@ class CompactCatalog private constructor(private val file: File, private val buf
         val bytes = ByteArray(len)
         buf.duplicate().apply { position(at) }.get(bytes)
         return String(bytes, Charsets.UTF_8)
-    }
-
-    private fun readHeader(json: String): CatalogHeader {
-        val o = JsonReader.fromString(json).readValue() as JsonValue.Obj
-        fun s(name: String, from: JsonValue.Obj = o) = (from[name] as JsonValue.Str).value
-        fun i(name: String, from: JsonValue.Obj = o) = (from[name] as JsonValue.Num).long.toInt()
-        val tool = o["tool"] as JsonValue.Obj
-        val rights = o["rights"] as JsonValue.Obj
-        val left = o["left_out"] as JsonValue.Obj
-        return CatalogHeader(
-            CatalogShape.entries.first { it.kind == s("kind") }, s("catalog_date"), s("copy_sha256"), s("downloads_read_at"),
-            s("name", tool), s("version", tool), Selection.entries.first { it.value == s("selection") },
-            RightsRule(s("rule", rights), (rights["term_years"] as? JsonValue.Num)?.long?.toInt(), (rights["year"] as? JsonValue.Num)?.long?.toInt()),
-            i("no_audio", left), i("rights", left), i("recordings"),
-        )
     }
 
     private fun bit(a: LongArray, s: Int) = (a[s ushr 6] ushr s) and 1L != 0L

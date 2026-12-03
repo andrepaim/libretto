@@ -298,32 +298,71 @@ class JsonReader private constructor(private val input: Reader) {
         }
     }
 
+    /**
+     * Reads a number in place: an integer of up to 18 digits that ends inside the buffer (nearly
+     * every number of a catalog) is read without making its text, so it costs one object, its
+     * value; anything else takes [readNumberText]. Both give what the literal's text gives. Only
+     * whole-number comparisons here, no ranges or boxed characters: this code also runs in Android's
+     * interpreter (a debuggable build is not compiled ahead of time), where a desktop JIT's inlining
+     * and escape analysis do not remove them.
+     */
     private fun readNumber(): JsonValue.Num {
+        if (!fill()) fail("A number needs digits")
+        var p = pos
+        val negative = buffer[p].code == '-'.code
+        if (negative) p++
+        val first = p
+        var value = 0L
+        while (p < limit) {
+            val d = buffer[p].code - '0'.code
+            if (d < 0 || d > 9) break
+            value = value * 10 + d
+            p++
+        }
+        val digits = p - first
+        if (digits == 0 || digits > 18 || p == limit) return readNumberText()
+        val next = buffer[p].code
+        if (next == '.'.code || next == 'e'.code || next == 'E'.code) return readNumberText()
+        if (digits > 1 && buffer[first].code == '0'.code) { pos = first + 1; fail("Malformed number") }
+        pos = p
+        if (followsNoNumber(next)) fail("Malformed number")
+        return JsonValue.Num(true, if (negative) -value else value, if (negative) -value.toDouble() else value.toDouble())
+    }
+
+    /** A letter, a digit or `_`, which may not follow a number. */
+    private fun followsNoNumber(c: Int): Boolean =
+        (c >= '0'.code && c <= '9'.code) || (c >= 'a'.code && c <= 'z'.code) || (c >= 'A'.code && c <= 'Z'.code) ||
+            c == '_'.code || (c >= 0x80 && c.toChar().isLetterOrDigit())
+
+    private fun readNumberText(): JsonValue.Num {
         val text = StringBuilder(24)
-        fun at(): Char? = if (fill()) buffer[pos] else null
+        fun at(): Int = if (fill()) buffer[pos].code else -1
+        fun isDigit(c: Int) = c >= '0'.code && c <= '9'.code
         fun take() { text.append(buffer[pos]); pos++ }
         fun digits(): Int {
             var n = 0
-            while (true) { val c = at(); if (c != null && c in '0'..'9') { take(); n++ } else return n }
+            while (isDigit(at())) { take(); n++ }
+            return n
         }
-        if (at() == '-') take()
-        when (at()) {
-            '0' -> take()
-            in '1'..'9' -> digits()
+        if (at() == '-'.code) take()
+        val lead = at()
+        when {
+            lead == '0'.code -> take()
+            isDigit(lead) -> digits()
             else -> fail("A number needs digits")
         }
         var isInt = true
-        if (at() == '.') {
+        if (at() == '.'.code) {
             take(); isInt = false
             if (digits() == 0) fail("A fraction needs digits")
         }
-        if (at() == 'e' || at() == 'E') {
+        if (at() == 'e'.code || at() == 'E'.code) {
             take(); isInt = false
-            if (at() == '+' || at() == '-') take()
+            if (at() == '+'.code || at() == '-'.code) take()
             if (digits() == 0) fail("An exponent needs digits")
         }
         val c = at()
-        if (c != null && (c.isLetterOrDigit() || c == '.' || c == '_')) fail("Malformed number")
+        if (c >= 0 && (followsNoNumber(c) || c == '.'.code)) fail("Malformed number")
         val s = text.toString()
         return if (isInt) {
             val long = s.toLongOrNull() ?: if (s.startsWith('-')) Long.MIN_VALUE + 1 else Long.MAX_VALUE
@@ -352,7 +391,7 @@ class JsonReader private constructor(private val input: Reader) {
             var p = pos
             while (p < limit) {
                 val c = buffer[p]
-                if (c == '"' || c == '\\' || c < ' ') break
+                if (c == '"' || c == '\\' || c.code < 0x20) break
                 p++
             }
             out?.appendRange(buffer, pos, p)
@@ -428,6 +467,15 @@ class JsonWriter {
         out.append('"')
         var i = 0
         while (i < s.length) {
+            // A run of characters written as they are, appended in one step, compared as whole numbers.
+            val start = i
+            while (i < s.length) {
+                val k = s[i].code
+                if (k < 0x20 || k == '"'.code || k == '\\'.code || (k >= 0xD800 && k <= 0xDFFF)) break
+                i++
+            }
+            if (i > start) out.append(s, start, i)
+            if (i == s.length) break
             val c = s[i]
             val paired = Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1])
             when {

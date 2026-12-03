@@ -78,6 +78,9 @@ tasks.withType<Test>().configureEach {
 dependencies {
     implementation(project(":importer"))
     implementation(project(":core"))
+    // bundleCatalog runs core's BundledStore on the desktop to make the compact store of the
+    // catalog of every recording, so the phone copies it instead of indexing 105 MB of JSON.
+    "librettoCatalogTool"(project(":core"))
 
     implementation(platform("androidx.compose:compose-bom:2026.06.01"))
     implementation("androidx.compose.material3:material3")
