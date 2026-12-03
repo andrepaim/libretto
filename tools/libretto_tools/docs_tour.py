@@ -53,7 +53,7 @@ FPS = 30
 # timed from the start. Measured on Libretto_api35 (KVM) by matching a tap's frame to its mark.
 LAG = 0.35
 
-TITLE_SECONDS = 2.6
+TITLE_SECONDS = 2.4
 
 
 class TourError(Exception):
@@ -97,28 +97,31 @@ class Segment:
 OPENING = ("Libretto", "Free LibriVox audiobooks, with the book’s text following the voice",
            "The real app on an Android emulator · silent · captions added")
 PLAN: tuple[Scene, ...] = (
-    Scene("Find a book", "The catalog of every LibriVox recording, on the phone, offline", (
-        Step("find", "home", -0.2, "search", 0.3, "Home: shelves from the whole catalog"),
-        Step("find", "search", 0.3, "results", 1.6, "Search works offline, on the phone"),
-        Step("find", "results", 1.6, "book", 1.4, "The book’s page"),
-        Step("find", "book", 1.4, "recordings-end", 0.0, "Two readers: one is read-along ready"),
+    Scene("Find a book", "Every LibriVox recording, in a catalog on the phone", (
+        Step("find", "home", -0.2, "search", 0.2, "Home: shelves from the whole catalog"),
+        Step("find", "search", 0.4, "results", 1.4, "Search works offline, on the phone"),
+        Step("find", "results", 1.4, "book", 1.4, "The book’s page"),
+        Step("find", "recordings", -0.7, "recordings-end", 0.0, "Two readers: one is read-along ready"),
     )),
-    Scene("Read along", "The Crocodile, Dostoyevsky · LibriVox, read by Tony Addison", (
+    Scene("Read along", "Dostoyevsky’s The Crocodile, read by Tony Addison", (
         Step("read", "start", -0.2, "reader", 1.3, "Read opens the book’s real text"),
-        Step("read", "reader", 1.3, "playing", 5.0, "Play: the sentence being read is lit"),
-        Step("read", "playing", 5.0, "read-end", 0.0, "The text follows the voice"),
+        Step("read", "reader", 1.3, "playing", 4.0, "Play: the sentence being read is lit"),
+        Step("read", "playing", 4.0, "playing", 10.0, "The text follows the voice"),
     )),
-    Scene("Make a transcript", "The other reader, Phillip Cryan, has no prepared text", (
-        Step("transcript", "card", 0.0, "sheet", 0.0, "This recording is audio only"),
-        Step("transcript", "sheet", 0.0, "making", 0.0, "Make transcript: on the phone, from the audio"),
-        Step("transcript", "making", 0.0, "making", 2.0, "It is made in the background"),
-        Step("transcript", "player-transcript", -0.3, "page", 2.8, "Open it while it is being made"),
-        Step("transcript", "story", -0.5, "transcript-end", 0.0, "The transcript follows the voice too"),
+    Scene("Make a transcript", "Phillip Cryan’s recording has no prepared text", (
+        Step("transcript", "card", 0.6, "sheet", 0.0, "This recording is audio only"),
+        Step("transcript", "sheet", 0.0, "making", 0.0, "Make transcript: made from the audio"),
+        Step("transcript", "making", 0.0, "making", 1.6, "Made part by part, in the background"),
+        Step("transcript", "player-transcript", -0.2, "player-transcript", 2.2, "Part 1 can be read while it is made"),
+        Step("transcript", "parts", -0.4, "parts", 2.3, "Contents: the parts, with transcripts"),
+        Step("transcript", "parts-closed", -0.1, "page", 1.5, "Open the transcript"),
+        Step("transcript", "story", -0.3, "story", 5.7, "The lit phrase follows the voice"),
     )),
-    Scene("Ask the companion", "Example answer supplied for this video · no account, nothing sent", (
-        Step("ask", "start", -0.2, "sheet", 2.6, "The companion knows your place"),
-        Step("ask", "page", -0.1, "sent", 0.2, "Ask about the book"),
-        Step("ask", "sent", 0.2, "ask-end", -0.6, "The answer stops at your place"),
+    Scene("Ask the companion", "Example answer, supplied · no account, nothing sent", (
+        Step("ask", "start", -0.2, "sheet", 2.4, "The companion knows your place"),
+        Step("ask", "page", -0.1, "page", 1.4, "Ask about the book"),
+        Step("ask", "typed", -1.2, "sent", 0.2, "Ask about the book"),
+        Step("ask", "sent", 0.2, "answered", 2.6, "The answer stops at your place"),
     )),
 )
 
@@ -163,12 +166,12 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Title,Inter SemiBold,30,&H00F2B89D,&H00FFFFFF,&H000F1112,&H000F1112,0,0,0,0,100,100,0.5,0,1,0,0,8,24,24,18,1
-Style: Step,Inter,36,&H00E4ECF1,&H00FFFFFF,&H000F1112,&H000F1112,0,0,0,0,100,100,0,0,1,0,0,8,24,24,62,1
-Style: Note,Inter,21,&H0097A5AD,&H00FFFFFF,&H000F1112,&H000F1112,0,0,0,0,100,100,0,0,1,0,0,8,24,24,126,1
+Style: Title,Inter SemiBold,31,&H00F2B89D,&H00FFFFFF,&H000F1112,&H000F1112,0,0,0,0,100,100,0.5,0,1,0,0,8,24,24,18,1
+Style: Step,Inter Medium,35,&H00E4ECF1,&H00FFFFFF,&H000F1112,&H000F1112,0,0,0,0,100,100,0,0,1,0,0,8,24,24,62,1
+Style: Note,Inter,24,&H0097A5AD,&H00FFFFFF,&H000F1112,&H000F1112,0,0,0,0,100,100,0,0,1,0,0,8,24,24,126,1
 Style: Card,Inter Bold,76,&H00E4ECF1,&H00FFFFFF,&H000F1112,&H000F1112,0,0,0,0,100,100,0,0,1,0,0,5,48,48,0,1
 Style: CardSub,Inter,34,&H00E4ECF1,&H00FFFFFF,&H000F1112,&H000F1112,0,0,0,0,100,100,0,0,1,0,0,5,64,64,0,1
-Style: CardNote,Inter,24,&H0097A5AD,&H00FFFFFF,&H000F1112,&H000F1112,0,0,0,0,100,100,0,0,1,0,0,5,64,64,0,1
+Style: CardNote,Inter,28,&H0097A5AD,&H00FFFFFF,&H000F1112,&H000F1112,0,0,0,0,100,100,0,0,1,0,0,5,64,64,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

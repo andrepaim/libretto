@@ -19,6 +19,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -81,7 +82,13 @@ class DocsTourWalkthrough {
     private val wait = 60_000L
 
     private lateinit var container: DefaultAppContainer
-    private val gateway = FakeGateway(pieceDelayMs = 70).also { it.respond = { EXAMPLE_ANSWER } }
+    /**
+     * The question gets [EXAMPLE_ANSWER]; any other request (the app first asks for a recap of the
+     * pages before the current chapter, which is not shown) gets the gateway's own stand-in words.
+     */
+    private val gateway = FakeGateway(pieceDelayMs = 70).also {
+        it.respond = { r -> if ("== The reader's question ==" in r.input) EXAMPLE_ANSWER else FakeGateway.standInAnswer(r.input) }
+    }
 
     @Test fun tour() {
         assumeTrue("pass -e docsTour true to record the tour", InstrumentationRegistry.getArguments().getString("docsTour") == "true")
@@ -157,7 +164,7 @@ class DocsTourWalkthrough {
     /**
      * Not recorded: the catalog of every recording taken in, the other reader's recording added to
      * My books (its audio was put on the phone beforehand), and the place in the prepared book set
-     * at the first sentence of chapter I with Play from here.
+     * at the second paragraph of chapter I ("A capital idea!") with Play from here.
      */
     private fun prepare() {
         val until = SystemClock.elapsedRealtime() + 300_000
@@ -165,23 +172,31 @@ class DocsTourWalkthrough {
             check(SystemClock.elapsedRealtime() < until) { "the catalog of every recording was not taken in" }
             Thread.sleep(500)
         }
-        compose.onNode(hasTestTag("nav-Search")).performClick()
+        // Real touches here too: the test rule's own clicks are timed by its clock, which this walkthrough runs by hand.
+        tap(hasTestTag("nav-Search"))
+        tap(hasTestTag("search-field"))
         compose.onNode(hasTestTag("search-field")).performTextInput("crocodile")
-        compose.waitUntilAtLeastOneExists(crocodileResult, wait)
-        compose.onAllNodes(crocodileResult).onFirst().performClick()
+        hideKeyboard()
+        tap(crocodileResult)
         compose.waitUntilAtLeastOneExists(hasTestTag("recording-$OTHER"), wait)
         val add = hasText("Add to My books") and hasAnyAncestor(hasTestTag("recording-$OTHER"))
-        if (compose.onAllNodes(add).fetchSemanticsNodes().isNotEmpty()) compose.onNode(add).performScrollTo().performClick()
+        reveal(hasTestTag("recording-$OTHER"))
+        if (compose.onAllNodes(add, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) tap(add, unmerged = true)
         waitUntilExists(hasText("On this phone", substring = true) and hasAnyAncestor(hasTestTag("recording-$OTHER")), unmerged = true)
+        val bookReader = hasText(BOOK_READER) and hasAnyAncestor(hasTestTag("recording-$BOOK"))
+        reveal(bookReader, up = true)
         waitUntilExists(hasText("On this phone", substring = true) and hasAnyAncestor(hasTestTag("recording-$BOOK")), unmerged = true)
-        compose.onNode(hasText(BOOK_READER) and hasAnyAncestor(hasTestTag("recording-$BOOK")), useUnmergedTree = true).performScrollTo().performClick()
+        tap(bookReader, unmerged = true)
 
-        compose.onNode(hasTestTag("work-read")).performScrollTo().performClick()
+        reveal(hasTestTag("work-read"), up = true)
+        tap(hasTestTag("work-read"))
         compose.waitUntilAtLeastOneExists(hasTestTag("reader-text"), wait)
+        compose.onNode(hasTestTag("reader-text")).performScrollToNode(firstSentence)
         compose.waitUntilAtLeastOneExists(firstSentence, wait)
-        compose.onNode(firstSentence).performTouchInput { longClick(Offset(60f, 30f)) }
-        compose.waitUntilAtLeastOneExists(hasText("Play from here"), wait)
-        compose.onNode(hasText("Play from here")).performClick()
+        Thread.sleep(800)
+        val block = node(firstSentence)
+        touch(block.positionOnScreen + Offset(60f, 30f), holdMs = 900)
+        tap(hasText("Play from here"))
         waitUntil { container.player.state.value.isPlaying }
         Thread.sleep(300)
         container.player.pause()
@@ -206,7 +221,7 @@ class DocsTourWalkthrough {
         tap(hasTestTag("search-field"))
         for (ch in "crocodile") {
             compose.onNode(hasTestTag("search-field")).performTextInput(ch.toString())
-            Thread.sleep(110)
+            Thread.sleep(60)
         }
         compose.waitUntilAtLeastOneExists(crocodileResult, wait)
         hideKeyboard()
@@ -241,7 +256,7 @@ class DocsTourWalkthrough {
         screenshot("reader")
         Thread.sleep(6000)
         mark("read-end")
-        // Paused, so that the place stays in the first sentence of chapter I for the companion.
+        // Paused, so that the place stays in the second paragraph of chapter I for the companion.
         tap(hasContentDescription("Pause") and hasAnyAncestor(hasTestTag("dock")))
         waitUntil { !container.player.state.value.isPlaying }
         stopShot()
@@ -261,7 +276,7 @@ class DocsTourWalkthrough {
         tap(hasTestTag("composer"))
         for (ch in QUESTION) {
             compose.onNode(hasTestTag("composer")).performTextInput(ch.toString())
-            Thread.sleep(70)
+            Thread.sleep(30)
         }
         hideKeyboard()
         mark("typed")
@@ -278,13 +293,13 @@ class DocsTourWalkthrough {
 
         // What the app sent: the book up to the place and the question, nothing past the place.
         val input = gateway.requests.last().input
+        File(folder, "companion-request.txt").writeText(input)
         assertTrue("the request has the question", input.contains(QUESTION))
-        assertTrue("the request has the book's text before the place", input.contains("On the thirteenth of January"))
+        assertTrue("the request has the book's text up to the place", input.contains("On the thirteenth of January") && input.contains(PLACE_PARAGRAPH))
         for (r in gateway.requests) assertFalse("a request went past the place:\n${r.input}", r.input.contains(PAST_THE_PLACE))
         marks.put("companion_requests", gateway.requests.size)
         marks.put("companion_request_ends", bookTextSent(input).split(Regex("\\s+")).takeLast(14).joinToString(" "))
         marks.put("companion_request_chars", input.length)
-        File(folder, "companion-request.txt").writeText(input)
         backTo("work")
     }
 
@@ -318,9 +333,22 @@ class DocsTourWalkthrough {
         }
         compose.waitUntilAtLeastOneExists(hasTestTag("player"), wait)
         mark("player")
+        // The status, part by part: the part listened to can be read once its first words are made.
+        waitUntilExists(hasText("can be read now", substring = true), ms = 120_000)
         waitUntilExists(hasTestTag("player-transcript"), ms = 120_000)
         mark("player-transcript")
-        Thread.sleep(1200)
+        Thread.sleep(2400)
+        screenshot("player")
+        // Contents: the parts, each with its transcript's state.
+        tap(hasTestTag("player-contents"))
+        compose.waitUntilAtLeastOneExists(hasTestTag("parts-sheet"), wait)
+        mark("parts")
+        Thread.sleep(2800)
+        screenshot("parts")
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(wait) { compose.onAllNodes(hasTestTag("parts-sheet")).fetchSemanticsNodes().isEmpty() }
+        Thread.sleep(500)
+        mark("parts-closed")
         tap(hasTestTag("player-transcript"))
         compose.waitUntilAtLeastOneExists(hasTestTag("transcript-text"), wait)
         mark("page")
@@ -433,7 +461,14 @@ class DocsTourWalkthrough {
                 val bottom = top + n.size.height
                 if (top >= h * 0.12f && bottom <= h * 0.93f) return
             }
-            if (up) swipe(Offset(x, h * 0.35f), Offset(x, h * 0.75f)) else swipe(Offset(x, h * 0.75f), Offset(x, h * 0.40f))
+            // Short strokes, so that a stroke does not carry the item past the screen's top.
+            val bottom = n?.let { it.positionOnScreen.y + it.size.height }
+            val tooHigh = n != null && n.positionOnScreen.y < h * 0.12f
+            when {
+                up || tooHigh -> swipe(Offset(x, h * 0.40f), Offset(x, h * 0.65f), ms = 450)
+                bottom != null && bottom - h * 0.90f < h * 0.25f -> swipe(Offset(x, h * 0.70f), Offset(x, h * 0.70f - (bottom - h * 0.90f) - 60f), ms = 450)
+                else -> swipe(Offset(x, h * 0.70f), Offset(x, h * 0.45f), ms = 450)
+            }
         }
     }
 
@@ -470,7 +505,7 @@ class DocsTourWalkthrough {
     }
 
     private val crocodileResult = hasText("The Crocodile") and hasAnyAncestor(hasTestTag("search"))
-    private val firstSentence = hasText("On the thirteenth of January", substring = true) and hasAnyAncestor(hasTestTag("reader-text"))
+    private val firstSentence = hasText(PLACE_PARAGRAPH, substring = true) and hasAnyAncestor(hasTestTag("reader-text"))
 
     companion object {
         /** Where the recordings and screenshots go (written by the shell). */
@@ -484,15 +519,18 @@ class DocsTourWalkthrough {
 
         const val QUESTION = "Who is Ivan Matveitch?"
 
+        /** Where the place is set before the shots: the second paragraph of chapter I, short sentences of dialogue. */
+        const val PLACE_PARAGRAPH = "capital idea!"
+
         /**
-         * The supplied example answer, written for the tour from the book's first sentence of
-         * chapter I (the place is in that sentence). It is not an answer from ChatGPT.
+         * The supplied example answer, written for the tour from the first two paragraphs of
+         * chapter I (the place is in the second). It is not an answer from ChatGPT.
          */
         const val EXAMPLE_ANSWER = "Ivan Matveitch is the narrator’s cultured friend: a colleague in the same department, " +
-            "and a distant relation. His wife, Elena Ivanovna, wants to see the crocodile on show in the Arcade. " +
-            "Up to your place, that is all the book has said about him."
+            "and a distant relation. He is about to travel abroad, so he is free this morning, and he is as eager as his wife, " +
+            "Elena Ivanovna, to see the crocodile on show in the Arcade. Up to your place, that is all the book has said about him."
 
-        /** From the second sentence of chapter I, past the place: the request must not contain it. */
-        const val PAST_THE_PLACE = "ticket for a tour abroad"
+        /** From the third paragraph of chapter I, past the place: the request must not contain it. */
+        const val PAST_THE_PLACE = "I have never seen Ivan Matveitch"
     }
 }
