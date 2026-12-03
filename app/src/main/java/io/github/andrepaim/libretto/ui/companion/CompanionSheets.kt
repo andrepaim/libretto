@@ -91,7 +91,7 @@ private fun FeaturesContent(m: MenuContent.Features, from: Origin, vm: Companion
     // In the reader the person long-presses the text; from the player these lead to it.
     val toText = { vm.closeSheet(); if (from == Origin.PLAYER) onOpenReader() }
     SheetTitle(stringResource(R.string.companion))
-    LimitLine(limitWords(m.limit))
+    LimitLine(m.limit)
     Group(
         listOf(
             { FeatureRow(R.drawable.ic_history, stringResource(R.string.feature_story), stringResource(R.string.feature_story_sub), vm::openStorySoFar) },
@@ -214,7 +214,7 @@ private fun NoPlaceContent(why: NoPlace) {
 @Composable
 private fun WhoIsSheet(sheet: CompanionSheet.WhoIs, held: Boolean, vm: CompanionViewModel, actions: AnswerActions) {
     SheetTitle(sheet.name)
-    sheet.limit?.let { LimitLine(soFarWords(it)) }
+    sheet.limit?.let { LimitLine(it, words = soFarWords(it)) }
     HeldAudioLine(held)
     AnswerBody(sheet.answer, actions, Modifier.padding(horizontal = 20.dp)) { done ->
         FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -233,7 +233,7 @@ private fun soFarWords(limit: Limit): String =
 @Composable
 private fun ExplainSheet(sheet: CompanionSheet.Explain, held: Boolean, vm: CompanionViewModel, actions: AnswerActions) {
     SheetTitle(stringResource(R.string.feature_explain))
-    sheet.limit?.let { LimitLine(limitWords(it)) }
+    sheet.limit?.let { LimitLine(it) }
     HeldAudioLine(held)
     Quote(sheet.passage, Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp))
     AnswerBody(sheet.answer, actions, Modifier.padding(horizontal = 20.dp))

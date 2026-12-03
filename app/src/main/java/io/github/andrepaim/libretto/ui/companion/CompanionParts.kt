@@ -70,7 +70,51 @@ internal fun limitWords(limit: Limit): String = when (limit) {
     is Limit.TextPlace ->
         if (limit.chapter != null) stringResource(R.string.limit_place, limit.chapter, limit.opening)
         else stringResource(R.string.limit_place_no_chapter, limit.opening)
-    is Limit.Heard -> stringResource(R.string.limit_heard, limit.part, Format.clock(limit.ms))
+    is Limit.Heard -> when {
+        limit.title != null && limit.opening != null -> stringResource(R.string.limit_heard_title_opening, limit.title, limit.opening)
+        limit.opening != null -> stringResource(R.string.limit_heard_opening, limit.part, limit.opening)
+        limit.title != null -> stringResource(R.string.limit_heard_title, limit.title, Format.clock(limit.ms))
+        else -> stringResource(R.string.limit_heard, limit.part, Format.clock(limit.ms))
+    }
+}
+
+/** The limit's line, and under it, for a transcript, the parts before the place it does not have. */
+@Composable
+internal fun LimitLine(limit: Limit, modifier: Modifier = Modifier, words: String = limitWords(limit)) {
+    Column(modifier) {
+        LimitLine(words)
+        val missing = (limit as? Limit.Heard)?.missing.orEmpty()
+        if (missing.isNotEmpty()) Fine(missingWords(missing, answer = false), Modifier.padding(bottom = 8.dp).testTag("limit-missing"))
+    }
+}
+
+/**
+ * "Parts 1 and 2 have no transcript yet, so this answer does not cover them", and for a part
+ * transcribed only in part, how far its transcript goes. [answer]: said of an answer made without
+ * them; otherwise of the answers to come.
+ */
+@Composable
+internal fun missingWords(missing: List<io.github.andrepaim.libretto.companion.MissingPart>, answer: Boolean): String {
+    val none = missing.filter { it.transcribedToMs == null }
+    val some = missing.filter { it.transcribedToMs != null }
+    val out = ArrayList<String>()
+    if (none.isNotEmpty()) {
+        val names = partNames(none.map { it.number })
+        out += stringResource(
+            if (none.size == 1) (if (answer) R.string.missing_one_answer else R.string.missing_one) else (if (answer) R.string.missing_many_answer else R.string.missing_many),
+            names,
+        )
+    }
+    for (p in some) {
+        out += stringResource(if (answer) R.string.missing_partly_answer else R.string.missing_partly, p.number, Format.clock(p.transcribedToMs ?: 0))
+    }
+    return out.joinToString(" ")
+}
+
+/** "Part 2", "Parts 1 and 2", "Parts 1, 2 and 4". */
+private fun partNames(numbers: List<Int>): String = when (numbers.size) {
+    1 -> "Part ${numbers[0]}"
+    else -> "Parts " + numbers.dropLast(1).joinToString(", ") + " and " + numbers.last()
 }
 
 /** The limit at the top of a sheet or an answer (`.limit`): the pin and the words, on a small tile. */
@@ -236,6 +280,8 @@ internal fun AnswerBody(
             }
             is Answer.Done -> {
                 AnswerParagraphs(answer.text, style = style)
+                // Never shown as complete when the transcript lacks parts before the place.
+                if (answer.missing.isNotEmpty()) Fine(missingWords(answer.missing, answer = true), Modifier.padding(top = 8.dp).testTag("answer-missing"))
                 done(answer)
             }
             is Answer.Failed -> ProblemBlock(answer.problem, actions)

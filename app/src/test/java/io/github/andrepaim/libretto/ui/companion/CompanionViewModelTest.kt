@@ -359,6 +359,32 @@ class CompanionViewModelTest {
         assertEquals(listOf("explain 40 en", "explain 40 pt-BR"), r.fake.requests)
     }
 
+    @Test fun fromATranscriptThePhraseFeaturesAreAskedForWithThePhrase() = runTest {
+        val heard = Limit.Heard(part = 2, ms = 250_000, title = "Chapter 2", opening = "The ferry left")
+        val r = rig(limit = heard, languages = listOf("en", "pt-BR"))
+        val phrase = libretto.core.transcript.PhraseRef(1, 7)
+        r.vm.whoIsInPhrase(phrase, "Ivan Matveitch", move = {})
+        settle()
+        val who = r.ui.sheet as CompanionSheet.WhoIs
+        assertEquals(phrase, who.phrase)
+        assertTrue(who.answer is Answer.Done)
+        r.vm.explainPhrase(phrase, "The ferry left at dawn.", move = {})
+        settle()
+        r.vm.chooseLanguage("pt-BR")
+        settle()
+        assertEquals(phrase, (r.ui.sheet as CompanionSheet.Explain).phrase)
+        assertEquals(listOf("whoIsInPhrase Ivan Matveitch 1 7", "explainPhrase 1 7 en", "explainPhrase 1 7 pt-BR"), r.fake.requests)
+        // A phrase not heard yet: nothing is sent, and the audio can be moved there.
+        var moved = 0
+        r.vm.explainPhrase(libretto.core.transcript.PhraseRef(3, 0), "Later.", move = { moved++ })
+        settle()
+        assertEquals(Answer.PastYourPlace, (r.ui.sheet as CompanionSheet.Explain).answer)
+        assertEquals(3, r.fake.requests.size)
+        r.vm.movePlaceHere()
+        settle()
+        assertEquals(1, moved)
+    }
+
     @Test fun aPassageAskedBeforeSignInIsAnsweredOnceSignedIn() = runTest {
         val r = rig(signedIn = false)
         r.vm.whoIs(sentence = 3, name = "White Rabbit", move = {})

@@ -82,6 +82,17 @@
     <string name="transcript_page_note">Made on this phone from the audio. Names and old words may be misspelled.</string>
     <string name="transcript_unheard">Not heard yet</string>
 
+    <!-- The companion from a transcript (ui/companion): the limit, and what the transcript lacks before it -->
+    <string name="limit_heard_title_opening">Up to what you have heard: %1$s, “%2$s”</string>
+    <string name="limit_heard_opening">Up to what you have heard: Part %1$d, “%2$s”</string>
+    <string name="limit_heard_title">Up to what you have heard: %1$s, %2$s, from the transcript</string>
+    <string name="missing_one">%1$s has no transcript yet, so answers do not cover it.</string>
+    <string name="missing_many">%1$s have no transcript yet, so answers do not cover them.</string>
+    <string name="missing_partly">Part %1$d has a transcript only up to %2$s, so answers do not cover the rest of it.</string>
+    <string name="missing_one_answer">%1$s has no transcript yet, so this answer does not cover it.</string>
+    <string name="missing_many_answer">%1$s have no transcript yet, so this answer does not cover them.</string>
+    <string name="missing_partly_answer">Part %1$d has a transcript only up to %2$s, so this answer does not cover the rest of it.</string>
+
     <!-- The player -->
     <string name="transcript_player_none">No text follows this voice. A transcript can: it is made on this phone from the audio.</string>
 

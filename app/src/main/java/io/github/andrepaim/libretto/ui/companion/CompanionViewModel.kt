@@ -82,7 +82,14 @@ sealed interface CompanionSheet {
     data class Menu(val from: Origin, val content: MenuContent) : CompanionSheet
 
     /** Who is this? [limit]: what the answer stops at. */
-    data class WhoIs(val name: String, val sentence: Int, val limit: Limit?, val answer: Answer) : CompanionSheet
+    data class WhoIs(
+        val name: String,
+        val sentence: Int,
+        val limit: Limit?,
+        val answer: Answer,
+        /** For a transcript: the phrase pressed (part and index, from 0); [sentence] is then unused. */
+        val phrase: libretto.core.transcript.PhraseRef? = null,
+    ) : CompanionSheet
 
     /** Explain this passage, in [language], one of [languages] (BCP 47 tags; English first). */
     data class Explain(
@@ -92,6 +99,8 @@ sealed interface CompanionSheet {
         val language: String,
         val languages: List<String>,
         val answer: Answer,
+        /** For a transcript: the phrase explained (part and index, from 0); [sentence] is then unused. */
+        val phrase: libretto.core.transcript.PhraseRef? = null,
     ) : CompanionSheet
 }
 
@@ -354,20 +363,40 @@ class CompanionViewModel(
     /** Explain this passage: [sentence], whose words are [passage]. */
     fun explain(sentence: Int, passage: String, move: () -> Unit) {
         val choices = languages()
-        val language = (_state.value.sheet as? CompanionSheet.Explain)?.takeIf { it.sentence == sentence }?.language ?: choices.first()
-        passage(move) { explainIn(sentence, passage, language, choices) }
+        val language = (_state.value.sheet as? CompanionSheet.Explain)?.takeIf { it.sentence == sentence && it.phrase == null }?.language ?: choices.first()
+        passage(move) { explainIn(sentence, null, passage, language, choices) }
     }
 
-    private fun explainIn(sentence: Int, passage: String, language: String, choices: List<String>) {
+    /**
+     * Who is this? from the transcript page: [name] in phrase [phrase]; [move] moves the audio to
+     * that phrase, for a phrase not heard yet.
+     */
+    fun whoIsInPhrase(phrase: libretto.core.transcript.PhraseRef, name: String, move: () -> Unit) {
+        passage(move) {
+            val c = companion()
+            _state.update { it.copy(sheet = CompanionSheet.WhoIs(name, -1, c.state.value.limit, Answer.Waiting, phrase)) }
+            run({ c.whoIsInPhrase(name, phrase.part, phrase.index) }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
+        }
+    }
+
+    /** Explain this passage from the transcript page: phrase [phrase], whose words are [passage]. */
+    fun explainPhrase(phrase: libretto.core.transcript.PhraseRef, passage: String, move: () -> Unit) {
+        val choices = languages()
+        val language = (_state.value.sheet as? CompanionSheet.Explain)?.takeIf { it.phrase == phrase }?.language ?: choices.first()
+        passage(move) { explainIn(-1, phrase, passage, language, choices) }
+    }
+
+    private fun explainIn(sentence: Int, phrase: libretto.core.transcript.PhraseRef?, passage: String, language: String, choices: List<String>) {
         val c = companion()
-        _state.update { it.copy(sheet = CompanionSheet.Explain(sentence, passage, c.state.value.limit, language, choices, Answer.Waiting)) }
-        run({ c.explain(sentence, language) }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.Explain)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
+        _state.update { it.copy(sheet = CompanionSheet.Explain(sentence, passage, c.state.value.limit, language, choices, Answer.Waiting, phrase)) }
+        val answers = { if (phrase != null) c.explainPhrase(phrase.part, phrase.index, language) else c.explain(sentence, language) }
+        run(answers) { a -> _state.update { u -> (u.sheet as? CompanionSheet.Explain)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
     }
 
     fun chooseLanguage(language: String) {
         val s = _state.value.sheet as? CompanionSheet.Explain ?: return
         if (language == s.language || language !in s.languages) return
-        val ask = { explainIn(s.sentence, s.passage, language, s.languages) }
+        val ask = { explainIn(s.sentence, s.phrase, s.passage, language, s.languages) }
         again = ask
         ask()
     }

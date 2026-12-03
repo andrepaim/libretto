@@ -56,7 +56,7 @@
     <string name="no_place_title">The companion needs a place in the text.</string>
     <string name="no_place_no_text">This recording has no linked text and no transcript yet, so Libretto cannot tell where you are in the book.</string>
     <string name="no_place_not_in_text">Your place is in another edition of the text, or not in this one, so Libretto cannot tell where the companion should stop.</string>
-    <string name="no_place_transcript">Your place is in what you have heard, and this version of Libretto cannot use a transcript yet, so the companion has nowhere to stop.</string>
+    <string name="no_place_transcript">The transcript has not reached your place yet.</string>
     <string name="no_place_not_started">You have no place in the book yet. Start listening or reading, and the companion can tell you about the part you have reached.</string>
 
     <!-- Answers -->

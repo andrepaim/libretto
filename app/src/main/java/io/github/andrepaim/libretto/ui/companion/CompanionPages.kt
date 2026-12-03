@@ -76,7 +76,7 @@ internal fun CompanionPageView(page: CompanionPage, ui: CompanionUiState, vm: Co
 private fun StorySoFar(page: CompanionPage.StorySoFar, held: Boolean, vm: CompanionViewModel, actions: AnswerActions, modifier: Modifier) {
     val c = Libretto.colors
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
-        page.limit?.let { LimitLine(limitWords(it), Modifier.padding(top = 4.dp)) }
+        page.limit?.let { LimitLine(it, Modifier.padding(top = 4.dp)) }
         HeldAudioLine(held)
         AnswerBody(page.answer, actions, Modifier.padding(horizontal = 20.dp)) { done ->
             CompanionButton(
@@ -104,7 +104,7 @@ private fun Ask(page: CompanionPage.Ask, held: Boolean, vm: CompanionViewModel, 
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("conversation"), state = list) {
             item(key = "limit") {
                 Column(Modifier.padding(top = 4.dp)) {
-                    page.limit?.let { LimitLine(limitWords(it)) }
+                    page.limit?.let { LimitLine(it) }
                     HeldAudioLine(held)
                     if (page.turns.isEmpty()) {
                         Text(stringResource(R.string.ask_empty), style = MaterialTheme.typography.bodyMedium, color = c.muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
