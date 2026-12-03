@@ -89,8 +89,10 @@ gh secret list --env alpha-release --repo "$repo"                             # 
 gh release create build-data-2026-11-30 --repo "$repo" --target main --prerelease --latest=false \
   --title "Build data 2026-11-30 (not an app release)" \
   --notes "The prepared edition and the catalog the release builds read. Not for installing. See docs/releases.md." \
-  <scratchpad>/release/libretto-build-data-2026-11-30.tar.gz
+  <folder>/libretto-build-data-2026-11-30.tar.gz        # the file build_data make wrote; its SHA-256 must be the manifest's
 ```
+
+`keytool` prints the fingerprint with colons and in capitals; it is the same value. After step 3, `gh release view build-data-2026-11-30 --repo "$repo" --json assets --jq '.assets[] | [.name, .size]'` must show the asset name and the size in `release/build-data.json`.
 
 Environments and environment secrets on a **private** repository need a paid GitHub plan (Pro, Team or Enterprise). If step 1 is refused for that reason, set the four secrets as repository secrets instead (the same commands without `--env alpha-release`): the workflow reads them unchanged, but then any workflow on any branch of the repository could read them, not only tag runs; forks never can.
 
@@ -119,7 +121,7 @@ Environments and environment secrets on a **private** repository need a paid Git
      --build-data release/build-data.json --verify-signature
    ```
 
-9. **Install on the phone.** On the phone: open the release page in the GitHub app or a browser signed in to GitHub (the repository is private), download `libretto-<version>.apk`, open it, allow the browser to install apps if Android asks, and choose **Update**. Android says "App not installed" or "conflicts with an existing package" if the APK is signed by another key: stop there and do not uninstall without the owner's decision, since that deletes the app's data. Or, when the owner asks, from the machine as in `CLAUDE.md`'s phone note: `adb -s <the phone> install -r libretto-<version>.apk`.
+9. **Install on the phone.** On the phone: open the release page in the GitHub app or a browser signed in to GitHub (the repository is private), download `libretto-<version>.apk`, open it, allow the browser to install apps if Android asks, and choose **Update**. Android says "App not installed" or "conflicts with an existing package" if the APK is signed by another key: stop there and do not uninstall without the owner's decision, since that deletes the app's data. Or, only when the owner asks, over USB: `adb -s <the phone's serial> install -r libretto-<version>.apk`.
 10. **Verify on the phone**: Settings, Apps, Libretto shows the new version; the shelf, the place and the downloaded audio are still there; Search finds a book.
 
 ## When a run fails half-way
