@@ -547,6 +547,25 @@ files/catalog/catalog-<date>-<sha12>-<selection>-<ms>.lbcat   the catalog in use
 | Header | The published file's fields but `recordings` (15), with `recordings` the number of recordings |
 | End | The offsets of the parts (8 bytes each, 8 of them) and `LBCATEND` |
 
+**Made beforehand.** The file depends only on the catalog it was made from: the same catalog gives the same bytes on a desktop and on a phone. (The records are deflated with zlib's default level; the store of `testdata/catalog/one-file/catalog.json` has the same SHA-256 when made by the JDK, `BundledStoreTest`, and by Android, `CatalogDeviceTest`. The phone does not rely on it: a store it takes in is checked against its manifest, not remade.) So the build makes it on the desktop and the app carries it instead of the published JSON: when `LIBRETTO_CATALOG` is set, `bundleCatalog` (gradle/build-logic) runs core's `libretto.core.catalog.BundledStore` on the folder's `one-file/catalog.json` and puts the store and its manifest in the app's assets in place of that JSON:
+
+```
+assets/catalog/prepared.json    the small catalog of the prepared recordings, as published (15)
+assets/catalog/all.lbcat        the file above, for the catalog of every recording
+assets/catalog/all.lbcat.json   its manifest
+```
+
+A catalog the tool refuses (15, "Validation") fails the build. `LIBRETTO_CATALOG_JSON=true` also copies the JSON, as `assets/catalog/all.json`, for the device benchmarks of a take-in from JSON; the app takes the store when it has both.
+
+The manifest is one JSON object: `kind` `"libretto-catalog-store"`, `store_version` (the file's version, 1), `bytes` and `sha256` (lower-case hex) of the file, and `catalog`, the header part above (the published file's fields but `recordings`, with `recordings` the count).
+
+```json
+{"kind":"libretto-catalog-store","store_version":1,"bytes":37403133,"sha256":"9f55…e75f",
+ "catalog":{"format":1,"kind":"libretto-catalog","catalog_date":"2026-11-30", …, "recordings":21941}}
+```
+
+**Taking in a store** (`CatalogKeeper.takeInStore`). The manifest is read first; a manifest that is not one, or names another `store_version` than the app reads, is refused without opening the store. A store whose `catalog` is already in use, older, or of a smaller selection is skipped by the rules of taking in above, also without opening it, so a later launch reads only the manifest. Otherwise the store is copied to `incoming-<n>.lbcat`, and kept only if its size and SHA-256 are the manifest's and it opens with the manifest's header; it is then named and switched to as above. A refused or damaged store, or a copy cut short (the app killed half-way leaves only the `incoming-` file, which the next take-in removes), changes nothing: the catalog in use stays, and the next launch tries again. Taking in JSON stays for a catalog downloaded later from a published address.
+
 A search puts each word of the query in N1's form, takes the recordings with a word that begins with it, keeps those with every word, groups them by `work` and orders the works: first those matched in a title or a name, then those matched only through a description, each by the best `rank` among its matching recordings. The `work` and `rank` numbers are used only while the catalog is in use; nothing stores them.
 
 ## Commands

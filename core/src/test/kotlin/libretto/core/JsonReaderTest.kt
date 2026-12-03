@@ -55,6 +55,54 @@ class JsonReaderTest {
         assertEquals(Long.MAX_VALUE, (value("9223372036854775807") as JsonValue.Num).long)
     }
 
+    /** What the reader gave before it read numbers in place: the literal's text, as Python reads it. */
+    private fun reference(s: String): JsonValue.Num {
+        val isInt = !s.contains('.') && !s.contains('e') && !s.contains('E')
+        if (!isInt) return JsonValue.Num(false, 0L, s.toDouble())
+        val long = s.toLongOrNull() ?: if (s.startsWith('-')) Long.MIN_VALUE + 1 else Long.MAX_VALUE
+        return JsonValue.Num(true, if (long == Long.MIN_VALUE) Long.MIN_VALUE + 1 else long, s.toDouble())
+    }
+
+    @Test
+    fun numbersAreReadAsTheirTextReads() {
+        val literals = listOf(
+            "0", "-0", "7", "-7", "10", "123456", "2147483647", "2147483648", "-2147483649", "999999999999999999",
+            "1000000000000000000", "9007199254740993", "-9007199254740993", "9223372036854775806", "9223372036854775807",
+            "9223372036854775808", "-9223372036854775807", "-9223372036854775808", "-9223372036854775809",
+            "18446744073709551616", "0.5", "-0.0", "1e0", "1E-3", "2.5e+10", "123.456e-7", "1e400", "-1e400", "4.9e-325",
+            "12345678901234567890.5",
+        )
+        for (s in literals) assertEquals(s, reference(s), value(s))
+        // the same numbers across the reader's buffer boundaries, in a stream
+        val list = (0 until 3000).map { literals[it % literals.size] }
+        val doc = "[" + list.joinToString(" , ") + "]"
+        val read = JsonReader.fromStream(ByteArrayInputStream(doc.toByteArray())).readValue() as JsonValue.Arr
+        assertEquals(list.map(::reference), read.items)
+        for (s in listOf("-01", "1a", "1.5e", "1.e5", "0x10", "1_000", "--1", "-.5", "2.", "1e+")) refused(s)
+    }
+
+    @Test
+    fun readingNumbersAllocatesLittleBesideTheirValues() {
+        val count = 200_000
+        val doc = (0 until count).joinToString(",", "[", "]") { (it * 7919L % 1_000_003).toString() }
+        val bean = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        val id = Thread.currentThread().id
+        fun allocated(): Long {
+            val r = JsonReader.fromString(doc)
+            r.beginArray()
+            val before = bean.getThreadAllocatedBytes(id)
+            var sum = 0L
+            while (r.hasNext()) sum += r.nextNumber().long
+            val after = bean.getThreadAllocatedBytes(id)
+            assertTrue(sum > 0)
+            return after - before
+        }
+        allocated()
+        val perNumber = allocated().toDouble() / count
+        // the value itself is one small object (about 32 bytes); text, builders and ranges are not made
+        assertTrue("$perNumber bytes per number", perNumber < 48)
+    }
+
     @Test
     fun strings() {
         assertEquals("a\"b\\c/d\b\u000c\n\r\t", (value("\"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\"") as JsonValue.Str).value)
@@ -145,5 +193,36 @@ class JsonReaderTest {
         assertEquals(JsonValue.Null, v["z"])
         assertEquals(2, (v["l"] as JsonValue.Arr).items.size)
         assertEquals("{\"a\":\"x\\\"\\n\\u0001é😀\",\"n\":-5,\"b\":true,\"z\":null,\"l\":[1,2]}", w.toString())
+    }
+
+    /** The writer's strings as it wrote them one character at a time: the bytes a store holds must not change. */
+    private fun referenceString(s: String): String {
+        val out = StringBuilder("\"")
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            val paired = Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1])
+            when {
+                paired -> { out.append(c).append(s[i + 1]); i++ }
+                c == '"' -> out.append("\\\"")
+                c == '\\' -> out.append("\\\\")
+                c == '\n' -> out.append("\\n")
+                c == '\r' -> out.append("\\r")
+                c == '\t' -> out.append("\\t")
+                c < ' ' || c.isSurrogate() -> out.append("\\u").append(String.format(java.util.Locale.ROOT, "%04x", c.code))
+                else -> out.append(c)
+            }
+            i++
+        }
+        return out.append('"').toString()
+    }
+
+    @Test
+    fun writerStringsAreWrittenAsBefore() {
+        val pieces = listOf("a", "é", "😀", "\ud83d", "\ude00", "\"", "\\", "\n", "\r", "\t", "\u0000", "\u001f", " ", "\u007f", " ", "abc def")
+        val random = java.util.Random(11)
+        val samples = (0 until 3000).map { buildString { repeat(random.nextInt(12)) { append(pieces[random.nextInt(pieces.size)]) } } } +
+            listOf("", "plain text only", "\ud83d😀", "\ude00\ud83d", "x\ud83d")
+        for (s in samples) assertEquals(s, referenceString(s), JsonWriter().value(s).toString())
     }
 }

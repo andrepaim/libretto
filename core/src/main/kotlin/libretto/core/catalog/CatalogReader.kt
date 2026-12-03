@@ -354,28 +354,34 @@ object CatalogReader {
         val list = (v as? JsonValue.Arr)?.items ?: run { p.add("field", "$where.files: not a list"); return null }
         val before = p.list.size
         val out = ArrayList<AudioFile>(list.size)
-        list.forEachIndexed { n, x ->
-            val w = "$where.files[$n]"
-            val o = x as? JsonValue.Obj ?: run { p.add("file", "$w: not an object"); return@forEachIndexed }
+        // A recording can have hundreds of files: nothing here makes a message, a pattern match or
+        // a helper object unless there is a problem to report (this runs in Android's interpreter in
+        // a debuggable build, where each of them costs in full).
+        for (n in list.indices) {
+            val x = list[n]
+            val o = x as? JsonValue.Obj ?: run { p.add("file", "$where.files[$n]: not an object"); null } ?: continue
             val b = p.list.size
-            val title = o["title"].str() ?: run { p.add("file", "$w.title"); null }
-            val seconds = if (isCount(o["seconds"])) Fields(p, "$w.").int(o["seconds"], "seconds") else { p.add("file", "$w.seconds"); null }
+            val title = o["title"].str() ?: run { p.add("file", "$where.files[$n].title"); null }
+            val secondsV = o["seconds"]
+            val seconds = if (isCount(secondsV)) fileInt(secondsV, p, where, n, "seconds") else { p.add("file", "$where.files[$n].seconds"); null }
             val readers = (o["readers"] as? JsonValue.Arr)?.items
             var readerList: List<Int>? = null
-            if (readers == null || !readers.all { isInt(it) }) p.add("file", "$w.readers")
+            if (readers == null || !readers.all { isInt(it) }) p.add("file", "$where.files[$n].readers")
             else {
-                readerList = readers.map { Fields(p, "$w.").int(it, "readers") }
-                if (!readerIds.containsAll(readerList)) p.add("file_reader", "$w.readers: a reader not among the recording's readers")
+                val ids = ArrayList<Int>(readers.size)
+                for (r in readers) ids += fileInt(r, p, where, n, "readers")
+                readerList = ids
+                for (id in ids) if (id !in readerIds) { p.add("file_reader", "$where.files[$n].readers: a reader not among the recording's readers"); break }
             }
             val hasName = "name" in o.fields
             val hasUrl = "url" in o.fields
             val address = if (hasName) o["name"].str() else o["url"].str()
-            if (hasName == hasUrl) p.add("file", "$w: needs exactly one of name and url")
-            else if (address.isNullOrEmpty()) p.add("file", "$w: an empty address")
+            if (hasName == hasUrl) p.add("file", "$where.files[$n]: needs exactly one of name and url")
+            else if (address.isNullOrEmpty()) p.add("file", "$where.files[$n]: an empty address")
             val sizeV = o["size"]
-            if ("size" !in o.fields || !(sizeV == JsonValue.Null || isCount(sizeV))) p.add("file", "$w.size")
+            if ("size" !in o.fields || !(sizeV == JsonValue.Null || isCount(sizeV))) p.add("file", "$where.files[$n].size")
             val shaV = o["sha1"]
-            if ("sha1" !in o.fields || !(shaV == JsonValue.Null || (shaV.str()?.let { HEX40.matches(it) } == true))) p.add("file", "$w.sha1")
+            if ("sha1" !in o.fields || !(shaV == JsonValue.Null || isHex(shaV.str(), 40))) p.add("file", "$where.files[$n].sha1")
             if (p.list.size == b) {
                 out += AudioFile(
                     title!!, seconds!!, readerList!!, if (hasName) address else null, if (hasUrl) address else null,
@@ -399,7 +405,23 @@ object CatalogReader {
     // --- small helpers -------------------------------------------------------------------------
 
     private val HEX64 = Regex("[0-9a-f]{64}")
-    private val HEX40 = Regex("[0-9a-f]{40}")
+
+    /** [s] is [length] lower-case hexadecimal digits: `[0-9a-f]{length}`, without a pattern match. */
+    private fun isHex(s: String?, length: Int): Boolean {
+        if (s == null || s.length != length) return false
+        for (i in 0 until length) {
+            val c = s[i].code
+            if (!((c >= '0'.code && c <= '9'.code) || (c >= 'a'.code && c <= 'f'.code))) return false
+        }
+        return true
+    }
+
+    /** As [Fields.int], for field [name] of file [n] of [where]. */
+    private fun fileInt(v: JsonValue?, p: Problems, where: String, n: Int, name: String): Int {
+        val x = (v as JsonValue.Num).long
+        if (x > Int.MAX_VALUE || x < Int.MIN_VALUE) { p.add("too_large", "$where.files[$n].$name: $x is larger than this app can hold"); return 0 }
+        return x.toInt()
+    }
 
     private class Holder<T>(val value: T)
 

@@ -5,7 +5,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import libretto.core.catalog.BundledStore
 import libretto.core.catalog.CatalogKeeper
+import libretto.core.catalog.CatalogReadResult
 import libretto.core.catalog.Selection
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -46,9 +48,11 @@ class AppCatalogTest {
 
     private fun keeper() = CatalogKeeper(File(tmp.root, "catalog"))
 
+    private val reported = ArrayList<String>()
+
     private fun TestScope.app(assets: BundledCatalogs, keeper: CatalogKeeper = keeper()): AppCatalog {
         val d = StandardTestDispatcher(testScheduler)
-        return AppCatalog(keeper, assets, this, d, d)
+        return AppCatalog(keeper, assets, this, d, d, report = { reported += it })
     }
 
     private fun newer(bytes: ByteArray, date: String = "2027-01-15") =
@@ -94,6 +98,88 @@ class AppCatalogTest {
 
     @Test fun aDamagedBundledCatalogLeavesTheSmallOneInUse() = runTest {
         val app = app(Assets(mapOf(BundledCatalogs.PREPARED to prepared, BundledCatalogs.ALL to full.copyOf(full.size / 2))))
+        app.start()
+        advanceUntilIdle()
+        assertEquals(Selection.PREPARED, app.catalog.value!!.header.selection)
+        assertTrue(app.status.value is CatalogStatus.Failed)
+    }
+
+    // --- the store made by the build -----------------------------------------------------------
+
+    /** The store and manifest the build makes from [catalog]. */
+    private fun store(catalog: ByteArray): Map<String, ByteArray> {
+        val dir = tmp.newFolder()
+        val store = File(dir, "all.lbcat")
+        val manifest = File(dir, "all.lbcat.json")
+        check(BundledStore.make(catalog.inputStream(), store, manifest) is CatalogReadResult.Read)
+        return mapOf(BundledCatalogs.STORE to store.readBytes(), BundledCatalogs.STORE_MANIFEST to manifest.readBytes())
+    }
+
+    @Test fun theFirstLaunchTakesInTheStoreTheBuildMade() = runTest {
+        val assets = Assets(mapOf(BundledCatalogs.PREPARED to prepared) + store(full))
+        val app = app(assets)
+        app.start()
+        advanceUntilIdle()
+        assertEquals(Selection.ALL, app.catalog.value!!.header.selection)
+        assertEquals(CatalogStatus.Ready, app.status.value)
+        assertTrue(4 in app.catalog.value!!)
+    }
+
+    @Test fun theStoreIsPreferredToTheJsonWhenTheBuildHasBoth() = runTest {
+        val assets = Assets(mapOf(BundledCatalogs.ALL to full) + store(full))
+        app(assets).apply { start() }
+        advanceUntilIdle()
+        assertFalse(BundledCatalogs.ALL in assets.opened)
+    }
+
+    @Test fun aLaterLaunchReadsOnlyTheStoresManifest() = runTest {
+        val keeper = keeper()
+        val files = mapOf(BundledCatalogs.PREPARED to prepared) + store(full)
+        app(Assets(files), keeper).apply { start() }
+        advanceUntilIdle()
+        val assets = Assets(files)
+        val again = app(assets, keeper)
+        again.start()
+        advanceUntilIdle()
+        assertEquals(Selection.ALL, again.catalog.value!!.header.selection)
+        // the manifest is looked for and read; the store itself is not opened
+        assertEquals(listOf(BundledCatalogs.STORE_MANIFEST, BundledCatalogs.STORE_MANIFEST), assets.opened.filter { it != BundledCatalogs.PREPARED })
+    }
+
+    @Test fun theEndOfEachTakeInIsReportedWithTheCatalogInUse() = runTest {
+        app(Assets(mapOf(BundledCatalogs.PREPARED to prepared) + store(full))).start()
+        advanceUntilIdle()
+        assertEquals(2, reported.size)
+        assertTrue(reported[0], reported[0].startsWith("Catalog: the small catalog taken in"))
+        assertTrue(reported[1], reported[1].startsWith("Catalog: the store taken in"))
+        assertTrue(reported[1], reported[1].contains("in use: all of 2026-11-30"))
+    }
+
+    @Test fun aRefusedStoreIsReported() = runTest {
+        val made = store(full)
+        val cut = made.getValue(BundledCatalogs.STORE).let { it.copyOf(it.size - 1) }
+        app(Assets(mapOf(BundledCatalogs.PREPARED to prepared) + made + (BundledCatalogs.STORE to cut))).start()
+        advanceUntilIdle()
+        assertTrue(reported.last(), reported.last().startsWith("Catalog: the store refused"))
+        assertTrue(reported.last(), reported.last().contains("in use: prepared of 2026-11-30"))
+    }
+
+    @Test fun aStoreOfAnotherVersionLeavesTheSmallCatalogInUseAndIsNotCopied() = runTest {
+        val made = store(full)
+        val manifest = String(made.getValue(BundledCatalogs.STORE_MANIFEST)).replace("\"store_version\":1", "\"store_version\":9")
+        val assets = Assets(mapOf(BundledCatalogs.PREPARED to prepared) + made + (BundledCatalogs.STORE_MANIFEST to manifest.toByteArray()))
+        val app = app(assets)
+        app.start()
+        advanceUntilIdle()
+        assertEquals(Selection.PREPARED, app.catalog.value!!.header.selection)
+        assertTrue(app.status.value is CatalogStatus.Failed)
+        assertFalse(BundledCatalogs.STORE in assets.opened)
+    }
+
+    @Test fun aDamagedStoreLeavesTheSmallCatalogInUse() = runTest {
+        val made = store(full)
+        val cut = made.getValue(BundledCatalogs.STORE).let { it.copyOf(it.size - 1) }
+        val app = app(Assets(mapOf(BundledCatalogs.PREPARED to prepared) + made + (BundledCatalogs.STORE to cut)))
         app.start()
         advanceUntilIdle()
         assertEquals(Selection.PREPARED, app.catalog.value!!.header.selection)

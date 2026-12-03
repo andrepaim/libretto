@@ -49,7 +49,7 @@ abstract class CatalogBenchmarkBase {
 
     protected fun catalogAsset(): InputStream? = AssetCatalogs(context.assets).open(BundledCatalogs.ALL)
 
-    protected fun requireCatalog() {
+    protected open fun requireCatalog() {
         val has = catalogAsset()?.use { true } == true
         assumeTrue("this build has no catalog of every recording (LIBRETTO_CATALOG)", has)
         say("device ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Runtime.getRuntime().availableProcessors()} cores")

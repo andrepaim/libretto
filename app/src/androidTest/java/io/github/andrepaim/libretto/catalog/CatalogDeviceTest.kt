@@ -7,8 +7,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import libretto.core.catalog.BundledStore
 import libretto.core.catalog.CatalogFilter
 import libretto.core.catalog.CatalogKeeper
+import libretto.core.catalog.CatalogReadResult
 import libretto.core.catalog.Selection
 import libretto.core.catalog.TakeInResult
 import org.junit.After
@@ -19,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.InputStream
+import java.security.MessageDigest
 
 /**
  * The catalog on Android itself: the shared fixtures of testdata/catalog/ (assets of the test APK)
@@ -61,6 +64,24 @@ class CatalogDeviceTest {
         assertEquals("2027-01-15", k.open()!!.header.catalogDate)
         assertEquals(listOf(2, 3, 4, 5), old.search("ivan").works.map { it.leadRecordingId })
         assertEquals(1, dir.list()!!.count { it.endsWith(".lbcat") })
+    }
+
+    /**
+     * The store Android makes from the shared fixture has the bytes core's
+     * `BundledStoreTest.theStoreOfTheSharedFixtureHasFixedBytes` asserts on the desktop: the store the
+     * build makes is the file the phone would make (the platform's zlib, text and number handling).
+     */
+    @Test fun theStoreMadeOnThePhoneIsTheOneTheDesktopMakes() {
+        dir.mkdirs()
+        val store = File(dir, "made.lbcat")
+        val manifest = File(dir, "made.lbcat.json")
+        assertTrue(BundledStore.make(full.inputStream(), store, manifest) is CatalogReadResult.Read)
+        val sha = MessageDigest.getInstance("SHA-256").digest(store.readBytes()).joinToString("") { "%02x".format(it) }
+        assertEquals("b50ae225c75a3a08da877d8413f3fbb9395c86caf720877459701a2a86ae7397", sha)
+        val k = CatalogKeeper(File(dir, "kept"))
+        val r = k.takeInStore({ manifest.inputStream() }, { store.inputStream() })
+        assertTrue("$r", r is TakeInResult.Taken)
+        assertEquals(listOf(2, 3, 4, 5), k.open()!!.search("IVÁN").works.map { it.leadRecordingId })
     }
 
     @Test fun theFirstLaunchTakesInTheSmallCatalogThenTheLargeOne() {
