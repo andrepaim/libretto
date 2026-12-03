@@ -118,7 +118,7 @@ fun SearchScreen(
                     items(r.previous, key = { it.id }) { ResultRow(it, { onOpenWork(it) }) }
                 }
                 is Results.Found -> {
-                    item { Count(r.works.size) }
+                    item { Count(r.total) }
                     items(r.works, key = { it.id }) { ResultRow(it, { onOpenWork(it) }) }
                     item {
                         Text(

@@ -147,6 +147,8 @@ class PhoneCatalog(
         found(c, query, onPhone.await(), SEARCH_LIMIT).first
     }
 
+    override val searchLimit: Int get() = SEARCH_LIMIT
+
     override suspend fun count(query: SearchQuery): Int = withContext(io) {
         val c = current() ?: return@withContext 0
         found(c, query, onPhone.await(), SEARCH_LIMIT).second

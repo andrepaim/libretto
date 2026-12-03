@@ -230,6 +230,9 @@ interface Catalog {
      */
     suspend fun search(query: SearchQuery): List<WorkSummary>
 
+    /** At most this many works are listed by [search]; a list of this length may be cut short (then [count] tells). */
+    val searchLimit: Int get() = Int.MAX_VALUE
+
     /** How many works [query] finds in all ([search] may list only the first of them): the filter sheet's "Show 12 results". */
     suspend fun count(query: SearchQuery): Int = search(query).size
 

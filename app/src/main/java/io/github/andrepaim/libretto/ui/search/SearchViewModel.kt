@@ -35,7 +35,8 @@ sealed interface Results {
     /** A search is under way; [previous] stays on the screen meanwhile, so nothing jumps. */
     data class Searching(val previous: List<WorkSummary>) : Results
 
-    data class Found(val works: List<WorkSummary>) : Results
+    /** [works] as listed, at most the catalog's search limit; [total] how many the search finds in all. */
+    data class Found(val works: List<WorkSummary>, val total: Int = works.size) : Results
 
     data object NoResult : Results
 }
@@ -110,7 +111,9 @@ class SearchViewModel(private val catalog: Catalog) : ViewModel() {
                 delay(DEBOUNCE_MS)
                 input.update { it.copy(results = Results.Searching(found(it.results))) }
                 val works = catalog.search(query)
-                input.update { if (it.query == query) it.copy(results = if (works.isEmpty()) Results.NoResult else Results.Found(works)) else it }
+                // A list cut at the limit ("alice" finds more than 200): the count is of all it finds.
+                val total = if (works.size >= catalog.searchLimit) catalog.count(query) else works.size
+                input.update { if (it.query == query) it.copy(results = if (works.isEmpty()) Results.NoResult else Results.Found(works, total)) else it }
             }
         }
     }
