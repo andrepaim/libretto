@@ -343,8 +343,9 @@ class DefaultAppContainer(
             keeper: CatalogKeeper,
             bundled: BundledCatalogs,
             archive: String = libretto.core.catalog.AudioFile.ARCHIVE_DOWNLOAD,
+            report: (String) -> Unit = {},
         ): (DefaultAppContainer, CoroutineScope) -> Catalog = { c, s ->
-            val kept = AppCatalog(keeper, bundled, s)
+            val kept = AppCatalog(keeper, bundled, s, report = report)
             kept.start()
             PhoneCatalog(
                 kept.catalog, kept.status, s,
@@ -371,7 +372,7 @@ class DefaultAppContainer(
                 account = { chatGpt },
                 ai = { ChatGptGateway(chatGpt.session, aiSettings) },
                 companion = AppCompanion.factory(File(app.filesDir, AppCompanion.DIR), Dispatchers.IO, report = { Log.w("Libretto", it) }),
-                catalog = catalogOnPhone(CatalogKeeper(File(app.filesDir, CATALOG_DIR)), AssetCatalogs(app.assets)),
+                catalog = catalogOnPhone(CatalogKeeper(File(app.filesDir, CATALOG_DIR)), AssetCatalogs(app.assets), report = { Log.i("Libretto", it) }),
                 library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog, freeBytes = { app.filesDir.usableSpace }, afterOpen = c::afterOpen) },
             )
         }

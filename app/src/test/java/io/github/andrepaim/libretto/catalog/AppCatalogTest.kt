@@ -48,9 +48,11 @@ class AppCatalogTest {
 
     private fun keeper() = CatalogKeeper(File(tmp.root, "catalog"))
 
+    private val reported = ArrayList<String>()
+
     private fun TestScope.app(assets: BundledCatalogs, keeper: CatalogKeeper = keeper()): AppCatalog {
         val d = StandardTestDispatcher(testScheduler)
-        return AppCatalog(keeper, assets, this, d, d)
+        return AppCatalog(keeper, assets, this, d, d, report = { reported += it })
     }
 
     private fun newer(bytes: ByteArray, date: String = "2027-01-15") =
@@ -142,6 +144,24 @@ class AppCatalogTest {
         assertEquals(Selection.ALL, again.catalog.value!!.header.selection)
         // the manifest is looked for and read; the store itself is not opened
         assertEquals(listOf(BundledCatalogs.STORE_MANIFEST, BundledCatalogs.STORE_MANIFEST), assets.opened.filter { it != BundledCatalogs.PREPARED })
+    }
+
+    @Test fun theEndOfEachTakeInIsReportedWithTheCatalogInUse() = runTest {
+        app(Assets(mapOf(BundledCatalogs.PREPARED to prepared) + store(full))).start()
+        advanceUntilIdle()
+        assertEquals(2, reported.size)
+        assertTrue(reported[0], reported[0].startsWith("Catalog: the small catalog taken in"))
+        assertTrue(reported[1], reported[1].startsWith("Catalog: the store taken in"))
+        assertTrue(reported[1], reported[1].contains("in use: all of 2026-11-30"))
+    }
+
+    @Test fun aRefusedStoreIsReported() = runTest {
+        val made = store(full)
+        val cut = made.getValue(BundledCatalogs.STORE).let { it.copyOf(it.size - 1) }
+        app(Assets(mapOf(BundledCatalogs.PREPARED to prepared) + made + (BundledCatalogs.STORE to cut))).start()
+        advanceUntilIdle()
+        assertTrue(reported.last(), reported.last().startsWith("Catalog: the store refused"))
+        assertTrue(reported.last(), reported.last().contains("in use: prepared of 2026-11-30"))
     }
 
     @Test fun aDamagedStoreLeavesTheSmallCatalogInUse() = runTest {
