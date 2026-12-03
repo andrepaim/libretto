@@ -62,7 +62,7 @@ class TranscriptQueueTest {
         advanceUntilIdle()
         assertEquals(listOf("90001:2@0", "90001:3@0", "90001:4@0", "90001:0@0", "90001:1@0"), p.recogniser.asked())
         val status = p.queue.status("90001")
-        backgroundScope.launch { status.collect {} }
+        p.scope.launch { status.collect {} }
         advanceUntilIdle()
         assertEquals(WholeState.Done, status.value.whole)
         for (i in 0 until 5) assertTrue(p.transcript("90001", i)!!.complete)
@@ -128,7 +128,7 @@ class TranscriptQueueTest {
         rig.recording("90001", 3, onPhone = setOf(0, 1))
         val p = rig.start()
         val status = p.queue.status("90001")
-        val watching = backgroundScope.launch { status.collect {} }
+        val watching = p.scope.launch { status.collect {} }
         p.queue.make("90001")
         advanceUntilIdle()
         assertEquals(listOf("90001:0@0", "90001:1@0"), p.recogniser.asked())
@@ -204,7 +204,7 @@ class TranscriptQueueTest {
         assertTrue(part0.complete)
         assertEquals("the phrases of one uninterrupted run, each once", FakeRecogniser.invented("0.mp3", 4_000), part0.phrases)
         val status = second.queue.status("90001")
-        val watching = backgroundScope.launch { status.collect {} }
+        val watching = second.scope.launch { status.collect {} }
         advanceUntilIdle()
         assertEquals(WholeState.Done, status.value.whole)
         watching.cancel()
@@ -224,7 +224,7 @@ class TranscriptQueueTest {
         // Part 4 goes on before part 1: the focus is kept. Part 3 is not tried again by itself.
         assertEquals(listOf("90001:3@1000", "90001:0@0"), second.recogniser.asked())
         val status = second.queue.status("90001")
-        val watching = backgroundScope.launch { status.collect {} }
+        val watching = second.scope.launch { status.collect {} }
         advanceUntilIdle()
         assertEquals(PartState.Failed(libretto.core.transcript.PartFailure(FailReason.DAMAGED_AUDIO, "Part 3 cannot be decoded."), 0), status.value.parts[2])
         assertEquals(WholeState.Failed(listOf(2)), status.value.whole)
@@ -245,7 +245,7 @@ class TranscriptQueueTest {
         val p = rig.start()
         p.recogniser.gate = hold::gate
         val status = p.queue.status("90001")
-        val watching = backgroundScope.launch { status.collect {} }
+        val watching = p.scope.launch { status.collect {} }
         p.queue.make("90001")
         p.queue.make("90002")
         advanceUntilIdle()
@@ -271,7 +271,7 @@ class TranscriptQueueTest {
         val p = rig.start()
         p.recogniser.gate = hold::gate
         val status = p.queue.status("90001")
-        val watching = backgroundScope.launch { status.collect {} }
+        val watching = p.scope.launch { status.collect {} }
         p.queue.make("90001")
         advanceUntilIdle()
         assertTrue(hold.held)
@@ -291,7 +291,7 @@ class TranscriptQueueTest {
         val p = rig.start()
         p.recogniser.failAt = { r, at -> if (r.part == 1 && at == 2_000L) RecognitionFailure(RecognitionFailure.Kind.RECOGNISER, "The recogniser stopped.") else null }
         val status = p.queue.status("90001")
-        val watching = backgroundScope.launch { status.collect {} }
+        val watching = p.scope.launch { status.collect {} }
         p.queue.make("90001")
         advanceUntilIdle()
         assertEquals(listOf("90001:0@0", "90001:1@0", "90001:2@0"), p.recogniser.asked())
@@ -315,7 +315,7 @@ class TranscriptQueueTest {
             } else null
         }
         val status = p.queue.status("90001")
-        val watching = backgroundScope.launch { status.collect {} }
+        val watching = p.scope.launch { status.collect {} }
         p.queue.make("90001")
         advanceUntilIdle()
         rig.audio.set("90001", 0, null)
@@ -335,7 +335,7 @@ class TranscriptQueueTest {
         rig.models.model = null
         val p = rig.start()
         val status = p.queue.status("90001")
-        val watching = backgroundScope.launch { status.collect {} }
+        val watching = p.scope.launch { status.collect {} }
         p.queue.make("90001")
         advanceUntilIdle()
         assertEquals(emptyList<String>(), p.recogniser.asked())
@@ -367,7 +367,7 @@ class TranscriptQueueTest {
         blocked.writeText("a file where the folder should be")
         val p = rig.start(storeRoot = blocked)
         val status = p.queue.status("90001")
-        val watching = backgroundScope.launch { status.collect {} }
+        val watching = p.scope.launch { status.collect {} }
         p.queue.make("90001")
         advanceUntilIdle()
         assertEquals(WholeState.Queued(Wait.STORAGE), status.value.whole)
@@ -383,7 +383,7 @@ class TranscriptQueueTest {
         rig.recording("90001", 2)
         val p = rig.start()
         val status = p.queue.status("90001")
-        val watching = backgroundScope.launch { status.collect {} }
+        val watching = p.scope.launch { status.collect {} }
         p.queue.make("90001")
         advanceUntilIdle()
         assertEquals(WholeState.Done, status.value.whole)
@@ -400,7 +400,7 @@ class TranscriptQueueTest {
         advanceUntilIdle()
         assertEquals(PartState.None(otherAudio = true), status.value.parts[1])
         val transcript = p.queue.transcript("90001")
-        backgroundScope.launch { transcript.collect {} }
+        p.scope.launch { transcript.collect {} }
         advanceUntilIdle()
         assertNull(transcript.value!!.part(1))
         assertEquals(other.identity, transcript.value!!.part(0)!!.audio)
