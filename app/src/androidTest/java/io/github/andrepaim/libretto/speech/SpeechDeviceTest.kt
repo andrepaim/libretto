@@ -102,6 +102,11 @@ class SpeechDeviceTest {
             }
             out.toFloatArray()
         }
+        android.media.MediaExtractor().apply {
+            setDataSource(asset("jfk.mp3").path)
+            Log.i(TAG, "jfk.mp3 track: ${getTrackFormat(0)}")
+            release()
+        }
         val wav = all(MediaCodecAudio.open(asset("jfk.wav"), 0))
         val mp3 = all(MediaCodecAudio.open(asset("jfk.mp3"), 0))
         Log.i(TAG, "decoded: wav ${wav.size} samples, mp3 ${mp3.size} samples")
@@ -116,8 +121,11 @@ class SpeechDeviceTest {
         val later = all(MediaCodecAudio.open(asset("jfk.mp3"), 5_000))
         val fromFive = bestLag(wav, later, 5_000 * 16)
         Log.i(TAG, "mp3 from 5 s against wav: lag ${fromFive.first} samples, correlation ${fromFive.second}")
-        assertTrue("correlation ${fromFive.second}", fromFive.second > 0.9)
-        assertTrue("lag ${fromFive.first}", kotlin.math.abs(fromFive.first - lag.first) < 16 * 30)
+        // The same samples as from the start: no shift, and the same values.
+        assertTrue("correlation ${fromFive.second}", fromFive.second > 0.999)
+        assertEquals(lag.first, fromFive.first)
+        assertEquals(mp3.size - 5_000 * 16, later.size)
+        for (i in later.indices step 97) assertEquals(mp3[5_000 * 16 + i], later[i], 0f)
     }
 
     /** The shift of [b] against [a] from [offset] (within ±100 ms) where they agree best, and how well. */
@@ -151,6 +159,96 @@ class SpeechDeviceTest {
         assertTrue(windows.size >= 3)
     }
 
+    /**
+     * The MPEG audio frames of [mp3] (after its ID3v2 tag, without a Xing/Info header frame)
+     * written [times] over into [out]: a longer MP3 of the same speech, made without an encoder.
+     */
+    private fun repeatFrames(mp3: ByteArray, times: Int, out: File) {
+        fun u(i: Int) = mp3[i].toInt() and 0xff
+        var i = if (String(mp3, 0, 3, Charsets.US_ASCII) == "ID3") {
+            10 + ((u(6) and 0x7f) shl 21 or ((u(7) and 0x7f) shl 14) or ((u(8) and 0x7f) shl 7) or (u(9) and 0x7f))
+        } else 0
+        val frames = mutableListOf<ByteArray>()
+        val mpeg1 = intArrayOf(0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+        val mpeg2 = intArrayOf(0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+        val rates = mapOf(3 to intArrayOf(44_100, 48_000, 32_000), 2 to intArrayOf(22_050, 24_000, 16_000), 0 to intArrayOf(11_025, 12_000, 8_000))
+        while (i + 4 <= mp3.size) {
+            val version = (u(i + 1) shr 3) and 3
+            val bitrate = (u(i + 2) shr 4) and 15
+            val rate = (u(i + 2) shr 2) and 3
+            if (u(i) != 0xff || (u(i + 1) and 0xe0) != 0xe0 || ((u(i + 1) shr 1) and 3) != 1 || version == 1 || bitrate == 0 || bitrate == 15 || rate == 3) {
+                i++
+                continue
+            }
+            val kbps = (if (version == 3) mpeg1 else mpeg2)[bitrate]
+            val length = (if (version == 3) 144_000 else 72_000) * kbps / rates.getValue(version)[rate] + ((u(i + 2) shr 1) and 1)
+            frames += mp3.copyOfRange(i, minOf(i + length, mp3.size))
+            i += length
+        }
+        val head = String(frames.first(), 0, minOf(64, frames.first().size), Charsets.ISO_8859_1)
+        val body = if ("Xing" in head || "Info" in head) frames.drop(1) else frames
+        out.outputStream().buffered().use { o -> repeat(times) { body.forEach(o::write) } }
+    }
+
+    /**
+     * A clip of a few minutes, in the default windows (30 s, then 2 min), so window edges fall
+     * inside speech: jfk.mp3's frames repeated `speechLongRepeats` times (default 16, 177 s), made
+     * here in the cache, or the file named by `-e speechLongClip <path>`.
+     */
+    @Test
+    fun aFewMinutesAreHeardAcrossWindowEdges() = runBlocking {
+        val args = InstrumentationRegistry.getArguments()
+        val repeats = (args.getString("speechLongRepeats") ?: "16").toInt()
+        val clip = File(context.cacheDir, "speech-test-long.mp3")
+        val named = args.getString("speechLongClip")
+        if (named != null) File(named).copyTo(clip, overwrite = true) else repeatFrames(asset("jfk.mp3").readBytes(), repeats, clip)
+        val windows = mutableListOf<SpeechWindow>()
+        val done = Recognisers.phone().recognise(SpeechRequest(clip, model, "en")) { windows += it }
+        val phrases = windows.flatMap { it.phrases }
+        val heard = words(phrases.joinToString(" ") { it.text })
+        Log.i(TAG, "long clip, tiny, en: ${done.endMs} ms of audio in ${done.elapsedMs} ms (${"%.1f".format(done.endMs.toDouble() / done.elapsedMs)}x real time), " +
+            "windows ${windows.map { it.startMs to it.endMs }}, 'country' ${heard.count { it == "country" }} times of ${2 * repeats}")
+        Log.i(TAG, "long clip phrases: $phrases")
+        assertTrue(windows.size >= 3)
+        assertTrue(windows.last().last)
+        windows.zipWithNext().forEach { (a, b) -> assertEquals(a.endMs, b.startMs) }
+        var previous = 0L
+        for (p in phrases) {
+            assertTrue("$p after $previous", p.startMs >= previous && p.endMs >= p.startMs)
+            previous = p.endMs
+        }
+        // 308 MP3 frames of 576 samples at 16 kHz a repeat: 11.088 s.
+        val expectedMs = 11_088L * repeats
+        assertTrue("${windows.last().endMs}", kotlin.math.abs(windows.last().endMs - expectedMs) < 500)
+        // Nothing doubled at an edge (never more than the clip holds), nothing lost (at most one repeat's worth missed).
+        val countries = heard.count { it == "country" }
+        assertTrue("'country' $countries times of ${2 * repeats}", countries in (2 * repeats - 2)..(2 * repeats))
+        val fellows = heard.count { it == "fellow" }
+        assertTrue("'fellow' $fellows times of $repeats", fellows in (repeats - 1)..repeats)
+
+        // Starting near the end costs decoding what comes before it.
+        val t0 = System.nanoTime()
+        MediaCodecAudio.open(clip, done.endMs - 1_000).use { assertTrue(it.read(FloatArray(16), 0, 16) > 0) }
+        Log.i(TAG, "long clip: a start at ${done.endMs - 1_000} ms took ${(System.nanoTime() - t0) / 1_000_000} ms to reach")
+
+        // Resumed from the second window's start, as after the app was killed there: the same phrases, at the same times.
+        val from = windows[1].startMs
+        val resumed = mutableListOf<SpeechWindow>()
+        val again = Recognisers.phone().recognise(SpeechRequest(clip, model, "en", startMs = from)) { resumed += it }
+        val rest = resumed.flatMap { it.phrases }
+        val expected = phrases.filter { it.startMs >= from }
+        Log.i(TAG, "long clip resumed from $from ms: ${again.endMs - from} ms of audio in ${again.elapsedMs} ms; first ${rest.take(2)}, expected ${expected.take(2)}")
+        assertEquals(from, resumed.first().startMs)
+        assertTrue("${resumed.last()}", kotlin.math.abs(windows.last().endMs - resumed.last().endMs) <= 20)
+        assertEquals(expected.size, rest.size)
+        expected.zip(rest).forEach { (a, b) ->
+            assertEquals(words(a.text), words(b.text))
+            // The times are whisper.cpp's estimates (to the second, here) and move with where the window
+            // starts: a resumed run's windows lie elsewhere. The phrases, their text and order are the same.
+            assertTrue("$a against $b", kotlin.math.abs(a.startMs - b.startMs) <= 1_500 && kotlin.math.abs(a.endMs - b.endMs) <= 1_500)
+        }
+    }
+
     @Test
     fun theLanguageIsFoundWhenNoneIsGiven() = runBlocking {
         val windows = mutableListOf<SpeechWindow>()
@@ -161,12 +259,28 @@ class SpeechDeviceTest {
 
     @Test
     fun aRecognitionIsCancelledPromptly() = runBlocking {
-        val progress = mutableListOf<SpeechProgress>()
-        val job = async(Dispatchers.Default) {
-            Recognisers.phone().recognise(SpeechRequest(asset("jfk.wav"), model, "en"), onProgress = { synchronized(progress) { progress += it } })
+        // jfk.wav's samples ten times over (110 s), so the second window is a long one.
+        val wav = asset("jfk.wav").readBytes()
+        val at = (12 until wav.size - 8).first { String(wav, it, 4, Charsets.US_ASCII) == "data" }
+        val data = wav.copyOfRange(at + 8, wav.size)
+        val long = File(context.cacheDir, "speech-test-long.wav")
+        long.outputStream().use { out ->
+            val size = data.size * 10
+            val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray()); putInt(36 + size); put("WAVEfmt ".toByteArray())
+                putInt(16); putShort(1); putShort(1); putInt(16_000); putInt(32_000); putShort(2); putShort(16)
+                put("data".toByteArray()); putInt(size)
+            }.array()
+            out.write(header)
+            repeat(10) { out.write(data) }
         }
-        // Once whisper.cpp is under way (its first progress past the start).
-        withTimeout(600_000) { while (synchronized(progress) { progress.none { it.doneMs > 0 } } && job.isActive) delay(50) }
+        val windows = mutableListOf<SpeechWindow>()
+        val job = async(Dispatchers.Default) {
+            Recognisers.phone().recognise(SpeechRequest(long, model, "en")) { synchronized(windows) { windows += it } }
+        }
+        // Once the first window is given, whisper.cpp is busy with the second, 80 s or more of audio.
+        withTimeout(600_000) { while (synchronized(windows) { windows.isEmpty() } && job.isActive) delay(20) }
+        delay(300)
         assertTrue("finished before it could be cancelled", job.isActive)
         val t0 = System.nanoTime()
         job.cancelAndJoin()

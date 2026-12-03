@@ -72,6 +72,17 @@ class SampleQueue {
         data[tail++] = sample
     }
 
+    /** Drops up to [count] samples from the front; returns how many. */
+    fun drop(count: Long): Int {
+        val n = minOf(count, size.toLong()).toInt()
+        head += n
+        if (head == tail) {
+            head = 0
+            tail = 0
+        }
+        return n
+    }
+
     /** Moves up to [length] samples into [into] from [offset]; returns how many. */
     fun read(into: FloatArray, offset: Int, length: Int): Int {
         val n = minOf(length, size)

@@ -1,9 +1,9 @@
 // Adapted from DistillPod's AudioClipDecoder.kt (app/src/main/java/dev/distillpod/android/) at commit
 // 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only): MediaExtractor and MediaCodec asked for
-// PCM16, the seek to the previous sync sample and the frames before the start dropped by their
-// presentation time, the stall check, the release of each resource in turn. Changes: the file is
-// decoded once, in order, into a queue the recogniser reads window by window (no WAV file, no
-// ten-minute limit); a float output is accepted; a gap after a seek is filled with silence.
+// PCM16, the stall check, the release of each resource in turn. Changes: the file is decoded once,
+// in order, into a queue the recogniser reads window by window (no WAV file, no ten-minute limit);
+// a start past 0 is reached by decoding from the start and dropping samples, not by seeking; a
+// float output is accepted.
 package io.github.andrepaim.libretto.speech
 
 import android.media.AudioFormat
@@ -18,8 +18,16 @@ import java.nio.ByteOrder
  * An audio file decoded by Android's own decoders (MP3, AAC, Vorbis, Opus, FLAC, WAV), as
  * 16 kHz mono samples from [startMs]. Only what the next read needs is decoded: memory holds a
  * few decoder buffers and the samples not yet read.
+ *
+ * A start past 0 is not a seek. The file is decoded from its start and the first `startMs × 16`
+ * samples are dropped, so the samples, and every time measured by counting them, are exactly
+ * those of a recognition from the start. A seek would not give that: an MP3's seek goes by its
+ * Xing table of contents (to 1/256 of the file, seconds in an hour-long file) and reports the
+ * time asked for, and after any jump the decoder no longer removes the encoder's delay, so the
+ * audio comes 88 ms early in whisper.cpp's sample MP3. The cost is decoding the part skipped, at
+ * the decoder's speed (about 100 times real time on the emulator), only when resuming.
  */
-class MediaCodecAudio private constructor(private val file: File, private val startMs: Long) : SpeechAudio {
+class MediaCodecAudio private constructor(private val file: File, startMs: Long) : SpeechAudio {
     private val extractor = MediaExtractor()
     private var codec: MediaCodec? = null
     private var started = false
@@ -29,7 +37,7 @@ class MediaCodecAudio private constructor(private val file: File, private val st
     private var floatOutput = false
     private var inputDone = false
     private var outputDone = false
-    private var reachedStart = startMs == 0L
+    private var toSkip = startMs * SAMPLES_PER_MS
     private val info = MediaCodec.BufferInfo()
     private var lastProgress = System.nanoTime()
 
@@ -48,7 +56,6 @@ class MediaCodecAudio private constructor(private val file: File, private val st
         extractor.selectTrack(track)
         val format = extractor.getTrackFormat(track)
         if (format.containsKey(MediaFormat.KEY_DURATION)) durationMs = format.getLong(MediaFormat.KEY_DURATION) / 1000
-        if (startMs > 0) extractor.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
         val mime = requireNotNull(format.getString(MediaFormat.KEY_MIME))
         val decoder = try {
@@ -64,12 +71,16 @@ class MediaCodecAudio private constructor(private val file: File, private val st
 
     override fun read(into: FloatArray, offset: Int, length: Int): Int {
         try {
-            while (queue.size < length && !outputDone) step()
+            while ((toSkip > 0 || queue.size < length) && !outputDone) {
+                step()
+                if (toSkip > 0) toSkip -= queue.drop(toSkip)
+            }
         } catch (e: SpeechFailure) {
             throw e
         } catch (e: Exception) {
             throw SpeechFailure(SpeechFailure.Kind.AUDIO, "the audio could not be decoded: ${e.message}", e)
         }
+        if (toSkip > 0) toSkip -= queue.drop(toSkip)
         if (queue.size == 0 && outputDone) return -1
         return queue.read(into, offset, length)
     }
@@ -114,7 +125,10 @@ class MediaCodecAudio private constructor(private val file: File, private val st
                     val buffer = requireNotNull(decoder.getOutputBuffer(index))
                     buffer.position(info.offset)
                     buffer.limit(info.offset + info.size)
-                    take(if (floatOutput) toPcm16(buffer) else buffer.slice().order(ByteOrder.LITTLE_ENDIAN), info.presentationTimeUs)
+                    val pcm = if (floatOutput) toPcm16(buffer) else buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
+                    val channels = checkNotNull(converterFormat) { "decoded audio before its format" }.second
+                    pcm.limit(pcm.remaining() / (channels * 2) * (channels * 2))
+                    checkNotNull(converter).push(pcm, queue)
                 }
             } finally {
                 decoder.releaseOutputBuffer(index, false)
@@ -122,28 +136,6 @@ class MediaCodecAudio private constructor(private val file: File, private val st
             lastProgress = System.nanoTime()
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
         }
-    }
-
-    /** One decoded buffer of PCM16 frames presented at [ptsUs]; frames before the start are dropped. */
-    private fun take(pcm: ByteBuffer, ptsUs: Long) {
-        val (rate, channels) = checkNotNull(converterFormat) { "decoded audio before its format" }
-        val convert = checkNotNull(converter)
-        val frameSize = channels * 2
-        val frames = pcm.remaining() / frameSize
-        if (!reachedStart) {
-            val startUs = startMs * 1000
-            val skip = (((startUs - ptsUs).coerceAtLeast(0) * rate + 999_999) / 1_000_000).coerceAtMost(frames.toLong()).toInt()
-            if (skip == frames) return
-            reachedStart = true
-            // The first frame kept is late (a seek that landed after the start): silence keeps the times true.
-            val firstUs = ptsUs + skip * 1_000_000L / rate
-            val gap = ((firstUs - startUs) * 16 / 1000).coerceIn(0, MAX_GAP_SAMPLES)
-            repeat(gap.toInt()) { queue.add(0f) }
-            pcm.position(pcm.position() + skip * frameSize)
-        }
-        val whole = pcm.remaining() / frameSize * frameSize
-        pcm.limit(pcm.position() + whole)
-        convert.push(pcm, queue)
     }
 
     private fun toPcm16(floats: ByteBuffer): ByteBuffer {
@@ -168,7 +160,7 @@ class MediaCodecAudio private constructor(private val file: File, private val st
 
     companion object : SpeechAudioOpener {
         private const val STALL_NS = 30_000_000_000L
-        private const val MAX_GAP_SAMPLES = 16_000L * 5
+        private const val SAMPLES_PER_MS = 16L
 
         override fun open(file: File, startMs: Long): SpeechAudio {
             val audio = MediaCodecAudio(file, startMs)

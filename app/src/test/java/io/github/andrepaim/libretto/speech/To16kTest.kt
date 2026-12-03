@@ -92,6 +92,19 @@ class To16kTest {
         assertEquals(0, q.read(rest, 0, 10))
     }
 
+    @Test
+    fun `samples can be dropped from the front, as many as there are`() {
+        val q = SampleQueue()
+        To16k(16_000, 1).push(pcm(*IntArray(10) { it }), q)
+        assertEquals(3, q.drop(3))
+        assertEquals(7, q.drop(1_000_000_000_000))
+        assertEquals(0, q.drop(5))
+        To16k(16_000, 1).push(pcm(42), q)
+        val out = FloatArray(1)
+        assertEquals(1, q.read(out, 0, 1))
+        assertEquals(42f / 32768f, out[0], 0f)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `half a frame is refused`() {
         To16k(16_000, 2).push(pcm(1, 2, 3), SampleQueue())
