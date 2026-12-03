@@ -1,5 +1,13 @@
 {
  "format": 1,
  "split": [],
- "join": []
+ "join": [
+  {
+   "recordings": [
+    11117,
+    16158
+   ],
+   "why": "Both read Constance Garnett's translation of The Crocodile: both link Project Gutenberg book 40745, and the prepared editions of both were matched against that same text (the same text_sha256). LibriVox lists the translator for 16158 only, so the rule keeps them apart."
+  }
+ ]
 }
