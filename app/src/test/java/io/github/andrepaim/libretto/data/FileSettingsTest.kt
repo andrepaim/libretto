@@ -44,6 +44,26 @@ class FileSettingsTest {
         assertEquals(false, settings(file).companionNotNow.value)
     }
 
+    @Test fun theSpeechModelChosenForTranscriptsAndItsMobileDataAnswerAreKept() {
+        val file = java.io.File(folder.root, "settings.properties")
+        val first = settings(file)
+        assertEquals(null, first.speechModel.value)
+        assertEquals(false, first.speechModelMobileData.value)
+        first.setSpeechModel("base")
+        first.setSpeechModelMobileData(true)
+        val again = settings(file)
+        assertEquals("base", again.speechModel.value)
+        assertEquals(true, again.speechModelMobileData.value)
+        again.setSpeechModel(null)
+        assertEquals(null, settings(file).speechModel.value)
+    }
+
+    @Test fun anUnknownSpeechModelIsNotChosen() {
+        val file = java.io.File(folder.root, "settings.properties")
+        file.writeText("speechModel=huge\n")
+        assertEquals(null, settings(file).speechModel.value)
+    }
+
     @Test fun aSizeOutOfRangeOrAnUnknownThemeGivesTheDefault() {
         val file = java.io.File(folder.root, "settings.properties")
         file.writeText("readerTextSize=99\ntheme=PURPLE\n")

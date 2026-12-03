@@ -37,9 +37,28 @@ interface Settings {
      */
     val companionNotNow: StateFlow<Boolean> get() = NOT_DECLINED
     fun setCompanionNotNow(on: Boolean) {}
+
+    /**
+     * The speech model the person chose for transcripts made on the phone, by its id (`tiny`,
+     * `base`: speech.SpeechModel), or null while none has been chosen. Chosen in the sheet of
+     * "Make transcript"; the queue uses it when it is on the phone.
+     */
+    val speechModel: StateFlow<String?> get() = NO_MODEL
+    fun setSpeechModel(id: String?) {}
+
+    /**
+     * The person allowed the speech model's download on mobile data (the sheet of "Make
+     * transcript"). Off by default: the download waits for Wi-Fi, as the audio's does.
+     */
+    val speechModelMobileData: StateFlow<Boolean> get() = NOT_DECLINED
+    fun setSpeechModelMobileData(on: Boolean) {}
 }
 
 private val NOT_DECLINED: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
+private val NO_MODEL: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
+
+/** The ids a stored [Settings.speechModel] may have; any other is taken as none chosen. */
+val SPEECH_MODEL_IDS: Set<String> = setOf("tiny", "base")
 
 enum class ThemeChoice { SYSTEM, LIGHT, DARK }
 
@@ -72,6 +91,10 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
     override val followVoice: StateFlow<Boolean> = _followVoice.asStateFlow()
     private val _notNow = MutableStateFlow(false)
     override val companionNotNow: StateFlow<Boolean> = _notNow.asStateFlow()
+    private val _speechModel = MutableStateFlow<String?>(null)
+    override val speechModel: StateFlow<String?> = _speechModel.asStateFlow()
+    private val _modelMobileData = MutableStateFlow(false)
+    override val speechModelMobileData: StateFlow<Boolean> = _modelMobileData.asStateFlow()
 
     /** The keys changed since start, which the stored file does not override. */
     private val changed = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -85,6 +108,8 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
             stored.getProperty(THEME)?.trim()?.let { v -> ThemeChoice.entries.firstOrNull { it.name == v } }?.takeIf { has(THEME) }?.let { _theme.value = it }
             stored.getProperty(FOLLOW)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(FOLLOW) }?.let { _followVoice.value = it }
             stored.getProperty(NOT_NOW)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(NOT_NOW) }?.let { _notNow.value = it }
+            stored.getProperty(SPEECH_MODEL)?.trim()?.takeIf { it in SPEECH_MODEL_IDS && has(SPEECH_MODEL) }?.let { _speechModel.value = it }
+            stored.getProperty(MODEL_MOBILE)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(MODEL_MOBILE) }?.let { _modelMobileData.value = it }
         }
     }
 
@@ -93,6 +118,8 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
     override fun setTheme(choice: ThemeChoice) = change(THEME) { _theme.value = choice }
     override fun setFollowVoice(on: Boolean) = change(FOLLOW) { _followVoice.value = on }
     override fun setCompanionNotNow(on: Boolean) = change(NOT_NOW) { _notNow.value = on }
+    override fun setSpeechModel(id: String?) = change(SPEECH_MODEL) { _speechModel.value = id?.takeIf { it in SPEECH_MODEL_IDS } }
+    override fun setSpeechModelMobileData(on: Boolean) = change(MODEL_MOBILE) { _modelMobileData.value = on }
 
     private fun change(key: String, set: () -> Unit) {
         changed += key
@@ -121,6 +148,8 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
         p[THEME] = _theme.value.name
         p[FOLLOW] = _followVoice.value.toString()
         p[NOT_NOW] = _notNow.value.toString()
+        _speechModel.value?.let { p[SPEECH_MODEL] = it }
+        p[MODEL_MOBILE] = _modelMobileData.value.toString()
         try {
             file.parentFile?.mkdirs()
             val tmp = File(file.path + ".tmp")
@@ -137,5 +166,7 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
         const val THEME = "theme"
         const val FOLLOW = "followVoice"
         const val NOT_NOW = "companionNotNow"
+        const val SPEECH_MODEL = "speechModel"
+        const val MODEL_MOBILE = "speechModelMobileData"
     }
 }

@@ -305,6 +305,18 @@ class InMemorySettings(skipNotices: Boolean = true) : Settings {
     override fun setCompanionNotNow(on: Boolean) {
         _notNow.value = on
     }
+
+    private val _speechModel = MutableStateFlow<String?>(null)
+    override val speechModel: StateFlow<String?> = _speechModel.asStateFlow()
+    override fun setSpeechModel(id: String?) {
+        _speechModel.value = id?.takeIf { it in io.github.andrepaim.libretto.data.SPEECH_MODEL_IDS }
+    }
+
+    private val _modelMobileData = MutableStateFlow(false)
+    override val speechModelMobileData: StateFlow<Boolean> = _modelMobileData.asStateFlow()
+    override fun setSpeechModelMobileData(on: Boolean) {
+        _modelMobileData.value = on
+    }
 }
 
 /**
