@@ -95,6 +95,32 @@ The place is core's `Position`, encoded by `PositionCodec`, one per recording in
 
 One path saves the place. The playback service emits every save point of P4, whoever caused it: the app's commands, the lock screen, a headset, a call taking audio focus, the next part starting, a checked skip, every 10 s of playing time, the app going to the background (`MainActivity.onStop` asks for it), the service stopping. `data/SavingPlayer.kt`, on the process's main-thread scope, takes each one once through `PositionRules.listen` and into the store; a save that changes no place is not written, and a passive one (background, service stopped) while paused at the place already saved is dropped, so a place set meanwhile in the reader stays. A move the reader decided with the rules (`Player.willMoveTo`, then the seek) is stored as the rule said, and its seek stores nothing over it. Nothing is saved before something was played or moved. Play and Resume go through `PositionRules.play` (P17, P18, P24, P25); at the end of the book Play starts it again from the beginning. At start the place is reopened by `PositionRules.reopen` (P16) and the player waits there, paused. The Continue card and the book page show what `PositionRules.resumeView` gives (P1 to P3).
 
+### Speech: the native build and the models
+
+Transcripts are made on the phone (proposal.md, "Transcripts on the phone, brought forward"). The package `speech/` turns one audio file into timed phrases and knows nothing of recordings, books or screens.
+
+**The native build.** `app/src/main/cpp/` is DistillPod's bridge to whisper.cpp (commit `8b204f7`), renamed for Libretto: `WhisperBridge.cpp` recognises one clip of 16 kHz mono samples (at most ten minutes) and returns its phrases as JSON; `JniBridge.cpp` is the JNI layer, with a cancellation flag that whisper.cpp's abort callback reads. CMake builds them with whisper.cpp from the submodule `third_party/whisper.cpp` (run `git submodule update --init third_party/whisper.cpp` once; without it the app does not build) into `liblibretto_whisper.so`, for `arm64-v8a` (phones) and `x86_64` (the emulators), at `-O2` even in a debug build, linked for 16 KB pages, and stored uncompressed and 16 KB-aligned in the APK (AGP's default). It needs the NDK 27.2.12479018 and CMake 3.22.1 from the SDK (`sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"`). The two libraries add about 5.8 MB to the APK. The same bridge builds on the desktop with a test, as DistillPod's `native-tests`:
+
+```sh
+cmake=$ANDROID_HOME/cmake/3.22.1/bin/cmake
+$cmake -S app/src/main/cpp -B /tmp/libretto-bridge -DCMAKE_BUILD_TYPE=Release && $cmake --build /tmp/libretto-bridge --target bridge_test -j
+/tmp/libretto-bridge/bridge_test                                               # input checks and cancellation
+/tmp/libretto-bridge/bridge_test data/models/ggml-tiny.bin third_party/whisper.cpp/samples/jfk.wav   # and a real recognition
+```
+
+**The models** (`SpeechModels`, `PhoneSpeechModels`): DistillPod's two, Tiny (77,691,713 bytes) and Base (147,951,465 bytes), from `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-<id>.bin`, each checked against its fixed SHA-256. They live in `files/speech/models/` (`000-ggml-tiny.bin`, `001-ggml-base.bin`), downloaded by the audio download's `FileTransfer` (resumed with `Range`/`If-Range`, also after the app was killed, the User-Agent `Libretto/<version> (Android)`), then read once for the SHA-256; `checked.properties` remembers a checked file by its size and time, so it is not read again at each start. A file that is not the model is deleted. `takeIn` copies a model in from a file, checked the same way: that is how the emulator gets one. No test and no build step contacts the model's address.
+
+**Recognition** (`Recogniser`, `WindowedRecogniser`, `Recognisers.phone()`): Android's own decoders (`MediaCodecAudio`: MediaExtractor and MediaCodec, as DistillPod) decode the file once, in order, from the start asked for; `To16k` averages the channels and resamples to 16 kHz (DistillPod's area averaging). The engine hears one window at a time, 30 seconds first so the first text comes early, then two minutes as DistillPod, so memory holds one window whatever the file's length. A window's last phrase may be cut by the window's end, so unless the window reached the end of the file it is not given: the next window starts where that phrase starts and hears it whole (`PhraseCut`). Each phrase thus comes once, in the window it starts in, and times only go forward. Each window is delivered as soon as it is heard, with the point up to which everything is done; a caller saves that as its checkpoint and resumes from it. One recognition runs at a time, on one daemon thread of normal priority, with whisper.cpp's threads at min(4, cores), as DistillPod.
+
+```kotlin
+val models = PhoneSpeechModels.inApp(context.filesDir, LibrettoHttp.client(versionName))
+val model = models.ready(SpeechModel.TINY) ?: models.download(SpeechModel.TINY) { bytes -> /* progress */ }
+Recognisers.phone().recognise(SpeechRequest(audioFile, model, language = "en", startMs = savedEndMs),
+    onProgress = { p -> /* p.doneMs of p.durationMs */ }) { window -> save(window.phrases, window.endMs) }
+```
+
+`fake/FakeSpeech.kt` has `FakeRecogniser` and `FakeSpeechModels`, with the same contract and no native code, for the tests of the queue and the screens.
+
 ## Test
 
 ```sh
@@ -123,6 +149,14 @@ adb -s emulator-5580 shell am instrument -w -e class io.github.andrepaim.librett
 `playback.StreamingPlaybackTest` streams a silent MP3 made in the test from a local server on the emulator's loopback interface (MockWebServer; nothing reaches the network): redirects, the User-Agent, seeks as range requests, a dropped connection, a 404, a server error, a slow server, the network going and coming back, mobile data not allowed. The debug build allows plain HTTP to `localhost` and `127.0.0.1` only, for that server (`src/debug/`).
 
 `catalog.CatalogDeviceTest` takes in, searches and switches the shared catalog fixtures with the platform's own zlib and memory map, and checks that the store Android makes of the fixture has the bytes the desktop makes. `catalog.KeptCatalogDeviceTest` reads the catalog the app keeps after its first launch from an alpha 3 build and finds a known title (skipped when the app keeps no catalog of every recording). `catalog.CatalogStagesBenchmark` times each stage of a take-in, in a build with `LIBRETTO_CATALOG_JSON=true` and best on a cut-down catalog; pick stages with `-e stages check,build,takein,store` (logcat tag `LibrettoBench`).
+
+`speech.SpeechDeviceTest` recognises whisper.cpp's 11-second public-domain sample (`third_party/whisper.cpp/samples/jfk.wav` and `jfk.mp3`, assets of the test APK only) with the real tiny model, checks the words and the times, decodes the MP3 against the WAV, hears it in 4-second windows with nothing lost or doubled, and cancels a recognition. The model is taken in from a file pushed beforehand (the test is skipped without it):
+
+```sh
+adb -s emulator-5580 push data/models/ggml-tiny.bin /data/local/tmp/libretto-speech/ggml-tiny.bin
+adb -s emulator-5580 shell am instrument -w -e class io.github.andrepaim.libretto.speech.SpeechDeviceTest \
+    io.github.andrepaim.libretto.test/androidx.test.runner.AndroidJUnitRunner
+```
 
 `AppLaunchTest` starts the app on the tiny test pack (`src/test/resources/pack/`, also an asset of the test APK) and walks Home, the work page of the bundled recording, the player and the reader and back. `LargeTextTest` draws each screen in dark theme at twice the font size and fails when a control leaves the screen, is smaller than 48 dp or has its label cut. `ScreenshotTour` takes a screenshot of each screen when asked, for comparing with the mockups:
 
@@ -153,6 +187,8 @@ Debug builds only; no signing key is in the repository.
 | `fake/FakeCatalog.kt`, `fake/FakeLibrary.kt` | A made-up catalog and a made-up shelf for the tests of the screens |
 | `data/FilePositionStore.kt`, `data/SavingPlayer.kt`, `data/Settings.kt` | The stored place, the one path of the save points, Play through the rules; the stored settings |
 | `download/` | The audio download: `AudioDownloads` (one recording), `DownloadTarget`, `DownloadQueue`, its store, transfer, network rule and WorkManager worker |
+| `speech/`, `../cpp/` | Speech on the phone: `SpeechModels` (`PhoneSpeechModels`), `Recogniser` (`WindowedRecogniser` over `WhisperEngine` and `MediaCodecAudio`), the native bridge to whisper.cpp |
+| `fake/FakeSpeech.kt` | `FakeRecogniser` and `FakeSpeechModels`: speech without native code, for tests |
 | `playback/` | The Media3 service, `ServicePlayer`, checked skips, sleep timer, save cadence |
 | `fake/Fakes.kt` | `FakePlayer` (at the `AudiobookPlayer` level), `InMemoryPositionStore`, `InMemorySettings`, `SimulatedDownloads`: the tests' stand-ins |
 | `AppContainer.kt` | Wires them together: `forApp` uses the real download and player |
