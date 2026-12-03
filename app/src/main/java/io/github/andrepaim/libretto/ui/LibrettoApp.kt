@@ -180,6 +180,7 @@ fun LibrettoApp(container: AppContainer) {
                         bottomBar = bottomBar,
                     ),
                     list = homeList,
+                    transcripts = transcripts,
                 )
                 Screen.Search -> SearchScreen(
                     state = search.state.collectAsStateWithLifecycle().value,
