@@ -39,7 +39,7 @@ internal object SeamMapping {
         OffReason.NO_PLACE -> if (hasText) NoPlace.NOT_STARTED else NoPlace.NO_TEXT
         OffReason.NO_TEXT -> NoPlace.NO_TEXT
         OffReason.OTHER_EDITION, OffReason.PLACE_NOT_IN_TEXT -> NoPlace.NOT_IN_THIS_TEXT
-        OffReason.TRANSCRIPT_NOT_SUPPORTED -> NoPlace.TRANSCRIPT_NOT_SUPPORTED
+        OffReason.NO_TRANSCRIPT_YET -> NoPlace.TRANSCRIPT_NOT_SUPPORTED
     }
 
     /**

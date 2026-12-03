@@ -3,28 +3,57 @@ package libretto.core.companion
 import libretto.core.EditionVersion
 
 /**
- * A stored recap of the book: sentences [from] to [to] of [edition], the place it stops at being
- * [to]. A [Kind.PART] recaps one piece (a chapter, or part of a long one) from its text alone; a
+ * A stored recap of the book: sentences [from] to [to], the place it stops at being [to]. A
+ * [Kind.PART] recaps one piece (a chapter, or part of a long one) from its text alone; a
  * [Kind.STORY] recaps the story from the start of the text ([from] is its first sentence) to
- * [to], folded from earlier recaps. A recap is reused only where it stops at or before the
- * current limit ([BookSoFar.mayUse]) and only for the same edition version.
+ * [to], folded from earlier recaps. A recap is reused only where [BookSoFar.mayUse] admits it: it
+ * stops at or before the current limit, and it was made from the same text.
+ *
+ * Made from an edition, [edition] is its version and [transcript] is null. Made from a recording's
+ * transcript, [edition] is null and [transcript] names the recording and the exact transcript the
+ * recap was made from; [from] and [to] are then phrases, as [PhraseIds] packs them. One of the two,
+ * never both.
  */
-data class Recap(val edition: EditionVersion, val kind: Kind, val from: Int, val to: Int, val text: String) {
+data class Recap(
+    val edition: EditionVersion?,
+    val kind: Kind,
+    val from: Int,
+    val to: Int,
+    val text: String,
+    val transcript: TranscriptKey? = null,
+) {
     enum class Kind { PART, STORY }
+
+    init {
+        require((edition == null) != (transcript == null)) { "a recap is made from an edition or from a transcript, and only one" }
+    }
 }
+
+/**
+ * The transcript a recap was made from: [recording], and [sha256], the checksum of everything
+ * the recap was made from (formats.md section 14): for each part it covers, the part, its audio's
+ * SHA-1 and size, the speech model and its checksum, and every phrase sent with its index. Two
+ * recaps of the same phrases have the same key only when all of these are the same; a part made
+ * again from other audio, with another model, or with other words gives another key, and the
+ * recap made before is not used ([BookSoFar.mayUse]).
+ */
+data class TranscriptKey(val recording: String, val sha256: String)
 
 /** Where recaps are kept between uses. The app keeps them in a file, with [RecapsJson]. */
 interface RecapStore {
     /** Every recap stored for [edition]. */
     fun recaps(edition: EditionVersion): List<Recap>
 
-    /** Stores [recap], replacing one of the same edition, kind and sentences. */
+    /** Every recap stored for the transcript of [recording]. */
+    fun transcriptRecaps(recording: String): List<Recap>
+
+    /** Stores [recap], replacing one of the same edition or transcript, kind and sentences. */
     fun put(recap: Recap)
 }
 
 /** Recaps in memory; [onChange] is given every recap after each change, for the app to save. */
 class InMemoryRecapStore(initial: List<Recap> = emptyList(), private val onChange: (List<Recap>) -> Unit = {}) : RecapStore {
-    private data class Key(val edition: EditionVersion, val kind: Recap.Kind, val from: Int, val to: Int)
+    private data class Key(val edition: EditionVersion?, val transcript: TranscriptKey?, val kind: Recap.Kind, val from: Int, val to: Int)
 
     private val map = LinkedHashMap<Key, Recap>()
 
@@ -32,9 +61,11 @@ class InMemoryRecapStore(initial: List<Recap> = emptyList(), private val onChang
         for (r in initial) map[key(r)] = r
     }
 
-    private fun key(r: Recap) = Key(r.edition, r.kind, r.from, r.to)
+    private fun key(r: Recap) = Key(r.edition, r.transcript, r.kind, r.from, r.to)
 
     @Synchronized override fun recaps(edition: EditionVersion): List<Recap> = map.values.filter { it.edition == edition }
+
+    @Synchronized override fun transcriptRecaps(recording: String): List<Recap> = map.values.filter { it.transcript?.recording == recording }
 
     override fun put(recap: Recap) {
         val all = synchronized(this) {
@@ -52,18 +83,45 @@ class InMemoryRecapStore(initial: List<Recap> = emptyList(), private val onChang
  * sentence at the place then). A turn is added to a later request only if its limit is at or
  * before the limit of that request ([BookSoFar.mayUse]); after going back, later turns stay
  * stored but are not sent.
+ *
+ * Made from a recording's transcript, [edition] is null, [limit] is the last phrase sent (as
+ * [PhraseIds] packs it) and [transcript] says where in the audio what was sent ends; the turn is
+ * sent again only where the transcript sent reaches at least that far in the same audio.
  */
-data class Turn(val edition: EditionVersion, val limit: Int, val question: String, val answer: String, val at: Long)
+data class Turn(
+    val edition: EditionVersion?,
+    val limit: Int,
+    val question: String,
+    val answer: String,
+    val at: Long,
+    val transcript: TranscriptStop? = null,
+) {
+    init {
+        require((edition == null) != (transcript == null)) { "a turn is made from an edition or from a transcript, and only one" }
+    }
+}
+
+/**
+ * Where the transcript sent with a turn ended: at [ms] into part [part] (from 0) of [recording],
+ * the end of the last phrase sent, in that part's audio [audioSha1] (null: not known).
+ */
+data class TranscriptStop(val recording: String, val part: Int, val ms: Long, val audioSha1: String?)
 
 /** Where the conversation is kept. The app keeps it in a file, with [ConversationJson]. */
 interface ConversationStore {
     /** The turns made in [edition], oldest first. */
     fun turns(edition: EditionVersion): List<Turn>
 
+    /** The turns made from the transcript of [recording], oldest first. */
+    fun transcriptTurns(recording: String): List<Turn>
+
     fun add(turn: Turn)
 
     /** Forgets the conversation about [edition]. */
     fun clear(edition: EditionVersion)
+
+    /** Forgets the conversation made from the transcript of [recording]. */
+    fun clearTranscript(recording: String)
 }
 
 /** The conversation in memory; [onChange] is given every turn after each change, for the app to save. */
@@ -72,15 +130,48 @@ class InMemoryConversationStore(initial: List<Turn> = emptyList(), private val o
 
     @Synchronized override fun turns(edition: EditionVersion): List<Turn> = list.filter { it.edition == edition }
 
+    @Synchronized override fun transcriptTurns(recording: String): List<Turn> = list.filter { it.transcript?.recording == recording }
+
     override fun add(turn: Turn) {
         val all = synchronized(this) { list += turn; list.toList() }
         onChange(all)
     }
 
-    override fun clear(edition: EditionVersion) {
-        val all = synchronized(this) { list.removeAll { it.edition == edition }; list.toList() }
+    override fun clear(edition: EditionVersion) = remove { it.edition == edition }
+
+    override fun clearTranscript(recording: String) = remove { it.transcript?.recording == recording }
+
+    private fun remove(which: (Turn) -> Boolean) {
+        val all = synchronized(this) { list.removeAll(which); list.toList() }
         onChange(all)
     }
 
     @Synchronized fun all(): List<Turn> = list.toList()
+}
+
+/**
+ * A phrase of a transcript as one sentence number: part [part] (from 0) in the high bits and the
+ * phrase's index in that part in the low [PHRASE_BITS], so that the phrases of a recording are in
+ * order and a part's numbers do not change when another part grows. In memory only; the files
+ * keep the part and the phrase.
+ */
+internal object PhraseIds {
+    const val PHRASE_BITS = 18
+
+    /** Phrases a part may have: 262,144, a phrase every second for three days. */
+    const val MAX_PHRASES = 1 shl PHRASE_BITS
+
+    /** Parts a recording may have: 8,192. */
+    const val MAX_PARTS = (Int.MAX_VALUE ushr PHRASE_BITS) + 1
+
+    fun fits(part: Int, phrase: Int) = part in 0 until MAX_PARTS && phrase in 0 until MAX_PHRASES
+
+    fun of(part: Int, phrase: Int): Int {
+        require(fits(part, phrase)) { "phrase $phrase of part $part cannot be numbered" }
+        return (part shl PHRASE_BITS) or phrase
+    }
+
+    fun part(id: Int): Int = id ushr PHRASE_BITS
+
+    fun phrase(id: Int): Int = id and (MAX_PHRASES - 1)
 }

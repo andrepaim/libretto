@@ -58,7 +58,7 @@ class TranscriptPlantedFactsTest {
 
         runSync { d.storySoFar(book) }
         check("The story so far")
-        val question = "What has happened so far, and who is Carradune?"
+        val question = "What has happened so far, and who is the ferryman?"
         runSync { d.ask(book, question) }
         check("Ask", question)
 

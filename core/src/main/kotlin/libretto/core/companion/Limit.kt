@@ -6,6 +6,8 @@ import libretto.core.CompanionLimit
 import libretto.core.Position
 import libretto.core.PositionRules
 import libretto.core.TextPlace
+import libretto.core.transcript.RecordingTranscript
+import libretto.core.transcript.TranscriptPlace
 
 /**
  * Whether the companion works at the current place (position-rules.md P36), and if it does, the
@@ -38,16 +40,20 @@ enum class OffReason {
 
     /**
      * P36 makes the transcript up to the audio place the limit (the audio place leads and the
-     * recording has a transcript). Core has no transcript text to cut yet, so the companion is
-     * off there; [Availability.Off.otherText] offers the text place, if there is one.
+     * recording has a transcript), and nothing of it is heard yet: no part up to the place has a
+     * transcript, or no phrase in them ended before the place (or every one was left out as an
+     * artefact), or the audio place is not in this recording. Also what [CompanionLimits.of]
+     * gives when told there is a transcript without being given it.
+     * [Availability.Off.otherText] offers the text place, if there is one.
      */
-    TRANSCRIPT_NOT_SUPPORTED,
+    NO_TRANSCRIPT_YET,
 }
 
 /**
  * The words every companion sheet shows for its limit: the chapter of the sentence at the place
  * and that sentence's opening words. [english] writes them as the mockups do; the app may word
- * them from its own strings.
+ * them from its own strings. For a book cut from a transcript, [chapter] is the part's title (or
+ * "Part 3" when it has none) and [opening] the opening words of the last phrase heard that is sent.
  */
 data class LimitLabel(val chapter: String?, val opening: String) {
     /** "Up to your place: Chapter II, ‘Curiouser and curiouser!’". */
@@ -61,7 +67,8 @@ object CompanionLimits {
      * person chose "Use where you read instead" while the transcript would be the limit.
      *
      * With a timing map the limit is the text place (P1); without one, the leading place (P2).
-     * The view place is never the limit: it is not even read.
+     * The view place is never the limit: it is not even read. Where the transcript would be the
+     * limit this is off ([OffReason.NO_TRANSCRIPT_YET]): give the transcript itself to the other [of].
      */
     fun of(position: Position, book: Book, hasTranscript: Boolean = false, useTextPlace: Boolean = false): Availability =
         when (val l = PositionRules.companionLimit(position, book, hasTranscript)) {
@@ -69,8 +76,28 @@ object CompanionLimits {
             is CompanionLimit.Text -> cut(l.place, book, l.otherAudio)
             is CompanionLimit.TranscriptUpTo ->
                 if (useTextPlace && l.otherText != null) cut(l.otherText, book, l.place)
-                else Availability.Off(OffReason.TRANSCRIPT_NOT_SUPPORTED, l.otherText)
+                else Availability.Off(OffReason.NO_TRANSCRIPT_YET, l.otherText)
         }
+
+    /**
+     * P36 for [position] in [book] with the current recording's [transcript] (null: none is on the
+     * phone): where the transcript up to the audio place is the limit, the transcript is cut at
+     * the audio place ([BookSoFar.cut]); [partTitle] names the parts. A transcript with no part
+     * transcribed counts as none. Otherwise as the other [of].
+     */
+    fun of(position: Position, book: Book, transcript: RecordingTranscript?, partTitle: (Int) -> String?, useTextPlace: Boolean = false): Availability {
+        val t = transcript?.takeIf { r -> (0 until r.partCount).any { r.part(it) != null } }
+        return when (val l = PositionRules.companionLimit(position, book, hasTranscript = t != null)) {
+            CompanionLimit.Off -> Availability.Off(OffReason.NO_PLACE)
+            is CompanionLimit.Text -> cut(l.place, book, l.otherAudio)
+            is CompanionLimit.TranscriptUpTo -> {
+                if (useTextPlace && l.otherText != null) return cut(l.otherText, book, l.place)
+                val a = l.place
+                val cut = if (t != null && a.recording == t.recording) BookSoFar.cut(t, TranscriptPlace(a.file, a.ms), partTitle) else null
+                if (cut == null) Availability.Off(OffReason.NO_TRANSCRIPT_YET, l.otherText) else Availability.On(cut)
+            }
+        }
+    }
 
     private fun cut(t: TextPlace, book: Book, other: AudioPlace?): Availability {
         val e = book.edition ?: return Availability.Off(OffReason.NO_TEXT)

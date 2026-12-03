@@ -74,7 +74,8 @@ class TranscriptStoresTest {
         val t = LanternFerry.transcript()
         fun ask(part: Int, ms: Long, q: String, transcript: RecordingTranscript = t): Recorder {
             val rec = Recorder(words)
-            runSync { CompanionDriver(rec, InMemoryRecapStore(), talk, budget).ask(LanternFerry.cut(transcript, part, ms), q) }
+            // Room for every earlier turn: what is checked is which are admitted, not which fit.
+            runSync { CompanionDriver(rec, InMemoryRecapStore(), talk, Budget(8000)).ask(LanternFerry.cut(transcript, part, ms), q) }
             return rec
         }
         ask(1, LanternFerry.end(10), "Who wrote down the names?")
