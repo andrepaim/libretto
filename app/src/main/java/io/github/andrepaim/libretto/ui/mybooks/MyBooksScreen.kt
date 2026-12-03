@@ -93,16 +93,17 @@ fun MyBooksScreen(
                             MyBooksTab.FINISHED -> R.string.tab_finished
                         },
                     ),
-                    on = state.tab == t,
-                    onClick = {
-                        // Another tab starts at its top (Downloaded with its storage line), not at the
-                        // row the list kept in view by its key from the tab before.
-                        if (state.tab != t) list.requestScrollToItem(0)
-                        onTab(t)
-                    },
-                    modifier = Modifier.testTag("tab-${t.name}"),
+                    on = state.tab == t, onClick = { onTab(t) }, modifier = Modifier.testTag("tab-${t.name}"),
                 )
             }
+        }
+        // Another tab starts at its top (Downloaded with its storage line), not at the row the list
+        // keeps in view by its key from the tab before. Asked in the composition that brings the
+        // new tab's rows, so it wins over that; coming back to the screen keeps the place.
+        val shown = remember { TabShown(state.tab) }
+        if (shown.tab != state.tab) {
+            shown.tab = state.tab
+            list.requestScrollToItem(0)
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
             if (state.tab == MyBooksTab.DOWNLOADED) item { StorageHead(state) }
@@ -164,6 +165,9 @@ private fun FilterBar(text: String, onFilter: (String?) -> Unit) {
         if (text.isNotEmpty()) IconBtn(R.drawable.ic_close, stringResource(R.string.clear), { onFilter("") })
     }
 }
+
+/** The tab the list was last drawn for; not state: nothing is drawn again when it changes. */
+private class TabShown(var tab: MyBooksTab)
 
 /** "Downloaded audio: 312 MB on this phone", the catalog's size on its own line, and what is free. */
 @Composable
