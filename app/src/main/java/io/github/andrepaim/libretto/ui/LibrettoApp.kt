@@ -67,8 +67,8 @@ fun LibrettoApp(container: AppContainer) {
         initializer { HomeViewModel(container.books, container.player, container.positions) }
         initializer { PlayerViewModel(container.books, container.player, container.positions) }
         initializer { ReaderViewModel(container.books, container.player, container.positions, followVoice = container.settings.followVoice) }
-        // The companion is asked for only when the person first opens it.
-        initializer { CompanionViewModel({ container.companion }) }
+        // The companion is asked for only when the person first opens it; its answers pause the player's book.
+        initializer { CompanionViewModel({ container.companion }, player = { container.player }) }
         initializer { SearchViewModel(container.catalog) }
         initializer { WorkViewModel(container.catalog, container.library) }
         initializer { MyBooksViewModel(container.library) }

@@ -65,6 +65,7 @@
     <string name="not_in_book_yet">The book has not named them yet.</string>
     <string name="not_in_book_yet_body">Up to your place this name does not appear, so nothing was sent.</string>
     <string name="answer_arriving">Still writing…</string>
+    <string name="answer_held_audio">The book is paused, and goes on when you close this.</string>
     <string name="report_this_answer">Report this answer</string>
     <string name="co_report">Report</string>
     <string name="co_ask_more">Ask more</string>
