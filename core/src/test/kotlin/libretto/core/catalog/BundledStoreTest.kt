@@ -51,6 +51,16 @@ class BundledStoreTest {
         assertArrayEquals(built.readBytes(), made.store)
     }
 
+    /**
+     * The bytes the store of testdata/catalog/one-file/catalog.json has, on any machine. The device
+     * test `CatalogDeviceTest.theStoreMadeOnThePhoneIsTheOneTheDesktopMakes` asserts the same SHA-256
+     * for the store Android makes, so a store the build makes is the file the phone would make.
+     * A change to the fixture or to the store's layout changes it, in both places.
+     */
+    @Test fun theStoreOfTheSharedFixtureHasFixedBytes() {
+        assertEquals(FIXTURE_STORE_SHA256, hex(MessageDigest.getInstance("SHA-256").digest(make(full).store)))
+    }
+
     @Test fun theManifestNamesTheStoresSizeChecksumAndHeader() {
         val made = make(full)
         val m = BundledStore.readManifest(made.manifest.inputStream())!!
@@ -188,3 +198,6 @@ class BundledStoreTest {
         assertEquals(null, k.open())
     }
 }
+
+/** See [BundledStoreTest.theStoreOfTheSharedFixtureHasFixedBytes]. */
+private const val FIXTURE_STORE_SHA256 = "b50ae225c75a3a08da877d8413f3fbb9395c86caf720877459701a2a86ae7397"
