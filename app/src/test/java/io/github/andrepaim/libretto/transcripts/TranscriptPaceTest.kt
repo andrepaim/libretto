@@ -24,6 +24,17 @@ class TranscriptPaceTest {
         assertEquals(p, p.plus(0, 5_000).plus(10_000, -1))
     }
 
+    @Test fun thePaceFollowsTheRecentWindowsWhenThePhoneSlowsDown() {
+        // Seen on the emulator: fast while nothing else ran, then half as fast once the player played.
+        var p = Pace.NONE
+        repeat(5) { p = p.plus(120_000, 20_000) }
+        repeat(3) { p = p.plus(120_000, 40_000) }
+        // The last six minutes of audio are gone by: a third of a minute of work per minute of audio, not the run's average.
+        assertEquals(360_000L, p.audioMs)
+        assertEquals(120_000L, p.workMs)
+        assertEquals(200_000L, p.workFor(600_000))
+    }
+
     @Test fun nothingLeftIsNoEstimate() {
         assertNull(Pace.NONE.plus(120_000, 60_000).workFor(0))
     }
