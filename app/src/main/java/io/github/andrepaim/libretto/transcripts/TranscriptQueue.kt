@@ -76,6 +76,8 @@ class TranscriptQueue(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val runner: TranscriptRunner? = null,
+    /** A monotonic clock in milliseconds, for the recogniser's [Pace]. */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val report: (String) -> Unit = {},
 ) : Transcripts {
     private data class Known(val info: RecordingInfo?, val onPhone: List<AudioOnPhone?>)
@@ -87,6 +89,9 @@ class TranscriptQueue(
         val blocked: Wait? = null,
         val running: TranscriptTask? = null,
         val runningMs: Long = 0,
+        /** How fast the recogniser went in this run, with [paceModel]. */
+        val pace: Pace = Pace.NONE,
+        val paceModel: libretto.core.transcript.SpeechModel? = null,
     )
 
     private val lock = Any()
@@ -198,7 +203,8 @@ class TranscriptQueue(
                     val (info, onPhone) = latest(id, first, phone, s)
                     val t = info?.let { usable(id, it, found, onPhone) }
                     val running = s.running?.takeIf { it.recording == id }?.let { it.part to s.runningMs }
-                    TranscriptProgress.of(id, info, t, onPhone, s.queued.firstOrNull { it.id == id }, running, s.blocked)
+                    val listening = s.listening?.takeIf { it.first == id }?.second
+                    TranscriptProgress.of(id, info, t, onPhone, s.queued.firstOrNull { it.id == id }, running, s.blocked, listening, s.pace)
                 },
             )
         }.distinctUntilChanged().stateIn(scope, SharingStarted.WhileSubscribed(5_000), TranscriptProgress(id))
@@ -250,6 +256,9 @@ class TranscriptQueue(
     }
 
     private suspend fun runLocked() {
+        // Each run measures its own pace: the phone may be slower or faster than last time.
+        // (Not through change: nothing else changes, and nothing is to be woken.)
+        synchronized(lock) { state.value = state.value.copy(pace = Pace.NONE, paceModel = null) }
         run {
             while (true) {
                 val task = synchronized(lock) {
@@ -293,6 +302,8 @@ class TranscriptQueue(
             // Over a transcript of other audio, another model or another language, the part starts again.
             if (resumable == null && !store.write(current, ::wanted)) return
             change { it.copy(running = task, runningMs = current.throughMs) }
+            // The pace counts from one window to the next: the first of each recognition also loads the model.
+            var mark: Pair<Long, Long>? = null
             supervisorScope {
                 val job = async {
                     recogniser.recognise(
@@ -300,6 +311,10 @@ class TranscriptQueue(
                         onWindow = { w ->
                             val next = current.withWindow(w.phrases, w.throughMs, w.durationMs, w.detectedLanguage)
                             withContext(NonCancellable) { store.write(next, ::wanted) }
+                            val now = clock()
+                            val last = mark
+                            if (last != null) measured(model, w.throughMs - last.second, now - last.first)
+                            mark = now to w.throughMs
                             current = next
                             progress(task, next.throughMs)
                         },
@@ -333,7 +348,13 @@ class TranscriptQueue(
         }
     }
 
-    private fun progress(task: TranscriptTask, ms: Long) = change { if (it.running == task && ms > it.runningMs) it.copy(runningMs = ms) else it }
+    /** [audio] milliseconds heard in [work] by [model]: added to this run's pace, which starts again for another model. */
+    private fun measured(model: ReadyModel, audio: Long, work: Long) = change { s ->
+        val base = if (s.paceModel == model.model) s.pace else Pace.NONE
+        s.copy(pace = base.plus(audio, work), paceModel = model.model)
+    }
+
+    private fun progress(task: TranscriptTask, ms: Long) =change { if (it.running == task && ms > it.runningMs) it.copy(runningMs = ms) else it }
 
     /** Part [task] failed. When its file has gone meanwhile (the audio deleted), it is not a failure: it waits for the file. */
     private fun fail(task: TranscriptTask, reason: FailReason, message: String, onPhone: AudioOnPhone?) {
@@ -460,7 +481,7 @@ class TranscriptQueue(
             report: (String) -> Unit,
         ): TranscriptQueue {
             val root = File(filesDir, DIR)
-            return TranscriptQueue(File(root, QUEUE_FILE), TranscriptStore(root, Dispatchers.IO, report), LibraryAudio.of(library), recogniser, models, scope, Dispatchers.IO, runner, report)
+            return TranscriptQueue(File(root, QUEUE_FILE), TranscriptStore(root, Dispatchers.IO, report), LibraryAudio.of(library), recogniser, models, scope, Dispatchers.IO, runner, report = report)
         }
 
         /** What the catalog says of a part's audio, for a part not on the phone (streamed). */

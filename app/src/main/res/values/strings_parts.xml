@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The player's list of parts (ui/player/PartList.kt), behind its Contents button: each part's
+     title, its length, which one plays, and quietly, its audio and its text. -->
+<resources>
+    <string name="parts_title">Parts</string>
+    <!-- “18 parts · 5 h 12 min” -->
+    <string name="parts_summary">%1$d parts · %2$s</string>
+    <!-- The part playing: “Your place · 3:12 of 15:12” -->
+    <string name="parts_position">%1$s of %2$s</string>
+    <string name="parts_streams">Streams</string>
+    <string name="parts_waits_download">Waits for its download</string>
+    <string name="parts_waits_network">Waits for a connection</string>
+    <string name="parts_waits_wifi">Waits for Wi-Fi</string>
+    <string name="parts_transcript_ready">Transcript ready</string>
+    <string name="parts_transcript_making">Transcript being made, %1$d%%</string>
+    <string name="parts_transcript_waiting">Transcript waiting</string>
+    <string name="parts_transcript_stopped">Transcript %1$d%% made</string>
+    <string name="parts_transcript_failed">Transcript failed</string>
+</resources>

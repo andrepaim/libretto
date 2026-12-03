@@ -26,11 +26,11 @@ class QueueRig(val root: File, private val test: TestScope, val lengthMs: Long =
     val reports: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
 
     /** One process: its scope, store and queue. */
-    inner class Process(val recogniser: FakePartRecogniser, runner: TranscriptRunner?, storeRoot: File) {
+    inner class Process(val recogniser: FakePartRecogniser, runner: TranscriptRunner?, storeRoot: File, clock: () -> Long) {
         private val dispatcher = StandardTestDispatcher(test.testScheduler)
         val scope = CoroutineScope(SupervisorJob() + dispatcher).also { scopes += it }
         val store = TranscriptStore(storeRoot, dispatcher) { reports += it }
-        val queue = TranscriptQueue(File(root, "transcripts/${TranscriptQueue.QUEUE_FILE}"), store, audio, recogniser, models, scope, dispatcher, runner) { reports += it }
+        val queue = TranscriptQueue(File(root, "transcripts/${TranscriptQueue.QUEUE_FILE}"), store, audio, recogniser, models, scope, dispatcher, runner, clock) { reports += it }
     }
 
     fun recogniser() = FakePartRecogniser(lengthOf = { lengthMs })
@@ -39,7 +39,9 @@ class QueueRig(val root: File, private val test: TestScope, val lengthMs: Long =
         recogniser: FakePartRecogniser = recogniser(),
         runner: TranscriptRunner? = null,
         storeRoot: File = File(root, "transcripts"),
-    ) = Process(recogniser, runner, storeRoot)
+        /** The queue's clock in milliseconds, for the pace it measures; by default a still one. */
+        clock: () -> Long = { 0 },
+    ) = Process(recogniser, runner, storeRoot, clock)
 
     fun stopAll() = scopes.forEach { it.cancel() }
 

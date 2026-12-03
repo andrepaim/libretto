@@ -32,8 +32,11 @@ data class ShownPhrase(val index: Int, val text: String)
 sealed interface PartGap {
     /** No transcript, and none asked for. */
     data object None : PartGap
-    data class Making(val percent: Int) : PartGap
-    data class Waits(val percent: Int) : PartGap
+    /** Being made, [percent] of it; [estimate], how long the rest will take, once measured. */
+    data class Making(val percent: Int, val estimate: io.github.andrepaim.libretto.transcripts.Estimate? = null) : PartGap
+
+    /** Queued, [percent] made, and waiting for [wait]. */
+    data class Waits(val percent: Int, val wait: Wait = Wait.TURN) : PartGap
     data object WaitsForAudio : PartGap
     data class Stopped(val percent: Int) : PartGap
     data object Failed : PartGap
@@ -210,9 +213,9 @@ class TranscriptViewModel(
                 val state = p?.parts?.getOrNull(part)
                 val gap = when {
                     part0?.complete == true || state == PartState.Done -> null
-                    state is PartState.Running -> PartGap.Making(state.percent)
+                    state is PartState.Running -> PartGap.Making(state.percent, p.estimateMs?.let(io.github.andrepaim.libretto.transcripts.Estimate::of))
                     state is PartState.Queued && state.wait == Wait.DOWNLOAD -> PartGap.WaitsForAudio
-                    state is PartState.Queued -> PartGap.Waits(state.percent)
+                    state is PartState.Queued -> PartGap.Waits(state.percent, state.wait)
                     state is PartState.Partly -> PartGap.Stopped(state.percent)
                     state is PartState.Failed -> PartGap.Failed
                     state is PartState.None && state.otherAudio -> PartGap.OtherAudio

@@ -18,7 +18,7 @@ import java.io.File
 class TranscriptProgressTest {
     private val info = RecordingInfo(
         "90001", "Book", listOf("Author"), emptyList(),
-        (0 until 4).map { PartInfo("$it.mp3", null, "https://archive.test/$it.mp3", 10_000) },
+        (0 until 4).map { PartInfo("$it.mp3", if (it == 1) "Mistress Mary Quite Contrary" else null, "https://archive.test/$it.mp3", 10_000) },
     )
     private val id = AudioIdentity(10, "a".repeat(40))
     private val here = AudioOnPhone(File("x.mp3"), id)
@@ -35,7 +35,9 @@ class TranscriptProgressTest {
         queued: QueuedRecording? = null,
         running: Pair<Int, Long>? = null,
         blocked: Wait? = null,
-    ) = TranscriptProgress.of("90001", info, RecordingTranscript.of("90001", 4, found) { onPhone.getOrNull(it)?.identity }, onPhone, queued, running, blocked)
+        listening: Int? = null,
+        pace: Pace = Pace.NONE,
+    ) = TranscriptProgress.of("90001", info, RecordingTranscript.of("90001", 4, found) { onPhone.getOrNull(it)?.identity }, onPhone, queued, running, blocked, listening, pace)
 
     @Test fun nothingAskedNothingMade() {
         val p = of(emptyList())
@@ -87,5 +89,35 @@ class TranscriptProgressTest {
         val p = of(listOf(t(0, 10_000, complete = true)), onPhone = listOf(other, here, here, here))
         assertEquals(PartState.None(otherAudio = true), p.parts[0])
         assertEquals(WholeState.None, p.whole)
+    }
+
+    @Test fun theTitlesTheCountsAndThePartListenedTo() {
+        val f = PartFailure(FailReason.DAMAGED_AUDIO, "Cannot be decoded.")
+        val q = QueuedRecording("90001", 1, failed = mapOf(3 to f))
+        val p = of(listOf(t(0, 10_000, complete = true), t(1, 3_000)), queued = q, running = 1 to 4_000L, listening = 1)
+        assertEquals(listOf(null, "Mistress Mary Quite Contrary", null, null), p.titles)
+        assertEquals(1, p.ready)
+        assertEquals(1, p.failed)
+        assertEquals(4, p.partCount)
+        assertEquals(1, p.listening)
+        // What can be read is what has text kept, not how far the recogniser has heard.
+        assertEquals(listOf(true, true, false, false), p.readable)
+        val heardOnly = of(emptyList(), queued = q, running = 1 to 4_000L)
+        assertEquals(PartState.Running(40), heardOnly.parts[1])
+        assertEquals(false, heardOnly.canRead(1))
+        // Not being listened to: no part is.
+        assertEquals(null, of(emptyList()).listening)
+    }
+
+    @Test fun theEstimateIsThePartsAudioLeftAtTheMeasuredPace() {
+        val q = QueuedRecording("90001", 1)
+        val made = listOf(t(0, 10_000, complete = true), t(1, 3_000))
+        // Nothing measured yet: no estimate.
+        assertEquals(null, of(made, queued = q, running = 1 to 4_000L).estimateMs)
+        // Half a minute of work for each minute of audio, six seconds left of the part.
+        val pace = Pace.NONE.plus(120_000, 60_000)
+        assertEquals(3_000L, of(made, queued = q, running = 1 to 4_000L, pace = pace).estimateMs)
+        // Nothing is being made: nothing to estimate.
+        assertEquals(null, of(made, queued = q, pace = pace).estimateMs)
     }
 }

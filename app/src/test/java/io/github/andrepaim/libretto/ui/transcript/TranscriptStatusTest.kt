@@ -75,7 +75,7 @@ class TranscriptStatusTest {
 
     @Test fun beingMadeShowsItsPercentAndCancel() {
         val s = of(progress(WholeState.Running(0, 40), listOf(PartState.Running(40), PartState.Queued(Wait.TURN, 0))))
-        assertEquals(StatusLine.Making(40), s.line)
+        assertEquals(StatusLine.Making(0, 2, 40), s.line)
         assertEquals(listOf(CANCEL), s.actions)
         assertEquals(0.4f, s.progress!!, 0.001f)
         assertTrue(s.hasText)

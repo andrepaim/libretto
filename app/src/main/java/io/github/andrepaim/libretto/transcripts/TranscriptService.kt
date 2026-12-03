@@ -24,6 +24,9 @@ import androidx.core.app.ServiceCompat
 import io.github.andrepaim.libretto.MainActivity
 import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.ui.Format
+import io.github.andrepaim.libretto.ui.transcript.StatusWords
+import io.github.andrepaim.libretto.ui.transcript.TranscriptStatus
+import io.github.andrepaim.libretto.ui.transcript.Words
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -166,9 +169,16 @@ class TranscriptService : Service() {
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.transcript_cancel), cancel)
         when (phase) {
             is WorkPhase.Recognising -> {
+                // The part being made and how far it is; from the first part ready, that it can be read (no other notification, no sound).
+                val words = Words { id, args -> getString(id, *args) }
+                val p = phase.progress ?: TranscriptProgress(phase.recording, percent = phase.percent)
+                val text = StatusWords.notification(p, words)
                 b.setContentTitle(phase.title ?: getString(R.string.transcript_notification_title))
-                b.setContentText(getString(R.string.transcript_notification_progress, phase.percent))
-                b.setProgress(100, phase.percent, false)
+                b.setContentText(text)
+                StatusWords.notificationMore(p, words)?.let { more -> b.setStyle(NotificationCompat.BigTextStyle().bigText(text + "\n" + more)) }
+                val running = p.whole as? WholeState.Running
+                val percent = running?.let { p.parts.getOrNull(it.part) }?.let(TranscriptStatus::percentOf) ?: phase.percent
+                b.setProgress(100, percent, false)
             }
             is WorkPhase.Model -> {
                 b.setContentTitle(getString(R.string.transcript_notification_model))

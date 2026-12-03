@@ -243,16 +243,7 @@ private fun Heading(item: TranscriptItem.Heading) {
 @Composable
 private fun GapLine(item: TranscriptItem.Gap) {
     val c = Libretto.colors
-    val name = stringResource(R.string.part_n, item.part + 1)
-    val words = when (val g = item.gap) {
-        PartGap.None -> stringResource(R.string.transcript_part_none, name)
-        is PartGap.Making -> stringResource(R.string.transcript_part_making, name, g.percent)
-        is PartGap.Waits -> stringResource(R.string.transcript_part_waits, name, g.percent)
-        PartGap.WaitsForAudio -> stringResource(R.string.transcript_part_waits_audio, name)
-        is PartGap.Stopped -> stringResource(R.string.transcript_part_stopped, name, g.percent)
-        PartGap.Failed -> stringResource(R.string.transcript_part_failed, name)
-        PartGap.OtherAudio -> stringResource(R.string.transcript_part_other_audio, name)
-    }
+    val words = StatusWords.gap(item.part, item.gap, rememberWords())
     Row(
         Modifier.fillMaxWidth().padding(vertical = 8.dp).background(c.s1, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp).testTag("gap-${item.part}"),
         verticalAlignment = Alignment.CenterVertically,

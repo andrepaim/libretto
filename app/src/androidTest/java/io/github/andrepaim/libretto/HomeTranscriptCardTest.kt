@@ -52,7 +52,7 @@ class HomeTranscriptCardTest {
         compose.onNode(hasTestTag("continue-why") and hasText("nothing to read along with yet", substring = true), useUnmergedTree = true).assertExists()
         compose.onAllNodesWithTag("label-AUDIO_ONLY", useUnmergedTree = true).onFirst().assertExists()
         // Some of it is on the phone: the label and the line say so.
-        status.value = TranscriptStatus(StatusLine.Making(40), listOf(TranscriptAction.CANCEL), hasText = true, progress = 0.4f, requested = true)
+        status.value = TranscriptStatus(StatusLine.Making(0, 1, 40), listOf(TranscriptAction.CANCEL), hasText = true, progress = 0.4f, requested = true)
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasTestTag("continue-why") and hasText("A transcript made from the audio follows the voice", substring = true), useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()

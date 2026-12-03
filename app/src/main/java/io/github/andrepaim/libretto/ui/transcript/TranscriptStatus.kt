@@ -51,7 +51,9 @@ sealed interface StatusLine {
     data object WaitsForAudio : StatusLine
     data object WaitsForRoom : StatusLine
     data object WaitsForTurn : StatusLine
-    data class Making(val percent: Int) : StatusLine
+
+    /** Part [part] (from 0) of [partCount] is being recognised, [percent] of it so far. */
+    data class Making(val part: Int, val partCount: Int, val percent: Int) : StatusLine
     data class Stopped(val percent: Int) : StatusLine
     data object Made : StatusLine
 
@@ -60,10 +62,27 @@ sealed interface StatusLine {
 }
 
 /**
+ * Where a recording's transcript stands besides its [StatusLine]: how many of its [partCount]
+ * parts are [ready] and [failed]; the part listened to when some of its text is on the phone
+ * ([readNow]: it can be read now); and of the part being made, its [title] and how long it will
+ * take ([estimate], none until the pace is measured).
+ */
+data class StatusDetail(
+    val partCount: Int = 0,
+    val ready: Int = 0,
+    val failed: Int = 0,
+    val readNow: Int? = null,
+    val title: String? = null,
+    val estimate: io.github.andrepaim.libretto.transcripts.Estimate? = null,
+    /** The head names the failed part already: the count of failures is said only from two. */
+    val headNamesFailure: Boolean = false,
+)
+
+/**
  * A recording's transcript as the book page, the player and My books show it: [line], what can be
  * done ([actions], in the order shown), whether any of its text is on the phone ([hasText]: the
  * label "Transcript", and the transcript page has something to show), and a progress to draw
- * ([progress], 0 to 1) while it is made or its model downloads.
+ * ([progress], 0 to 1) while it is made (of the part being made) or its model downloads.
  */
 data class TranscriptStatus(
     val line: StatusLine,
@@ -72,6 +91,9 @@ data class TranscriptStatus(
     val progress: Float? = null,
     /** It is asked for: being made or waiting. */
     val requested: Boolean = false,
+    val detail: StatusDetail = StatusDetail(),
+    /** Each part's transcript, in listening order, for the player's list of parts. */
+    val parts: List<PartState> = emptyList(),
 ) {
     /** The labels of a recording that offers [offers]: "Transcript" once some of its text is on the phone. */
     fun labels(offers: Offers) = (if (hasText && !offers.readAlong) offers.copy(transcript = true) else offers).labels
@@ -87,8 +109,21 @@ data class TranscriptStatus(
         fun of(p: TranscriptProgress, download: ModelDownload, chosen: SpeechModel?): TranscriptStatus? {
             if (!p.known) return null
             val text = p.parts.any { it == PartState.Done || percentOf(it) > 0 }
+            val running = p.whole as? WholeState.Running
+            val detail = when (p.whole) {
+                WholeState.None, WholeState.Done -> StatusDetail(partCount = p.partCount)
+                else -> StatusDetail(
+                    partCount = p.partCount,
+                    ready = p.ready,
+                    failed = p.failed,
+                    readNow = p.listening?.takeIf(p::canRead),
+                    title = running?.let { p.titles.getOrNull(it.part) }?.takeIf { it.isNotBlank() },
+                    estimate = p.estimateMs?.takeIf { running != null }?.let(io.github.andrepaim.libretto.transcripts.Estimate::of),
+                    headNamesFailure = p.whole is WholeState.Failed,
+                )
+            }
             fun s(line: StatusLine, vararg actions: TranscriptAction, progress: Float? = null) =
-                TranscriptStatus(line, actions.toList(), text, progress, p.requested)
+                TranscriptStatus(line, actions.toList(), text, progress, p.requested, detail, p.parts)
             return when (val w = p.whole) {
                 WholeState.None -> s(StatusLine.NotMade, TranscriptAction.MAKE)
                 is WholeState.Queued -> when (w.wait) {
@@ -109,7 +144,10 @@ data class TranscriptStatus(
                     Wait.STORAGE -> s(StatusLine.WaitsForRoom, TranscriptAction.TRY_AGAIN, TranscriptAction.CANCEL)
                     Wait.TURN -> s(StatusLine.WaitsForTurn, TranscriptAction.CANCEL)
                 }
-                is WholeState.Running -> s(StatusLine.Making(w.percent), TranscriptAction.CANCEL, progress = w.percent / 100f)
+                is WholeState.Running -> {
+                    val part = percentOf(p.parts.getOrNull(w.part) ?: PartState.None())
+                    s(StatusLine.Making(w.part, p.partCount, part), TranscriptAction.CANCEL, progress = part / 100f)
+                }
                 is WholeState.Partly -> s(StatusLine.Stopped(w.percent), TranscriptAction.GO_ON, TranscriptAction.REMOVE)
                 WholeState.Done -> s(StatusLine.Made, TranscriptAction.REMOVE)
                 is WholeState.Failed -> {
