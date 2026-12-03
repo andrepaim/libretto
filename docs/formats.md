@@ -528,11 +528,22 @@ Compact JSON (no spaces, no indentation), UTF-8 without escapes for non-ASCII ch
 Written by `libretto.core.catalog.CatalogKeeper` (in `core/`) when the phone takes in a published catalog (15), and only read afterwards. It is the phone's own copy, never published and never sent anywhere; a new version of this file is a new app version's concern only, since the phone can always take its catalog in again from the published one.
 
 ```
-files/catalog/current                                   the name of the catalog file in use, and nothing else
-files/catalog/catalog-<date>-<sha12>-<selection>-<ms>.lbcat   the catalog in use
+files/catalog/current                                   which catalog file is in use, and what it holds (below)
+files/catalog/catalog-<date>-<sha12>-<selection>-<store12>-<ms>.lbcat   the catalog in use
 ```
 
-**Taking in.** The published file is read and checked (15, "Validation") into `incoming-<n>.lbcat` beside the one in use; when it is accepted, the file is renamed, opened once to be sure it reads, and `current` is replaced by renaming `current.tmp` over it. That rename is the switch. Anything else in the folder is left over from a take-in that was refused or cut short and is removed by the next one. A catalog is taken in when none is in use, or when it is not older (`catalog_date`) than the one in use and not the same copy; the catalog of the prepared recordings never replaces the catalog of every recording. Whether a catalog is already in use is read from the fields before its `recordings`, so the same bundled catalog is not read again on every launch.
+`current` is UTF-8 text, one item per line: the name of the catalog file in use; `store <sha256>`, the SHA-256 (lower-case hex) of that file; and, for a catalog taken in from JSON, `source <sha256>`, the SHA-256 of the published JSON it was read from (uncompressed). Earlier versions of the app wrote the name alone; such a catalog is read as one whose content is not known.
+
+**Which catalog is kept.** The header does not tell two catalogs apart: a catalog rebuilt from the same copy with another corrections file, builder version, set of prepared editions or rights rule has the same `catalog_date`, `copy_sha256` and `selection`. Its content does. The file below depends only on the catalog it was made from ("Made beforehand"), so its SHA-256 names the content; the published JSON's own SHA-256 does too, since the builder writes the same bytes for the same inputs (15). A catalog (the candidate) is taken in when none is in use, or else when all of these hold (`CatalogChoice.whyNot`):
+
+- it is not the catalog of the prepared recordings while the catalog of every recording is in use;
+- its `catalog_date` is not older than the one in use;
+- it is not shape 2's index of the same copy and selection as a catalog in one file in use (the index has no audio files);
+- its store's SHA-256 is not the one in use's `store`, and its JSON's SHA-256 is not the one in use's `source`. When the one in use's are not known, this holds.
+
+So a corrected catalog of the same copy replaces the one in use; the same catalog is never taken in twice; an older one, or the small one over the full one, never is.
+
+**Taking in.** The published file is read and checked (15, "Validation") into `incoming-<n>.lbcat` beside the one in use; when it is accepted, the file is renamed, opened once to be sure it reads, and `current` is replaced by renaming `current.tmp` over it. That rename is the switch. Anything else in the folder is left over from a take-in that was refused or cut short and is removed by the next one. The rules above that need the header alone are read from the fields before its `recordings`, so an older or smaller catalog is not read further. When they pass and the one in use came from JSON, the rest of the file is hashed in the same pass, without being parsed, and a JSON with the `source` in use stops there: the same bundled or downloaded catalog is not read whole again. Otherwise it is read whole, and a store that comes out with the `store` in use is dropped ("already in use").
 
 **The file** (`.lbcat`, version 1): big-endian whole numbers, UTF-8 text. Recording numbers `0..n-1` are positions in increasing `id`.
 
@@ -564,7 +575,7 @@ The manifest is one JSON object: `kind` `"libretto-catalog-store"`, `store_versi
  "catalog":{"format":1,"kind":"libretto-catalog","catalog_date":"2026-11-30", …, "recordings":21941}}
 ```
 
-**Taking in a store** (`CatalogKeeper.takeInStore`). The manifest is read first; a manifest that is not one, or names another `store_version` than the app reads, is refused without opening the store. A store whose `catalog` is already in use, older, or of a smaller selection is skipped by the rules of taking in above, also without opening it, so a later launch reads only the manifest. Otherwise the store is copied to `incoming-<n>.lbcat`, and kept only if its size and SHA-256 are the manifest's and it opens with the manifest's header; it is then named and switched to as above. A refused or damaged store, or a copy cut short (the app killed half-way leaves only the `incoming-` file, which the next take-in removes), changes nothing: the catalog in use stays, and the next launch tries again. Taking in JSON stays for a catalog downloaded later from a published address.
+**Taking in a store** (`CatalogKeeper.takeInStore`). The manifest is read first; a manifest that is not one, or names another `store_version` than the app reads, is refused without opening the store. A store is skipped by the rules of "Which catalog is kept" above, with the manifest's `catalog` as its header and its `sha256` as its store's SHA-256, also without opening it: a store whose `sha256` is the `store` in use, older, or of a smaller selection, so a later launch of the same build reads only the manifest. A store of the same copy whose `sha256` differs (a corrected catalog) is taken in, once. Otherwise the store is copied to `incoming-<n>.lbcat`, and kept only if its size and SHA-256 are the manifest's and it opens with the manifest's header; it is then named and switched to as above, with `store` its SHA-256 and no `source`. A refused or damaged store, or a copy cut short (the app killed half-way leaves only the `incoming-` file, which the next take-in removes), changes nothing: the catalog in use stays, and the next launch tries again. Taking in JSON stays for a catalog downloaded later from a published address.
 
 A search puts each word of the query in N1's form, takes the recordings with a word that begins with it, keeps those with every word, groups them by `work` and orders the works: first those matched in a title or a name, then those matched only through a description, each by the best `rank` among its matching recordings. The `work` and `rank` numbers are used only while the catalog is in use; nothing stores them.
 

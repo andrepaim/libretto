@@ -186,6 +186,89 @@ class CatalogKeeperTest {
         assertNull(c.recording(9))
     }
 
+    // --- a catalog rebuilt from the same copy, with a correction ---------------------------------
+
+    /** [bytes] rebuilt from the same copy with a correction that joins recording 9 to work 6: the header is the same. */
+    private fun corrected(bytes: ByteArray): ByteArray =
+        String(bytes).replace("\"work\":9,", "\"work\":6,").toByteArray().also { check(!it.contentEquals(bytes)) }
+
+    @Test fun aCorrectedCatalogOfTheSameCopyReplacesTheKeptOne() {
+        val k = keeper()
+        k.takeIn(source(full))
+        val old = files(k).single { it.endsWith(".lbcat") }
+        val r = k.takeIn(source(corrected(full)))
+        assertTrue("$r", r is TakeInResult.Taken)
+        assertEquals(6, k.open()!!.recording(9)!!.work)
+        val now = files(k).filter { it.endsWith(".lbcat") }
+        assertEquals(1, now.size)
+        assertFalse("the old file is gone", old in now)
+    }
+
+    @Test fun theCorrectedCatalogIsNotTakenInAgainAndIsNotParsedToTellSo() {
+        val k = keeper()
+        k.takeIn(source(full))
+        k.takeIn(source(corrected(full)))
+        val before = files(k)
+        var opened = 0
+        val r = k.takeIn { opened++; corrected(full).inputStream() }
+        assertTrue("$r", r is TakeInResult.Unchanged)
+        assertEquals("its bytes are hashed in the one pass that peeks at the header", 1, opened)
+        assertEquals(before, files(k))
+    }
+
+    @Test fun anOlderOrSmallerCorrectedCatalogChangesNothing() {
+        val k = keeper()
+        k.takeIn(source(withDate(full, "2027-01-15")))
+        val before = files(k)
+        assertTrue(k.takeIn(source(corrected(full))) is TakeInResult.Unchanged)
+        val k2 = CatalogKeeper(File(tmp.root, "other"))
+        k2.takeIn(source(full))
+        val smaller = String(prepared).replace("\"rank\":3,", "\"rank\":30,").toByteArray().also { check(!it.contentEquals(prepared)) }
+        assertTrue(k2.takeIn(source(smaller)) is TakeInResult.Unchanged)
+        assertEquals(before, files(k))
+        assertEquals("2027-01-15", k.open()!!.header.catalogDate)
+        assertEquals(Selection.ALL, k2.open()!!.header.selection)
+    }
+
+    @Test fun aDamagedCorrectedCatalogChangesNothing() {
+        val k = keeper()
+        k.takeIn(source(full))
+        val before = files(k)
+        val c = corrected(full)
+        assertTrue(k.takeIn(source(c.copyOf(c.size / 2))) is TakeInResult.Refused)
+        assertEquals(before, files(k))
+        assertEquals(9, k.open()!!.recording(9)!!.work)
+    }
+
+    @Test fun aCatalogKeptByAnEarlierAppIsReplacedOnceByTheSameOrACorrectedOne() {
+        val k = keeper()
+        k.takeIn(source(full))
+        // an earlier app wrote only the file's name in `current`
+        val pointer = File(k.dir, "current")
+        pointer.writeText(pointer.readLines().first())
+        assertNotNull(k.open())
+        assertTrue(k.takeIn(source(corrected(full))) is TakeInResult.Taken)
+        assertEquals(6, k.open()!!.recording(9)!!.work)
+        assertTrue(k.takeIn(source(corrected(full))) is TakeInResult.Unchanged)
+    }
+
+    @Test fun whichCatalogToKeep() {
+        val all = CatalogIdentity(1, CatalogShape.ONE_FILE, "2026-11-30", "a".repeat(64), Selection.ALL)
+        val kept = KeptCatalog(all, store = "1".repeat(64), source = "2".repeat(64))
+        assertNull(CatalogChoice.whyNot(null, all))
+        // the same header says nothing on its own: the content decides
+        assertNull(CatalogChoice.whyNot(kept, all))
+        assertNull(CatalogChoice.whyNot(kept, all, store = "3".repeat(64)))
+        assertNotNull(CatalogChoice.whyNot(kept, all, store = "1".repeat(64)))
+        assertNotNull(CatalogChoice.whyNot(kept, all, source = "2".repeat(64)))
+        assertNotNull(CatalogChoice.whyNot(kept, all.copy(catalogDate = "2026-10-01"), store = "3".repeat(64)))
+        assertNotNull(CatalogChoice.whyNot(kept, all.copy(selection = Selection.PREPARED, catalogDate = "2027-01-01")))
+        // nothing known of the kept one's content: anything not older or smaller is taken
+        assertNull(CatalogChoice.whyNot(KeptCatalog(all, null, null), all, store = "1".repeat(64)))
+        // an index does not replace the one file of the same copy (it has no audio files)
+        assertNotNull(CatalogChoice.whyNot(kept, all.copy(shape = CatalogShape.INDEX), store = "3".repeat(64)))
+    }
+
     @Test fun theHeaderIsPeekedWithoutReadingTheRecordings() {
         val peek = CatalogReader.peek(full.inputStream())!!
         assertEquals(CatalogIdentity(1, CatalogShape.ONE_FILE, "2026-11-30", "882856fae9ad1534d0df27005293d82df79662459457f27a45c206692f1df773", Selection.ALL), peek)

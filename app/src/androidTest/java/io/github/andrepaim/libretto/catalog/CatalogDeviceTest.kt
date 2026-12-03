@@ -84,6 +84,35 @@ class CatalogDeviceTest {
         assertEquals(listOf(2, 3, 4, 5), k.open()!!.search("IVÁN").works.map { it.leadRecordingId })
     }
 
+    /**
+     * A build carrying a store rebuilt from the same copy with a correction (recording 9 joined to
+     * work 6) replaces the store kept from an earlier build: the header is the same, the content
+     * is not. Launched again, the same build copies nothing.
+     */
+    @Test fun aCorrectedStoreOfTheSameCopyReplacesTheKeptOne() {
+        dir.mkdirs()
+        fun made(catalog: ByteArray, name: String): Pair<File, File> {
+            val store = File(dir, "$name.lbcat")
+            val manifest = File(dir, "$name.lbcat.json")
+            assertTrue(BundledStore.make(catalog.inputStream(), store, manifest) is CatalogReadResult.Read)
+            return store to manifest
+        }
+        val (store, manifest) = made(full, "made")
+        val (fixedStore, fixedManifest) = made(String(full).replace("\"work\":9,", "\"work\":6,").toByteArray(), "fixed")
+        val k = CatalogKeeper(File(dir, "kept"))
+        assertTrue(k.takeInStore({ manifest.inputStream() }, { store.inputStream() }) is TakeInResult.Taken)
+        val old = k.dir.list()!!.single { it.endsWith(".lbcat") }
+        val r = k.takeInStore({ fixedManifest.inputStream() }, { fixedStore.inputStream() })
+        assertTrue("$r", r is TakeInResult.Taken)
+        assertEquals(6, k.open()!!.recording(9)!!.work)
+        assertFalse(old in k.dir.list()!!)
+        var opened = 0
+        val again = k.takeInStore({ fixedManifest.inputStream() }, { opened++; fixedStore.inputStream() })
+        assertTrue("$again", again is TakeInResult.Unchanged)
+        assertEquals(0, opened)
+        assertEquals(1, k.dir.list()!!.count { it.endsWith(".lbcat") })
+    }
+
     @Test fun theFirstLaunchTakesInTheSmallCatalogThenTheLargeOne() {
         val bundled = object : BundledCatalogs {
             override fun open(name: String): InputStream? = when (name) {

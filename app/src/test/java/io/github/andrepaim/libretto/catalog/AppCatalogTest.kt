@@ -84,7 +84,7 @@ class AppCatalogTest {
         again.start()
         advanceUntilIdle()
         assertEquals(Selection.ALL, again.catalog.value!!.header.selection)
-        // the large catalog's header is peeked once; it is not read whole again
+        // the large catalog is opened once, to peek at its header and hash it; it is not parsed again
         assertEquals(listOf(BundledCatalogs.ALL), assets.opened)
     }
 
@@ -186,6 +186,82 @@ class AppCatalogTest {
         assertTrue(app.status.value is CatalogStatus.Failed)
     }
 
+    // --- a build carrying a catalog rebuilt from the same copy, with a correction -------------
+
+    /** [bytes] rebuilt from the same copy with a correction that joins recording 9 to work 6: the header is the same. */
+    private fun corrected(bytes: ByteArray): ByteArray =
+        String(bytes).replace("\"work\":9,", "\"work\":6,").toByteArray().also { check(!it.contentEquals(bytes)) }
+
+    private fun lbcats(keeper: CatalogKeeper) = keeper.dir.list()!!.filter { it.endsWith(".lbcat") }
+
+    /** A phone that has launched a build carrying the store of [catalog]: its keeper. */
+    private fun TestScope.launchedWith(catalog: ByteArray): CatalogKeeper {
+        val keeper = keeper()
+        app(Assets(mapOf(BundledCatalogs.PREPARED to prepared) + store(catalog)), keeper).start()
+        advanceUntilIdle()
+        assertEquals(Selection.ALL, keeper.installed()!!.selection)
+        return keeper
+    }
+
+    @Test fun aBuildCarryingACorrectedStoreOfTheSameCopyReplacesTheKeptCatalog() = runTest {
+        val keeper = launchedWith(full)
+        val old = lbcats(keeper).single()
+        val files = mapOf(BundledCatalogs.PREPARED to prepared) + store(corrected(full))
+        val app = app(Assets(files), keeper)
+        app.start()
+        advanceUntilIdle()
+        assertEquals(6, app.catalog.value!!.recording(9)!!.work)
+        assertEquals(CatalogStatus.Ready, app.status.value)
+        assertTrue(reported.last(), reported.last().startsWith("Catalog: the store taken in"))
+        assertEquals(1, lbcats(keeper).size)
+        assertFalse("the old file is gone", old in lbcats(keeper))
+
+        // the same build launched again copies nothing
+        val assets = Assets(files)
+        val again = app(assets, keeper)
+        again.start()
+        advanceUntilIdle()
+        assertEquals(6, again.catalog.value!!.recording(9)!!.work)
+        assertFalse(BundledCatalogs.STORE in assets.opened)
+        assertTrue(reported.last(), reported.last().contains("unchanged (this catalog is already in use)"))
+    }
+
+    @Test fun aBuildCarryingAnOlderCatalogChangesNothing() = runTest {
+        val keeper = launchedWith(newer(full))
+        val before = keeper.dir.list()!!.sorted()
+        val assets = Assets(mapOf(BundledCatalogs.PREPARED to prepared) + store(corrected(full)))
+        val app = app(assets, keeper)
+        app.start()
+        advanceUntilIdle()
+        assertEquals("2027-01-15", app.catalog.value!!.header.catalogDate)
+        assertFalse(BundledCatalogs.STORE in assets.opened)
+        assertEquals(before, keeper.dir.list()!!.sorted())
+    }
+
+    @Test fun aBuildCarryingOnlyACorrectedSmallCatalogChangesNothing() = runTest {
+        val keeper = launchedWith(full)
+        val before = keeper.dir.list()!!.sorted()
+        val small = String(prepared).replace("\"rank\":3,", "\"rank\":30,").toByteArray()
+        val app = app(Assets(mapOf(BundledCatalogs.PREPARED to small, BundledCatalogs.ALL to small)), keeper)
+        app.start()
+        advanceUntilIdle()
+        assertEquals(Selection.ALL, app.catalog.value!!.header.selection)
+        assertEquals(before, keeper.dir.list()!!.sorted())
+    }
+
+    @Test fun aDamagedCorrectedStoreLeavesTheKeptCatalogInUse() = runTest {
+        val keeper = launchedWith(full)
+        val before = keeper.dir.list()!!.sorted()
+        val made = store(corrected(full))
+        val cut = made.getValue(BundledCatalogs.STORE).let { it.copyOf(it.size - 1) }
+        val app = app(Assets(mapOf(BundledCatalogs.PREPARED to prepared) + made + (BundledCatalogs.STORE to cut)), keeper)
+        app.start()
+        advanceUntilIdle()
+        assertEquals(9, app.catalog.value!!.recording(9)!!.work)
+        assertTrue(app.status.value is CatalogStatus.Failed)
+        assertEquals(before, keeper.dir.list()!!.sorted())
+    }
+
     // --- refreshing from an address ------------------------------------------------------------
 
     private fun refresher(keeper: CatalogKeeper) = CatalogRefresher(OkHttpClient(), keeper, File(tmp.root, "downloads"))
@@ -202,6 +278,20 @@ class AppCatalogTest {
         assertTrue("$result", result is RefreshResult.Switched)
         assertEquals("2027-01-15", app.catalog.value!!.header.catalogDate)
         assertFalse(File(tmp.root, "downloads").listFiles().orEmpty().any())
+    }
+
+    @Test fun aRefreshTakesInACorrectedCatalogOfTheSameCopyAndNotTheSameOneTwice() = runTest {
+        val keeper = launchedWith(full)
+        val r = refresher(keeper)
+        val url = server.url("/catalog.json.gz").toString()
+        val zipped = ByteArrayOutputStream().also { GZIPOutputStream(it).use { z -> z.write(corrected(full)) } }.toByteArray()
+        server.enqueue(MockResponse().setBody(body(zipped)))
+        assertTrue(r.refresh(url) is RefreshResult.Switched)
+        assertEquals(6, keeper.open()!!.recording(9)!!.work)
+        val after = keeper.dir.list()!!.sorted()
+        server.enqueue(MockResponse().setBody(body(corrected(full))))
+        assertTrue(r.refresh(url) is RefreshResult.Unchanged)
+        assertEquals(after, keeper.dir.list()!!.sorted())
     }
 
     @Test fun aGzippedCatalogIsTakenInToo() = runTest {
@@ -236,6 +326,10 @@ class AppCatalogTest {
         assertTrue(app.refresh(r, url) is RefreshResult.Failed)
         server.enqueue(MockResponse().setBody(body(full)))
         assertTrue(app.refresh(r, url) is RefreshResult.Unchanged)
+        // a corrected catalog of the same copy, cut short
+        val fixed = corrected(full)
+        server.enqueue(MockResponse().setBody(body(fixed.copyOf(fixed.size - 40))))
+        assertTrue(app.refresh(r, url) is RefreshResult.Refused)
 
         assertTrue(app.catalog.value === before)
         assertEquals("2026-11-30", keeper.installed()!!.catalogDate)
