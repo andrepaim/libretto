@@ -75,42 +75,9 @@ fun TranscriptUi.statusOf(id: String): TranscriptStatus? {
     return flow.collectAsStateWithLifecycle(null).value
 }
 
-/** The words of part [part] (from 0): "Part 3". */
+/** The status line's words ([StatusWords.head]). */
 @Composable
-fun partName(part: Int): String = stringResource(R.string.part_n, part + 1)
-
-/** The status line's words. */
-@Composable
-fun statusWords(line: StatusLine): String = when (line) {
-    StatusLine.NotMade -> stringResource(R.string.transcript_none)
-    StatusLine.ModelNotChosen -> stringResource(R.string.transcript_model_not_chosen)
-    is StatusLine.ModelDownloading -> stringResource(R.string.transcript_model_downloading, Format.megabytes(line.bytes), Format.megabytes(line.total))
-    is StatusLine.ModelWaits -> stringResource(if (line.forWifi) R.string.transcript_model_waits_wifi else R.string.transcript_model_waits_network)
-    is StatusLine.ModelFailed -> stringResource(R.string.transcript_model_failed, modelFailure(line.kind))
-    StatusLine.WaitsForModel -> stringResource(R.string.transcript_waits_model)
-    StatusLine.WaitsForAudio -> stringResource(R.string.transcript_waits_audio)
-    StatusLine.WaitsForRoom -> stringResource(R.string.transcript_waits_room)
-    StatusLine.WaitsForTurn -> stringResource(R.string.transcript_waits_turn)
-    is StatusLine.Making -> stringResource(R.string.transcript_making, line.percent)
-    is StatusLine.Stopped -> stringResource(R.string.transcript_stopped, line.percent)
-    StatusLine.Made -> stringResource(R.string.transcript_made)
-    is StatusLine.Failed -> stringResource(
-        if (line.reason == FailReason.DAMAGED_AUDIO) R.string.transcript_failed_audio else R.string.transcript_failed_recogniser,
-        partName(line.part),
-    )
-}
-
-@Composable
-private fun modelFailure(kind: SpeechModelFailure.Kind): String = stringResource(
-    when (kind) {
-        SpeechModelFailure.Kind.NETWORK -> R.string.model_failed_network
-        SpeechModelFailure.Kind.BUSY -> R.string.model_failed_busy
-        SpeechModelFailure.Kind.UNAVAILABLE -> R.string.model_failed_unavailable
-        SpeechModelFailure.Kind.NO_SPACE -> R.string.model_failed_no_space
-        SpeechModelFailure.Kind.STORAGE -> R.string.model_failed_storage
-        SpeechModelFailure.Kind.NOT_THE_MODEL -> R.string.model_failed_not_the_model
-    },
-)
+fun statusWords(line: StatusLine): String = StatusWords.head(line, rememberWords())
 
 @Composable
 fun actionWords(action: TranscriptAction): String = stringResource(
@@ -127,7 +94,9 @@ fun actionWords(action: TranscriptAction): String = stringResource(
 
 /**
  * A recording's transcript line: the wave, the words, a progress while it is made or its model
- * downloads, and (with [actions]) what can be done, Stop and Remove asking first.
+ * downloads, and (with [actions]) what can be done, Stop and Remove asking first. Under the
+ * words, where things stand: with [detailed], the title of the part being made and how long it
+ * will take; always, what can be read now and how many parts are ready.
  */
 @Composable
 fun TranscriptLine(
@@ -137,6 +106,8 @@ fun TranscriptLine(
     actions: Boolean = true,
     /** Actions the screen shows in its own way (the player's Make transcript button). */
     leaveOut: Set<TranscriptAction> = emptySet(),
+    /** The part being made's title and estimate (the book page, the player); a list of books leaves them out. */
+    detailed: Boolean = true,
 ) {
     val c = Libretto.colors
     val color = when (status.line) {
@@ -151,7 +122,17 @@ fun TranscriptLine(
     Column(modifier.testTag("transcript-line")) {
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SpriteIcon(if (status.line == StatusLine.Made) R.drawable.ic_check else R.drawable.ic_wave, null, size = 16.dp, tint = color)
-            Text(statusWords(status.line), style = MaterialTheme.typography.bodySmall, color = color, modifier = Modifier.testTag("transcript-status"))
+            Text(statusWords(status.line), style = MaterialTheme.typography.bodySmall, color = color, modifier = Modifier.weight(1f, fill = false).testTag("transcript-status"))
+        }
+        val words = rememberWords()
+        if (detailed) StatusWords.partLine(status.detail, words)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(start = 22.dp, top = 2.dp).testTag("transcript-part-line"))
+        }
+        StatusWords.countLine(status.detail, words)?.let {
+            Text(
+                it, style = MaterialTheme.typography.bodySmall, color = if (status.detail.readNow != null) c.text else c.muted,
+                modifier = Modifier.padding(start = 22.dp, top = 2.dp).testTag("transcript-count-line"),
+            )
         }
         status.progress?.let { ProgressLine(it, Modifier.padding(top = 6.dp)) }
         val shown = if (actions) status.actions.filter { it !in leaveOut } else emptyList()

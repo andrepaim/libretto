@@ -100,6 +100,11 @@ class TranscriptProgressTest {
         assertEquals(1, p.failed)
         assertEquals(4, p.partCount)
         assertEquals(1, p.listening)
+        // What can be read is what has text kept, not how far the recogniser has heard.
+        assertEquals(listOf(true, true, false, false), p.readable)
+        val heardOnly = of(emptyList(), queued = q, running = 1 to 4_000L)
+        assertEquals(PartState.Running(40), heardOnly.parts[1])
+        assertEquals(false, heardOnly.canRead(1))
         // Not being listened to: no part is.
         assertEquals(null, of(emptyList()).listening)
     }

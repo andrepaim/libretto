@@ -98,6 +98,10 @@ class TranscriptViewModelTest {
         assertEquals(PartGap.OtherAudio, gap(PartState.None(otherAudio = true)))
         assertEquals(PartGap.WaitsForAudio, gap(PartState.Queued(Wait.DOWNLOAD, 0)))
         assertEquals(PartGap.Waits(10), gap(PartState.Queued(Wait.TURN, 10)))
+        assertEquals(PartGap.Waits(0, Wait.MODEL), gap(PartState.Queued(Wait.MODEL, 0)))
+        // The part being made, with the estimate once the pace is measured.
+        val measured = TranscriptViewModel.items(listOf(null), null, TranscriptProgress("2", listOf(PartState.Running(40)), known = true, estimateMs = 6 * 60_000))
+        assertEquals(PartGap.Making(40, io.github.andrepaim.libretto.transcripts.Estimate.Minutes(6)), measured.filterIsInstance<TranscriptItem.Gap>().single().gap)
         assertEquals(PartGap.Stopped(30), gap(PartState.Partly(30)))
         assertEquals(PartGap.Failed, gap(PartState.Failed(libretto.core.transcript.PartFailure(libretto.core.transcript.FailReason.RECOGNISER, "x"), 0)))
         assertTrue(TranscriptViewModel.items(listOf(null), null, TranscriptProgress("2", listOf(PartState.Done), known = true)).none { it is TranscriptItem.Gap })

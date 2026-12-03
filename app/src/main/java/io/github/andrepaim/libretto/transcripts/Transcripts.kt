@@ -115,7 +115,19 @@ data class TranscriptProgress(
     val listening: Int? = null,
     /** The work left on the part being recognised, at the pace measured in this run; null until there is a measurement. */
     val estimateMs: Long? = null,
+    /** Per part, whether some of its text is on the phone (its windows kept), so it can be read now; empty when not known. */
+    val readable: List<Boolean> = emptyList(),
 ) {
+    /** Some of part [part]'s text is on the phone: from [readable], or, when that is not known, from how far it is made. */
+    fun canRead(part: Int): Boolean = readable.getOrNull(part) ?: when (val s = parts.getOrNull(part)) {
+        null, is PartState.None -> false
+        PartState.Done -> true
+        is PartState.Queued -> s.percent > 0
+        is PartState.Running -> s.percent > 0
+        is PartState.Partly -> s.percent > 0
+        is PartState.Failed -> s.percent > 0
+    }
+
     /** Its parts wholly transcribed. */
     val ready: Int get() = parts.count { it == PartState.Done }
 
@@ -193,6 +205,7 @@ data class TranscriptProgress(
                 titles = parts.map { it.title },
                 listening = listening?.takeIf { it in parts.indices },
                 estimateMs = leftMs?.let(pace::workFor),
+                readable = parts.indices.map { i -> transcript?.part(i)?.let { it.complete || it.phrases.isNotEmpty() } == true },
             )
         }
 
