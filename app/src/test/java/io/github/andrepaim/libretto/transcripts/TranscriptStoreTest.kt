@@ -87,7 +87,7 @@ class TranscriptStoreTest {
         val dir = File(root, "90001")
         dir.setWritable(false)
         try {
-            assumeFalse("the tests run as a user who can write anywhere", File(dir, "probe").createNewFile())
+            assumeFalse("the tests run as a user who can write anywhere", runCatching { File(dir, "probe").createNewFile() }.getOrDefault(false))
             var threw = false
             try {
                 s.write(first.withWindow(listOf(Phrase(1_000, 1_900, "Two.")), 2_000))

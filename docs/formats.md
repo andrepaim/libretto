@@ -579,6 +579,53 @@ The manifest is one JSON object: `kind` `"libretto-catalog-store"`, `store_versi
 
 A search puts each word of the query in N1's form, takes the recordings with a word that begins with it, keeps those with every word, groups them by `work` and orders the works: first those matched in a title or a name, then those matched only through a description, each by the best `rank` among its matching recordings. The `work` and `rank` numbers are used only while the catalog is in use; nothing stores them.
 
+## 17. Transcripts on the phone: `files/transcripts/`
+
+Not under `data/`: transcripts the phone makes from a recording's downloaded audio (proposal, section 11, "Transcripts on the phone, brought forward"), kept in the app's private storage and sent nowhere. Written by the app's `TranscriptStore` and `TranscriptQueue` (package `transcripts`) in the forms of core's `TranscriptJson` and `TranscriptQueueJson` (package `libretto.core.transcript`). Compact JSON, UTF-8, without the top-level `format`: as in (14), the version is the value of the first key. Read back all or nothing: a file that is damaged, of another version or of another kind is refused with a reason, never half read.
+
+```
+files/transcripts/<librivox id>/part-<NNN>.json   one part's transcript; NNN its index from 0, at least three digits
+files/transcripts/queue.json                       the recordings whose transcript is being made, and their failed parts
+```
+
+**A part's transcript**: one file per audio file of the recording, since each is downloaded and recognised on its own. Version 1:
+
+```json
+{"libretto_transcript":1,"recording":"11117","part":2,"name":"crocodile_03_dostoyevsky_64kb.mp3",
+ "audio":{"size":7340032,"sha1":"…"},"duration_ms":1834000,"model":{"name":"base","sha256":"…"},
+ "language":"en","detected":null,"through_ms":60000,"complete":false,
+ "phrases":[[0,4210,"Chapter three."],[4600,9850,"…"]]}
+```
+
+| Field | Meaning |
+|---|---|
+| `libretto_transcript` | The version, 1. A reader refuses any other value |
+| `recording` | LibriVox's id of the recording, a non-empty string |
+| `part` | The part, counted from 0 in listening order, as in the shelf's list of parts; the same as the file's `NNN` |
+| `name` | The audio file's name, as the catalog gives it. Kept to recognise the part; not checked |
+| `audio` | The bytes the transcript was made from: `size` in bytes and `sha1` (40 lower-case hex digits), each null when not known. A file downloaded to the phone always has both: they are what the download recorded |
+| `duration_ms` | The audio's length as the recogniser decoded it, or null when it has not said |
+| `model` | The speech model: `name` (`tiny`, `base`) and the `sha256` of its file, or null |
+| `language` | The language the recogniser was asked for, a code of two or three lower-case letters (below), or null: it was asked to detect the language |
+| `detected` | The language the recogniser said it heard, or null |
+| `through_ms` | How far recognition has got: the audio before it has been heard. A checkpoint: recognition of a part resumed goes on from here |
+| `complete` | Recognition reached the end of the audio |
+| `phrases` | What was heard, in order: `[start_ms, end_ms, text]`, times in whole milliseconds from the start of this part's file |
+
+A reader refuses a file where: `part`, `through_ms` or a time is not a whole number of at least 0; `duration_ms` is not null or such a number; `through_ms` is after `duration_ms`; `complete` is true and `duration_ms` is known but `through_ms` is not equal to it; a phrase is not a list of two whole numbers and a string; a phrase ends before it starts, starts before the phrase before it ends (no overlap at all; a phrase may start exactly where the one before ends, and may have no length), or ends after `through_ms`; a phrase's text is empty or has spaces at either end; a checksum is not of its length in lower-case hex; a language is not two or three lower-case letters. The constructor of core's `PartTranscript` refuses the same, so no such value exists in memory either.
+
+**From the recogniser to the file.** The recogniser delivers a part window by window (`PartTranscript.withWindow`), and may be loose at a window's edges; the file never is. Text is trimmed and a phrase with none is dropped. A phrase wholly inside audio already covered by an earlier phrase (a window that started early and heard it again) is dropped; one that only begins there is made to start where the earlier one ends. A phrase that ends before it starts is given no length. Nothing passes the window's end or the audio's end: a phrase that starts at or after it is dropped (the next window hears it), one that runs past it is cut there. `through_ms` never goes back. The file is written again after every window (atomically, as in (14): a temporary file, synced, renamed over the old one), so a killed app loses at most the window under way.
+
+**Which audio.** A transcript is used only against its own audio. Two files are the same when both SHA-1s are known and equal; different when a SHA-1 or a size known on both sides differs; otherwise it cannot be told. A transcript is not used for a part whose audio now (the file on the phone, or for a part only streamed, what the catalog says of it) is known to be different; it is used when it cannot be told, since the file was downloaded from the address that is streamed. A recording with no checksums in the catalog that is streamed after its audio was deleted therefore keeps its transcript. When a part's file on the phone is replaced by different bytes, its transcript is made again from the start if the recording is still queued.
+
+**Resuming.** A part half made goes on from `through_ms` when the audio, the model and the language are the ones it was begun with. Otherwise it starts again from 0, and its file is replaced by an empty one as recognition starts: one file never mixes two models, two languages or two files' audio.
+
+**The language** is the catalog's (15) for the recording, mapped by core's `TranscriptLanguage` to whisper.cpp's codes (`en`, `pt`, `jw` for Javanese, `haw` for Hawaiian). Every language name of the catalog copy of 30 November 2026 is mapped; Ancient Greek is recognised as Greek (`el`), Middle English as English, Cantonese as Chinese (`zh`, since the Tiny and Base models have no `yue`). A recording that is Multilingual, or in a language the models do not know (Esperanto, Church Slavonic, Old English, Dholuo, Cebuano, Irish), is recognised with detection (`language` null).
+
+**The queue**: `{ "libretto_transcript_queue": 1, "recordings": [...] }`, the recordings in the order the person asked for them, each `{ "id", "focus", "failed": [{ "part", "reason", "message" }] }`. `focus` is the part recognised first: the part being listened to when the queue last heard of it, or the part of the stored place, or 0. `failed` lists the parts whose recognition failed, in part order, not tried again until the person asks; `reason` is `"damaged_audio"` (the file cannot be decoded) or `"recogniser"` (the recogniser failed), `message` the words for it. A recording stays in the queue until the person cancels it or removes its transcript, also once every part is made: a part downloaded later, or downloaded again with different bytes, is then recognised by itself. A recording listed twice, a failure listed twice for one part, or an unknown reason is refused, and a refused queue is moved aside to `queue.json.refused` and the queue starts empty. No model, and no room for a transcript, are not failures of a part: the whole queue waits, and nothing of it is written.
+
+**Kept and removed.** Deleting a recording's audio, or taking it off the shelf, leaves its transcripts (as its place is left, so that putting it back keeps them); only "Remove transcript" deletes the recording's folder. A part file that cannot be used is moved aside to `<name>.refused` and the part has no transcript.
+
 ## Commands
 
 Each tool is one module, run from `tools/` with the project's virtual environment.
