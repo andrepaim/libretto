@@ -12,6 +12,8 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import com.nimbusds.jwt.*
 import java.util.Date
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.AEADBadTagException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,9 +31,14 @@ import org.junit.Test
 
 class ChatGptAccountTest {
     /** Behaves like a vault whose Keystore key was invalidated: the old blob cannot be opened, a new write succeeds. */
-    private class Store(@Volatile var value: String?, @Volatile var unreadable: Boolean = false) : CredentialStore {
+    /** [gate], when given, holds a read back until the test opens it: what is seen before then does not depend on which thread is quicker. */
+    private class Store(@Volatile var value: String?, @Volatile var unreadable: Boolean = false, private val gate: CountDownLatch? = null) : CredentialStore {
         val readers = CopyOnWriteArrayList<Thread>()
-        override fun read(): String? { readers += Thread.currentThread(); return if (unreadable) throw AEADBadTagException("invalidated key") else value }
+        override fun read(): String? {
+            readers += Thread.currentThread()
+            gate?.let { check(it.await(10, TimeUnit.SECONDS)) { "the test never let the read go on" } }
+            return if (unreadable) throw AEADBadTagException("invalidated key") else value
+        }
         override fun write(value: String?) { this.value = value; unreadable = false }
     }
 
@@ -131,9 +138,12 @@ class ChatGptAccountTest {
     }
 
     @Test fun `the stored connection is read off the calling thread, and starts as checking`() = runBlocking {
-        val vault = Store("""{"access_token":"a"}""")
+        val reading = CountDownLatch(1)
+        val vault = Store("""{"access_token":"a"}""", gate = reading)
         val account = account(vault)
+        // The read is held back, so this is the state before the stored connection is known.
         assertEquals(AccountState.Checking, account.state.value)
+        reading.countDown()
         assertEquals(AccountState.SignedIn(), account.settle())
         assertFalse(vault.readers.contains(Thread.currentThread()))
         assertEquals(AccountState.SignedOut(), account(Store(null)).settle())
