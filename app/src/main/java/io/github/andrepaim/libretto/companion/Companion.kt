@@ -74,10 +74,17 @@ interface ReadingCompanion {
      * [whoIs] for a recording followed from its transcript (docs/formats.md section 17): the
      * name was pressed in phrase [phrase] (its index, from 0) of part [part] (from 0).
      * [Answer.PastYourPlace] when the phrase ends after what was heard: nothing is sent.
+     * [Answer.NotInBookYet] when the transcript up to the limit never names it, or the phrase's
+     * part has no transcript. On a recording followed from its text, [Answer.Failed].
      */
     fun whoIsInPhrase(name: String, part: Int, phrase: Int): Flow<Answer> = flowOf(Answer.Failed(Problem.Failed))
 
-    /** [explain] for a recording followed from its transcript: phrase [phrase] of part [part], both from 0. */
+    /**
+     * [explain] for a recording followed from its transcript: phrase [phrase] of part [part], both
+     * from 0, explained in [language]. [Answer.PastYourPlace] when the phrase ends after what was
+     * heard, [Answer.NotInBookYet] when its part has no transcript: nothing is sent. A phrase that
+     * is only a notice or a tag is explained by the nearest phrase of the book in its part.
+     */
     fun explainPhrase(part: Int, phrase: Int, language: String): Flow<Answer> = flowOf(Answer.Failed(Problem.Failed))
 
     /**
@@ -99,6 +106,13 @@ data class CompanionState(
     /** The book's title, for the answer pages' top bar. */
     val bookTitle: String? = null,
 ) {
+    /**
+     * For a recording followed from its transcript, the parts up to the limit the transcript does
+     * not have (all or some of): the sheets name them ("Part 2 has no transcript yet"), and an
+     * answer made without them says so ([Answer.Done.missing]). Empty otherwise.
+     */
+    val missingParts: List<MissingPart> get() = (limit as? Limit.Heard)?.missing.orEmpty()
+
     val availability: Availability
         get() = when {
             limit == null -> Availability.NO_PLACE
@@ -130,24 +144,47 @@ sealed interface Limit {
     /** "Up to your place: Chapter II, ‘Curiouser and curiouser!’": the text place. */
     data class TextPlace(val sentence: Int, val chapter: String?, val opening: String) : Limit
 
-    /** "Up to what you have heard: Part 2, 4:10, from the transcript": [part] counted from 1. */
-    data class Heard(val part: Int, val ms: Long) : Limit
+    /**
+     * "Up to what you have heard: Part 2, 4:10, from the transcript": [part] counted from 1, and
+     * [ms] into it, the place heard. [title]: that part's title (LibriVox's section title), when
+     * known. [opening]: the opening words of the last phrase heard that the companion uses, as
+     * [TextPlace.opening] is of the sentence. [missing]: the parts up to the place the transcript
+     * does not have, all or some of ([CompanionState.missingParts]).
+     */
+    data class Heard(
+        val part: Int,
+        val ms: Long,
+        val title: String? = null,
+        val opening: String? = null,
+        val missing: List<MissingPart> = emptyList(),
+    ) : Limit
+}
+
+/**
+ * A part up to the limit that the transcript does not have, all or some of: [index] counted from
+ * 0 ([number], from 1, as the screens say it), its [title] when known, and [transcribedToMs], how
+ * far into it the transcript goes (null: none of it, or only a transcript of audio the part no
+ * longer has).
+ */
+data class MissingPart(val index: Int, val title: String?, val transcribedToMs: Long?) {
+    val number: Int get() = index + 1
 }
 
 enum class NoPlace {
     /** The recording has no linked text and no transcript (P36). */
     NO_TEXT,
 
-    /** The book has a text, and the person has no place in it yet. */
+    /** The book has a text or a transcript, and the person has no place in it yet. */
     NOT_STARTED,
 
     /** The place is in another edition of the text, or names a sentence this text does not include. */
     NOT_IN_THIS_TEXT,
 
     /**
-     * P36 makes the transcript up to what was heard the limit, and this build cannot cut a
-     * transcript yet (core's `OffReason.TRANSCRIPT_NOT_SUPPORTED`). Cannot arise in a build whose
-     * one book has a timing map.
+     * P36 makes the transcript up to what was heard the limit, and nothing of it is heard yet: no
+     * part up to the place has a transcript, or no phrase of them ended before the place (core's
+     * `OffReason.NO_TRANSCRIPT_YET`). "The transcript has not reached your place yet." The name is
+     * kept from alpha 2, when a transcript could not be used at all.
      */
     TRANSCRIPT_NOT_SUPPORTED,
 }
@@ -192,8 +229,13 @@ sealed interface Answer {
     /** [text]: everything that has arrived so far. */
     data class Arriving(val text: String) : Answer
 
-    /** [ref]: what a report of this answer names. */
-    data class Done(val text: String, val ref: AnswerRef) : Answer
+    /**
+     * [ref]: what a report of this answer names. [missing]: for a recording followed from its
+     * transcript, the parts up to the limit the answer was made without (all or some of them);
+     * the screen says so beside the answer, so that a recap is never shown as complete when it
+     * is not. Empty when nothing was missing.
+     */
+    data class Done(val text: String, val ref: AnswerRef, val missing: List<MissingPart> = emptyList()) : Answer
 
     data class Failed(val problem: Problem) : Answer
 

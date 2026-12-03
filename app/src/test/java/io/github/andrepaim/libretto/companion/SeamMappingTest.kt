@@ -16,7 +16,7 @@ class SeamMappingTest {
         assertEquals(NoPlace.NO_TEXT, SeamMapping.noPlaceOf(OffReason.NO_TEXT, hasText = false))
         assertEquals(NoPlace.NOT_IN_THIS_TEXT, SeamMapping.noPlaceOf(OffReason.OTHER_EDITION, hasText = true))
         assertEquals(NoPlace.NOT_IN_THIS_TEXT, SeamMapping.noPlaceOf(OffReason.PLACE_NOT_IN_TEXT, hasText = true))
-        assertEquals(NoPlace.TRANSCRIPT_NOT_SUPPORTED, SeamMapping.noPlaceOf(OffReason.TRANSCRIPT_NOT_SUPPORTED, hasText = true))
+        assertEquals(NoPlace.TRANSCRIPT_NOT_SUPPORTED, SeamMapping.noPlaceOf(OffReason.NO_TRANSCRIPT_YET, hasText = true))
     }
 
     @Test fun theAccountsStatesReachTheSeam() {

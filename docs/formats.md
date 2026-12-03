@@ -416,23 +416,31 @@ testrun/<run>/report.md                        the written result
 
 Not under `data/`: the app keeps these files in its own storage, one of each per recording (since alpha 3), written by core's `RecapsJson` and `ConversationJson` (package `libretto.core.companion`) and read back all or nothing (a file that is damaged, of another version or of the other kind is refused with a reason, never half read). Compact JSON, UTF-8, without the top-level `format` of the files above: the version is the value of the first key. In both, `edition` is `{ "text_sha256", "importer" }`, the edition version as position-rules.md names it, and sentence numbers are the edition's sentence identifiers (1).
 
-**Recaps**: `{ "libretto_recaps": 1, "recaps": [...] }`, in a fixed order (edition, kind, `from`, `to`), so the same recaps always give the same text.
+Version 2 (December 2026) adds entries made from a recording's transcript (17), for a recording followed from one: such an entry has `transcript` where an edition's has `edition`, never both, and names phrases where an edition's names sentences. A phrase is `{ "part", "phrase" }`: the part counted from 0, and the phrase's index in that part's transcript, from 0. The app writes version 2 and reads versions 1 and 2; a file of version 1 holds only entries of an edition, and an entry with `transcript` in it is damaged.
+
+**Recaps**: `{ "libretto_recaps": 2, "recaps": [...] }`, in a fixed order (edition, transcript, kind, `from`, `to`), so the same recaps always give the same text.
 
 | Field | Meaning |
 |---|---|
 | `edition` | The edition version the recap was made from. A recap is used only for the same version |
-| `kind` | `"part"`: a recap of one piece of the text (a chapter, or part of a chapter too long for one request), made from that text alone. `"story"`: a recap of the story from the first sentence of the text to `to`, folded from earlier recaps |
-| `from`, `to` | The first and last sentence the recap covers, `from` ≤ `to`. `to` is the place the recap stops at: it is used only where the companion's limit is at or after `to` |
+| `transcript` | Instead of `edition`: `{ "recording", "sha256" }`, the recording's LibriVox id and the SHA-256 of what the recap was made from (below). A recap is used only where the transcript now gives the same checksum for the same phrases |
+| `kind` | `"part"`: a recap of one piece of the text (a chapter, or part of a chapter too long for one request), made from that text alone; for a transcript, a piece of one part, never across parts. `"story"`: a recap of the story from the first sentence of the text (for a transcript, the first phrase sent) to `to`, folded from earlier recaps |
+| `from`, `to` | The first and last sentence (or phrase) the recap covers, `from` ≤ `to`. `to` is the place the recap stops at: it is used only where the companion's limit is at or after `to` |
 | `text` | The model's recap |
 
-**Conversation**: `{ "libretto_conversation": 1, "turns": [...] }`, the turns of "Ask about the book" in the order they were made.
+**What a transcript recap was made from.** `sha256` is the SHA-256, in lower-case hex, of the UTF-8 text `libretto transcript recap 1\nrecording <id>\n` followed, for each phrase the recap covers, in order: when the part changes, `part <part> audio <sha1> <size> model <name> <sha256>\n` (the part's `audio` and `model` as in 17, `-` for what is null), then `<phrase index>\t<the phrase as sent>\n` (backslash, newline and tab written `\\`, `\n`, `\t`). So a recap is refused when the part's transcript was made again from other audio, with another model, or with other words, or, for a story, when a part before its end has gained phrases or a missing part has arrived; and it is used again when its own phrases are unchanged, however the rest of the transcript has grown. "The phrase as sent" is the phrase without what is not the book (below), so a change to those rules makes recaps again.
+
+**Conversation**: `{ "libretto_conversation": 2, "turns": [...] }`, the turns of "Ask about the book" in the order they were made.
 
 | Field | Meaning |
 |---|---|
 | `edition` | The edition version the turn was made in |
-| `limit` | The sentence at the place when the turn was made, the companion's limit then. A turn is added to a later request only when that request's limit is at or after it |
+| `transcript` | Instead of `edition`: `{ "recording", "part", "ms", "audio_sha1" }`, where what was sent with the turn ended: the end of the last phrase sent, `ms` into part `part`, whose audio had SHA-1 `audio_sha1` (null when not known). Such a turn is added to a later request only when that request's transcript ends in a later part, or in the same part and the same audio at or after `ms` |
+| `limit` | The sentence at the place when the turn was made, the companion's limit then. A turn is added to a later request only when that request's limit is at or after it. For a transcript, the last phrase sent (a phrase, as above); the rule is then the one of `transcript` |
 | `question`, `answer` | What the person asked, and the whole answer |
 | `at` | When the answer was complete, in milliseconds since 1970 |
+
+**What is sent of a transcript.** The companion sends every phrase that ended at or before the place heard (a phrase still being spoken is not sent), part by part, less what is plainly not the book (core's `TranscriptCleaning`): the recogniser's tags for what is not speech (anything in square brackets, such as `[BLANK_AUDIO]` and `[MUSIC]`; a bracket or a pair of stars whose words name a sound, such as `(music playing)` and `*sighs*`, or are all capitals; music signs), LibriVox's notice read aloud (a sentence naming LibriVox, also misheard as "Libri Vox", or saying "public domain", "to volunteer" or "please visit", or beginning "Recording by" or "Recorded by"; in the first 90 seconds of a part, also one beginning "Read by", "Reading by" or "For more information"), a sentence said again at once inside a phrase, and a phrase whose words are those of the phrase kept just before it. A phrase with nothing left is not sent. The chapter's title read before the notice, and "End of chapter …", stay. Every rule looks back only, so a part that grows keeps the phrases it sent.
 
 The app keeps both in its private storage under `companion/<librivox id>/` as `recaps.json` and `conversation.json` (alpha 2 kept one pair in `companion/`; alpha 3 moves it under the recording's id at its first start), read off the main thread when the companion is first opened and written atomically (a temporary file, synced, then renamed over the old one). A file that cannot be read is treated as empty and moved aside to `<name>.refused`. Recaps are found again only by a companion with the same budget (core's `Budget`), since they are matched by the sentences their pieces cover.
 
@@ -442,12 +450,13 @@ The app keeps both in its private storage under `companion/<librivox id>/` as `r
 |---|---|
 | `libretto_report` | The version of this line's form, 1 |
 | `at` | When the report was made, in milliseconds since 1970 |
-| `answer_ref` | The app's name for the answer reported: `turn-<at>-<limit>` for an answer of "Ask about the book" (the turn's `at` and `limit`), otherwise `answer-<time>-<n>` |
+| `answer_ref` | The app's name for the answer reported: `turn-<at>-<limit>` for an answer of "Ask about the book" (the turn's `at` and `limit`; for a transcript the limit is a number the app makes of the phrase, part × 262,144 + index), otherwise `answer-<time>-<n>` |
 | `feature` | `story_so_far`, `ask`, `who_is` or `explain` |
 | `reason` | `gives_away_later`, `wrong`, `offensive` or `other` |
 | `note` | What the person wrote, possibly empty |
 | `edition`, `limit` | The edition version and the sentence at the place the answer stopped at; absent when the answer is no longer known |
-| `asked` | The question, the name, or `sentence <id>, in <language>` for "Explain this passage"; `null` for "The story so far" |
+| `heard`, `limit` | Instead of `edition` and `limit`, for an answer made from a transcript: `heard` is `{ "recording", "part", "ms" }`, the place heard the answer stopped at, and `limit` the last phrase sent (a phrase, as above) |
+| `asked` | The question, the name, `sentence <id>, in <language>` for "Explain this passage", or for a transcript `phrase <index> of part <part>, in <language>` (both from 0); `null` for "The story so far" |
 | `answer` | The whole answer reported |
 
 ## 15. Published catalog: `published/<date>/`

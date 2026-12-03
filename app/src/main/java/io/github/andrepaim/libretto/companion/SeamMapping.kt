@@ -6,14 +6,22 @@ import libretto.core.Position
 import libretto.core.companion.BookSoFar
 import libretto.core.companion.CompanionLimits
 import libretto.core.companion.OffReason
+import libretto.core.transcript.Coverage
+import libretto.core.transcript.RecordingTranscript
 import java.util.Locale
 import io.github.andrepaim.libretto.ai.AccountState as AiAccount
 import libretto.core.companion.Availability as CoreAvailability
+import libretto.core.companion.MissingPart as CoreMissingPart
 
 /** Where the companion stops now, as the real companion works it out: the book cut there, or why there is none. */
 internal sealed interface Place {
-    data class On(val book: BookSoFar) : Place {
-        val limit: Limit get() = Limit.TextPlace(book.limit, book.label.chapter, book.label.opening)
+    /** [placeTitle]: for a transcript, the title of the part the place heard is in. */
+    data class On(val book: BookSoFar, val placeTitle: String? = null) : Place {
+        val limit: Limit
+            get() {
+                val heard = book.heard ?: return Limit.TextPlace(book.limit, book.label.chapter, book.label.opening)
+                return Limit.Heard(heard.part + 1, heard.ms, placeTitle, book.label.opening, SeamMapping.missingOf(book))
+            }
     }
 
     data class Off(val why: NoPlace) : Place
@@ -22,25 +30,36 @@ internal sealed interface Place {
 /** How core's and ai/'s states and problems reach the seam the screens read. */
 internal object SeamMapping {
     /**
-     * P36 for [position] in [book] (core's [CompanionLimits]); this build has no transcripts.
-     * No book yet, or no stored place, is no place.
+     * P36 for [position] in [book] (core's [CompanionLimits]). A recording with a prepared edition
+     * never uses a transcript; one without is followed from [transcript], its parts named by
+     * [partTitle]. No book yet, or no stored place, is no place.
      */
-    fun placeOf(position: Position?, book: RulesBook?): Place {
+    fun placeOf(position: Position?, book: RulesBook?, transcript: RecordingTranscript? = null, partTitle: (Int) -> String? = { null }): Place {
         if (book == null) return Place.Off(NoPlace.NO_TEXT)
         val hasText = book.edition != null
-        if (position == null) return Place.Off(if (hasText) NoPlace.NOT_STARTED else NoPlace.NO_TEXT)
-        return when (val a = CompanionLimits.of(position, book, hasTranscript = false)) {
-            is CoreAvailability.On -> Place.On(a.book)
-            is CoreAvailability.Off -> Place.Off(noPlaceOf(a.reason, hasText))
+        val t = if (hasText) null else transcript?.takeIf { r -> r.recording == book.recording && (0 until r.partCount).any { r.part(it) != null } }
+        val hasSomething = hasText || t != null
+        if (position == null) return Place.Off(if (hasSomething) NoPlace.NOT_STARTED else NoPlace.NO_TEXT)
+        val a = if (hasText) CompanionLimits.of(position, book, hasTranscript = false) else CompanionLimits.of(position, book, t, partTitle)
+        return when (a) {
+            is CoreAvailability.On -> Place.On(a.book, a.book.heard?.let { partTitle(it.part) })
+            is CoreAvailability.Off -> Place.Off(noPlaceOf(a.reason, hasSomething))
         }
     }
 
+    /** [hasText]: the recording has a text, or a transcript, to have a place in. */
     fun noPlaceOf(reason: OffReason, hasText: Boolean): NoPlace = when (reason) {
         OffReason.NO_PLACE -> if (hasText) NoPlace.NOT_STARTED else NoPlace.NO_TEXT
         OffReason.NO_TEXT -> NoPlace.NO_TEXT
         OffReason.OTHER_EDITION, OffReason.PLACE_NOT_IN_TEXT -> NoPlace.NOT_IN_THIS_TEXT
-        OffReason.TRANSCRIPT_NOT_SUPPORTED -> NoPlace.TRANSCRIPT_NOT_SUPPORTED
+        OffReason.NO_TRANSCRIPT_YET -> NoPlace.TRANSCRIPT_NOT_SUPPORTED
     }
+
+    /** The parts a book cut from a transcript lacks, as the seam names them. */
+    fun missingOf(book: BookSoFar): List<MissingPart> = book.missing.map(::missingPartOf)
+
+    fun missingPartOf(m: CoreMissingPart): MissingPart =
+        MissingPart(m.part, m.title, (m.coverage as? Coverage.Partly)?.throughMs)
 
     /**
      * The account as the sheets show it. [cancelled]: the person pressed Cancel during the sign-in,

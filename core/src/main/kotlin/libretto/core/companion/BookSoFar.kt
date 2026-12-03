@@ -1,27 +1,41 @@
 package libretto.core.companion
 
+import libretto.core.Checksums
 import libretto.core.EditionText
 import libretto.core.EditionVersion
 import libretto.core.TextPlace
+import libretto.core.transcript.Coverage
+import libretto.core.transcript.PARAGRAPH_GAP_MS
+import libretto.core.transcript.PartTranscript
+import libretto.core.transcript.RecordingTranscript
+import libretto.core.transcript.TranscriptPlace
+import libretto.core.transcript.TranscriptSoFar
 import libretto.importer.Norm
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The book cut at the companion's limit: the installed text from its first sentence up to and
- * including the sentence at the place, and nothing after it.
+ * including the sentence at the place, and nothing after it; or, for a recording followed from its
+ * transcript, the transcript from its start up to the last phrase that ended at the place heard.
  *
- * This is the one way book text reaches a request. It can only be made by [cut], which copies
- * the text up to the end of the limit sentence and the sentence table up to that row; the text
- * after the place is not in this object at all, so no search, neighbouring passage or recap made
- * from it can reach past the place. Recaps and earlier conversation are admitted to a request
- * only through [mayUse], which checks that they stop at or before the limit.
+ * This is the one way book text reaches a request. It can only be made by cutting: [cut] of an
+ * edition copies the text up to the end of the limit sentence and the sentence table up to that
+ * row; [cut] of a transcript takes core's [TranscriptSoFar] cut and keeps its phrases, less the
+ * recogniser's artefacts ([TranscriptCleaning]). The text after the place is not in this object at
+ * all, so no search, neighbouring passage or recap made from it can reach past the place. Recaps
+ * and earlier conversation are admitted to a request only through [mayUse], which checks that
+ * they stop at or before the limit and were made from the same text.
  *
- * Sentence identifiers are the edition's. Immutable; cheap to make (one copy of the text up to
- * the place); the word index for searching is made on first use.
+ * Sentence identifiers are the edition's; for a transcript each phrase is a sentence, numbered by
+ * [PhraseIds] (its part, then its index in the part), and each part is a section, as a chapter is.
+ * Immutable; cheap to make (one copy of the text up to the place); the word index for searching is
+ * made on first use.
  */
 class BookSoFar private constructor(
-    val edition: EditionVersion,
-    /** The place the book is cut at. */
-    val place: TextPlace,
+    /** The edition the book was cut from, or null when it was cut from a transcript. */
+    val edition: EditionVersion?,
+    /** The place the book is cut at; null when it was cut from a transcript ([heard]). */
+    val place: TextPlace?,
     private val text: String,
     private val ids: IntArray,
     private val starts: IntArray,
@@ -29,10 +43,88 @@ class BookSoFar private constructor(
     private val sectionIndex: IntArray,
     private val sectionList: List<Section>,
     val label: LimitLabel,
+    private val heardFrom: FromTranscript? = null,
 ) {
+    /** What a book cut from a transcript keeps of it, besides its text. */
+    private class FromTranscript(
+        val recording: String,
+        val place: TranscriptPlace,
+        /** The transcript of every part that has phrases in the book: what a recap of them depends on. */
+        val parts: Map<Int, PartTranscript>,
+        /** Per part with a transcript up to the place: how many of its phrases were heard, before any was left out. */
+        val heardCount: Map<Int, Int>,
+        /** When each row's phrase ends, in its part. */
+        val rowEndMs: LongArray,
+        val missing: List<MissingPart>,
+    )
+
     companion object {
         /** Words of the opening shown in the limit's label. */
         const val LABEL_WORDS = 6
+
+        /** A part's name in the requests: "Part 2 (Chapter Two)", or "Part 2" when it has no title. */
+        fun partName(part: Int, title: String?): String =
+            if (title.isNullOrBlank()) "Part ${part + 1}" else "Part ${part + 1} (${title.trim()})"
+
+        /**
+         * The recording's [transcript] cut at [place], the place heard (a part and a time in it):
+         * every phrase that ended at or before it, less the recogniser's artefacts. [partTitle]
+         * gives a part's title (LibriVox's section title), or null. Null when [place] is not in the
+         * recording, or when no phrase is heard up to it (no part up to the place has a transcript,
+         * or nothing in them has been recognised and kept).
+         */
+        fun cut(transcript: RecordingTranscript, place: TranscriptPlace, partTitle: (Int) -> String?): BookSoFar? {
+            if (place.part >= PhraseIds.MAX_PARTS) return null
+            val soFar = TranscriptSoFar.cut(transcript, place) ?: return null
+            class Row(val id: Int, val text: String, val startMs: Long, val endMs: Long)
+            val rows = ArrayList<Row>()
+            for (sp in soFar.parts) for ((i, t) in TranscriptCleaning.rows(sp.phrases)) {
+                if (i >= PhraseIds.MAX_PHRASES) break
+                rows += Row(PhraseIds.of(sp.part, i), t, sp.phrases[i].startMs, sp.phrases[i].endMs)
+            }
+            if (rows.isEmpty()) return null
+            val n = rows.size
+            val ids = IntArray(n)
+            val starts = IntArray(n)
+            val ends = IntArray(n)
+            val rowEnd = LongArray(n)
+            val sectionIndex = IntArray(n)
+            val sections = ArrayList<Section>()
+            val sb = StringBuilder()
+            var from = 0
+            for ((k, r) in rows.withIndex()) {
+                val part = PhraseIds.part(r.id)
+                if (k > 0) {
+                    val prev = rows[k - 1]
+                    val prevPart = PhraseIds.part(prev.id)
+                    if (part != prevPart) {
+                        sections += Section(sections.size, partName(prevPart, partTitle(prevPart)), ids[from], ids[k - 1])
+                        from = k
+                    }
+                    sb.append(if (part != prevPart) "\n\n" else if (r.startMs - prev.endMs > PARAGRAPH_GAP_MS) "\n" else " ")
+                }
+                ids[k] = r.id
+                starts[k] = sb.length
+                sb.append(r.text)
+                ends[k] = sb.length
+                rowEnd[k] = r.endMs
+                sectionIndex[k] = sections.size
+            }
+            val lastPart = PhraseIds.part(ids[n - 1])
+            sections += Section(sections.size, partName(lastPart, partTitle(lastPart)), ids[from], ids[n - 1])
+            val text = sb.toString()
+            val parts = soFar.parts.map { it.part }.toSet().associateWith { transcript.part(it)!! }
+            val from0 = FromTranscript(
+                recording = transcript.recording,
+                place = place,
+                parts = parts,
+                heardCount = soFar.parts.associate { it.part to it.phrases.size },
+                rowEndMs = rowEnd,
+                missing = soFar.missing.map { MissingPart(it.part, partTitle(it.part), it.coverage) },
+            )
+            val label = LimitLabel(partTitle(lastPart)?.takeIf { it.isNotBlank() }?.trim() ?: "Part ${lastPart + 1}", opening(text, starts[n - 1], ends[n - 1]))
+            return BookSoFar(null, null, text, ids, starts, ends, sectionIndex, sections, label, from0)
+        }
 
         /**
          * The book [edition] cut at [place], or null when [place] is not a place in this text
@@ -98,8 +190,28 @@ class BookSoFar private constructor(
             w == q || (w.startsWith(q) && w.length - q.length <= 2) || (w.length >= 4 && q.startsWith(w) && q.length - w.length <= 2)
     }
 
-    /** The sentence at the place, the last one in this book. */
-    val limit: Int get() = place.sentence
+    /** The sentence at the place, the last one in this book (for a transcript, the last phrase heard that is sent). */
+    val limit: Int get() = place?.sentence ?: ids[ids.size - 1]
+
+    /** The book was cut from a transcript. */
+    val isTranscript: Boolean get() = heardFrom != null
+
+    /** For a book cut from a transcript, the place heard it was cut at; otherwise null. */
+    val heard: TranscriptPlace? get() = heardFrom?.place
+
+    /**
+     * For a book cut from a transcript, what it lacks before the place, in part order: every
+     * earlier part not wholly transcribed, and the place's own part when recognition has not
+     * reached the place. Empty for an edition, and for a transcript that lacks nothing.
+     */
+    val missing: List<MissingPart> get() = heardFrom?.missing.orEmpty()
+
+    /** For a transcript: where what is sent ends, the end of the last phrase in, in that part's audio. */
+    private val stop: TranscriptStop? by lazy {
+        val t = heardFrom ?: return@lazy null
+        val part = PhraseIds.part(limit)
+        TranscriptStop(t.recording, part, t.rowEndMs[ids.size - 1], t.parts.getValue(part).audio.sha1)
+    }
 
     /** The first sentence of the installed text. */
     val firstSentence: Int get() = ids[0]
@@ -158,11 +270,103 @@ class BookSoFar private constructor(
         return Pieces(all.dropLast(1), all.last())
     }
 
-    /** Whether a stored recap may be used here: of this edition, and stopping at or before the place. */
-    fun mayUse(r: Recap): Boolean = r.edition == edition && r.to <= limit && r.from <= r.to && contains(r.from) && contains(r.to)
+    /**
+     * Whether a stored recap may be used here: of this edition, and stopping at or before the place.
+     * For a transcript: of this recording, stopping at or before the place, and made from exactly
+     * the phrases this book has there, with the same audio and model ([TranscriptKey]): a recap of
+     * one piece from that piece, a story from everything from the start up to where it stops.
+     */
+    fun mayUse(r: Recap): Boolean {
+        val t = heardFrom ?: return r.edition == edition && r.to <= limit && r.from <= r.to && contains(r.from) && contains(r.to)
+        val k = r.transcript ?: return false
+        if (k.recording != t.recording || r.from > r.to || r.to > limit || !contains(r.from) || !contains(r.to)) return false
+        when (r.kind) {
+            Recap.Kind.PART -> if (PhraseIds.part(r.from) != PhraseIds.part(r.to)) return false
+            Recap.Kind.STORY -> if (r.from != firstSentence) return false
+        }
+        return k.sha256 == fingerprint(r.from, r.to)
+    }
 
-    /** Whether an earlier turn may be used here: made in this edition at a limit at or before this one. */
-    fun mayUse(t: Turn): Boolean = t.edition == edition && t.limit <= limit
+    /**
+     * Whether an earlier turn may be used here: made in this edition at a limit at or before this
+     * one. For a transcript: made from this recording's transcript, and what was sent with it
+     * ended no later than what this book sends ([TranscriptStop]): in an earlier part, or in the
+     * same part's same audio at or before the end of the last phrase here.
+     */
+    fun mayUse(t: Turn): Boolean {
+        heardFrom ?: return t.edition == edition && t.limit <= limit
+        val s = t.transcript ?: return false
+        val here = stop!!
+        if (s.recording != here.recording) return false
+        return s.part < here.part || (s.part == here.part && s.ms <= here.ms && s.audioSha1 == here.audioSha1)
+    }
+
+    /** The recaps [store] keeps for what this book was cut from; each must still pass [mayUse]. */
+    fun storedRecaps(store: RecapStore): List<Recap> = heardFrom?.let { store.transcriptRecaps(it.recording) } ?: store.recaps(edition!!)
+
+    /** The turns [store] keeps for what this book was cut from; each must still pass [mayUse]. */
+    fun storedTurns(store: ConversationStore): List<Turn> = heardFrom?.let { store.transcriptTurns(it.recording) } ?: store.turns(edition!!)
+
+    /** A recap of sentences [from] to [to] of this book, with what it was made from. */
+    internal fun newRecap(kind: Recap.Kind, from: Int, to: Int, text: String): Recap {
+        val t = heardFrom ?: return Recap(edition, kind, from, to, text)
+        return Recap(null, kind, from, to, text, TranscriptKey(t.recording, fingerprint(from, to)))
+    }
+
+    /** A turn of the conversation made at this book's limit. */
+    internal fun newTurn(question: String, answer: String, at: Long): Turn =
+        if (heardFrom == null) Turn(edition, limit, question, answer, at) else Turn(null, limit, question, answer, at, stop)
+
+    private val fingerprints = ConcurrentHashMap<Long, String>()
+
+    /**
+     * The checksum of what a recap of rows [from] to [to] of a transcript is made from
+     * (formats.md section 14): for each part, the part, its audio and its model, then each phrase
+     * sent, with its index.
+     */
+    private fun fingerprint(from: Int, to: Int): String = fingerprints.getOrPut((from.toLong() shl 32) or (to.toLong() and 0xffffffffL)) {
+        val t = heardFrom!!
+        val sb = StringBuilder("libretto transcript recap 1\nrecording ").append(escape(t.recording)).append('\n')
+        var part = -1
+        for (k in row(from)..row(to)) {
+            val p = PhraseIds.part(ids[k])
+            if (p != part) {
+                part = p
+                val pt = t.parts.getValue(p)
+                sb.append("part ").append(p)
+                    .append(" audio ").append(pt.audio.sha1 ?: "-").append(' ').append(pt.audio.sizeBytes?.toString() ?: "-")
+                    .append(" model ").append(escape(pt.model.name)).append(' ').append(pt.model.sha256 ?: "-").append('\n')
+            }
+            sb.append(PhraseIds.phrase(ids[k])).append('\t').append(escape(rowText(k))).append('\n')
+        }
+        Checksums.sha256Hex(Checksums.utf8(sb.toString()))
+    }
+
+    private fun escape(s: String) = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
+
+    /** Where phrase [phrase] of part [part] stands against this transcript cut. */
+    internal fun phraseAt(part: Int, phrase: Int): PhraseAt {
+        val t = heardFrom ?: return PhraseAt.NONE
+        if (part > t.place.part) return PhraseAt.LATER
+        if (!PhraseIds.fits(part, phrase)) return PhraseAt.NONE
+        val heard = t.heardCount[part] ?: 0
+        return when {
+            phrase < heard -> PhraseAt.HEARD
+            part == t.place.part -> PhraseAt.LATER
+            else -> PhraseAt.NONE
+        }
+    }
+
+    /** The kept phrase nearest to phrase [phrase] of part [part] in that part: it, or the one before it, or the one after; null when the part has none. */
+    internal fun keptNear(part: Int, phrase: Int): Int? {
+        val id = PhraseIds.of(part, phrase)
+        val i = java.util.Arrays.binarySearch(ids, id)
+        if (i >= 0) return id
+        val at = -i - 1
+        if (at > 0 && PhraseIds.part(ids[at - 1]) == part) return ids[at - 1]
+        if (at < ids.size && PhraseIds.part(ids[at]) == part) return ids[at]
+        return null
+    }
 
     // --- searching: over the book so far, and nothing else -----------------------------------
 
@@ -251,6 +455,16 @@ class BookSoFar private constructor(
 
     internal fun rowOf(sentence: Int): Int = row(sentence)
 }
+
+/**
+ * A part (from 0) before the place heard, or the place's own part, that the companion does not
+ * have all of: [coverage] says how much there is ([Coverage.None], [Coverage.OtherAudio], or
+ * [Coverage.Partly] up to its `throughMs`). [title] is the part's title, when known.
+ */
+data class MissingPart(val part: Int, val title: String?, val coverage: Coverage)
+
+/** Where a phrase stands against a transcript cut: heard and in it, after the place, or not in the transcript at all. */
+internal enum class PhraseAt { HEARD, LATER, NONE }
 
 /** A run of sentences of the book so far in one chapter ([title] null outside every chapter). */
 data class Section(val index: Int, val title: String?, val from: Int, val to: Int)

@@ -44,7 +44,7 @@ class StoresTest {
     @Test fun damagedOrUnknownFilesAreRefusedWithAReason() {
         assertEquals(StoreReason.NOT_JSON, (RecapsJson.decode("{") as RecapsJson.Decoded.Refused).reason)
         assertEquals(StoreReason.WRONG_KIND, (RecapsJson.decode("""{"libretto_conversation":1,"turns":[]}""") as RecapsJson.Decoded.Refused).reason)
-        assertEquals(StoreReason.UNKNOWN_VERSION, (RecapsJson.decode("""{"libretto_recaps":2,"recaps":[]}""") as RecapsJson.Decoded.Refused).reason)
+        assertEquals(StoreReason.UNKNOWN_VERSION, (RecapsJson.decode("""{"libretto_recaps":3,"recaps":[]}""") as RecapsJson.Decoded.Refused).reason)
         val bad = """{"libretto_recaps":1,"recaps":[{"edition":{"text_sha256":"${"e".repeat(64)}","importer":"0.3.0"},"kind":"part","from":9,"to":3,"text":"x"}]}"""
         val refused = RecapsJson.decode(bad) as RecapsJson.Decoded.Refused
         assertEquals(StoreReason.DAMAGED, refused.reason)

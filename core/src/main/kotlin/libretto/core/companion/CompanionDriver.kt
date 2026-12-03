@@ -35,9 +35,10 @@ data class Progress(val done: Int, val total: Int)
  * `onProgress`.
  *
  * Everything sent is built from a [BookSoFar]: book text only through it, stored recaps and
- * earlier turns only where [BookSoFar.mayUse] admits them (of this edition version, stopping at or
- * before the place). Search runs over the book so far and nothing else. What the person types
- * (a question, a name) is sent as typed.
+ * earlier turns only where [BookSoFar.mayUse] admits them (of this edition version, or of this
+ * very transcript, stopping at or before the place). Search runs over the book so far and nothing
+ * else. What the person types (a question, a name) is sent as typed. A book cut from a transcript
+ * goes through the same four features; [whoIsInPhrase] and [explainPhrase] take its places.
  */
 class CompanionDriver(
     private val completer: Completer,
@@ -60,11 +61,11 @@ class CompanionDriver(
     suspend fun ask(book: BookSoFar, question: String, onDelta: (String) -> Unit = {}, onProgress: (Progress) -> Unit = {}): Reply {
         require(question.isNotBlank()) { "an empty question" }
         val (c, pieces) = context(book, onProgress)
-        val turns = newestThatFit(conversation.turns(book.edition).filter { book.mayUse(it) }, budget.extraChars / 2)
+        val turns = newestThatFit(book.storedTurns(conversation).filter { book.mayUse(it) }, budget.extraChars / 2)
         val room = budget.extraChars - turns.sumOf { it.question.length + it.answer.length + 22 }
         val excerpts = book.search(question, room, exclude = c.current.from..c.current.to)
         val reply = send(Requests.ask(c, pieces, excerpts, turns, question), book, onDelta)
-        if (reply is Reply.Answered) conversation.add(Turn(book.edition, book.limit, question, reply.text, clock()))
+        if (reply is Reply.Answered) conversation.add(book.newTurn(question, reply.text, clock()))
         return reply
     }
 
@@ -105,6 +106,44 @@ class CompanionDriver(
         return send(Requests.explain(book, passage, before, after, language?.takeIf { it.isNotBlank() } ?: "English"), book, onDelta)
     }
 
+    /**
+     * Who is this? for a book cut from a transcript: [name] was pressed in phrase [phrase] (from 0)
+     * of part [part] (from 0). A phrase not yet heard sends nothing and gives
+     * [Reply.PastYourPlace]; a phrase of a part the transcript does not have, [Reply.NotInBookYet].
+     * Otherwise as [whoIs], the phrase sent as the sentence the name was pressed in (unless it was
+     * left out as an artefact).
+     */
+    suspend fun whoIsInPhrase(book: BookSoFar, name: String, part: Int, phrase: Int, onDelta: (String) -> Unit = {}, onProgress: (Progress) -> Unit = {}): Reply {
+        require(book.isTranscript) { "a phrase is a place in a transcript" }
+        return when (book.phraseAt(part, phrase)) {
+            PhraseAt.LATER -> Reply.PastYourPlace(laterId(book, part, phrase))
+            PhraseAt.NONE -> Reply.NotInBookYet(name)
+            PhraseAt.HEARD -> whoIs(book, name, PhraseIds.of(part, phrase).takeIf { book.contains(it) }, onDelta, onProgress)
+        }
+    }
+
+    /**
+     * Explain this passage, for a book cut from a transcript: phrase [phrase] of part [part], both
+     * from 0. A phrase not yet heard sends nothing and gives [Reply.PastYourPlace]; one of a part
+     * the transcript does not have, [Reply.NotInBookYet]. A phrase left out as an artefact (a
+     * notice, a tag) is explained by the nearest phrase kept in its part.
+     */
+    suspend fun explainPhrase(book: BookSoFar, part: Int, phrase: Int, language: String? = null, onDelta: (String) -> Unit = {}): Reply {
+        require(book.isTranscript) { "a phrase is a place in a transcript" }
+        val what = "phrase ${phrase + 1} of part ${part + 1}"
+        return when (book.phraseAt(part, phrase)) {
+            PhraseAt.LATER -> Reply.PastYourPlace(laterId(book, part, phrase))
+            PhraseAt.NONE -> Reply.NotInBookYet(what)
+            PhraseAt.HEARD -> {
+                val row = book.keptNear(part, phrase) ?: return Reply.NotInBookYet(what)
+                explain(book, row, row, language, onDelta)
+            }
+        }
+    }
+
+    private fun laterId(book: BookSoFar, part: Int, phrase: Int): Int =
+        if (PhraseIds.fits(part, phrase)) PhraseIds.of(part, phrase) else book.limit + 1
+
     private suspend fun send(r: Request, book: BookSoFar, onDelta: (String) -> Unit): Reply =
         Reply.Answered(completer.complete(r.instructions, r.input, onDelta), book.label)
 
@@ -128,8 +167,8 @@ class CompanionDriver(
     private suspend fun context(book: BookSoFar, onProgress: (Progress) -> Unit): Pair<Context, Pieces> {
         val pieces = book.pieces(budget.pieceChars)
         val complete = pieces.complete
-        // The rule: of this edition version, stopping at or before the place. Nothing else is read.
-        val usable = recaps.recaps(book.edition).filter { book.mayUse(it) }
+        // The rule: of this edition version (or this very transcript), stopping at or before the place. Nothing else is read.
+        val usable = book.storedRecaps(recaps).filter { book.mayUse(it) }
         var storyAt = -1
         var story: Pair<Piece, Recap>? = null
         for (r in usable) {
@@ -146,7 +185,7 @@ class CompanionDriver(
             val r = stored(p) ?: run {
                 val req = Requests.recapPart(book, p, pieces)
                 val text = completer.complete(req.instructions, req.input) {}
-                Recap(book.edition, Recap.Kind.PART, p.from, p.to, text).also { recaps.put(it); onProgress(Progress(++done, total)) }
+                book.newRecap(Recap.Kind.PART, p.from, p.to, text).also { recaps.put(it); onProgress(Progress(++done, total)) }
             }
             parts += p to r
         }
@@ -160,7 +199,7 @@ class CompanionDriver(
             val req = Requests.fold(book, story, taken, pieces)
             val text = completer.complete(req.instructions, req.input) {}
             val last = taken.last().first
-            val r = Recap(book.edition, Recap.Kind.STORY, book.firstSentence, last.to, text)
+            val r = book.newRecap(Recap.Kind.STORY, book.firstSentence, last.to, text)
             recaps.put(r)
             onProgress(Progress(++done, total))
             story = last to r
