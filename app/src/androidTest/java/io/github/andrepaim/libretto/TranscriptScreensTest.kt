@@ -138,7 +138,17 @@ class TranscriptScreensTest {
         waitFor("Transcript waits: the phone is full")
         // Being made, and stopped with a confirmation.
         transcripts.set(progress(WholeState.Running(0, 40), listOf(PartState.Running(40)) + rest(PartState.Queued(Wait.TURN, 0))).copy(percent = 40))
-        waitFor("Making the transcript · 40%")
+        waitFor("Making the transcript · Part 1 of ${white.partCount} · 40%")
+        // The first part ready: the next is being made, and the count says so, with how long it takes once measured.
+        transcripts.set(
+            progress(WholeState.Running(1, 50), listOf(PartState.Done, PartState.Running(20)) + List(white.partCount - 2) { PartState.Queued(Wait.TURN, 0) })
+                .copy(estimateMs = 6 * 60_000L),
+        )
+        waitFor("Making the transcript · Part 2 of ${white.partCount} · 20%")
+        waitFor("About 6 minutes for this part")
+        waitFor("1 of ${white.partCount} parts ready")
+        transcripts.set(progress(WholeState.Running(0, 40), listOf(PartState.Running(40)) + rest(PartState.Queued(Wait.TURN, 0))).copy(percent = 40))
+        waitFor("Making the transcript · Part 1 of ${white.partCount} · 40%")
         compose.onNodeWithTag("transcript-CANCEL", useUnmergedTree = true).performScrollTo().performClick()
         waitFor("Stop making the transcript?")
         compose.onNode(hasText("Stop") and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()

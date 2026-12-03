@@ -2,8 +2,7 @@ package io.github.andrepaim.libretto.ui.transcript
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.speech.SpeechModelFailure
 import io.github.andrepaim.libretto.transcripts.Estimate
@@ -19,12 +18,11 @@ fun interface Words {
     fun get(id: Int, vararg args: Any): String
 }
 
-/** The screen's [Words], from its context. */
+/** The screen's [Words], from its resources (which change with the configuration). */
 @Composable
 fun rememberWords(): Words {
-    val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    return remember(context, configuration) { Words { id, args -> context.getString(id, *args) } }
+    val resources = LocalResources.current
+    return remember(resources) { Words { id, args -> resources.getString(id, *args) } }
 }
 
 /**
