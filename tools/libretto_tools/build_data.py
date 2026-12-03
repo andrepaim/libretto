@@ -1,0 +1,172 @@
+"""The build-data bundle: what a release build reads from data/, packed for the release workflow.
+
+    python -m libretto_tools.build_data make --pack <pack> --catalog <published folder> --output-dir <dir> --tag <tag>
+    python -m libretto_tools.build_data unpack --manifest release/build-data.json --archive <file> --dest <new dir>
+        [--github-env <file>]
+
+A useful build needs one prepared edition (`LIBRETTO_PACK`) and a published catalog
+(`LIBRETTO_CATALOG`, docs/formats.md sections 5 and 15), and both live under data/, which is never
+committed (app/README.md). `make` packs exactly what the app's build step reads, in the data layout
+it expects, into one `.tar.gz`:
+
+    recordings/<id>/recording.json                    copied beside the pack by bundlePack
+    recordings/<id>/pack/<name>.edition-pack.json     LIBRETTO_PACK
+    published/<date>/one-file/catalog.json            LIBRETTO_CATALOG: made into the phone's store
+    published/<date>/prepared/catalog.json            LIBRETTO_CATALOG: copied as prepared.json
+
+The same inputs give the same bytes (sorted members, no times, owners or modes from the disk, gzip
+without a name or time). It prints the manifest that is committed as `release/build-data.json`:
+the release tag and asset name the bundle is uploaded under, its size and SHA-256, the two paths,
+and each file's size and SHA-256. Nothing is written to data/ or the repository.
+
+`unpack` checks the archive's size and SHA-256 against the committed manifest, refuses any member
+that is not one of the listed regular files, writes them into a new folder, checks each file and
+prints (and with `--github-env` appends) `LIBRETTO_PACK=...` and `LIBRETTO_CATALOG=...`. Anything
+that does not verify fails, so a release build never goes on without its data.
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import sys
+import tarfile
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[2]
+KIND = "libretto-build-data"
+PACK_SUFFIX = ".edition-pack.json"
+
+
+class BuildDataError(Exception):
+    pass
+
+
+def _digest(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _sources(pack: Path, catalog: Path) -> tuple[dict[str, Path], str, str, str]:
+    pack, catalog = pack.resolve(), catalog.resolve()
+    if not pack.is_file() or not pack.name.endswith(PACK_SUFFIX):
+        raise BuildDataError(f"the pack must be a *{PACK_SUFFIX} file: {pack}")
+    if pack.parent.name != "pack":
+        raise BuildDataError(f"the pack must sit in the data layout recordings/<id>/pack/: {pack}")
+    recording_dir = pack.parent.parent
+    recording = recording_dir / "recording.json"
+    if not recording.is_file():
+        raise BuildDataError(f"the pack's recording.json is missing: {recording}")
+    one_file, prepared = catalog / "one-file" / "catalog.json", catalog / "prepared" / "catalog.json"
+    if not one_file.is_file():
+        raise BuildDataError(f"the catalog folder lacks one-file/catalog.json: {catalog}")
+    if not prepared.is_file():
+        raise BuildDataError(f"the catalog folder lacks prepared/catalog.json: {catalog}")
+    rec = f"recordings/{recording_dir.name}"
+    date = catalog.name
+    files = {
+        f"{rec}/recording.json": recording,
+        f"{rec}/pack/{pack.name}": pack,
+        f"published/{date}/one-file/catalog.json": one_file,
+        f"published/{date}/prepared/catalog.json": prepared,
+    }
+    return files, f"{rec}/pack/{pack.name}", f"published/{date}", date
+
+
+def make(pack: Path, catalog: Path, output_dir: Path, tag: str) -> dict:
+    files, pack_path, catalog_path, date = _sources(pack, catalog)
+    asset = f"libretto-build-data-{date}.tar.gz"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    archive = output_dir / asset
+    listed = {}
+    with archive.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as gz, \
+            tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name in sorted(files):
+            source = files[name]
+            info = tarfile.TarInfo(name)
+            info.size = source.stat().st_size
+            info.mtime, info.mode, info.uid, info.gid, info.uname, info.gname = 0, 0o644, 0, 0, "", ""
+            with source.open("rb") as f:
+                tar.addfile(info, f)
+            listed[name] = {"size": info.size, "sha256": _digest(source)}
+    return {"kind": KIND, "format": 1, "tag": tag, "asset": asset, "size": archive.stat().st_size,
+            "sha256": _digest(archive), "pack": pack_path, "catalog": catalog_path, "catalogDate": date,
+            "files": listed}
+
+
+def unpack(manifest: dict, archive: Path, dest: Path) -> tuple[Path, Path]:
+    if not archive.is_file():
+        raise BuildDataError(f"the build-data archive is missing: {archive}")
+    if archive.stat().st_size != manifest["size"]:
+        raise BuildDataError(f"the build-data archive has size {archive.stat().st_size}, the manifest says {manifest['size']}")
+    if _digest(archive) != manifest["sha256"]:
+        raise BuildDataError("the build-data archive's SHA-256 does not match the manifest")
+    if dest.exists() and any(dest.iterdir()):
+        raise BuildDataError(f"the destination must be a new or empty folder: {dest}")
+    expected = manifest["files"]
+    dest.mkdir(parents=True, exist_ok=True)
+    seen = set()
+    with tarfile.open(archive, mode="r:gz") as tar:
+        for member in tar:
+            name = member.name
+            parts = PurePosixPath(name).parts
+            if name not in expected or name in seen or name.startswith("/") or ".." in parts:
+                raise BuildDataError(f"the build-data archive holds an unexpected member: {name}")
+            if not member.isfile():
+                raise BuildDataError(f"the build-data archive's {name} is not a regular file")
+            target = dest.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = tar.extractfile(member)
+            h = hashlib.sha256()
+            with target.open("wb") as out:
+                while chunk := source.read(1 << 20):
+                    h.update(chunk)
+                    out.write(chunk)
+            if member.size != expected[name]["size"] or h.hexdigest() != expected[name]["sha256"]:
+                raise BuildDataError(f"the build-data archive's {name} does not match the manifest")
+            seen.add(name)
+    missing = sorted(set(expected) - seen)
+    if missing:
+        raise BuildDataError(f"the build-data archive is missing {', '.join(missing)}")
+    return (dest / manifest["pack"]).resolve(), (dest / manifest["catalog"]).resolve()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    m = commands.add_parser("make", help="pack the build data and print the manifest")
+    m.add_argument("--pack", type=Path, required=True)
+    m.add_argument("--catalog", type=Path, required=True)
+    m.add_argument("--output-dir", type=Path, required=True)
+    m.add_argument("--tag", required=True, help="the release tag the bundle will be uploaded under")
+    u = commands.add_parser("unpack", help="verify the bundle against the manifest and unpack it")
+    u.add_argument("--manifest", type=Path, required=True)
+    u.add_argument("--archive", type=Path, required=True)
+    u.add_argument("--dest", type=Path, required=True)
+    u.add_argument("--github-env", type=Path, help="append the two variables to this file ($GITHUB_ENV)")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "make":
+            print(json.dumps(make(args.pack, args.catalog, args.output_dir, args.tag), indent=2))
+            return 0
+        manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+        if manifest.get("kind") != KIND:
+            raise BuildDataError(f"{args.manifest} is not a build-data manifest")
+        pack, catalog = unpack(manifest, args.archive, args.dest)
+    except BuildDataError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    lines = f"LIBRETTO_PACK={pack}\nLIBRETTO_CATALOG={catalog}\n"
+    if args.github_env:
+        with args.github_env.open("a", encoding="utf-8") as env:
+            env.write(lines)
+    print(lines, end="")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
