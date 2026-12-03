@@ -80,7 +80,6 @@
     <string name="transcript_part_other_audio">%1$s · made from other audio, so not shown</string>
     <string name="transcript_empty">Nothing is transcribed yet.</string>
     <string name="transcript_page_note">Made on this phone from the audio. Names and old words may be misspelled.</string>
-    <string name="transcript_unheard">Not heard yet</string>
 
     <!-- The companion from a transcript (ui/companion): the limit, and what the transcript lacks before it -->
     <string name="limit_heard_title_opening">Up to what you have heard: %1$s, “%2$s”</string>

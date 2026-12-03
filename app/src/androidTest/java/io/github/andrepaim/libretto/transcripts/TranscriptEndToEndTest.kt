@@ -145,6 +145,17 @@ class TranscriptEndToEndTest {
 
     private fun waitForTag(tag: String, ms: Long = wait) = compose.waitUntilAtLeastOneExists(hasTestTag(tag), ms)
     private fun waitFor(text: String, ms: Long = wait) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), ms)
+    /** With `-e screenshots <name>`, a screenshot to the app's external files folder, `screens/<name>-<screen>.png`. */
+    private fun shoot(screen: String) {
+        val name = InstrumentationRegistry.getArguments().getString("screenshots") ?: return
+        compose.waitForIdle()
+        Thread.sleep(800)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
+        val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "screens").apply { mkdirs() }
+        File(folder, "$name-$screen.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     private fun words(s: String) = s.lowercase().replace(Regex("[^a-z ]"), " ").split(' ').filter { it.isNotEmpty() }
 
     @Test fun aMadeTranscriptFollowsTheVoice() {
@@ -170,6 +181,7 @@ class TranscriptEndToEndTest {
             waitFor("On this phone")
             compose.onNodeWithTag("transcript-MAKE", useUnmergedTree = true).performScrollTo().performClick()
             waitForTag("make-sheet")
+            shoot("make-sheet")
             compose.onNodeWithTag("model-tiny").performClick()
             compose.onNodeWithTag("make-go").performScrollTo().performClick()
             // Part 1 is made first; its text is on the phone within a minute.
@@ -183,6 +195,7 @@ class TranscriptEndToEndTest {
             compose.onNodeWithTag("work-primary").performScrollTo().performClick()
             waitForTag("player")
             waitForTag("player-transcript")
+            shoot("player")
             compose.onNodeWithTag("player-transcript").performScrollTo().performClick()
             waitForTag("transcript")
             waitForTag("para-0-0")
@@ -204,6 +217,10 @@ class TranscriptEndToEndTest {
             waitForTag("gap-1")
             compose.waitUntil(wait) { (part(1)?.throughMs ?: 0) >= 30_000 }
             waitForTag("para-1-0")
+            shoot("transcript-light")
+            container.settings.setTheme(io.github.andrepaim.libretto.data.ThemeChoice.DARK)
+            shoot("transcript-dark")
+            container.settings.setTheme(io.github.andrepaim.libretto.data.ThemeChoice.SYSTEM)
             val p1 = part(1)!!
             Log.i(TAG, "part 2 so far: through ${p1.throughMs} ms, ${p1.phrases.size} phrases")
             assertFalse("part 2 is still being made when this test ends (the kill comes next)", p1.complete)

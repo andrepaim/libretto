@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The permissions are those of the audio download and of playback, each explained where it is
-     declared. -->
+<!-- The permissions are those of the audio download, of playback and of transcripts made on the
+     phone, each explained where it is declared. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Downloading the audio (download/): the network, its type for the mobile-data rule, and

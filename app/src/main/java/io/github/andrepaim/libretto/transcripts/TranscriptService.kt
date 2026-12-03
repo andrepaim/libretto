@@ -205,7 +205,8 @@ class TranscriptService : Service() {
         /** As long as Android lets one session run (Android 15's limit); the wake lock never outlives it. */
         private val SESSION_LIMIT_MS = TimeUnit.HOURS.toMillis(6)
 
-        /** The service's type for [phase] on this Android. */
+        /** The service's type for [phase] on this Android (the API 35 constant is used on 35 and later only). */
+        @android.annotation.SuppressLint("InlinedApi")
         fun typeFor(phase: WorkPhase, sdk: Int = Build.VERSION.SDK_INT): Int = when {
             phase is WorkPhase.Model -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             sdk >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
