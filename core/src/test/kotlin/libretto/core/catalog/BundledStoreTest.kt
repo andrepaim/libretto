@@ -188,6 +188,85 @@ class BundledStoreTest {
         assertTrue(files(k).isEmpty())
     }
 
+    // --- a catalog rebuilt from the same copy, with a correction ---------------------------------
+
+    /** [bytes] rebuilt from the same copy with a correction that joins recording 9 to work 6: the header is the same. */
+    private fun corrected(bytes: ByteArray): ByteArray =
+        String(bytes).replace("\"work\":9,", "\"work\":6,").toByteArray().also { check(!it.contentEquals(bytes)) }
+
+    @Test fun aCorrectedStoreOfTheSameCopyReplacesTheKeptOneOnce() {
+        val k = keeper()
+        take(k, make(full))
+        val old = files(k).single { it.endsWith(".lbcat") }
+        val fixed = make(corrected(full), "fixed")
+        assertEquals(BundledStore.readManifest(make(full).manifest.inputStream())!!.header, BundledStore.readManifest(fixed.manifest.inputStream())!!.header)
+        val r = take(k, fixed)
+        assertTrue("$r", r is TakeInResult.Taken)
+        assertEquals(6, k.open()!!.recording(9)!!.work)
+        val now = files(k).filter { it.endsWith(".lbcat") }
+        assertEquals(1, now.size)
+        assertFalse("the old file is gone", old in now)
+        // a later launch with the same build reads the manifest only
+        var opened = 0
+        assertTrue(k.takeInStore({ fixed.manifest.inputStream() }, { opened++; fixed.store.inputStream() }) is TakeInResult.Unchanged)
+        assertEquals(0, opened)
+        // nor is the corrected catalog taken in again from its JSON
+        assertTrue(k.takeIn { corrected(full).inputStream() } is TakeInResult.Unchanged)
+        assertEquals(now, files(k).filter { it.endsWith(".lbcat") })
+    }
+
+    @Test fun aCorrectedStoreReplacesACatalogTakenInFromJson() {
+        val k = keeper()
+        k.takeIn { full.inputStream() }
+        assertTrue(take(k, make(corrected(full))) is TakeInResult.Taken)
+        assertEquals(6, k.open()!!.recording(9)!!.work)
+        // and the store of what was kept before is no longer the same catalog either
+        assertTrue(take(k, make(full, "again")) is TakeInResult.Taken)
+        assertEquals(9, k.open()!!.recording(9)!!.work)
+    }
+
+    @Test fun anOlderOrSmallerCorrectedStoreChangesNothing() {
+        val k = keeper()
+        take(k, make(withDate(full, "2027-01-15")))
+        val before = files(k)
+        var opened = 0
+        val older = make(corrected(full), "older")
+        assertTrue(k.takeInStore({ older.manifest.inputStream() }, { opened++; older.store.inputStream() }) is TakeInResult.Unchanged)
+        val prepared = CatalogFixtures.prepared.readBytes()
+        val small = make(String(withDate(prepared, "2027-01-15")).replace("\"rank\":3,", "\"rank\":30,").toByteArray(), "small")
+        assertTrue(k.takeInStore({ small.manifest.inputStream() }, { opened++; small.store.inputStream() }) is TakeInResult.Unchanged)
+        assertEquals(0, opened)
+        assertEquals(before, files(k))
+        assertEquals(Selection.ALL, k.open()!!.header.selection)
+    }
+
+    @Test fun aDamagedCorrectedStoreChangesNothing() {
+        val k = keeper()
+        take(k, make(full))
+        val before = files(k)
+        val fixed = make(corrected(full), "fixed")
+        assertTrue(take(k, fixed, fixed.store.copyOf(fixed.store.size - 10)) is TakeInResult.Refused)
+        val flipped = fixed.store.copyOf().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() }
+        assertTrue(take(k, fixed, flipped) is TakeInResult.Refused)
+        assertEquals(before, files(k))
+        assertEquals(9, k.open()!!.recording(9)!!.work)
+        // the next launch tries again, and takes it when it is whole
+        assertTrue(take(k, fixed) is TakeInResult.Taken)
+    }
+
+    @Test fun aStoreKeptByAnEarlierAppIsCopiedOnceMore() {
+        val k = keeper()
+        val made = make(full)
+        take(k, made)
+        // an earlier app wrote only the file's name in `current`: what it holds is not known
+        val pointer = File(k.dir, "current")
+        pointer.writeText(pointer.readLines().first())
+        assertTrue(take(k, made) is TakeInResult.Taken)
+        var opened = 0
+        assertTrue(k.takeInStore({ made.manifest.inputStream() }, { opened++; made.store.inputStream() }) is TakeInResult.Unchanged)
+        assertEquals(0, opened)
+    }
+
     @Test fun aStoreWhoseHeaderIsNotItsManifestsIsRefused() {
         val k = keeper()
         val made = make(full)
