@@ -87,6 +87,8 @@ class LargeTextTest {
             val name = describe(node)
             if (b.left < root.left - 0.5f || b.right > root.right + 0.5f) problems += "$name sticks out of the screen: $b"
             val target = node.touchBoundsInRoot
+            // Nothing of it is in view: a list's row scrolled below the screen, clipped away whole.
+            if (target.width <= 0f && target.height <= 0f) continue
             if (target.height < minTarget || target.width < minTarget) problems += "$name is smaller than 48 dp: $target"
         }
         val labels = SemanticsMatcher.keyIsDefined(SemanticsProperties.Text) and hasAnyAncestor(hasClickAction())

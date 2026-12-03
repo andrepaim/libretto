@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -104,6 +105,9 @@ fun TopBar(
     }
 }
 
+/** The test tag of every [Cover]: its type is fixed and clips a long title on purpose, as a printed cover would. */
+const val COVER_TAG = "cover"
+
 enum class CoverSize(val width: Dp, val height: Dp) {
     /** The mini player. */
     Small(48.dp, 68.dp),
@@ -133,7 +137,8 @@ fun Cover(title: String, author: String?, tile: Color, size: CoverSize, modifier
         CoverSize.Large -> listOf(18f, 26f, 12f, 16f)
     }
     Box(
-        modifier.size(size.width, size.height).clip(RoundedCornerShape(radius.dp)).background(tile).clearAndSetSemantics { },
+        // Nothing for a screen reader: the title and author are said beside it. Tagged for the large-text checks.
+        modifier.size(size.width, size.height).clip(RoundedCornerShape(radius.dp)).background(tile).testTag(COVER_TAG).clearAndSetSemantics { },
     ) {
         Box(Modifier.padding(horizontal = pad.dp).padding(top = (pad * 0.8f).dp).fillMaxWidth().height(1.dp).alpha(0.5f).background(c.tileText))
         Column(Modifier.padding(start = pad.dp, end = pad.dp, top = (pad * 1.2f + 6).dp, bottom = pad.dp).fillMaxWidth(), verticalArrangement = Arrangement.SpaceBetween) {
