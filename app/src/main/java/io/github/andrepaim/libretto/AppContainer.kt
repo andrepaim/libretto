@@ -113,6 +113,9 @@ interface AppContainer {
 
     /** The person's recordings on the phone (recordings/): the shelf, opening one, each one's download, storage. */
     val recordings: Recordings
+
+    /** Transcripts made on the phone (transcripts/): fake/'s stand-in until the speech code is joined to the queue. */
+    val transcripts: io.github.andrepaim.libretto.transcripts.Transcripts
 }
 
 /**
@@ -149,6 +152,8 @@ class DefaultAppContainer(
      * the screens; the real one over [recordings] and the catalog in the app ([SHELF]).
      */
     library: (DefaultAppContainer, CoroutineScope) -> Library = { _, s -> FakeLibrary(s, seeded = true) },
+    /** Transcripts made on the phone: fake/'s stand-in by default; the real queue once the speech code is joined. */
+    transcripts: (DefaultAppContainer, CoroutineScope) -> io.github.andrepaim.libretto.transcripts.Transcripts = { _, _ -> io.github.andrepaim.libretto.fake.FakeTranscripts() },
 ) : AppContainer {
     /**
      * One recording, the one of [source], with its place in [positions] and its download in
@@ -185,6 +190,7 @@ class DefaultAppContainer(
 
     override val catalog: Catalog by lazy { catalog(this, scope) }
     override val library: Library by lazy { library(this, scope) }
+    override val transcripts: io.github.andrepaim.libretto.transcripts.Transcripts by lazy { transcripts(this, scope) }
 
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
     val started = CompletableDeferred<AudioPlace?>()

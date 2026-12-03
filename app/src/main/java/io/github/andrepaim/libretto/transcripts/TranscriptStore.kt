@@ -1,0 +1,179 @@
+package io.github.andrepaim.libretto.transcripts
+
+import io.github.andrepaim.libretto.download.AudioStore
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import libretto.core.transcript.PartTranscript
+import libretto.core.transcript.TranscriptJson
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * The transcripts kept on the phone (docs/formats.md section 17), in [root]: per recording a
+ * folder `<librivox id>/`, per part a file `part-<NNN>.json` in core's [TranscriptJson] form.
+ *
+ * - A recording's files are read on [io] the first time it is asked for, and kept in memory.
+ * - A file that cannot be used (not UTF-8, damaged, of another version, or of another recording
+ *   or part than its name says) is left out: [report] is told and the file is moved aside to
+ *   `<name>.refused`, so the next write starts afresh. Nothing here throws for a bad file.
+ * - Each write goes to `<name>.tmp`, is synced to the disk and renamed over the old file in one
+ *   step: a killed app leaves the old file or the new one, never half of one. A write that fails
+ *   (no room) throws [IOException] and changes nothing, on the disk or in memory.
+ *
+ * Deleting a recording's audio does not touch its transcripts; only [remove] does.
+ */
+class TranscriptStore(
+    val root: File,
+    private val io: CoroutineDispatcher,
+    private val report: (String) -> Unit = {},
+) {
+    private class Slot {
+        val lock = Mutex()
+        val parts = MutableStateFlow<Map<Int, PartTranscript>?>(null)
+    }
+
+    private val slots = ConcurrentHashMap<String, Slot>()
+
+    private fun slot(recording: String) = slots.getOrPut(recording) { Slot() }
+
+    fun dir(recording: String): File = File(root, AudioStore.safe(recording))
+
+    fun file(recording: String, part: Int): File = File(dir(recording), name(part))
+
+    /** Recording [recording]'s transcripts, by part, read on first use. */
+    suspend fun load(recording: String): Map<Int, PartTranscript> {
+        val s = slot(recording)
+        s.parts.value?.let { return it }
+        return s.lock.withLock { loadLocked(recording, s) }
+    }
+
+    private suspend fun loadLocked(recording: String, s: Slot): Map<Int, PartTranscript> {
+        s.parts.value?.let { return it }
+        val read = withContext(io) { readAll(recording) }
+        s.parts.value = read
+        return read
+    }
+
+    /** Recording [recording]'s transcripts as last read or written, without waiting; null when not read yet. */
+    fun cached(recording: String): Map<Int, PartTranscript>? = slots[recording]?.parts?.value
+
+    /** Part [part]'s transcript, or null. */
+    suspend fun get(recording: String, part: Int): PartTranscript? = load(recording)[part]
+
+    /** Recording [recording]'s transcripts in part order, now and after every change. */
+    fun observe(recording: String): Flow<List<PartTranscript>> = flow {
+        load(recording)
+        emitAll(slot(recording).parts.filterNotNull().map { m -> m.toSortedMap().values.toList() })
+    }
+
+    /**
+     * Keeps [t], replacing what its part had, when [still] holds at the moment of writing (under
+     * the recording's lock, so a [remove] cannot cross it). Returns whether it was written.
+     * Throws [IOException] when the file cannot be written.
+     */
+    suspend fun write(t: PartTranscript, still: () -> Boolean = { true }): Boolean {
+        val s = slot(t.recording)
+        return s.lock.withLock {
+            val before = loadLocked(t.recording, s)
+            if (!still()) return@withLock false
+            val text = TranscriptJson.encode(t)
+            withContext(io) { writeAtomically(file(t.recording, t.part), text) }
+            s.parts.value = before + (t.part to t)
+            true
+        }
+    }
+
+    /** Removes every transcript of [recording]. */
+    suspend fun remove(recording: String) {
+        val s = slot(recording)
+        s.lock.withLock {
+            withContext(io) {
+                val dir = dir(recording)
+                dir.deleteRecursively()
+                if (dir.exists()) report("Some of the transcript of $recording could not be removed.")
+            }
+            s.parts.value = emptyMap()
+        }
+    }
+
+    private fun readAll(recording: String): Map<Int, PartTranscript> {
+        val files = dir(recording).listFiles()?.filter { it.isFile && PART.matches(it.name) } ?: return emptyMap()
+        val out = HashMap<Int, PartTranscript>()
+        for (f in files.sortedBy { it.name }) {
+            val part = PART.matchEntire(f.name)!!.groupValues[1].toInt()
+            val why: String = try {
+                val text = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(f.readBytes())).toString()
+                when (val d = TranscriptJson.decode(text)) {
+                    is TranscriptJson.Decoded.Refused -> d.message.removeSuffix(".")
+                    is TranscriptJson.Decoded.Ok -> {
+                        val t = d.transcript
+                        if (t.recording == recording && t.part == part) {
+                            out[part] = t
+                            continue
+                        }
+                        "it belongs to part ${t.part} of ${t.recording}"
+                    }
+                }
+            } catch (e: CharacterCodingException) {
+                "it is not UTF-8 text"
+            } catch (e: IOException) {
+                report("The transcript ${f.name} of $recording could not be read (${e.message}); it is left out.")
+                continue
+            }
+            setAside(f, recording, why)
+        }
+        return out
+    }
+
+    private fun setAside(f: File, recording: String, why: String) {
+        val aside = File(f.parentFile, f.name + ".refused")
+        val kept = try {
+            Files.move(f.toPath(), aside.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            " It is kept as ${aside.name}."
+        } catch (e: IOException) {
+            ""
+        }
+        report("The transcript ${f.name} of $recording could not be used: $why.$kept")
+    }
+
+    companion object {
+        private val PART = Regex("part-(\\d{3,9})\\.json")
+
+        fun name(part: Int): String = "part-" + part.toString().padStart(3, '0') + ".json"
+
+        /** Writes [text] to [file] through a synced temporary file renamed over it. */
+        fun writeAtomically(file: File, text: String) {
+            val parent = file.parentFile!!
+            if (!parent.isDirectory && !parent.mkdirs()) throw IOException("$parent cannot be made")
+            val tmp = File(parent, file.name + ".tmp")
+            try {
+                FileOutputStream(tmp).use { out ->
+                    out.write(text.toByteArray(Charsets.UTF_8))
+                    out.fd.sync()
+                }
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (e: IOException) {
+                tmp.delete()
+                throw e
+            }
+        }
+    }
+}
