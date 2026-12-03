@@ -122,8 +122,8 @@ class LibraryScreensTest {
         compose.onNodeWithText("Audio only: this recording has no text or transcript yet, so nothing follows the voice and the companion is off.").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Read along").assertCountEquals(0)
         compose.onAllNodesWithTag("companion-spark").assertCountEquals(0)
-        // It is the app's own player: the made-up recording is open in it.
-        compose.onNodeWithText("White Nights").assertExists()
+        // It is the app's own player: the made-up recording is open in it (its title in the top bar and under the cover).
+        compose.onAllNodesWithText("White Nights").onFirst().assertExists()
         // The whole book's progress line is there for any recording.
         compose.onNode(hasText("Whole book", substring = true)).assertExists()
         scenario.pressBack()
