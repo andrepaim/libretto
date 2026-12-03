@@ -656,6 +656,8 @@ Not yet tried anywhere: a real model download; the sound while the phone recogni
 
 **On the phone (3 December 2026).** Alpha 4 was installed over alpha 3 on the owner's S22 the same evening. No report of the check yet. The owner's first remark from using it: a book's audio is split into chapters, so the app should say more while a transcript is made and be useful as soon as the first chapter is done, "like some games where you can already play after X% is downloaded". The app already works part by part underneath; what it shows of it (one percent for the whole book, and no list of parts in the player) is being changed for the next alpha.
 
+**Alpha 5 (3 December 2026)** is alpha 4 as a release build made by the pipeline (`docs/releases.md`), with the player's list of parts and the transcript's progress said part by part, as the owner asked. Both were checked on emulators: every device test class named for them passes on Android 10, the first time the device tests ran on that version, and a real four-part transcript was watched from start to end. The estimate for the part being made ran low while the book played (recognition goes about half as fast then) and now follows the last six minutes of audio. CI ran on GitHub for the first time; two tests of the ChatGPT sign-in that depended on thread timing failed there and were made to wait for the state they check.
+
 **Check:** alpha 4. On the S22, the owner makes a transcript of one whole book while listening to it and reads along. Measured there: time per hour of audio, whether the transcript stays ahead of the voice, battery, heat and gaps in the audio. A killed app, low storage and lost Wi-Fi during the model download each recover.
 
 ### Phase 5: Reading and the prepared set (medium)
@@ -737,6 +739,9 @@ The decisions are grouped by when they are needed.
 | Title and author as the LibriVox catalog gives them, or as the title page does | No preference. They stay as the catalog gives them |
 | Start Phase 4 | Yes, after alpha 2 on the phone ("Tested all features, all worked well"). The rights rule is not decided yet, so nothing is published at a public address: the catalog is built and used locally and comes with the build |
 | Transcripts made on the phone before Phase 5 (3 December 2026) | Yes: "transcripts first" |
+| Merge everything to `main`, a README in DistillPod's format with a video, and a release pipeline like DistillPod's so the phone installs from Releases (3 December 2026) | Yes. `main` was fast-forwarded and pushed; the repository stays private |
+| The key that signs published alphas (3 December 2026) | Keep the development key that signed alphas 1 to 4, so releases install over them. It is the same certificate DistillPod's releases carry |
+| How the pipeline gets the book and the catalog (3 December 2026) | As a private release asset of the same repository, checked against a manifest in the repository |
 
 **Only if the Phase 0 test is run later, before the test books are opened**
 

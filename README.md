@@ -43,16 +43,15 @@ Libretto is a complete audiobook player on its own. Listening and reading never 
 - Search about 22,000 LibriVox recordings in 49 languages, on the phone and offline. Names are found with or without accents. Filter by language, length, genre and what a recording offers. Shelves: Read-along ready, Short reads under 2 hours, Popular, and by author, genre and language.
 - Choose between recordings of the same book, and change reader later with **Switch recording**.
 - Stream a book, or download it. Downloads resume and are checked; on mobile data Libretto asks first. **My books** shows the space the audio takes; **Delete audio** gives it back.
-- The player: speed, a sleep timer (minutes or **End of chapter**), lock-screen and headset controls, and it resumes at your place.
+- The player: speed, a sleep timer (minutes or **End of chapter**), a list of the recording's parts to move between them, lock-screen and headset controls, and it resumes at your place.
 - Read-along for the prepared book: the lit sentence, a page that follows the voice, a tap on a sentence to play from there, text size and light or dark.
-- Transcripts made on the phone. Choose the Tiny model (78 MB, faster) or Base (148 MB, fewer mistakes), downloaded once. The work runs in the background, the part you are hearing first, and goes on from where it stopped if the app is killed. The transcript page follows the voice; tap a phrase to play from it.
+- Transcripts made on the phone. Choose the Tiny model (78 MB, faster) or Base (148 MB, fewer mistakes), downloaded once. The work runs in the background, the part you are hearing first, says which parts are ready as it goes, and goes on from where it stopped if the app is killed. A part can be read while it is still being made. The transcript page follows the voice; tap a phrase to play from it.
 
 ## Limits to know first
 
 - **One prepared book.** Today only *The Crocodile* by Fyodor Dostoevsky, in Constance Garnett's translation, has its real text following the voice. Every other recording is audio, with a transcript if you make one.
 - **A transcript is not the book.** It misspells names, often differently each time, and has no chapters of its own, only the recording's parts. Its first two and a half minutes in each part are coarsely timed.
 - **The catalog is a copy.** It comes inside the app and is LibriVox's catalog as of 30 November 2026. A newer one comes only with an update.
-- **No list of parts in the player yet.** In a recording without read-along, you change part only with the lock screen's next and previous buttons.
 - **AI can be wrong.** Answers can miss context or make mistakes. Libretto controls the text it sends, not what the model already knows, and the model has read most classics. It can still give away what comes next.
 - **Text goes to OpenAI.** The companion sends the book's text or the transcript up to your place, and what you ask. Nothing is sent unless you use the companion.
 - **Your plan's allowance.** OpenAI decides which accounts may be used. Only the owner's ChatGPT account has been tried.
@@ -84,7 +83,7 @@ The ChatGPT sign-in is kept encrypted on the phone. Transcripts are made from th
 
 ## Personal alpha status
 
-This is alpha 4 (0.1.0-alpha.4). Alphas 1 to 3 have run on the owner's phone. Alpha 4, with transcripts, was installed there on 3 December 2026 and its check is under way; before that it ran only on the emulator. Not yet reported from the phone: a real speech-model download, the Base model on a device, and speed, battery and heat on a phone while a transcript is made. How often the model gives away later events from its own knowledge has not been measured. CI runs the importer, core, app and tool tests and a debug build. The plan, and what was checked in each phase, are in the [proposal](docs/proposal.md#11-plan).
+This is alpha 5 (0.1.0-alpha.5), the first alpha built and published by the release pipeline. Alphas 1 to 4 were built by hand and have run on the owner's phone; alpha 4, with transcripts, was installed there on 3 December 2026 and its check is under way. What alpha 5 adds (the list of parts in the player, and a transcript's progress said part by part) has run only on emulators. Not yet reported from the phone: a real speech-model download, the Base model on a device, and speed, battery and heat on a phone while a transcript is made. How often the model gives away later events from its own knowledge has not been measured. CI runs the importer, core, app and tool tests and a debug build. The plan, and what was checked in each phase, are in the [proposal](docs/proposal.md#11-plan).
 
 ## Build from source
 
