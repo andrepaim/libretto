@@ -223,6 +223,18 @@ class TranscriptQueue(
     suspend fun runAll() {
         loaded.await()
         runLock.withLock {
+            // A run cancelled part-way (the service stopped) must not leave the queue thinking one
+            // is under way: the next change asks the runner again.
+            try {
+                runLocked()
+            } finally {
+                synchronized(lock) { runActive = false }
+            }
+        }
+    }
+
+    private suspend fun runLocked() {
+        run {
             while (true) {
                 val task = synchronized(lock) {
                     val s = state.value

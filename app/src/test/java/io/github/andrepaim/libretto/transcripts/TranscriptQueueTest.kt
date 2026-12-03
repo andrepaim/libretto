@@ -428,6 +428,30 @@ class TranscriptQueueTest {
         assertEquals(listOf("90001:0@0", "90002:0@0"), p.recogniser.asked())
     }
 
+    @Test fun aRunCancelledPartWayIsAskedForAgainAtTheNextChange() = rigTest { rig ->
+        // The service stopped at Android's time limit: its run is cancelled in the middle of a part.
+        rig.recording("90001", 2)
+        var wakes = 0
+        val p = rig.start(runner = { wakes++ })
+        val hold = Hold("90001", 0, 2_000)
+        p.recogniser.gate = hold::gate
+        p.queue.make("90001")
+        advanceUntilIdle()
+        val run = launch { p.queue.runAll() }
+        advanceUntilIdle()
+        assertTrue(hold.held)
+        run.cancel()
+        advanceUntilIdle()
+        // When the person comes back, a change (here: wake) asks the runner for another run, which goes on.
+        val before = wakes
+        p.queue.wake()
+        advanceUntilIdle()
+        assertTrue("woken again after a cancelled run", wakes > before)
+        hold.release.complete(Unit)
+        p.queue.runAll()
+        assertEquals(listOf("90001:0@0", "90001:0@2000", "90001:1@0"), p.recogniser.asked())
+    }
+
     @Test fun theLanguageAndModelAreAskedForAndKept() = rigTest { rig ->
         rig.recording("90001", 1, language = "Portuguese")
         rig.recording("90002", 1, language = "Multilingual")
