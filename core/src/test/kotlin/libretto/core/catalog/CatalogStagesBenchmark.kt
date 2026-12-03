@@ -60,8 +60,15 @@ class CatalogStagesBenchmark {
                 val file = File(out, "c.lbcat")
                 val (_, tBuild) = timed { CompactCatalog.build(ByteArrayInputStream(bytes), file) }
                 say("build from memory: ${ms(tBuild)} ms, ${file.length()} bytes, SHA-256 ${sha256(file)}")
-                val (_, tOpen) = timed { CompactCatalog.open(file) }
+                val (_, tOpen) = timed { CompactCatalog.open(file).close() }
                 say("open: ${ms(tOpen)} ms")
+                val manifest = File(out, "c.lbcat.json")
+                BundledStore.make(ByteArrayInputStream(bytes), file, manifest)
+                val keeper = CatalogKeeper(File(out, "keeper-$round"))
+                val (r, tStore) = timed { keeper.takeInStore({ manifest.inputStream() }, { file.inputStream().buffered(1 shl 16) }) }
+                check(r is TakeInResult.Taken) { "$r" }
+                r.catalog.close()
+                say("keeper take-in of the store (copy, SHA-256, header, switch): ${ms(tStore)} ms")
             }
         } finally {
             out.deleteRecursively()
