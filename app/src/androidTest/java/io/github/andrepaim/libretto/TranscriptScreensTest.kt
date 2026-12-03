@@ -113,9 +113,11 @@ class TranscriptScreensTest {
         compose.onAllNodesWithTag("make-sheet").assertCountEquals(0)
     }
 
-    @Test fun everyStatusIsShownWithWhatCanBeDone() = launch {
+    @Test fun everyStatusIsShownWithWhatCanBeDone() = launch { scenario ->
         openWhiteNights()
         waitFor("No transcript yet")
+        compose.onNodeWithText("Add to My books").performScrollTo().performClick()
+        waitFor("Remove from My books")
         speech.choose(SpeechModel.TINY, false)
         // Waiting for the model: downloading it, waiting for Wi-Fi, failed.
         transcripts.set(progress(WholeState.Queued(Wait.MODEL), List(white.partCount) { PartState.Queued(Wait.MODEL, 0) }))
@@ -139,7 +141,7 @@ class TranscriptScreensTest {
         waitFor("Making the transcript · 40%")
         compose.onNodeWithTag("transcript-CANCEL", useUnmergedTree = true).performScrollTo().performClick()
         waitFor("Stop making the transcript?")
-        compose.onNodeWithText("Stop").performClick()
+        compose.onNode(hasText("Stop") and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
         compose.waitUntil(wait) { "cancel ${white.id}" in transcripts.asked }
         waitFor("Transcript stopped at 40%")
         // Made: the label "Transcript", and Remove with a confirmation.
@@ -148,7 +150,7 @@ class TranscriptScreensTest {
         compose.onAllNodesWithTag("label-TRANSCRIPT", useUnmergedTree = true).onFirst().assertExists()
         compose.onNodeWithTag("transcript-REMOVE", useUnmergedTree = true).performScrollTo().performClick()
         waitFor("Remove the transcript?")
-        compose.onNodeWithText("Remove transcript").performClick()
+        compose.onNode(hasText("Remove transcript") and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
         compose.waitUntil(wait) { "remove ${white.id}" in transcripts.asked }
         // Failed, with the part and the reason, and Try again.
         transcripts.set(progress(WholeState.Failed(listOf(0)), listOf(PartState.Failed(PartFailure(FailReason.DAMAGED_AUDIO, "x"), 0)) + rest(PartState.Done)))
@@ -156,6 +158,8 @@ class TranscriptScreensTest {
         compose.onNodeWithTag("transcript-TRY_AGAIN", useUnmergedTree = true).performScrollTo().performClick()
         compose.waitUntil(wait) { "retry ${white.id}" in transcripts.asked }
         // My books shows the status too.
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        waitForTag("search")
         compose.onNodeWithTag("nav-MyBooks").performClick()
         waitForTag("my-books")
         waitFor("Transcript failed")
@@ -178,7 +182,11 @@ class TranscriptScreensTest {
         waitForTag("player-make-transcript")
         compose.onNodeWithTag("player-more").performClick()
         waitForTag("menu-make-transcript")
-        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("menu-make-transcript").performClick()
+        // Nothing of it is on the phone: the download first, or not now.
+        waitForTag("needs-audio")
+        compose.onNodeWithText("Not now").performClick()
+        compose.waitUntil(wait) { compose.onAllNodesWithTag("needs-audio").fetchSemanticsNodes().isEmpty() }
         // Being made: the Transcript button, the companion beside it once there is text, and the status.
         transcripts.set(white.id, madeInPart())
         transcripts.set(progress(WholeState.Running(1, 50), listOf(PartState.Done, PartState.Running(40)) + List(white.partCount - 2) { PartState.Queued(Wait.TURN, 0) }))

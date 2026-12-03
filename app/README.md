@@ -66,7 +66,9 @@ Files, all in the app's `files/`, each written atomically (a temporary file, syn
 | `download-queue.txt` | The recordings queued for download, in order (`DownloadQueue`) |
 | `download-answers.properties` | The mobile-data answer per recording |
 | `companion/<id>/` | Each recording's recaps and conversation; `companion/reports.jsonl` for the installation |
-| `settings.properties` | The settings, now also the companion's "Not now" |
+| `settings.properties` | The settings, now also the companion's "Not now" and the speech model chosen for transcripts (`speechModel`, `speechModelMobileData`) |
+| `transcripts/` | Transcripts made on the phone and their queue (docs/formats.md section 17) |
+| `speech/models/` | The speech models (`PhoneSpeechModels`) |
 
 At its first start alpha 3 moves alpha 2's `position.json` to `places/<id>.json` and its companion recaps and conversation to `companion/<id>/` (`Alpha2Migration`, before the shelf is first read); everything else is read where alpha 2 wrote it, including the ChatGPT connection. The bundled recording is put on the shelf and opened.
 
@@ -121,6 +123,22 @@ Recognisers.phone().recognise(SpeechRequest(audioFile, model, language = "en", s
 
 `fake/FakeSpeech.kt` has `FakeRecogniser` and `FakeSpeechModels`, with the same contract and no native code, for the tests of the queue and the screens.
 
+### Transcripts made on the phone (alpha 4)
+
+The person asks per recording: **Make transcript** on the book page (each recording without a prepared edition), in the player and in its ⋮ menu. With no audio of it on the phone, the app says the audio must be downloaded first and offers the download. The first time, a sheet says what will happen (made on this phone from the downloaded audio, takes a while, names may be misspelled, nothing leaves the phone) and offers Tiny (78 MB, faster) and Base (148 MB, fewer mistakes), Tiny chosen unless a model is already on the phone; the model is downloaded once and waits for Wi-Fi unless "Use mobile data" is switched on there (the audio download's rule, `NetworkRule`). The choice is kept in `settings.properties` (`speechModel`, `speechModelMobileData`); deleting the chosen model forgets it, so the next Make transcript asks again.
+
+**The join** (`transcripts/SpeechJoin.kt`): `SpeechPartRecogniser` gives the queue's `PartRecogniser` the speech `Recogniser`'s windows, each window's end as the checkpoint, the end as decoded as the length on the last window (the header's length only while it is ahead), and the recogniser's tags left out with core's `RecogniserTags` (`[BLANK_AUDIO]`, `[MUSIC]`, a phrase that is only `(music)` or `*sighs*`, `♪`, `>>`); `SpeechFailure` AUDIO becomes `DAMAGED_AUDIO`, MODEL `NO_MODEL` (the queue waits for a model), LANGUAGE and RECOGNITION `RECOGNISER`. `ChosenModelGate` is the queue's `ModelGate`: the chosen model when it is on the phone and checked, another never standing in for it; with none chosen, any model on the phone (the emulator's, taken in from a file).
+
+**The work** (`transcripts/TranscriptWork.kt`, pure, tested on a desktop) is the queue's `TranscriptRunner` and the screens' `SpeechSetup`. Each wake counts a generation; while the work is served a wake makes it go round once more, otherwise it starts `TranscriptService`. `serve()` runs the queue, then downloads the chosen model when the queue waited for one (on Wi-Fi, or mobile data when allowed; it stops when no transcript is asked for any more, keeping the partial file; a connection lost with the network waits for a network and goes on by itself; any other failure waits for Try again), and returns when nothing more can be done now. When Android refuses to start the service (Android 12+, an app in the background) the work is served in the process, without a notification, while it lives.
+
+**The service** (`transcripts/TranscriptService.kt`): a foreground service of type `mediaProcessing` on Android 15 and later (recognising audio is processing media, and its daily allowance is apart from the audio download's `dataSync`), `dataSync` before Android 15, and `dataSync` on every version while the model downloads. It holds a partial wake lock while it serves, so recognition goes on with the screen off; its notification names the book and the percent made (or the model's megabytes) and has Cancel, which stops the recording being made. It stops itself when the work returns (`stopSelfResult`, so a start that came meanwhile overtakes the stop). **Android 15's limit**: six hours in 24 for each of these types while the app is in the background. At the limit Android calls `onTimeout`: the work is cancelled at once (what the windows delivered is kept, so at most the window under way is heard again), a notification says the transcript goes on when Libretto is opened, and the service stops within Android's few seconds. Nothing is started again until the activity comes to the front (`AppContainer.inFront`), which also resets Android's count. **After a kill or a restart** nothing is started by Android (`START_NOT_STICKY`; Android 15 forbids these types from a boot receiver): the queue is read back when the app next starts (`AppTranscripts` is made with the container) and goes on from the last window of the part it was on.
+
+**The process's one** (`transcripts/AppTranscripts.kt`): the queue over the library's audio (`files/transcripts/`, docs/formats.md section 17), the models (`files/speech/models/`) and the work, shared by the container and the service; the settings are the process's one `FileSettings` (`data/AppSettings.kt`), since two would undo each other's writes. The container makes the queue follow the player (`followPlayer`, the recording the player has and its part), so the part being listened to is recognised first.
+
+**Status** (`ui/transcript/TranscriptStatus.kt`, from `TranscriptProgress`, the model's download and the model chosen): not made; waiting for the model (downloading it with its megabytes, waiting for Wi-Fi with Use mobile data, failed with the reason and Try again, or none chosen with Choose a model); waiting for the audio, for room (Try again) or for its turn; being made with its percent; stopped at a percent (Go on, Remove); made (Remove); failed with the part and the reason (Try again). Stop and Remove ask first. The line shows on the book page, in the player and in My books (with its actions on Downloaded), and the label "Transcript" appears once some of a recording's text is on the phone. My books' storage line shows the speech model with its size and Delete, and the transcripts' size.
+
+**The transcript page** (`ui/transcript/TranscriptScreen.kt`, `TranscriptViewModel`), opened from the player's Transcript as the reader is from Read along: the parts in order, each with its title, its paragraphs (core's `TranscriptParagraphs`), and a line for what it lacks ("Part 3 has no transcript yet", "being made, 40%", "waits for its audio", "made from other audio, so not shown"). Rows are keyed by their first phrase, so text added while it is made, above or below, does not move the page. The phrase being spoken is lit (from the player's part and place, where recognition has heard it) and followed, gliding when it leaves the reading band; a drag stops following and "Back to the voice" returns; a tap on a phrase moves the audio there; a long-press opens Play from here and the companion's Who is this? (a capitalised name under the finger) and Explain this passage, which call `whoIsInPhrase` and `explainPhrase`; ✦ in the dock opens the companion. The text sheet (size, theme, Follow the voice) is the reader's.
+
 ## Test
 
 ```sh
@@ -158,6 +176,16 @@ adb -s emulator-5580 shell am instrument -w -e class io.github.andrepaim.librett
     io.github.andrepaim.libretto.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+`TranscriptScreensTest` walks the transcript screens over the stand-ins (`fake/FakeTranscripts`, `fake/FakeSpeechSetup`): Make transcript with the download first and the sheet once, every status with its actions and confirmations, the player's way in, and the transcript page (parts, gaps, the lit phrase as the audio moves, a tap, Back to the voice, the long-press menu). `TranscriptLargeTextTest` checks those screens in dark theme at twice the font size. `transcripts.TranscriptEndToEndTest` is the whole path with the real recogniser, queue, service and player, over the catalog fixture's recording 2 served from a local stand-in archive (part 1 is `jfk.mp3`, part 2 its frames repeated, 443 s), with the tiny model taken in from the file pushed as for `SpeechDeviceTest`. It runs in two steps with a kill between them:
+
+```sh
+adb -s emulator-5584 shell am instrument -w -e class io.github.andrepaim.libretto.transcripts.TranscriptEndToEndTest#aMadeTranscriptFollowsTheVoice \
+    io.github.andrepaim.libretto.test/androidx.test.runner.AndroidJUnitRunner
+adb -s emulator-5584 shell am force-stop io.github.andrepaim.libretto
+adb -s emulator-5584 shell am instrument -w -e class io.github.andrepaim.libretto.transcripts.TranscriptEndToEndTest#theTranscriptGoesOnAfterTheAppWasKilled \
+    io.github.andrepaim.libretto.test/androidx.test.runner.AndroidJUnitRunner
+```
+
 `AppLaunchTest` starts the app on the tiny test pack (`src/test/resources/pack/`, also an asset of the test APK) and walks Home, the work page of the bundled recording, the player and the reader and back. `LargeTextTest` draws each screen in dark theme at twice the font size and fails when a control leaves the screen, is smaller than 48 dp or has its label cut. `ScreenshotTour` takes a screenshot of each screen when asked, for comparing with the mockups:
 
 ```sh
@@ -191,6 +219,8 @@ Debug builds only; no signing key is in the repository.
 | `fake/FakeSpeech.kt` | `FakeRecogniser` and `FakeSpeechModels`: speech without native code, for tests |
 | `playback/` | The Media3 service, `ServicePlayer`, checked skips, sleep timer, save cadence |
 | `fake/Fakes.kt` | `FakePlayer` (at the `AudiobookPlayer` level), `InMemoryPositionStore`, `InMemorySettings`, `SimulatedDownloads`: the tests' stand-ins |
-| `AppContainer.kt` | Wires them together: `forApp` uses the real download and player |
+| `transcripts/` | Transcripts made on the phone: the queue and its store, the join to speech/ (`SpeechJoin.kt`), the work and its foreground service, the process's one (`AppTranscripts`) |
+| `ui/transcript/` | Make transcript, its sheet and status, the transcript page |
+| `AppContainer.kt` | Wires them together: `forApp` uses the real download, player and transcripts |
 | `ui/` | The screens, their view models, the back stack and the theme |
 | `res/drawable/ic_*.xml` | The mockups' icons and the launcher icon, transcribed from `design/` |
