@@ -1,0 +1,410 @@
+package io.github.andrepaim.libretto.transcripts
+
+import io.github.andrepaim.libretto.recordings.PartInfo
+import io.github.andrepaim.libretto.recordings.RecordingInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import libretto.core.transcript.AudioIdentity
+import libretto.core.transcript.AudioMatch
+import libretto.core.transcript.FailReason
+import libretto.core.transcript.PartFailure
+import libretto.core.transcript.PartTranscript
+import libretto.core.transcript.QueuedRecording
+import libretto.core.transcript.RecordingTranscript
+import libretto.core.transcript.TranscriptLanguage
+import libretto.core.transcript.TranscriptQueueJson
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The queue of transcripts to make, and the one place they are made: one part at a time, in
+ * [QueueOrder]'s order, through [recogniser], kept in [store] window by window.
+ *
+ * **Order.** The recording being listened to comes first, then the others in the order asked
+ * for; within a recording, the part being listened to, the parts after it, then the earlier ones.
+ * Whenever the order changes so that another part comes before the one being recognised (the
+ * listener jumps to another part or recording, or a part that comes first arrives on the phone),
+ * the running part is stopped at once: what its windows delivered is kept, and it goes on from
+ * there in its turn. A part that is not on the phone waits and joins when its file is checked.
+ *
+ * **Survives a killed app.** The queue is kept in [file] (docs/formats.md section 17), every
+ * window is a checkpoint in [store], and at start the queue is read back and goes on: a part
+ * half made resumes from its last window, so a kill loses at most one window.
+ *
+ * **Failures.** A part whose audio cannot be decoded, or that the recogniser fails on, is kept as
+ * failed with its reason (in [file]) and passed over until "Try again" ([retry], [make]); the
+ * other parts go on. When no model is ready, or there is no room for the transcript, nothing can
+ * be made: the whole queue waits ([Wait.MODEL], [Wait.STORAGE]) until [wake] or [retry].
+ *
+ * **Running.** With a [runner] (the foreground service), the queue asks it to call [runAll]
+ * whenever there is work; without one, it runs [runAll] in [scope] itself.
+ */
+class TranscriptQueue(
+    private val file: File?,
+    private val store: TranscriptStore,
+    private val audio: TranscriptAudio,
+    private val recogniser: Recogniser,
+    private val models: SpeechModels,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val runner: TranscriptRunner? = null,
+    private val report: (String) -> Unit = {},
+) : Transcripts {
+    private data class Known(val info: RecordingInfo?, val onPhone: List<AudioOnPhone?>)
+
+    private data class State(
+        val queued: List<QueuedRecording> = emptyList(),
+        val listening: Pair<String, Int>? = null,
+        val known: Map<String, Known> = emptyMap(),
+        val blocked: Wait? = null,
+        val running: TranscriptTask? = null,
+        val runningMs: Long = 0,
+    )
+
+    private val lock = Any()
+    private val state = MutableStateFlow(State())
+    private var runActive = false
+    private var recognition: Deferred<*>? = null
+    private val watches = HashMap<String, Job>()
+    private val loaded = CompletableDeferred<Unit>()
+    private val runLock = Mutex()
+    private val trigger = Channel<Unit>(Channel.CONFLATED)
+    private val pendingSave = AtomicReference<List<QueuedRecording>?>(null)
+    private val saveLock = Mutex()
+
+    /** The part being recognised now, or null. */
+    val running: StateFlow<TranscriptTask?> = MutableStateFlow<TranscriptTask?>(null).also { out ->
+        scope.launch { state.collect { out.value = it.running } }
+    }
+
+    /** The recordings in the queue, in the order asked for. */
+    val queued: StateFlow<List<String>> = MutableStateFlow<List<String>>(emptyList()).also { out ->
+        scope.launch { state.collect { s -> out.value = s.queued.map { it.id } } }
+    }
+
+    init {
+        scope.launch {
+            val stored = withContext(io) { read() }
+            change { s ->
+                // The part being listened to, when it was heard before the file was read.
+                val listened = stored.map { r -> s.listening?.takeIf { it.first == r.id }?.let { r.copy(focus = it.second) } ?: r }
+                s.copy(queued = (listened + s.queued).distinctBy { it.id })
+            }
+            loaded.complete(Unit)
+            for (r in stored) watch(r.id)
+        }
+        if (runner == null) scope.launch { for (u in trigger) runAll() }
+    }
+
+    // --- what the screens ask -------------------------------------------------------------
+
+    override fun make(id: String, focus: Int?) {
+        scope.launch {
+            loaded.await()
+            val listen = state.value.listening
+            val f = focus ?: listen?.takeIf { it.first == id }?.second ?: audio.placePart(id) ?: 0
+            change(persist = true) { s ->
+                val had = s.queued.firstOrNull { it.id == id }
+                val q = if (had == null) s.queued + QueuedRecording(id, f)
+                else s.queued.map { if (it.id == id) it.copy(focus = focus ?: it.focus, failed = emptyMap()) else it }
+                s.copy(queued = q, blocked = null)
+            }
+            watch(id)
+        }
+    }
+
+    override fun cancel(id: String) {
+        scope.launch {
+            loaded.await()
+            change(persist = true) { s -> s.copy(queued = s.queued.filterNot { it.id == id }) }
+            unwatch(id)
+        }
+    }
+
+    override fun retry(id: String) {
+        scope.launch {
+            loaded.await()
+            change(persist = true) { s -> s.copy(queued = s.queued.map { if (it.id == id) it.copy(failed = emptyMap()) else it }, blocked = null) }
+        }
+    }
+
+    override fun remove(id: String) {
+        scope.launch {
+            loaded.await()
+            change(persist = true) { s -> s.copy(queued = s.queued.filterNot { it.id == id }) }
+            unwatch(id)
+            // A window under way is not written once the recording has left the queue ([wanted]),
+            // and the store's lock lets a write already started end before the files go.
+            store.remove(id)
+        }
+    }
+
+    override fun listening(id: String?, part: Int) {
+        change(persist = true) { s ->
+            val q = if (id == null) s.queued else s.queued.map { if (it.id == id && it.focus != part) it.copy(focus = part) else it }
+            s.copy(listening = id?.let { it to part }, queued = q)
+        }
+    }
+
+    override fun wake() = change { it.copy(blocked = null) }
+
+    private val statuses = ConcurrentHashMap<String, StateFlow<TranscriptProgress>>()
+    private val transcripts = ConcurrentHashMap<String, StateFlow<RecordingTranscript?>>()
+
+    override fun status(id: String): StateFlow<TranscriptProgress> = statuses.getOrPut(id) {
+        flow {
+            val info = audio.recording(id)
+            emitAll(
+                combine(store.observe(id), audio.onPhone(id), state) { found, onPhone, s ->
+                    val t = info?.let { usable(id, it, found, onPhone) }
+                    val running = s.running?.takeIf { it.recording == id }?.let { it.part to s.runningMs }
+                    TranscriptProgress.of(id, info, t, onPhone, s.queued.firstOrNull { it.id == id }, running, s.blocked)
+                },
+            )
+        }.distinctUntilChanged().stateIn(scope, SharingStarted.WhileSubscribed(5_000), TranscriptProgress(id))
+    }
+
+    override fun transcript(id: String): StateFlow<RecordingTranscript?> = transcripts.getOrPut(id) {
+        flow {
+            val info = audio.recording(id)
+            if (info == null) emit(null)
+            else emitAll(combine(store.observe(id), audio.onPhone(id)) { found, onPhone -> usable(id, info, found, onPhone) })
+        }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
+    }
+
+    private fun usable(id: String, info: RecordingInfo, found: List<PartTranscript>, onPhone: List<AudioOnPhone?>) =
+        RecordingTranscript.of(id, info.parts.size, found) { i -> onPhone.getOrNull(i)?.identity ?: info.parts.getOrNull(i)?.let(::catalogIdentity) }
+
+    // --- running ---------------------------------------------------------------------------
+
+    /**
+     * Recognises the queued parts, one at a time, until none can run now (all done, failed, or
+     * waiting for a download, a model or room). The runner calls it; it may be called again at
+     * any time, and calls wait for each other.
+     */
+    suspend fun runAll() {
+        loaded.await()
+        runLock.withLock {
+            while (true) {
+                val task = synchronized(lock) {
+                    val s = state.value
+                    (if (s.blocked == null) pick(s) else null).also { runActive = it != null }
+                } ?: return
+                val model = try {
+                    models.ready()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (model == null) {
+                    change { it.copy(blocked = Wait.MODEL) }
+                    continue
+                }
+                runPart(task, model)
+            }
+        }
+    }
+
+    private suspend fun runPart(task: TranscriptTask, model: ReadyModel) {
+        val known = state.value.known[task.recording] ?: return
+        val info = audio.recording(task.recording) ?: known.info ?: return
+        val onPhone = known.onPhone.getOrNull(task.part) ?: return
+        val part = info.parts.getOrNull(task.part)
+        if (part == null) {
+            fail(task, FailReason.RECOGNISER, "The recording has no part ${task.part + 1} any more.", null)
+            return
+        }
+        val language = TranscriptLanguage.code(info.language)
+        fun wanted() = state.value.queued.any { it.id == task.recording }
+        try {
+            val before = store.get(task.recording, task.part)
+            if (before != null && before.complete && before.audio.compare(onPhone.identity) != AudioMatch.DIFFERENT) return
+            val resumable = before?.takeIf {
+                it.audio.compare(onPhone.identity) != AudioMatch.DIFFERENT && it.model == model.model && it.language == language
+            }
+            var current = resumable ?: PartTranscript.begin(task.recording, task.part, part.name, onPhone.identity, model.model, language)
+            // Over a transcript of other audio, another model or another language, the part starts again.
+            if (resumable == null && !store.write(current, ::wanted)) return
+            change { it.copy(running = task, runningMs = current.throughMs) }
+            supervisorScope {
+                val job = async {
+                    recogniser.recognise(
+                        RecognitionRequest(onPhone.file, model, language, current.throughMs),
+                        onWindow = { w ->
+                            val next = current.withWindow(w.phrases, w.throughMs, w.durationMs, w.detectedLanguage)
+                            withContext(NonCancellable) { store.write(next, ::wanted) }
+                            current = next
+                            progress(task, next.throughMs)
+                        },
+                        onProgress = { ms -> progress(task, ms) },
+                    )
+                }
+                synchronized(lock) { recognition = job }
+                // The order may have changed while the recognition was being started.
+                if (pick(state.value) != task) job.cancel()
+                val length = job.await()
+                withContext(NonCancellable) { store.write(current.finished(length), ::wanted) }
+            }
+        } catch (e: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            // Stopped because another part comes first, or the recording was cancelled: what was delivered stays.
+        } catch (e: RecognitionFailure) {
+            when (e.kind) {
+                RecognitionFailure.Kind.NO_MODEL -> change { it.copy(blocked = Wait.MODEL) }
+                RecognitionFailure.Kind.NO_STORAGE -> change { it.copy(blocked = Wait.STORAGE) }
+                RecognitionFailure.Kind.DAMAGED_AUDIO -> fail(task, FailReason.DAMAGED_AUDIO, e.message ?: "The audio cannot be decoded.", onPhone)
+                RecognitionFailure.Kind.RECOGNISER -> fail(task, FailReason.RECOGNISER, e.message ?: "The recogniser failed.", onPhone)
+            }
+        } catch (e: IOException) {
+            report("A transcript of ${task.recording} could not be kept (${e.message}).")
+            change { it.copy(blocked = Wait.STORAGE) }
+        } catch (e: Exception) {
+            fail(task, FailReason.RECOGNISER, e.message ?: e.javaClass.simpleName, onPhone)
+        } finally {
+            synchronized(lock) { recognition = null }
+            change { if (it.running == task) it.copy(running = null, runningMs = 0) else it }
+        }
+    }
+
+    private fun progress(task: TranscriptTask, ms: Long) = change { if (it.running == task && ms > it.runningMs) it.copy(runningMs = ms) else it }
+
+    /** Part [task] failed. When its file has gone meanwhile (the audio deleted), it is not a failure: it waits for the file. */
+    private fun fail(task: TranscriptTask, reason: FailReason, message: String, onPhone: AudioOnPhone?) {
+        if (onPhone != null && !onPhone.file.isFile) {
+            // Until the library says so, the part is taken as gone, so it is not tried again at once.
+            change { s ->
+                val k = s.known[task.recording] ?: return@change s
+                s.copy(known = s.known + (task.recording to k.copy(onPhone = k.onPhone.mapIndexed { i, a -> if (i == task.part) null else a })))
+            }
+            return
+        }
+        change(persist = true) { s ->
+            s.copy(queued = s.queued.map { if (it.id == task.recording) it.copy(failed = it.failed + (task.part to PartFailure(reason, message))) else it })
+        }
+    }
+
+    /** The next task in [s], from what is known of the queued recordings. */
+    private fun pick(s: State): TranscriptTask? =
+        QueueOrder.next(s.queued, s.listening?.first, { id -> s.known[id]?.info?.parts?.size }) { r, p ->
+            val onPhone = s.known[r.id]?.onPhone?.getOrNull(p) ?: return@next false
+            val t = store.cached(r.id)?.get(p)
+            !(t != null && t.complete && t.audio.compare(onPhone.identity) != AudioMatch.DIFFERENT)
+        }
+
+    /**
+     * Applies [transform] to the state; then wakes the runner when something can run and no run
+     * is under way, and stops the running part when another comes first.
+     */
+    private fun change(persist: Boolean = false, transform: (State) -> State) {
+        var wake = false
+        var stop: Deferred<*>? = null
+        val next = synchronized(lock) {
+            val before = state.value
+            val n = transform(before)
+            state.value = n
+            val head = pick(n)
+            if (!runActive && n.blocked == null && head != null) wake = true
+            if (n.running != null && head != n.running) stop = recognition
+            if (persist && n.queued == before.queued) null else n
+        }
+        if (persist && next != null && loaded.isCompleted) save(next.queued)
+        stop?.cancel()
+        if (wake) {
+            val r = runner
+            if (r != null) r.wake() else trigger.trySend(Unit)
+        }
+    }
+
+    // --- following the audio of the queued recordings -------------------------------------------
+
+    private fun watch(id: String) {
+        val job = synchronized(lock) {
+            if (watches[id]?.isActive == true) return
+            scope.launch(start = CoroutineStart.LAZY) {
+                store.load(id)
+                val info = audio.recording(id)
+                audio.onPhone(id).collect { onPhone ->
+                    change { s -> if (s.queued.none { it.id == id }) s else s.copy(known = s.known + (id to Known(info, onPhone))) }
+                }
+            }.also { watches[id] = it }
+        }
+        job.start()
+    }
+
+    private fun unwatch(id: String) {
+        synchronized(lock) { watches.remove(id) }?.cancel()
+        change { s -> s.copy(known = s.known - id) }
+    }
+
+    // --- the queue's file ------------------------------------------------------------------------
+
+    private fun read(): List<QueuedRecording> {
+        val f = file ?: return emptyList()
+        if (!f.isFile) return emptyList()
+        val text = try {
+            f.readText(Charsets.UTF_8)
+        } catch (e: IOException) {
+            report("The queue of transcripts could not be read (${e.message}); it starts empty.")
+            return emptyList()
+        }
+        return when (val d = TranscriptQueueJson.decode(text)) {
+            is TranscriptQueueJson.Decoded.Ok -> d.recordings
+            is TranscriptQueueJson.Decoded.Refused -> {
+                runCatching { Files.move(f.toPath(), File(f.path + ".refused").toPath(), StandardCopyOption.REPLACE_EXISTING) }
+                report("The queue of transcripts could not be used: ${d.message} It starts empty.")
+                emptyList()
+            }
+        }
+    }
+
+    private fun save(list: List<QueuedRecording>) {
+        val f = file ?: return
+        pendingSave.set(list)
+        scope.launch(io) {
+            saveLock.withLock {
+                val latest = pendingSave.getAndSet(null) ?: return@withLock
+                try {
+                    TranscriptStore.writeAtomically(f, TranscriptQueueJson.encode(latest))
+                } catch (e: IOException) {
+                    report("The queue of transcripts could not be saved (${e.message}); it is kept until the app closes.")
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val QUEUE_FILE = "queue.json"
+
+        /** What the catalog says of a part's audio, for a part not on the phone (streamed). */
+        fun catalogIdentity(p: PartInfo) = AudioIdentity(p.sizeBytes, p.sha1)
+    }
+}
