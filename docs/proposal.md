@@ -172,6 +172,8 @@ This is a main feature for the primary audience. Listening and reading still wor
 
 Because the true text is on the phone, these features do not need a transcript.
 
+Asking the companion something while the book plays pauses the audio, and leaving the answer plays it again, unless the person pressed Play or Pause meanwhile (decided by the owner on 3 December 2026).
+
 The limit is the current place, not the furthest place ever reached. Someone who goes back to chapter 2 to listen again gets a recap of chapters 1 and 2. Someone who jumps ahead has chosen to move the limit. These features need a known place in the text, so they are available when reading by eye, when the recording has timings, and from a transcript, where the place is the transcript up to the current time (section 7). They are off for a recording that has neither a text nor a transcript yet. Section 7 describes a coarser map that could bring them to many more recordings.
 
 The promise has a limit that the app should state plainly. The app controls what text it sends. It cannot control what the model already knows, and the model has read most classics. "Built only from the part before your place" is the promise; "can never reveal the ending" is not.

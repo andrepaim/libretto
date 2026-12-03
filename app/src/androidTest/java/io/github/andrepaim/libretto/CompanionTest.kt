@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,8 +25,11 @@ import io.github.andrepaim.libretto.companion.Limit
 import io.github.andrepaim.libretto.companion.NoPlace
 import io.github.andrepaim.libretto.companion.Problem
 import io.github.andrepaim.libretto.data.BookSource
+import io.github.andrepaim.libretto.data.AudioFile
 import io.github.andrepaim.libretto.data.BundledBookRepository
+import io.github.andrepaim.libretto.data.Player
 import io.github.andrepaim.libretto.fake.FakeCompanion
+import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.fake.InMemoryPositionStore
 import io.github.andrepaim.libretto.fake.SimulatedDownloads
 import io.github.andrepaim.libretto.ui.companion.CompanionHost
@@ -42,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,15 +65,15 @@ class CompanionTest {
 
     private val place = Limit.TextPlace(40, "Chapter II", "Curiouser and curiouser!")
 
-    private class Rig(limit: Limit?, signedIn: Boolean, stepMs: Long = 40) {
+    private class Rig(limit: Limit?, signedIn: Boolean, stepMs: Long = 40, player: Player? = null) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val limits = MutableStateFlow(limit)
         val fake = FakeCompanion(scope, limits, noPlace = NoPlace.NO_TEXT, signedIn = signedIn, bookTitle = "Alice’s Adventures in Wonderland", stepMs = stepMs)
-        val vm = CompanionViewModel({ fake }, languages = { listOf("en", "pt-BR") })
+        val vm = CompanionViewModel({ fake }, languages = { listOf("en", "pt-BR") }, player = { player })
     }
 
-    private fun rig(limit: Limit? = place, signedIn: Boolean = true, stepMs: Long = 40): Rig {
-        val r = Rig(limit, signedIn, stepMs)
+    private fun rig(limit: Limit? = place, signedIn: Boolean = true, stepMs: Long = 40, player: Player? = null): Rig {
+        val r = Rig(limit, signedIn, stepMs, player)
         compose.setContent {
             LibrettoTheme {
                 CompanionHost(r.vm, onOpenReader = {}) {
@@ -175,6 +180,23 @@ class CompanionTest {
         r.fake.script.problem = null
         compose.onNodeWithText("Try again").performClick()
         waitFor(io.github.andrepaim.libretto.fake.FakeCompanion.STAND_IN.take(30))
+    }
+
+    @Test fun askingPausesTheBookAndLeavingTheAnswerPlaysItAgain() {
+        val player = FakePlayer().apply { load(listOf(AudioFile("01.mp3", "Chapter One", 1, "sha", 600_000)), null) }
+        player.play()
+        // Pieces 0.4 s apart: the answer is still arriving when a slow device first looks.
+        val r = rig(stepMs = 400, player = player)
+        assertTrue("the menu does not pause", player.state.value.isPlaying)
+        compose.onNodeWithText("The story so far").performClick()
+        compose.waitUntilAtLeastOneExists(hasTestTag("held-audio"), 10_000)
+        compose.onNodeWithText("The book is paused, and goes on when you close this.").assertIsDisplayed()
+        assertFalse("paused while the answer comes", player.state.value.isPlaying)
+        waitFor("Report this answer", 30_000)
+        assertFalse("paused while the answer is shown", player.state.value.isPlaying)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil(10_000) { player.state.value.isPlaying }
+        assertEquals(listOf("storySoFar"), r.fake.requests.toList())
     }
 
     // --- in the reader -------------------------------------------------------------------------------

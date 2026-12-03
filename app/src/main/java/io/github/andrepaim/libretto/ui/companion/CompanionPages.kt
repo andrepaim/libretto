@@ -66,17 +66,18 @@ internal fun CompanionPageView(page: CompanionPage, ui: CompanionUiState, vm: Co
             navigation = { IconBtn(R.drawable.ic_back, stringResource(R.string.back), vm::closePage) },
         )
         when (page) {
-            is CompanionPage.StorySoFar -> StorySoFar(page, vm, actions, Modifier.weight(1f))
-            is CompanionPage.Ask -> Ask(page, vm, actions, Modifier.weight(1f))
+            is CompanionPage.StorySoFar -> StorySoFar(page, ui.heldAudio, vm, actions, Modifier.weight(1f))
+            is CompanionPage.Ask -> Ask(page, ui.heldAudio, vm, actions, Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun StorySoFar(page: CompanionPage.StorySoFar, vm: CompanionViewModel, actions: AnswerActions, modifier: Modifier) {
+private fun StorySoFar(page: CompanionPage.StorySoFar, held: Boolean, vm: CompanionViewModel, actions: AnswerActions, modifier: Modifier) {
     val c = Libretto.colors
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
         page.limit?.let { LimitLine(limitWords(it), Modifier.padding(top = 4.dp)) }
+        HeldAudioLine(held)
         AnswerBody(page.answer, actions, Modifier.padding(horizontal = 20.dp)) { done ->
             CompanionButton(
                 stringResource(R.string.report_this_answer), ButtonKind.Neutral, { vm.report(done.ref, Feature.STORY_SO_FAR) },
@@ -89,7 +90,7 @@ private fun StorySoFar(page: CompanionPage.StorySoFar, vm: CompanionViewModel, a
 
 /** co-3: the conversation, the last answer perhaps still arriving, and the composer. */
 @Composable
-private fun Ask(page: CompanionPage.Ask, vm: CompanionViewModel, actions: AnswerActions, modifier: Modifier) {
+private fun Ask(page: CompanionPage.Ask, held: Boolean, vm: CompanionViewModel, actions: AnswerActions, modifier: Modifier) {
     val c = Libretto.colors
     val list = rememberLazyListState()
     val inFlight = page.turns.lastOrNull()?.answer.let { it is Answer.Waiting || it is Answer.Preparing || it is Answer.Arriving }
@@ -104,6 +105,7 @@ private fun Ask(page: CompanionPage.Ask, vm: CompanionViewModel, actions: Answer
             item(key = "limit") {
                 Column(Modifier.padding(top = 4.dp)) {
                     page.limit?.let { LimitLine(limitWords(it)) }
+                    HeldAudioLine(held)
                     if (page.turns.isEmpty()) {
                         Text(stringResource(R.string.ask_empty), style = MaterialTheme.typography.bodyMedium, color = c.muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                     }
