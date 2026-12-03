@@ -1,0 +1,169 @@
+package io.github.andrepaim.libretto.ui.transcript
+
+import io.github.andrepaim.libretto.data.AudioFile
+import io.github.andrepaim.libretto.data.BookInfo
+import io.github.andrepaim.libretto.data.BookRepository
+import io.github.andrepaim.libretto.data.BookState
+import io.github.andrepaim.libretto.data.DownloadState
+import io.github.andrepaim.libretto.data.ReadAlong
+import io.github.andrepaim.libretto.data.RulesBook
+import io.github.andrepaim.libretto.fake.FakePlayer
+import io.github.andrepaim.libretto.fake.FakeTranscripts
+import io.github.andrepaim.libretto.transcripts.PartState
+import io.github.andrepaim.libretto.transcripts.TranscriptProgress
+import io.github.andrepaim.libretto.transcripts.Wait
+import io.github.andrepaim.libretto.transcripts.WholeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import libretto.core.transcript.AudioIdentity
+import libretto.core.transcript.PartTranscript
+import libretto.core.transcript.Phrase
+import libretto.core.transcript.PhraseRef
+import libretto.core.transcript.RecordingTranscript
+import libretto.core.transcript.SpeechModel
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** The transcript page as its view model sees it: parts, paragraphs, gaps, the phrase spoken, following, a tap, the menu. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TranscriptViewModelTest {
+    private class Books(initial: BookState) : BookRepository {
+        override val book = MutableStateFlow(initial)
+        override val download = MutableStateFlow<DownloadState>(DownloadState.Downloaded)
+        override val rulesBook = MutableStateFlow<RulesBook?>(null)
+        override fun startDownload() {}
+    }
+
+    private val book = BookInfo(
+        librivoxId = "2", title = "The Crocodile Tale", author = "Iván Novelist", readers = listOf("Reader 11"),
+        files = listOf(AudioFile("file_01_64kb.mp3", "Chapter 1", 0, "a".repeat(40), 60_000), AudioFile("file_02_64kb.mp3", "Chapter 2", 0, "b".repeat(40), 60_000)),
+        readAlong = ReadAlong.AUDIO_ONLY, chapters = emptyList(),
+    )
+
+    private val transcripts = FakeTranscripts()
+    private val player = FakePlayer()
+    private val follow = MutableStateFlow(true)
+    private lateinit var books: Books
+
+    @Before fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        books = Books(BookState.Ready(book))
+        player.load(book.files, null)
+    }
+
+    @After fun tearDown() = Dispatchers.resetMain()
+
+    private fun part0(throughMs: Long = 60_000, complete: Boolean = true) = PartTranscript(
+        "2", 0, "file_01_64kb.mp3", AudioIdentity(10, null), if (complete) 60_000 else null, SpeechModel("tiny", null), "en", null, throughMs, complete,
+        listOf(
+            Phrase(0, 1_000, "[BLANK_AUDIO]"),
+            Phrase(1_000, 4_000, "Chapter one."),
+            Phrase(4_000, 8_000, "The ferry left at dawn."),
+            // A long pause: a new paragraph.
+            Phrase(12_000, 15_000, "Nobody waved."),
+        ).filter { it.endMs <= throughMs },
+    )
+
+    private fun vm() = TranscriptViewModel(transcripts, books, player, follow)
+
+    private fun ready(vm: TranscriptViewModel) = vm.state.value as TranscriptUiState.Ready
+
+    @Test fun partsHeadingsParagraphsAndGaps() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        transcripts.set(TranscriptProgress("2", listOf(PartState.Done, PartState.Running(40)), true, 70, WholeState.Running(1, 70), known = true))
+        val s = ready(vm())
+        assertEquals(
+            listOf("h0", "p0-1", "p0-3", "h1", "g1"),
+            s.items.map { it.key },
+        )
+        assertEquals("Chapter 1", (s.items[0] as TranscriptItem.Heading).title)
+        // The tag is not shown; the paragraph starts at the first phrase that is.
+        assertEquals(listOf("Chapter one.", "The ferry left at dawn."), (s.items[1] as TranscriptItem.Para).phrases.map { it.text })
+        assertEquals(PartGap.Making(40), (s.items[4] as TranscriptItem.Gap).gap)
+        assertFalse(s.empty)
+    }
+
+    @Test fun eachGapOfAPart() {
+        fun gap(state: PartState) = TranscriptViewModel.items(listOf(null), null, TranscriptProgress("2", listOf(state), known = true)).filterIsInstance<TranscriptItem.Gap>().single().gap
+        assertEquals(PartGap.None, gap(PartState.None()))
+        assertEquals(PartGap.OtherAudio, gap(PartState.None(otherAudio = true)))
+        assertEquals(PartGap.WaitsForAudio, gap(PartState.Queued(Wait.DOWNLOAD, 0)))
+        assertEquals(PartGap.Waits(10), gap(PartState.Queued(Wait.TURN, 10)))
+        assertEquals(PartGap.Stopped(30), gap(PartState.Partly(30)))
+        assertEquals(PartGap.Failed, gap(PartState.Failed(libretto.core.transcript.PartFailure(libretto.core.transcript.FailReason.RECOGNISER, "x"), 0)))
+        assertTrue(TranscriptViewModel.items(listOf(null), null, TranscriptProgress("2", listOf(PartState.Done), known = true)).none { it is TranscriptItem.Gap })
+    }
+
+    @Test fun textArrivingKeepsTheKeysOfWhatWasThere() {
+        val vm = vm()
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0(throughMs = 9_000, complete = false))) { null })
+        val before = ready(vm).items.map { it.key }
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val after = ready(vm).items.map { it.key }
+        assertTrue(after.containsAll(before.filter { it.startsWith("p") || it.startsWith("h") }))
+    }
+
+    @Test fun thePhraseSpokenIsLitAndATapMovesTheAudio() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val vm = vm()
+        player.seekTo(0, 5_000)
+        assertEquals(PhraseRef(0, 2), vm.lit.value)
+        // Over the tag at the start: nothing is lit.
+        player.seekTo(0, 500)
+        assertNull(vm.lit.value)
+        // In part 2, not transcribed: nothing is lit.
+        player.seekTo(1, 500)
+        assertNull(vm.lit.value)
+        vm.tap(PhraseRef(0, 3))
+        assertEquals(0, player.state.value.fileIndex)
+        assertEquals(12_000L, player.state.value.positionMs)
+        assertEquals(PhraseRef(0, 3), vm.lit.value)
+    }
+
+    @Test fun aScrollByHandStopsFollowingAndBackToTheVoiceReturns() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val vm = vm()
+        player.seekTo(0, 5_000)
+        assertTrue(ready(vm).following)
+        assertFalse(ready(vm).pill)
+        vm.scrolledByHand()
+        assertFalse(ready(vm).following)
+        assertTrue(ready(vm).pill)
+        val serial = ready(vm).scrollSerial
+        vm.backToTheVoice()
+        assertTrue(ready(vm).following)
+        assertEquals(serial + 1, ready(vm).scrollSerial)
+        // Follow the voice switched off in the text sheet.
+        follow.value = false
+        assertFalse(ready(vm).following)
+    }
+
+    @Test fun aLongPressOpensTheMenuAndPlayFromHerePlays() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val vm = vm()
+        vm.longPress(PhraseRef(0, 2))
+        assertEquals(PhraseMenu(PhraseRef(0, 2), "The ferry left at dawn."), ready(vm).menu)
+        vm.playFrom(PhraseRef(0, 2))
+        assertNull(ready(vm).menu)
+        assertTrue(player.state.value.isPlaying)
+        assertEquals(4_000L, player.state.value.positionMs)
+    }
+
+    @Test fun nothingMadeYetIsEmptyAndNoRecordingIsNoBook() {
+        transcripts.set(TranscriptProgress("2", listOf(PartState.Queued(Wait.MODEL, 0), PartState.Queued(Wait.TURN, 0)), true, 0, WholeState.Queued(Wait.MODEL), known = true))
+        val vm = vm()
+        assertTrue(ready(vm).empty)
+        assertEquals(listOf("h0", "g0", "h1", "g1"), ready(vm).items.map { it.key })
+        books.book.value = BookState.NoBook
+        assertEquals(TranscriptUiState.NoBook, vm.state.value)
+    }
+}
