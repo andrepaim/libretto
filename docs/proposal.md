@@ -625,6 +625,28 @@ Not yet tried anywhere: a real stream or download of a catalog recording from th
 
 Added on the way, by the owner's decision of 3 December 2026: asking the companion pauses the book, and leaving the answer plays it again (section 6).
 
+**On the phone (3 December 2026).** Alpha 3 was installed over alpha 2 on the owner's S22. The owner downloaded a book and found no transcript and no action to make one. That is what this phase built, and it does not meet the owner's decision of 1 December that transcripts are the base for every recording: the plan made them only in Phase 6. The owner was offered the choice and answered "transcripts first".
+
+### Transcripts on the phone, brought forward (large)
+
+Decided by the owner on 3 December 2026, ahead of Phase 5. This is the part of Phase 6 that makes a transcript from the audio. Matching the audio to the book's real text on the phone stays in Phase 6.
+
+- Speech code copied from DistillPod (the bridge to whisper.cpp, at the same pinned commit) and a speech model downloaded once.
+- "Make transcript" on a downloaded book. The work runs in the background with a notification, the part being played first, and goes on after the app is killed.
+- A transcript page that follows the voice phrase by phrase, with a tap on a phrase to jump there.
+- The AI companion works from the transcript up to the place heard, and from nothing after it.
+
+**Readings taken at the start, where the owner gave no answer; each can be overruled.**
+
+- A transcript is made when the person asks for it, per book, from audio that is on the phone. Nothing is made automatically yet.
+- The models are the two DistillPod offers (Tiny, 78 MB, and Base, 148 MB), from the same address, checked against a fixed SHA-256. The download is asked for first and waits for Wi-Fi unless the person says otherwise.
+- A recording with a prepared edition keeps it, and no transcript is offered there.
+- Transcripts stay on the phone. Nothing is uploaded or published.
+- The language is the one the catalog gives for the recording.
+- No test and no agent contacts the model's address; the emulator gets the model from a file. The first real model download is the owner's, on the phone.
+
+**Check:** alpha 4. On the S22, the owner makes a transcript of one whole book while listening to it and reads along. Measured there: time per hour of audio, whether the transcript stays ahead of the voice, battery, heat and gaps in the audio. A killed app, low storage and lost Wi-Fi during the model download each recover.
+
 ### Phase 5: Reading and the prepared set (medium)
 
 - Reading by eye for any recording with a usable text, imported on the phone by the shared importer. The label "Text available" appears with this.
@@ -703,6 +725,7 @@ The decisions are grouped by when they are needed.
 | The small faults found in alpha 1 | Fix them at the start of Phase 3 |
 | Title and author as the LibriVox catalog gives them, or as the title page does | No preference. They stay as the catalog gives them |
 | Start Phase 4 | Yes, after alpha 2 on the phone ("Tested all features, all worked well"). The rights rule is not decided yet, so nothing is published at a public address: the catalog is built and used locally and comes with the build |
+| Transcripts made on the phone before Phase 5 (3 December 2026) | Yes: "transcripts first" |
 
 **Only if the Phase 0 test is run later, before the test books are opened**
 
