@@ -207,6 +207,16 @@ class PhoneSpeechModels(
     }
 
     companion object {
+        /**
+         * The app's models: in `files/speech/models/`, fetched with the app's HTTP client ([http],
+         * from `LibrettoHttp.client(versionName)`, whose User-Agent names the app and its version only).
+         */
+        fun inApp(filesDir: File, http: okhttp3.OkHttpClient, address: String = SpeechModel.DEFAULT_ADDRESS): PhoneSpeechModels =
+            PhoneSpeechModels(File(filesDir, ROOT), FileTransfer(http), address)
+
+        /** The folder under the app's `files/` that holds everything of speech. */
+        const val ROOT = "speech"
+
         /** The folder under [root] that holds the models. */
         const val FOLDER = "models"
         const val CHECKED = "checked.properties"

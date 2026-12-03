@@ -34,7 +34,15 @@ android {
         versionCode = providers.gradleProperty("librettoVersionCode").get().toInt()
         versionName = providers.gradleProperty("librettoVersionName").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The speech bridge (speech/, app/src/main/cpp): DistillPod's two ABIs, the phone's and the emulator's.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
+
+    // The speech bridge: whisper.cpp from third_party/whisper.cpp with the C++ layer copied from
+    // DistillPod (commit 8b204f715d3d175b49089420c0f31e17b79effee), with DistillPod's NDK and CMake.
+    // The libraries are linked for 16 KB pages (CMakeLists.txt) and stored uncompressed, page-aligned.
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
 
     buildTypes {
         getByName("release") {
@@ -47,6 +55,9 @@ android {
     sourceSets.getByName("androidTest").assets.srcDir("src/test/resources")
     // The shared catalog fixtures (testdata/catalog/), read in place, for the catalog's device tests.
     sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("testdata/catalog"))
+    // whisper.cpp's own 11-second public-domain sample (jfk.wav, jfk.mp3), read in place from the
+    // submodule, for the speech device tests. It goes into the tests' APK only.
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("third_party/whisper.cpp/samples"))
 
     buildFeatures { compose = true }
     compileOptions {

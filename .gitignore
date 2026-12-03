@@ -15,6 +15,8 @@ __pycache__/
 .kotlin/
 build/
 local.properties
+# The native build's CMake work folders (app/src/main/cpp).
+.cxx/
 .idea/
 *.iml
 
