@@ -582,7 +582,7 @@ private fun ContentsSheet(text: ReaderText, state: ReaderUiState.Ready, actions:
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TextSheet(settings: Settings, onClose: () -> Unit) {
+internal fun TextSheet(settings: Settings, onClose: () -> Unit) {
     val c = Libretto.colors
     val step by settings.readerTextSize.collectAsState()
     val theme by settings.theme.collectAsState()
@@ -642,7 +642,7 @@ private fun TextSheet(settings: Settings, onClose: () -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MoreSheet(onContents: (() -> Unit)?, onOpenPlayer: (() -> Unit)?, onOpenBook: (() -> Unit)?, onClose: () -> Unit) {
+internal fun MoreSheet(onContents: (() -> Unit)?, onOpenPlayer: (() -> Unit)?, onOpenBook: (() -> Unit)?, onClose: () -> Unit) {
     val c = Libretto.colors
     ModalBottomSheet(onDismissRequest = onClose, containerColor = c.s2, modifier = Modifier.testTag("more-sheet")) {
         Column(Modifier.padding(bottom = 16.dp).navigationBarsPadding()) {
@@ -654,7 +654,7 @@ private fun MoreSheet(onContents: (() -> Unit)?, onOpenPlayer: (() -> Unit)?, on
 }
 
 @Composable
-private fun SheetRow(icon: Int, title: String, sub: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun SheetRow(icon: Int, title: String, sub: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Libretto.colors
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),

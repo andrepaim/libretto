@@ -73,6 +73,10 @@ import io.github.andrepaim.libretto.ui.library.WorkCover
 import io.github.andrepaim.libretto.ui.rememberNotificationAsk
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.theme.LibrettoFonts
+import io.github.andrepaim.libretto.ui.transcript.TranscriptLine
+import io.github.andrepaim.libretto.ui.transcript.TranscriptStatus
+import io.github.andrepaim.libretto.ui.transcript.TranscriptUi
+import io.github.andrepaim.libretto.ui.transcript.statusOf
 
 /** What the work page can ask for. */
 class WorkActions(
@@ -96,7 +100,13 @@ class WorkActions(
  * ⓘ Labels explains the labels this catalog uses.
  */
 @Composable
-fun WorkScreen(state: WorkUiState, actions: WorkActions, labelsInCatalog: List<Label> = Label.entries) {
+fun WorkScreen(
+    state: WorkUiState,
+    actions: WorkActions,
+    labelsInCatalog: List<Label> = Label.entries,
+    /** Each recording's transcript and what can be done with it (ui/transcript); none without it. */
+    transcripts: TranscriptUi? = null,
+) {
     val c = Libretto.colors
     var labelsSheet by remember { mutableStateOf(false) }
     val ask = rememberNotificationAsk()
@@ -128,7 +138,7 @@ fun WorkScreen(state: WorkUiState, actions: WorkActions, labelsInCatalog: List<L
                 }
                 item { RecordingsHead(state.rows.size) { labelsSheet = true } }
                 items(state.rows, key = { it.recording.id }) { row ->
-                    RecordingCard(row, { actions.onSelect(row.recording.id) }) { action ->
+                    RecordingCard(row, { actions.onSelect(row.recording.id) }, transcripts) { action ->
                         if (action == RecordingAction.DOWNLOAD || action == RecordingAction.CONTINUE || action == RecordingAction.TRY_AGAIN || action == RecordingAction.USE_MOBILE_DATA) ask { actions.onAction(row.recording.id, action) }
                         else actions.onAction(row.recording.id, action)
                     }
@@ -190,9 +200,12 @@ private fun RecordingsHead(count: Int, onLabels: () -> Unit) {
 
 /** A recording (`.rec`), chosen with its radio; the chosen one has the accent outline. */
 @Composable
-private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, onAction: (RecordingAction) -> Unit) {
+private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: TranscriptUi?, onAction: (RecordingAction) -> Unit) {
     val c = Libretto.colors
     val name = LibraryWords.readersName(row.recording)
+    // A recording with a prepared edition keeps it: no transcript is offered there.
+    val transcript = transcripts?.takeIf { !row.recording.offers.readAlong }?.statusOf(row.recording.id)
+    val note = if (transcript?.hasText == true) LibraryWords.offerNote(row.recording.offers.copy(transcript = true)) else row.note
     Column(
         Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.s1)
             .then(if (row.selected) Modifier.border(2.dp, c.accent, RoundedCornerShape(16.dp)) else Modifier)
@@ -209,9 +222,12 @@ private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, onAction: (Re
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(name, style = MaterialTheme.typography.titleSmall)
                 Text(LibraryWords.recordingLine(row.recording), style = MaterialTheme.typography.bodySmall, color = c.muted)
-                OfferLabels(row.labels, Modifier.padding(top = 4.dp))
-                row.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(top = 6.dp)) }
+                OfferLabels(transcript?.labels(row.recording.offers) ?: row.labels, Modifier.padding(top = 4.dp))
+                note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(top = 6.dp)) }
                 row.entry?.let { e -> AudioLine(e.audio, e.bytesOnPhone, text = LibraryWords.audioLine(e)) }
+                if (transcript != null && transcripts != null) {
+                    TranscriptLine(transcript, { a -> transcripts.act(row.recording.id, a, TranscriptStatus.audioReady(row.entry)) }, Modifier.testTag("transcript-${row.recording.id}"))
+                }
             }
         }
         RecordingActions(row, onAction)

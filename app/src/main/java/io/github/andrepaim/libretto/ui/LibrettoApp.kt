@@ -51,6 +51,16 @@ import io.github.andrepaim.libretto.ui.theme.LibrettoTheme
 import io.github.andrepaim.libretto.ui.work.WorkActions
 import io.github.andrepaim.libretto.ui.work.WorkScreen
 import io.github.andrepaim.libretto.ui.work.WorkViewModel
+import io.github.andrepaim.libretto.ui.transcript.MakeTranscriptHost
+import io.github.andrepaim.libretto.ui.transcript.MakeTranscriptViewModel
+import io.github.andrepaim.libretto.ui.transcript.TranscriptCompanion
+import io.github.andrepaim.libretto.ui.transcript.TranscriptScreen
+import io.github.andrepaim.libretto.ui.transcript.TranscriptStatus
+import io.github.andrepaim.libretto.ui.transcript.TranscriptUi
+import io.github.andrepaim.libretto.ui.transcript.TranscriptViewModel
+import io.github.andrepaim.libretto.ui.transcript.statusOf
+import io.github.andrepaim.libretto.ui.player.PlayerTranscript
+import io.github.andrepaim.libretto.ui.mybooks.SpeechStorage
 
 /**
  * The screens and the way between them: Home, Search and My books under the bottom bar; the work
@@ -74,6 +84,8 @@ fun LibrettoApp(container: AppContainer) {
         initializer { MyBooksViewModel(container.library) }
         initializer { ShelvesViewModel(container.catalog, container.library) }
         initializer { SwitchRecordingViewModel(container.catalog, container.library) }
+        initializer { TranscriptViewModel(container.transcripts, container.books, container.player, container.settings.followVoice) }
+        initializer { MakeTranscriptViewModel(container.transcripts, container.speech, download = { container.library.download(it) }) }
     }
     val home: HomeViewModel = viewModel(factory = factory)
     val player: PlayerViewModel = viewModel(factory = factory)
@@ -84,6 +96,9 @@ fun LibrettoApp(container: AppContainer) {
     val myBooks: MyBooksViewModel = viewModel(factory = factory)
     val shelves: ShelvesViewModel = viewModel(factory = factory)
     val switcher: SwitchRecordingViewModel = viewModel(factory = factory)
+    val transcriptPage: TranscriptViewModel = viewModel(factory = factory)
+    val make: MakeTranscriptViewModel = viewModel(factory = factory)
+    val transcripts = androidx.compose.runtime.remember(make) { TranscriptUi.of(make) }
 
     var saved by rememberSaveable { mutableStateOf(BackStack().save()) }
     var workId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -141,8 +156,12 @@ fun LibrettoApp(container: AppContainer) {
         if (mini != null) MiniPlayerBar((homeState as HomeUiState.Ready).book, mini, { open(Screen.Player) }, home::togglePlay, navigationBars = false)
     }
 
+    // From the player, the companion's passages lead to the text: the reader, or for a recording without read-along, its transcript.
+    val playerReadsAlong = (player.state.collectAsStateWithLifecycle().value as? PlayerUiState.Ready)?.readsAlong != false
+
     LibrettoTheme(dark = dark) {
-        CompanionHost(companion, onOpenReader = { open(Screen.Reader) }) {
+        CompanionHost(companion, onOpenReader = { open(if (playerReadsAlong) Screen.Reader else Screen.Transcript) }) {
+        MakeTranscriptHost(make)
         AnimatedContent(targetState = stack.current, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { screen ->
             when (screen) {
                 Screen.Home -> HomeScreen(
@@ -178,6 +197,13 @@ fun LibrettoApp(container: AppContainer) {
                     list = myBooksList,
                     miniPlayer = miniPlayer,
                     bottomBar = bottomBar,
+                    transcripts = transcripts,
+                    speech = SpeechStorage(
+                        container.speech.models.collectAsStateWithLifecycle().value,
+                        container.speech.transcriptBytes.collectAsStateWithLifecycle().value,
+                        container.speech::delete,
+                        container.speech::refresh,
+                    ),
                 )
                 Screen.Work -> WorkScreen(
                     state = work.state.collectAsStateWithLifecycle().value,
@@ -195,11 +221,20 @@ fun LibrettoApp(container: AppContainer) {
                         onDismissChooser = work::dismissChooser,
                     ),
                     labelsInCatalog = labelsInCatalog(search.state.collectAsStateWithLifecycle().value.choices),
+                    transcripts = transcripts,
                 )
                 Screen.Player -> {
                     val canSwitch = switcher.canSwitch.collectAsStateWithLifecycle().value
                     val state = player.state.collectAsStateWithLifecycle().value.let { if (it is PlayerUiState.Ready) it.copy(canSwitch = canSwitch) else it }
                     val readsAlong = (state as? PlayerUiState.Ready)?.readsAlong != false
+                    val ready = state as? PlayerUiState.Ready
+                    // A recording without read-along: its transcript, made on the phone.
+                    val transcript = if (ready == null || readsAlong) null else PlayerTranscript(
+                        status = transcripts.statusOf(ready.book.librivoxId),
+                        onOpen = { open(Screen.Transcript) },
+                        onAction = { a -> make.act(ready.book.librivoxId, a, TranscriptStatus.audioReady(ready.download)) },
+                        onCompanion = { companion.open(Origin.PLAYER) },
+                    )
                     PlayerScreen(
                         state = state,
                         onBack = ::back,
@@ -211,6 +246,7 @@ fun LibrettoApp(container: AppContainer) {
                         actions = player.actions,
                         onCompanion = { companion.open(Origin.PLAYER) }.takeIf { readsAlong },
                         onSwitch = switcher::openSwitch,
+                        transcript = transcript,
                     )
                     switcher.switch.collectAsStateWithLifecycle().value?.let {
                         SwitchRecordingSheet(it, switcher::switchTo, switcher::choose, switcher::closeSwitch)
@@ -225,6 +261,20 @@ fun LibrettoApp(container: AppContainer) {
                     onOpenPlayer = { open(Screen.Player) },
                     onOpenBook = ::openBook,
                     companion = ReaderCompanion.of(companion),
+                )
+                Screen.Transcript -> TranscriptScreen(
+                    state = transcriptPage.state.collectAsStateWithLifecycle().value,
+                    lit = transcriptPage.lit.collectAsStateWithLifecycle(),
+                    vm = transcriptPage,
+                    onBack = ::back,
+                    settings = container.settings,
+                    onOpenPlayer = { open(Screen.Player) },
+                    onOpenBook = ::openBook,
+                    companion = TranscriptCompanion(
+                        open = { companion.open(Origin.READER) },
+                        whoIs = companion::whoIsInPhrase,
+                        explain = companion::explainPhrase,
+                    ),
                 )
             }
         }

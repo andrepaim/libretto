@@ -185,6 +185,8 @@ class TranscriptViewModel(
         if (!player.state.value.isPlaying) player.play()
     }
 
+    fun playing(): Boolean = player.state.value.isPlaying
+
     fun togglePlay() = if (player.state.value.isPlaying) player.pause() else player.play()
     fun back15() = player.seekBy(-15_000)
     fun forward30() = player.seekBy(30_000)

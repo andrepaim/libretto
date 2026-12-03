@@ -78,6 +78,21 @@ import io.github.andrepaim.libretto.ui.theme.Libretto
 import kotlinx.coroutines.delay
 import libretto.core.Notice
 import java.util.Locale
+import io.github.andrepaim.libretto.ui.transcript.TranscriptAction
+import io.github.andrepaim.libretto.ui.transcript.TranscriptLine
+import io.github.andrepaim.libretto.ui.transcript.TranscriptStatus
+import io.github.andrepaim.libretto.ui.components.ConfirmDialog
+
+/**
+ * The player's way to an audio-only recording's transcript: its [status], the transcript page
+ * ([onOpen]), the actions on it, and the companion from it.
+ */
+class PlayerTranscript(
+    val status: TranscriptStatus?,
+    val onOpen: () -> Unit,
+    val onAction: (TranscriptAction) -> Unit,
+    val onCompanion: (() -> Unit)? = null,
+)
 
 /** What the player screen can ask for besides its transport row. */
 class PlayerActions(
@@ -116,9 +131,12 @@ fun PlayerScreen(
     onCompanion: (() -> Unit)? = null,
     /** The overflow menu's Switch recording, for a work with other recordings ([PlayerUiState.Ready.canSwitch]). */
     onSwitch: (() -> Unit)? = null,
+    /** For a recording without read-along: its transcript (ui/transcript); none without it. */
+    transcript: PlayerTranscript? = null,
 ) {
     val c = Libretto.colors
     var sheet by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf(false) }
     val ask = rememberNotificationAsk()
     Column(Modifier.fillMaxSize().background(c.bg).testTag("player")) {
         val ready = state as? PlayerUiState.Ready
@@ -129,7 +147,14 @@ fun PlayerScreen(
             navigation = { IconBtn(R.drawable.ic_down, stringResource(R.string.close_player), onBack) },
             actions = {
                 IconBtn(R.drawable.ic_contents, stringResource(R.string.contents), {})
-                OverflowMenu(if (ready?.canSwitch == true) onSwitch else null)
+                val actions = transcript?.status?.actions.orEmpty()
+                OverflowMenu(
+                    if (ready?.canSwitch == true) onSwitch else null,
+                    onMake = transcript?.takeIf { TranscriptAction.MAKE in actions || TranscriptAction.GO_ON in actions }?.let { t ->
+                        { t.onAction(if (TranscriptAction.MAKE in actions) TranscriptAction.MAKE else TranscriptAction.GO_ON) }
+                    },
+                    onRemove = transcript?.takeIf { TranscriptAction.REMOVE in actions }?.let { { confirmRemove = true } },
+                )
             },
         )
         if (ready == null) return@Column
@@ -147,7 +172,7 @@ fun PlayerScreen(
                 if (by != null) Text(by, style = MaterialTheme.typography.bodyMedium, color = c.muted, modifier = Modifier.padding(top = 2.dp))
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     // A recording of the library has its own labels; the build's book, its read-along label.
-                    if (ready.offers != null) for (l in ready.offers.labels) OfferLabel(l) else ReadAlongLabel(ready.readAlong)
+                    if (ready.offers != null) for (l in transcript?.status?.labels(ready.offers) ?: ready.offers.labels) OfferLabel(l) else ReadAlongLabel(ready.readAlong)
                     if (ready.audioOnly) {
                         Text(
                             stringResource(R.string.audio_only_parts, stringResource(R.string.part_n, ready.partNumber)),
@@ -195,6 +220,8 @@ fun PlayerScreen(
                     ActionButton(stringResource(R.string.read_along), R.drawable.ic_book, ActionKind.Filled, onReadAlong ?: {}, Modifier.weight(1f), enabled = onReadAlong != null)
                     if (onCompanion != null) CompanionSpark(onCompanion, tonal = true)
                 }
+            } else if (transcript?.status != null) {
+                TranscriptActions(transcript, transcript.status)
             } else {
                 // No read-along: no Read along and no companion, and the player says why (walk-through 4).
                 val offers = ready.offers
@@ -210,6 +237,50 @@ fun PlayerScreen(
     }
     val ready = state as? PlayerUiState.Ready
     if (sheet && ready != null) PlaybackSheet(ready, actions) { sheet = false }
+    if (confirmRemove && transcript != null) {
+        ConfirmDialog(
+            title = stringResource(R.string.transcript_remove_title),
+            body = stringResource(R.string.transcript_remove_body),
+            confirm = stringResource(R.string.transcript_remove),
+            dismiss = stringResource(R.string.keep),
+            onConfirm = {
+                confirmRemove = false
+                transcript.onAction(TranscriptAction.REMOVE)
+            },
+            onDismiss = { confirmRemove = false },
+        )
+    }
+}
+
+/**
+ * A recording without read-along, with a transcript (player.html, "A transcript recording"):
+ * Transcript as the one filled action, and the companion's ✦ beside it once there is text; its
+ * status under them. Without one yet: what a transcript would give, and Make transcript.
+ */
+@Composable
+private fun TranscriptActions(t: PlayerTranscript, status: TranscriptStatus) {
+    val c = Libretto.colors
+    if (status.hasText || status.requested) {
+        Row(
+            Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ActionButton(stringResource(R.string.transcript_open), R.drawable.ic_wave, ActionKind.Filled, t.onOpen, Modifier.weight(1f).testTag("player-transcript"))
+            if (t.onCompanion != null && status.hasText) CompanionSpark(t.onCompanion, tonal = true)
+        }
+        TranscriptLine(status, t.onAction, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp))
+    } else {
+        Text(
+            stringResource(R.string.transcript_player_none),
+            style = MaterialTheme.typography.bodySmall, color = c.muted,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp).testTag("no-read-along"),
+        )
+        ActionButton(
+            stringResource(R.string.transcript_make), R.drawable.ic_wave, ActionKind.Filled, { t.onAction(TranscriptAction.MAKE) },
+            Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp).fillMaxWidth().testTag("player-make-transcript"),
+        )
+    }
 }
 
 @Composable
@@ -390,24 +461,32 @@ private fun StatusLine(state: PlayerUiState.Ready, actions: PlayerActions) {
     }
 }
 
-/** ⋮: Switch recording when the work has other recordings; otherwise the button is there for the layout. */
+/**
+ * ⋮: Switch recording when the work has other recordings, and Make or Remove transcript for a
+ * recording without read-along; otherwise the button is there for the layout.
+ */
 @Composable
-private fun OverflowMenu(onSwitch: (() -> Unit)?) {
+private fun OverflowMenu(onSwitch: (() -> Unit)?, onMake: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
+    val any = onSwitch != null || onMake != null || onRemove != null
     Box {
-        IconBtn(R.drawable.ic_more, stringResource(R.string.more), { if (onSwitch != null) open = true }, Modifier.testTag("player-more"))
+        IconBtn(R.drawable.ic_more, stringResource(R.string.more), { if (any) open = true }, Modifier.testTag("player-more"))
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Libretto.colors.s2) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.switch_recording), style = MaterialTheme.typography.bodyLarge) },
-                leadingIcon = { SpriteIcon(R.drawable.ic_swap, null) },
-                onClick = {
-                    open = false
-                    onSwitch?.invoke()
-                },
-                modifier = Modifier.testTag("menu-switch"),
-            )
+            if (onSwitch != null) MenuItem(stringResource(R.string.switch_recording), R.drawable.ic_swap, "menu-switch") { open = false; onSwitch() }
+            if (onMake != null) MenuItem(stringResource(R.string.transcript_make), R.drawable.ic_wave, "menu-make-transcript") { open = false; onMake() }
+            if (onRemove != null) MenuItem(stringResource(R.string.transcript_remove), R.drawable.ic_close, "menu-remove-transcript") { open = false; onRemove() }
         }
     }
+}
+
+@Composable
+private fun MenuItem(text: String, icon: Int, tag: String, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(text, style = MaterialTheme.typography.bodyLarge) },
+        leadingIcon = { SpriteIcon(icon, null) },
+        onClick = onClick,
+        modifier = Modifier.testTag(tag),
+    )
 }
 
 /** The mockup's "Speed, sleep and notices" sheet. */

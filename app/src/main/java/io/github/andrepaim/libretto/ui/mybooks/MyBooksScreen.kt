@@ -2,6 +2,7 @@
 
 package io.github.andrepaim.libretto.ui.mybooks
 
+import io.github.andrepaim.libretto.ui.transcript.statusOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +64,14 @@ import io.github.andrepaim.libretto.ui.work.RecordingActions
  * book's progress. Downloaded is where storage is managed: the total Libretto holds, what each
  * recording holds, its download and Delete audio. [miniPlayer] and [bottomBar] sit under the list.
  */
+/** The speech model and the transcripts, for the storage line (ui/transcript). */
+class SpeechStorage(
+    val models: List<io.github.andrepaim.libretto.transcripts.ModelOnPhone>,
+    val transcriptBytes: Long?,
+    val delete: (io.github.andrepaim.libretto.speech.SpeechModel) -> Unit,
+    val refresh: () -> Unit,
+)
+
 @Composable
 fun MyBooksScreen(
     state: MyBooksUiState,
@@ -73,6 +82,10 @@ fun MyBooksScreen(
     list: LazyListState = rememberLazyListState(),
     miniPlayer: @Composable () -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
+    /** Each recording's transcript (ui/transcript); none without it. */
+    transcripts: io.github.andrepaim.libretto.ui.transcript.TranscriptUi? = null,
+    /** The speech model and the transcripts on the storage line; none without it. */
+    speech: SpeechStorage? = null,
 ) {
     val c = Libretto.colors
     Column(Modifier.fillMaxSize().background(c.bg).testTag("my-books")) {
@@ -106,7 +119,7 @@ fun MyBooksScreen(
             list.requestScrollToItem(0)
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
-            if (state.tab == MyBooksTab.DOWNLOADED) item { StorageHead(state) }
+            if (state.tab == MyBooksTab.DOWNLOADED) item { StorageHead(state, speech) }
             when {
                 state.shelfEmpty -> item {
                     NoticeCard(stringResource(R.string.my_books_empty_title), stringResource(R.string.my_books_empty_body), Modifier.padding(16.dp, 8.dp).testTag("my-books-empty"))
@@ -126,7 +139,7 @@ fun MyBooksScreen(
                     )
                 }
                 else -> items(state.rows, key = { it.entry.recording.id }) { row ->
-                    ShelfRowView(row, state.tab == MyBooksTab.DOWNLOADED, { onOpen(row) }) { onAction(row.entry.recording.id, it) }
+                    ShelfRowView(row, state.tab == MyBooksTab.DOWNLOADED, { onOpen(row) }, transcripts) { onAction(row.entry.recording.id, it) }
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }
@@ -171,8 +184,9 @@ private class TabShown(var tab: MyBooksTab)
 
 /** "Downloaded audio: 312 MB on this phone", the catalog's size on its own line, and what is free. */
 @Composable
-private fun StorageHead(state: MyBooksUiState) {
+private fun StorageHead(state: MyBooksUiState, speech: SpeechStorage?) {
     val c = Libretto.colors
+    LaunchedEffect(Unit) { speech?.refresh?.invoke() }
     Column(
         Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.s1).padding(14.dp)
             .testTag("storage"),
@@ -180,6 +194,7 @@ private fun StorageHead(state: MyBooksUiState) {
     ) {
         Text(stringResource(R.string.storage_total, Format.megabytes(state.storage.totalBytes)), style = MaterialTheme.typography.titleSmall)
         state.storage.catalogBytes?.takeIf { it > 0 }?.let { Text(stringResource(R.string.storage_catalog, Format.megabytes(it)), style = MaterialTheme.typography.bodySmall, color = c.muted) }
+        if (speech != null) io.github.andrepaim.libretto.ui.transcript.ModelStorage(speech.models, speech.transcriptBytes, speech.delete)
         state.storage.freeBytes?.let { Text(stringResource(R.string.storage_free, gigabytes(it)), style = MaterialTheme.typography.bodySmall, color = c.muted) }
     }
 }
@@ -187,9 +202,10 @@ private fun StorageHead(state: MyBooksUiState) {
 private fun gigabytes(bytes: Long): String = if (bytes >= 1_000_000_000) "%.1f GB".format(java.util.Locale.ROOT, bytes / 1e9) else Format.megabytes(bytes)
 
 @Composable
-private fun ShelfRowView(row: ShelfRow, storage: Boolean, onOpen: () -> Unit, onAction: (RecordingAction) -> Unit) {
+private fun ShelfRowView(row: ShelfRow, storage: Boolean, onOpen: () -> Unit, transcripts: io.github.andrepaim.libretto.ui.transcript.TranscriptUi?, onAction: (RecordingAction) -> Unit) {
     val c = Libretto.colors
     val e = row.entry
+    val transcript = transcripts?.takeIf { !e.recording.offers.readAlong }?.statusOf(e.recording.id)
     val percent = stringResource(R.string.progress_percent, (row.progress * 100).toInt())
     Column(Modifier.fillMaxWidth().testTag("shelf-row-${e.recording.id}")) {
         Row(
@@ -209,7 +225,14 @@ private fun ShelfRowView(row: ShelfRow, storage: Boolean, onOpen: () -> Unit, on
                     if (e.audio == AudioOnPhone.Downloaded) SpriteIcon(R.drawable.ic_check, null, size = 14.dp, tint = audioColor)
                     Text(row.audioLine, style = MaterialTheme.typography.bodySmall, color = audioColor)
                 }
-                OfferLabels(e.recording.offers.labels, Modifier.padding(top = 4.dp))
+                OfferLabels(transcript?.labels(e.recording.offers) ?: e.recording.offers.labels, Modifier.padding(top = 4.dp))
+                // The transcript's line where there is one or one is asked for; on Downloaded, with what can be done.
+                if (transcript != null && transcripts != null && (storage || transcript.line != io.github.andrepaim.libretto.ui.transcript.StatusLine.NotMade)) {
+                    io.github.andrepaim.libretto.ui.transcript.TranscriptLine(
+                        transcript, { a -> transcripts.act(e.recording.id, a, io.github.andrepaim.libretto.ui.transcript.TranscriptStatus.audioReady(e)) },
+                        Modifier.testTag("transcript-${e.recording.id}"), actions = storage,
+                    )
+                }
                 ProgressLine(row.progress, Modifier.padding(top = 8.dp).semantics { contentDescription = percent })
             }
         }

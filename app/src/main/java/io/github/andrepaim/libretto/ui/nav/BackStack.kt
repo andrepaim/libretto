@@ -5,7 +5,10 @@ package io.github.andrepaim.libretto.ui.nav
  * them. Work is a work and its recordings: the one book page, the build's own recording included.
  */
 enum class Screen {
-    Home, Player, Reader, Search, MyBooks, Work;
+    Home, Player, Reader, Search, MyBooks, Work,
+
+    /** The transcript page of a recording without read-along: opened from the player as the reader is. */
+    Transcript;
 
     val isTab: Boolean get() = this == Home || this == Search || this == MyBooks
 }
