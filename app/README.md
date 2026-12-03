@@ -1,6 +1,6 @@
 # The Libretto app
 
-The Android app of Phase 2 (docs/proposal.md, section 11): one prepared book on the phone. Home, the book page, the player and the reader as the approved mockups draw them (`design/mockups/`), fed by view models over a few interfaces (`data/Seams.kt`). The book is the bundled prepared edition, read and validated by the `core` module; its audio is downloaded from the addresses in the bundled `recording.json`, each file checked against the pack's SHA-1 (`download/`); it plays in a Media3 service with the lock screen, headset and notification controls (`playback/`); and the place is core's `Position`, kept in app storage across restarts. Since Phase 4 a part that is not on the phone is streamed from its address when the network and the person allow it (`playback/StreamRule.kt`), as audio only; read-along waits for its checked file.
+The Android app, at alpha 4 (docs/proposal.md, section 11): one prepared book with read-along (Phase 2), the AI companion on the person's ChatGPT account (Phase 3), the catalog of every LibriVox recording with streaming and downloads (Phase 4), and transcripts made on the phone. Home, the book page, the player and the reader as the approved mockups draw them (`design/mockups/`), fed by view models over a few interfaces (`data/Seams.kt`). The book is the bundled prepared edition, read and validated by the `core` module; its audio is downloaded from the addresses in the bundled `recording.json`, each file checked against the pack's SHA-1 (`download/`); it plays in a Media3 service with the lock screen, headset and notification controls (`playback/`); and the place is core's `Position`, kept in app storage across restarts. Since Phase 4 a part that is not on the phone is streamed from its address when the network and the person allow it (`playback/StreamRule.kt`), as audio only; read-along waits for its checked file.
 
 Kotlin, Jetpack Compose and Material 3; Android 10 (API 29) and later, target API 35. Application ID `io.github.andrepaim.libretto`. GPL-3.0-only, like the rest of the repository; see `LICENSE` and `THIRD_PARTY_NOTICES.md` at the root.
 
@@ -20,7 +20,7 @@ export ANDROID_HOME=$HOME/.local/share/distillpod-tools/sdk
 The prepared edition is installed from a file that comes with the build, never from a public address and never from the repository. Name one pack (docs/formats.md, section 5) with the environment variable `LIBRETTO_PACK` or the Gradle property `librettoPack`:
 
 ```sh
-LIBRETTO_PACK=/home/andrepaim/src/libretto/data/recordings/11117/pack/11117.edition-pack.json ./gradlew :app:assembleDebug
+LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json ./gradlew :app:assembleDebug
 # or: ./gradlew :app:assembleDebug -PlibrettoPack=data/recordings/11117/pack/11117.edition-pack.json
 ```
 
