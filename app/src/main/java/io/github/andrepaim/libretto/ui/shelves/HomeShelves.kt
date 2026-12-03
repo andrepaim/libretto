@@ -28,6 +28,12 @@ class HomeLibrary(
     val bottomBar: @Composable () -> Unit,
 )
 
+/**
+ * A shelf's key in Home's list: its kind and its name, since there are two shelves by author, two
+ * by genre and two by language (a key used twice stops the app as soon as the list scrolls).
+ */
+internal fun shelfKey(shelf: HomeShelf): String = if (shelf.name == null) shelf.kind.name else "${shelf.kind.name}:${shelf.name}"
+
 /** At the largest text a shelf becomes rows, this many before its "See all". */
 private const val ROWS_AT_LARGE_TEXT = 4
 
@@ -37,10 +43,11 @@ private const val ROWS_AT_LARGE_TEXT = 4
  * build's own book on the read-along shelf.
  */
 fun LazyListScope.catalogShelf(shelf: HomeShelf, library: HomeLibrary, leading: (@Composable () -> Unit)?) {
-    item(key = "shelf-head-${shelf.kind}") {
+    val key = shelfKey(shelf)
+    item(key = "shelf-head-$key") {
         ShelfHead(LibraryWords.shelfTitle(shelf), { library.onSeeAll(shelf) }, Modifier.testTag("shelf-${shelf.kind.name}"))
     }
-    item(key = "shelf-${shelf.kind}") {
+    item(key = "shelf-$key") {
         if (Libretto.largeText) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (leading != null) Row(Modifier.padding(horizontal = 16.dp)) { leading() }
