@@ -173,7 +173,8 @@ class ShelfLibrary(
         /** The shelf's entry for [item], of [work] (the catalog's, or null when it does not have it); [listed]: the catalog still lists it. */
         fun entry(item: ShelfItem, work: WorkDetail?, listed: Boolean = true): ShelfEntry {
             val info = item.recording
-            val w = work?.summary ?: lone(info)
+            // The row is the recording's: its one name and its cover, as Home's Continue card and the player show it.
+            val w = (work?.summary ?: lone(info)).copy(title = info.title, coverKey = info.id)
             val inCatalog = work?.recordings?.firstOrNull { it.id == info.id }
             val place = item.place
             val listening = place?.audio?.takeIf { it.recording == info.id && it.file in info.parts.indices }

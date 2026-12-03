@@ -216,6 +216,7 @@ class DefaultAppContainer(
         savePoints = saving
         recordings.beforeSwitch = { saving.beforeSwitch() }
         recordings.stopPlayback = { saving.pause() }
+        recordings.onRetitled = { id, book -> openBook.retitled(id, book) }
 
         scope.launch {
             recordings.loaded.first { it }
@@ -242,6 +243,8 @@ class DefaultAppContainer(
             ).collectLatest { (ids, _) ->
                 val judged = ids.filter { it != own }
                 recordings.listing.value = Listing(judged.toSet(), judged.filter { !this@DefaultAppContainer.catalog.listed(it) }.toSet())
+                // One name for a recording on every screen: the catalog's title once it knows the recording.
+                for (id in ids) this@DefaultAppContainer.catalog.recording(id)?.title?.let { recordings.retitle(id, it) }
             }
         }
         scope.launch {

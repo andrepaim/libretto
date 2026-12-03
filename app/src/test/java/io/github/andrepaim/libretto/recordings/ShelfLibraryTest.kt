@@ -64,7 +64,11 @@ class ShelfLibraryTest {
         val catalog: Catalog get() = container.catalog
     }
 
-    private fun TestScope.app(shelf: Shelf = Shelf(), clock: () -> Long = { testScheduler.currentTime }): App {
+    private fun TestScope.app(
+        shelf: Shelf = Shelf(),
+        clock: () -> Long = { testScheduler.currentTime },
+        catalog: (Catalog) -> Catalog = { it },
+    ): App {
         val process = CoroutineScope(coroutineContext + Job())
         val source = BookSource.once(files, dispatcher)
         val store = InMemoryShelfStore(shelf)
@@ -83,7 +87,7 @@ class ShelfLibraryTest {
         val player = FakePlayer()
         val c = DefaultAppContainer(
             recordings, process, player, clock = clock,
-            catalog = { cc, s -> FakeCatalog(s, searchDelayMs = 0, bundled = { cc.recordings.bundledInfo() }) },
+            catalog = { cc, s -> catalog(FakeCatalog(s, searchDelayMs = 0, bundled = { cc.recordings.bundledInfo() })) },
             library = DefaultAppContainer.SHELF,
         )
         c.library // made
@@ -94,6 +98,31 @@ class ShelfLibraryTest {
     private fun App.work(id: String) = runBlocking { catalog.work(id)!! }
 
     private fun App.entry(id: String) = library.shelf.value.single { it.recording.id == id }
+
+    @Test fun aRecordingHasOneNameAndOneCoverEverywhereTheCatalogsWhenItKnowsIt() = test.run {
+        // The catalog names the build's recording otherwise than its pack does ("Lantern" there):
+        // LibriVox's title with the article it drops.
+        val named: (Catalog) -> Catalog = { inner ->
+            object : Catalog by inner {
+                override suspend fun recording(recordingId: String) =
+                    inner.recording(recordingId)?.let { if (recordingId == "90001") it.copy(title = "The Lit Lantern") else it }
+            }
+        }
+        val a = app(catalog = named)
+        // Home's Continue card, the player and the reader take the open book's title.
+        assertEquals("The Lit Lantern", (a.container.books.book.value as BookState.Ready).book.title)
+        // My books' row: the same name, and the cover of the same key as Home's (the LibriVox id).
+        val e = a.entry("90001")
+        assertEquals("The Lit Lantern", e.work.title)
+        assertEquals("90001", e.work.coverKey)
+        assertEquals("kept on the shelf", "The Lit Lantern", a.shelfStore.shelf.value["90001"]!!.recording.title)
+
+        // The next launch, before any catalog has said anything: the name kept on the shelf, also for the player.
+        val shelf = a.shelfStore.shelf.value
+        val b = app(shelf = shelf, catalog = { inner -> object : Catalog by inner { override suspend fun recording(recordingId: String) = null } })
+        assertEquals("The Lit Lantern", (b.container.books.book.value as BookState.Ready).book.title)
+        assertEquals("The Lit Lantern", b.player.recording!!.title)
+    }
 
     @Test fun theShelfIsTheRealOneAndAnEntrysWorkIsLookedUpInTheCatalog() = test.run {
         val a = app()

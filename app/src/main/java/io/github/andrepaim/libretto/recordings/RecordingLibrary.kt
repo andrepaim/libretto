@@ -143,10 +143,36 @@ class RecordingLibrary(
         val now = clock()
         shelfStore.update { s ->
             val had = s[info.id]
-            val next = if (had == null) s.with(StoredRecording(info, addedAt = now)) else if (had.recording != info) s.with(had.copy(recording = info)) else s
+            // The name stays the one kept on the shelf: the catalog's, once it has said (retitle).
+            val kept = had?.let { info.copy(title = it.recording.title.ifBlank { info.title }) }
+            val next = if (had == null) s.with(StoredRecording(info, addedAt = now)) else if (had.recording != kept) s.with(had.copy(recording = kept!!)) else s
             if (next.open == null) next.copy(open = info.id) else next
         }
     }
+
+    /**
+     * Recording [id] is called [title] from now on: the catalog's title for it (LibriVox's, with the
+     * article it drops restored), so that one recording has one name on every screen. Kept on the
+     * shelf; the open recording's book is renamed at once, without reloading the player.
+     */
+    fun retitle(id: String, title: String) {
+        if (title.isBlank()) return
+        scope.launch {
+            shelfStore.loaded.first { it }
+            val had = shelfStore.shelf.value[id] ?: return@launch
+            if (had.recording.title == title) return@launch
+            shelfStore.update { s -> s[id]?.let { s.with(it.copy(recording = it.recording.copy(title = title))) } ?: s }
+            val o = _opened.value
+            if (o?.id == id) {
+                val book = o.book.titled(title)
+                _openBook.value = book
+                onRetitled(id, book)
+            }
+        }
+    }
+
+    /** Told when the open recording's book is renamed ([retitle]); the container renames what the screens show. */
+    var onRetitled: (String, BookState) -> Unit = { _, _ -> }
 
     /** A book made up in a test has no pack behind it: it is the build's prepared recording all the same. */
     private fun fromBook(b: BookInfo) = RecordingInfo(
@@ -158,7 +184,9 @@ class RecordingLibrary(
     private suspend fun bookOf(entry: StoredRecording): BookState {
         val prepared = if (entry.recording.prepared) packs.load(entry.id) else null
         return when (prepared) {
-            is BookState.Ready, is BookState.Unreadable -> prepared
+            // Under the name kept on the shelf, as everywhere else.
+            is BookState.Ready -> prepared.titled(entry.recording.title)
+            is BookState.Unreadable -> prepared
             // Audio only; also a recording whose prepared edition is no longer on the phone.
             else -> BookState.Ready(entry.recording.copy(prepared = false).bookInfo(), null)
         }

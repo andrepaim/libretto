@@ -122,7 +122,10 @@ data class WorkSummary(
     val longestMs: Long,
     /** The best its recordings offer ([Offers.best]). */
     val offers: Offers,
-    /** The cover's colour: fixed per work. */
+    /**
+     * The cover's colour: fixed per work. In the app, the LibriVox id of its leading recording, so
+     * that the cover is the one Home and the player draw for that recording (a shelf row's: its own).
+     */
     val coverKey: String = id,
 )
 

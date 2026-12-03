@@ -238,6 +238,8 @@ class PhoneCatalog(
         shortestMs = w.shortestSeconds * 1000L,
         longestMs = w.longestSeconds * 1000L,
         offers = Offers(readAlong = w.recordingIds.any { it.toString() in mine }, text = w.offers.text, transcript = w.offers.transcript),
+        // The cover of its leading recording, coloured by LibriVox id as Home and the player colour it.
+        coverKey = w.workRecordingId.toString(),
     )
 
     private fun offersOf(r: CatalogRecording, mine: Set<String>) =
@@ -273,6 +275,7 @@ class PhoneCatalog(
             shortestMs = list.minOf { it.durationMs },
             longestMs = list.maxOf { it.durationMs },
             offers = Offers.best(list.map { it.offers }),
+            coverKey = id.removePrefix(WORK),
         )
         val translators = authorLine(lead.translators.map { it.displayName })
         val byLine = listOfNotNull(summary.author, translators?.let { "translated by $it" }).joinToString(" · ").ifEmpty { null }

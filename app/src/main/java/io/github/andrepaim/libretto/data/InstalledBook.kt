@@ -45,6 +45,10 @@ class InstalledBook(
     val title: String get() = info.title
     val author: String? get() = info.author
 
+    /** The same book under the name the shelf keeps for it (the catalog's, once it has said). */
+    fun titled(name: String): InstalledBook =
+        if (name.isBlank() || name == info.title) this else InstalledBook(pack, timeline, edition, info.copy(title = name), list, listProblem)
+
     /** The recording's audio files in listening order: name, URL (or null), size, SHA-1, duration. */
     val files: List<AudioFile> get() = info.files
 

@@ -187,6 +187,13 @@ class PhoneCatalogTest {
         assertTrue(phone(null).listed("8"))
     }
 
+    @Test fun aWorksCoverIsTheCoverOfItsLeadingRecordingAsHomeAndThePlayerDrawIt() = runBlocking {
+        val c = phone()
+        // Home's Continue card and the player colour a cover by the recording's LibriVox id.
+        assertEquals("2", c.search(SearchQuery("ivan")).first().coverKey)
+        assertEquals("2", c.work("work:2")!!.summary.coverKey)
+    }
+
     @Test fun whetherARecordingIsListedIsAnsweredOnlyOnceTheKeptCatalogHasBeenOpened() = runBlocking {
         // The first moments of a launch: the kept catalog is not open yet, so nothing can be told.
         status.value = CatalogStatus.Starting
