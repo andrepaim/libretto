@@ -14,6 +14,11 @@
          FOREGROUND_SERVICE with the download), and a wake lock so it goes on with the screen off. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Transcripts made on the phone (transcripts/TranscriptService.kt): a foreground service of
+         type mediaProcessing on Android 15 and later (recognising audio is processing media, with
+         its own daily allowance apart from the audio download's dataSync), dataSync before and
+         while the speech model downloads, and a wake lock so it goes on with the screen off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
     <application
         android:name=".LibrettoApplication"
         android:label="@string/app_name"
@@ -48,6 +53,11 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+        <!-- Transcripts: started by the app only, never exported. -->
+        <service
+            android:name=".transcripts.TranscriptService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|mediaProcessing" />
         <!-- A headset or Bluetooth play button after the process died starts playback again at the
              stored place (PlaybackService.onPlaybackResumption). -->
         <receiver

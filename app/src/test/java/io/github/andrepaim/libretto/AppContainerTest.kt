@@ -65,6 +65,20 @@ class AppContainerTest {
 
     private fun source(f: PackFiles = files) = BookSource.once(f, dispatcher)
 
+    @Test fun theTranscriptsFollowTheRecordingAndPartThePlayerHas() = scope.run {
+        val place = Position(recording = "90001", audio = AudioPlace("90001", 1, sha1, 42_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
+        val fake = FakePlayer()
+        val container = DefaultAppContainer(source(), this, InMemoryPositionStore(place), fake, io = dispatcher)
+        advanceUntilIdle()
+        val transcripts = container.transcripts as io.github.andrepaim.libretto.fake.FakeTranscripts
+        assertEquals("90001" to 1, transcripts.listeningAt)
+        container.player.skipToFile(0)
+        advanceUntilIdle()
+        assertEquals("90001" to 0, transcripts.listeningAt)
+        // A container made without them has the stand-ins.
+        assertTrue(container.speech is io.github.andrepaim.libretto.fake.FakeSpeechSetup)
+    }
+
     @Test fun theBookIsReadAndThePlayerGetsItsRecordingAtTheStoredPlace() = scope.run {
         val place = Position(recording = "90001", audio = AudioPlace("90001", 1, sha1, 42_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
         val fake = FakePlayer()

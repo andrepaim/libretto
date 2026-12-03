@@ -21,6 +21,12 @@ class MainActivity : ComponentActivity() {
      * emits the save point (when something was played or moved), and it is stored by the one path
      * every save point takes (data/SavingPlayer). A rotation is not going to the background.
      */
+    /** Back in front: transcripts held back by Android's time limit go on (TranscriptService). */
+    override fun onStart() {
+        super.onStart()
+        appContainer.inFront()
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) appContainer.savePoints.save(SaveReason.BACKGROUND)

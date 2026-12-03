@@ -114,8 +114,18 @@ interface AppContainer {
     /** The person's recordings on the phone (recordings/): the shelf, opening one, each one's download, storage. */
     val recordings: Recordings
 
-    /** Transcripts made on the phone (transcripts/): fake/'s stand-in until the speech code is joined to the queue. */
+    /**
+     * Transcripts made on the phone (transcripts/): in the app the process's one queue
+     * ([io.github.andrepaim.libretto.transcripts.AppTranscripts]), which follows the player; fake/'s
+     * stand-in in a container made without it.
+     */
     val transcripts: io.github.andrepaim.libretto.transcripts.Transcripts
+
+    /** The speech model for transcripts (which one, its download, deleting it): fake/'s stand-in in a container made without it. */
+    val speech: io.github.andrepaim.libretto.transcripts.SpeechSetup
+
+    /** The activity is in front: work held back by Android's limits goes on. */
+    fun inFront() {}
 }
 
 /**
@@ -152,8 +162,12 @@ class DefaultAppContainer(
      * the screens; the real one over [recordings] and the catalog in the app ([SHELF]).
      */
     library: (DefaultAppContainer, CoroutineScope) -> Library = { _, s -> FakeLibrary(s, seeded = true) },
-    /** Transcripts made on the phone: fake/'s stand-in by default; the real queue once the speech code is joined. */
+    /** Transcripts made on the phone: fake/'s stand-in by default; in the app, the process's queue ([forApp]). */
     transcripts: (DefaultAppContainer, CoroutineScope) -> io.github.andrepaim.libretto.transcripts.Transcripts = { _, _ -> io.github.andrepaim.libretto.fake.FakeTranscripts() },
+    /** The speech model: fake/'s stand-in by default; in the app, the transcript work ([forApp]). */
+    speech: (DefaultAppContainer, CoroutineScope) -> io.github.andrepaim.libretto.transcripts.SpeechSetup = { _, _ -> io.github.andrepaim.libretto.fake.FakeSpeechSetup() },
+    /** Called when the activity comes to the front. */
+    private val front: () -> Unit = {},
 ) : AppContainer {
     /**
      * One recording, the one of [source], with its place in [positions] and its download in
@@ -191,6 +205,9 @@ class DefaultAppContainer(
     override val catalog: Catalog by lazy { catalog(this, scope) }
     override val library: Library by lazy { library(this, scope) }
     override val transcripts: io.github.andrepaim.libretto.transcripts.Transcripts by lazy { transcripts(this, scope) }
+    override val speech: io.github.andrepaim.libretto.transcripts.SpeechSetup by lazy { speech(this, scope) }
+
+    override fun inFront() = front()
 
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
     val started = CompletableDeferred<AudioPlace?>()
@@ -258,6 +275,8 @@ class DefaultAppContainer(
                 if (issue == PlaybackIssue.RecordingEnded) recordings.opened.value?.id?.let { recordings.setFinished(it, true) }
             }
         }
+        // Transcripts are made first where the person listens: the recording the player has, and its part.
+        scope.launch { io.github.andrepaim.libretto.transcripts.followPlayer(this@DefaultAppContainer.transcripts, this, inPlayer, saving.state) }
     }
 
     /** Wires the open recording [o] to the screens and the player, until another is opened. */
@@ -322,7 +341,7 @@ class DefaultAppContainer(
     }
 
     companion object {
-        const val SETTINGS_FILE = "settings.properties"
+        const val SETTINGS_FILE = io.github.andrepaim.libretto.data.AppSettings.FILE
 
         /** The phone's catalog, in the app's files (docs/formats.md section 16). */
         const val CATALOG_DIR = "catalog"
@@ -375,18 +394,23 @@ class DefaultAppContainer(
             val app = context.applicationContext
             val library = AppLibrary.get(app)
             val scope = library.scope
+            // Made now, so that a transcript left unfinished by a killed app goes on at once.
+            val transcripts = io.github.andrepaim.libretto.transcripts.AppTranscripts.get(app)
             val aiSettings by lazy { AiSettingsFile(ChatGptAccount.settingsFile(app)) }
             val chatGpt by lazy { ChatGptAccount.forApp(app, aiSettings) }
             return DefaultAppContainer(
                 recordings = library.library,
                 scope = scope,
                 player = ServicePlayer(app),
-                settings = FileSettings(File(app.filesDir, SETTINGS_FILE), Dispatchers.IO, scope),
+                settings = io.github.andrepaim.libretto.data.AppSettings.get(app),
                 account = { chatGpt },
                 ai = { ChatGptGateway(chatGpt.session, aiSettings) },
                 companion = AppCompanion.factory(File(app.filesDir, AppCompanion.DIR), Dispatchers.IO, report = { Log.w("Libretto", it) }),
                 catalog = catalogOnPhone(CatalogKeeper(File(app.filesDir, CATALOG_DIR)), AssetCatalogs(app.assets), report = { Log.i("Libretto", it) }),
                 library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog, freeBytes = { app.filesDir.usableSpace }, afterOpen = c::afterOpen) },
+                transcripts = { _, _ -> transcripts.queue },
+                speech = { _, _ -> transcripts.work },
+                front = { transcripts.appInFront(app) },
             )
         }
     }

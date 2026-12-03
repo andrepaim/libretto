@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Transcripts made on the phone (proposal.md, "Transcripts on the phone, brought forward"):
+     Make transcript, its sheet, its status, the transcript page, the notification and storage.
+     "Part 3" is %1$s or %1$d as each string says. -->
+<resources>
+    <!-- The notification (transcripts/TranscriptService.kt) -->
+    <string name="transcript_channel">Transcripts</string>
+    <string name="transcript_channel_description">A transcript while it is made on this phone</string>
+    <string name="transcript_notification_title">Making a transcript</string>
+    <string name="transcript_notification_progress">Making the transcript · %1$d%%</string>
+    <string name="transcript_notification_model">Downloading the speech model</string>
+    <string name="transcript_model_progress_bytes">%1$s of %2$s</string>
+    <string name="transcript_notification_preparing">Getting ready</string>
+    <string name="transcript_cancel">Cancel</string>
+    <string name="transcript_limit_title">Transcript paused</string>
+    <string name="transcript_limit_body">Android lets this work run six hours a day in the background. Open Libretto and it goes on from where it stopped.</string>
+
+    <!-- The status of a recording's transcript (ui/transcript/TranscriptStatus.kt) -->
+    <string name="transcript_none">No transcript yet</string>
+    <string name="transcript_waits_model">Waiting for the speech model</string>
+    <string name="transcript_model_downloading">Downloading the speech model · %1$s of %2$s</string>
+    <string name="transcript_model_waits_wifi">The speech model waits for Wi-Fi</string>
+    <string name="transcript_model_waits_network">The speech model waits for a connection</string>
+    <string name="transcript_model_failed">The speech model could not be downloaded: %1$s</string>
+    <string name="transcript_model_not_chosen">Choose a speech model to go on</string>
+    <string name="model_failed_network">the connection broke</string>
+    <string name="model_failed_busy">the server is busy</string>
+    <string name="model_failed_unavailable">the server does not have it</string>
+    <string name="model_failed_no_space">the phone is full</string>
+    <string name="model_failed_storage">it could not be saved</string>
+    <string name="model_failed_not_the_model">the file was not the model</string>
+    <string name="transcript_waits_audio">Transcript waits for the audio to download</string>
+    <string name="transcript_waits_room">Transcript waits: the phone is full</string>
+    <string name="transcript_waits_turn">Transcript waits for its turn</string>
+    <string name="transcript_making">Making the transcript · %1$d%%</string>
+    <string name="transcript_stopped">Transcript stopped at %1$d%%</string>
+    <string name="transcript_made">Transcript on this phone</string>
+    <string name="transcript_failed_audio">Transcript failed: the audio of %1$s cannot be decoded</string>
+    <string name="transcript_failed_recogniser">Transcript failed at %1$s: the speech model stopped with an error</string>
+
+    <!-- What can be done with it -->
+    <string name="transcript_make">Make transcript</string>
+    <string name="transcript_go_on">Go on with the transcript</string>
+    <string name="transcript_cancel_action">Stop transcript</string>
+    <string name="transcript_try_again">Try again</string>
+    <string name="transcript_remove">Remove transcript</string>
+    <string name="transcript_choose_model">Choose a model</string>
+    <string name="transcript_open">Transcript</string>
+    <string name="transcript_remove_title">Remove the transcript?</string>
+    <string name="transcript_remove_body">The transcript is deleted from this phone. The audio and your place stay, and you can make it again.</string>
+    <string name="transcript_cancel_title">Stop making the transcript?</string>
+    <string name="transcript_cancel_body">What is made so far stays on this phone. Make transcript goes on from there.</string>
+    <string name="transcript_stop_it">Stop</string>
+    <string name="transcript_needs_audio_title">Download the audio first</string>
+    <string name="transcript_needs_audio_body">A transcript is made on this phone from the downloaded audio. Download it, then make the transcript.</string>
+    <string name="transcript_download_audio">Download audio</string>
+    <string name="transcript_not_now">Not now</string>
+
+    <!-- The first time: the sheet -->
+    <string name="transcript_sheet_title">Make a transcript</string>
+    <string name="transcript_sheet_body">Libretto writes down what the reader says, on this phone, from the downloaded audio. It takes a while and goes on in the background. Names and old words may be misspelled. Nothing leaves the phone.</string>
+    <string name="transcript_sheet_model">Speech model</string>
+    <string name="transcript_model_tiny">Tiny · %1$s</string>
+    <string name="transcript_model_tiny_sub">Faster, with more mistakes</string>
+    <string name="transcript_model_base">Base · %1$s</string>
+    <string name="transcript_model_base_sub">Slower, with fewer mistakes</string>
+    <string name="transcript_model_on_phone">On this phone</string>
+    <string name="transcript_sheet_download_note">The model is downloaded once. On mobile data it waits for Wi-Fi.</string>
+    <string name="transcript_sheet_mobile_sub">For the speech model, %1$s</string>
+    <string name="transcript_sheet_go">Make transcript</string>
+
+    <!-- The transcript page (ui/transcript/TranscriptScreen.kt) -->
+    <string name="transcript_title">Transcript</string>
+    <string name="transcript_part_none">%1$s has no transcript yet</string>
+    <string name="transcript_part_making">%1$s · being made, %2$d%%</string>
+    <string name="transcript_part_waits">%1$s · waiting, %2$d%% made</string>
+    <string name="transcript_part_waits_audio">%1$s · waits for its audio</string>
+    <string name="transcript_part_stopped">%1$s · %2$d%% made, stopped</string>
+    <string name="transcript_part_failed">%1$s · the transcript failed</string>
+    <string name="transcript_part_other_audio">%1$s · made from other audio, so not shown</string>
+    <string name="transcript_empty">Nothing is transcribed yet.</string>
+    <string name="transcript_page_note">Made on this phone from the audio. Names and old words may be misspelled.</string>
+    <string name="transcript_unheard">Not heard yet</string>
+
+    <!-- The player -->
+    <string name="transcript_player_none">No text follows this voice. A transcript can: it is made on this phone from the audio.</string>
+
+    <!-- Storage (My books, Downloaded) -->
+    <string name="storage_model">Speech model: %1$s · %2$s</string>
+    <string name="storage_transcripts">Transcripts: %1$s</string>
+    <string name="storage_model_delete">Delete model</string>
+    <string name="storage_model_delete_title">Delete the speech model?</string>
+    <string name="storage_model_delete_body">%1$s (%2$s) is deleted from this phone. Transcripts already made stay. To make another, a model is downloaded again.</string>
+</resources>
