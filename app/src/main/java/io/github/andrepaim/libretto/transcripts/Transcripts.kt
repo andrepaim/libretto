@@ -109,13 +109,29 @@ data class TranscriptProgress(
     val percent: Int = 0,
     val whole: WholeState = WholeState.None,
     val known: Boolean = false,
+    /** Each part's title as LibriVox gives it ("Mistress Mary Quite Contrary"), or null; empty when not known. */
+    val titles: List<String?> = emptyList(),
+    /** The part the player is at, when this recording is the one open in it (counted from 0). */
+    val listening: Int? = null,
+    /** The work left on the part being recognised, at the pace measured in this run; null until there is a measurement. */
+    val estimateMs: Long? = null,
 ) {
+    /** Its parts wholly transcribed. */
+    val ready: Int get() = parts.count { it == PartState.Done }
+
+    /** Its parts whose recognition failed. */
+    val failed: Int get() = parts.count { it is PartState.Failed }
+
+    val partCount: Int get() = parts.size
+
     companion object {
         /**
          * The progress of [recording] ([info]: its parts, null when not on the shelf) from its
          * usable transcripts ([transcript]), which parts are on the phone ([onPhone]), its place in
          * the queue ([queued], null when not asked for), the part being recognised and how far it
-         * has got ([running]: part and milliseconds), and what the queue waits for ([blocked]).
+         * has got ([running]: part and milliseconds), what the queue waits for ([blocked]), the
+         * part listened to ([listening], when this recording is open in the player) and the
+         * recogniser's [pace] in this run.
          */
         fun of(
             recording: String,
@@ -125,10 +141,13 @@ data class TranscriptProgress(
             queued: libretto.core.transcript.QueuedRecording?,
             running: Pair<Int, Long>?,
             blocked: Wait?,
+            listening: Int? = null,
+            pace: Pace = Pace.NONE,
         ): TranscriptProgress {
             val parts = info?.parts.orEmpty()
             var totalMs = 0L
             var doneMs = 0L
+            var leftMs: Long? = null
             val states = parts.mapIndexed { i, p ->
                 val t = transcript?.part(i)
                 val length = (t?.durationMs ?: p.durationMs).coerceAtLeast(0)
@@ -136,6 +155,7 @@ data class TranscriptProgress(
                 val live = if (running?.first == i) maxOf(running.second, t?.throughMs ?: 0) else t?.throughMs ?: 0
                 val covered = if (t?.complete == true) length else live.coerceIn(0, length)
                 doneMs += covered
+                if (running?.first == i && t?.complete != true) leftMs = (length - covered).coerceAtLeast(0)
                 val percent = when {
                     t?.complete == true -> 100
                     length <= 0 -> 0
@@ -168,7 +188,12 @@ data class TranscriptProgress(
                 states.any { it is PartState.Partly || it == PartState.Done } -> WholeState.Partly(percent)
                 else -> WholeState.None
             }
-            return TranscriptProgress(recording, states, queued != null, percent, whole, known = true)
+            return TranscriptProgress(
+                recording, states, queued != null, percent, whole, known = true,
+                titles = parts.map { it.title },
+                listening = listening?.takeIf { it in parts.indices },
+                estimateMs = leftMs?.let(pace::workFor),
+            )
         }
 
         /** The wait a recording shows, from the parts': the first of these any part has. */

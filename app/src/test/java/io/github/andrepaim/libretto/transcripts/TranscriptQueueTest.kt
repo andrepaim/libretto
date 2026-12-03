@@ -502,4 +502,43 @@ class TranscriptQueueTest {
         assertEquals(listOf("90001:0@0"), second.recogniser.asked())
         assertEquals("tiny", second.transcript("90001", 0)!!.model.name)
     }
+
+    // --- the status's details -----------------------------------------------------------------
+
+    @Test fun theEstimateComesFromThePaceMeasuredBetweenWindowsInThisRun() = rigTest { rig ->
+        rig.recording("90001", 2)
+        val hold = CompletableDeferred<Unit>()
+        // Ten-minute parts in windows of a minute, each taking half a minute of work; held at the fifth.
+        val recogniser = FakePartRecogniser(lengthOf = { 600_000 }, windowMs = 60_000)
+        recogniser.gate = { _, at -> if (at == 240_000L) hold.await() else kotlinx.coroutines.delay(30_000) }
+        val p = rig.start(recogniser, clock = { testScheduler.currentTime })
+        val status = p.queue.status("90001")
+        val watching = p.scope.launch { status.collect {} }
+        p.queue.listening("90001", 0)
+        p.queue.make("90001")
+        advanceUntilIdle()
+        // Three minutes of audio measured in a minute and a half (the first window, with the model's loading, is left out);
+        // six minutes of the part are left, so three minutes of work.
+        assertEquals(180_000L, status.value.estimateMs)
+        assertEquals(0, status.value.listening)
+        hold.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(WholeState.Done, status.value.whole)
+        assertNull(status.value.estimateMs)
+        watching.cancel()
+    }
+
+    @Test fun beforeASecondWindowThereIsNoEstimate() = rigTest { rig ->
+        rig.recording("90001", 1)
+        val recogniser = FakePartRecogniser(lengthOf = { 600_000 }, windowMs = 60_000)
+        recogniser.gate = { _, at -> if (at == 60_000L) CompletableDeferred<Unit>().await() else kotlinx.coroutines.delay(30_000) }
+        val p = rig.start(recogniser, clock = { testScheduler.currentTime })
+        val status = p.queue.status("90001")
+        val watching = p.scope.launch { status.collect {} }
+        p.queue.make("90001")
+        advanceUntilIdle()
+        assertTrue(status.value.whole is WholeState.Running)
+        assertNull(status.value.estimateMs)
+        watching.cancel()
+    }
 }
