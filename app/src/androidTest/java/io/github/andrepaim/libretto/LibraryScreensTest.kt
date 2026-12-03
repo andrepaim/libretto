@@ -119,7 +119,9 @@ class LibraryScreensTest {
         compose.onNodeWithTag("work-primary").performScrollTo().performClick()
         waitForTag("player")
         waitForTag("no-read-along")
-        compose.onNodeWithText("Audio only: this recording has no text or transcript yet, so nothing follows the voice and the companion is off.").performScrollTo().assertIsDisplayed()
+        // Nothing follows the voice yet: the player says a transcript can, and offers to make one.
+        compose.onNodeWithText("No text follows this voice. A transcript can: it is made on this phone from the audio.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("player-make-transcript").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Read along").assertCountEquals(0)
         compose.onAllNodesWithTag("companion-spark").assertCountEquals(0)
         // It is the app's own player: the made-up recording is open in it (its title in the top bar and under the cover).

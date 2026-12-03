@@ -86,6 +86,10 @@ import io.github.andrepaim.libretto.ui.theme.ReadingType
 import kotlinx.coroutines.flow.filterIsInstance
 import libretto.core.transcript.PhraseRef
 
+/** The index of the phrase being spoken in a paragraph, for the tests and as the screen reader's state. */
+val LitPhrase = androidx.compose.ui.semantics.SemanticsPropertyKey<Int>("LitPhrase")
+private var androidx.compose.ui.semantics.SemanticsPropertyReceiver.litPhrase by LitPhrase
+
 /** What the transcript page offers of the companion: ✦ in the dock and two rows in the long-press menu. */
 class TranscriptCompanion(
     val open: () -> Unit,
@@ -285,6 +289,7 @@ private fun Paragraph(item: TranscriptItem.Para, lit: State<PhraseRef?>, geometr
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
             .onPlaced { geometry.coordinates[item.key] = it }
             .semantics {
+                mine?.let { litPhrase = it }
                 onClick { vm.tap(PhraseRef(item.part, first)); true }
                 onLongClick { vm.longPress(PhraseRef(item.part, first)); true }
             }
