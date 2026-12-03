@@ -19,6 +19,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
@@ -90,14 +91,45 @@ class DocsTourWalkthrough {
         install()
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.waitUntilAtLeastOneExists(hasTestTag("home"), wait)
-            prepare()
-            find()
-            read()
-            ask()
-            transcript()
+            realTime()
+            try {
+                prepare()
+                find()
+                read()
+                ask()
+                transcript()
+            } catch (e: Throwable) {
+                screenshot("failure")
+                throw e
+            }
             container.player.pause()
         }
+        pumping = false
         File(folder, "marks.json").writeText(marks.toString(2))
+    }
+
+    @Volatile private var pumping = false
+
+    /**
+     * The test rule drives the app's frames by its own clock, which would stand still while the
+     * walkthrough holds a screen for the recording. So its clock is advanced here in step with
+     * real time, frame by frame, and the screen moves as it does in a person's hands.
+     */
+    private fun realTime() {
+        compose.mainClock.autoAdvance = false
+        pumping = true
+        Thread {
+            val start = SystemClock.uptimeMillis()
+            var frames = 0L
+            while (pumping) {
+                val due = (SystemClock.uptimeMillis() - start) / 16
+                while (frames < due && pumping) {
+                    runCatching { compose.mainClock.advanceTimeByFrame() }.onFailure { if (frames % 600 == 0L) Log.w("LibrettoTour", "clock: $it") }
+                    frames++
+                }
+                Thread.sleep(8)
+            }
+        }.apply { isDaemon = true; name = "tour-clock" }.start()
     }
 
     /** As [DefaultAppContainer.forApp], with the stand-in account and gateway. */
@@ -154,6 +186,10 @@ class DocsTourWalkthrough {
         Thread.sleep(300)
         container.player.pause()
         waitUntil { !container.player.state.value.isPlaying }
+        // Search starts empty in the shot.
+        backTo("search")
+        compose.onNode(hasTestTag("search-field")).performTextClearance()
+        hideKeyboard()
         backTo("home")
         Thread.sleep(1500)
     }
@@ -273,6 +309,13 @@ class DocsTourWalkthrough {
         Thread.sleep(600)
         reveal(hasTestTag("work-primary"), up = true)
         tap(hasTestTag("work-primary"))
+        // Another recording of the same work: the app asks where it should start (P31).
+        waitUntil { listOf("player", "start-chooser").any { compose.onAllNodes(hasTestTag(it)).fetchSemanticsNodes().isNotEmpty() } }
+        if (compose.onAllNodes(hasTestTag("start-chooser")).fetchSemanticsNodes().isNotEmpty()) {
+            mark("chooser")
+            Thread.sleep(1500)
+            tap(hasText("From the beginning"))
+        }
         compose.waitUntilAtLeastOneExists(hasTestTag("player"), wait)
         mark("player")
         waitUntilExists(hasTestTag("player-transcript"), ms = 120_000)
@@ -322,7 +365,7 @@ class DocsTourWalkthrough {
     private fun stopShot() {
         Thread.sleep(600)
         mark("stop")
-        shell("pkill -2 screenrecord")
+        for (pid in shell("pidof screenrecord").split(Regex("\\s+")).filter { it.isNotEmpty() && it.all(Char::isDigit) }) shell("kill -INT $pid")
         recording?.let { ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes() } }
         recording = null
         Thread.sleep(500)
@@ -394,10 +437,15 @@ class DocsTourWalkthrough {
         }
     }
 
-    /** The emulator has a hardware keyboard, so no soft keyboard covers the screen; this only lets the typing settle. */
+    /** Closes the soft keyboard, if it is shown, with Back (which then only closes the keyboard). */
     private fun hideKeyboard() {
         compose.waitForIdle()
         Thread.sleep(300)
+        if (shell("dumpsys input_method").contains("mInputShown=true")) {
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            compose.waitForIdle()
+            Thread.sleep(500)
+        }
     }
 
     private fun backTo(tag: String) {

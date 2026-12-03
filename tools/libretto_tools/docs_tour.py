@@ -334,15 +334,18 @@ def capture(args) -> None:
         receipt = device.shell("am", "instrument", "-w", "-r", "-e", "class", WALKTHROUGH, "-e", "docsTour", "true", RUNNER,
                                timeout=1800, check=False)
         (out / "instrumentation.txt").write_text(receipt)
-        if "OK (1 test)" not in receipt:
-            raise TourError(f"the walkthrough failed; see {out / 'instrumentation.txt'}")
-        print(f"Walkthrough done in {time.monotonic() - started:.0f} s")
+        print(f"Walkthrough ran for {time.monotonic() - started:.0f} s")
     finally:
+        for pid in device.shell("pidof", "screenrecord", check=False).split():
+            if pid.isdigit():
+                device.shell("kill", "-INT", pid, check=False)
         demo_mode(device, False)
     for remote in (DEVICE_RAW, DEVICE_MARKS):
-        for name in device.shell("ls", remote).split():
+        for name in device.shell("ls", remote, check=False).split():
             device("pull", f"{remote}/{name}", str(out / name), timeout=300)
     device.shell("rm", "-rf", DEVICE_RAW, DEVICE_TMP, check=False)
+    if "OK (1 test)" not in receipt:
+        raise TourError(f"the walkthrough failed; see {out / 'instrumentation.txt'} (what it made is pulled beside it)")
     print(f"Captured into {out}: " + ", ".join(sorted(p.name for p in out.iterdir())))
 
 
