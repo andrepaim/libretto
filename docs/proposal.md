@@ -615,6 +615,16 @@ Not done: the measurement on three famous books of how often the model reveals l
 - The time limits the check asks to be set at the start, for the catalog of every recording on the S22: a search shows its results within 200 milliseconds of the last key, with or without accents in the name; a new catalog is taken in within 60 seconds, in the background, while the old one stays in use; the app opens no slower than alpha 2, and search is ready within one second of opening.
 - The scheduled job that publishes the catalog is written last, after the rights rule is decided. Until then alpha 3 carries its catalog inside the build, as alpha 1 carried its book.
 
+**Built (3 December 2026).** Alpha 3 is ready for this check and has not yet been on a phone. Nothing is published: the build carries the catalog as a ready-made store, made on a desktop from the catalog copy of 30 November 2026 (21,941 recordings in 20,759 works, 49 languages, no rights rule applied), and the phone checks and copies it on first launch. Refreshing from an address is built and switched off.
+
+- Tested on a desktop against a stand-in for the Internet Archive, through four launches of the app: a recording found by a name typed without its accent, added, streamed, downloaded while playing and played on from the phone; reopened offline at the same place; kept and playable, but neither streamed nor downloaded, after a newer catalog no longer lists it; nothing changed by a damaged catalog.
+- On the Android 15 emulator, without hardware acceleration: alpha 3 installed over alpha 2 keeps the book, the place, the downloaded audio, the text size and the theme, and the catalog of every recording was in use about half a minute after the app started. Every device test class has run; all pass except three large-text tests of the library that object to less than a pixel in the bottom bar, where nothing is cut by eye. Looking at the installed app found ten faults, one of them a crash on Home with the real catalog; all are fixed.
+- The limits set at the start are met on a desktop with wide margins (a search under 3 milliseconds). The figures for the S22 have not been taken.
+
+Not yet tried anywhere: a real stream or download of a catalog recording from the Internet Archive, the switch from a stream to the downloaded file as heard, and the check itself (a book without read-along found, played over several days and finished). Left open: the rights rule; file sizes and checksums for recordings without a prepared edition, which the catalog copy lacks; LibriVox's project types showing as genres.
+
+Added on the way, by the owner's decision of 3 December 2026: asking the companion pauses the book, and leaving the answer plays it again (section 6).
+
 ### Phase 5: Reading and the prepared set (medium)
 
 - Reading by eye for any recording with a usable text, imported on the phone by the shared importer. The label "Text available" appears with this.
