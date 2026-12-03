@@ -150,6 +150,20 @@ class BundledStoreTest {
         assertEquals("2026-11-30", k.open()!!.header.catalogDate)
     }
 
+    @Test fun aCopyCutOffByTheAppBeingKilledIsRemovedAndTheNextLaunchCopiesAgain() {
+        val k = keeper()
+        k.takeIn { CatalogFixtures.prepared.readBytes().inputStream() }
+        val made = make(full)
+        // what a copy stopped half-way leaves: a part of the store under an incoming name
+        File(k.dir, "incoming-1.lbcat").writeBytes(made.store.copyOf(made.store.size / 2))
+        assertEquals(Selection.PREPARED, k.open()!!.header.selection)
+        val r = take(k, made)
+        assertTrue("$r", r is TakeInResult.Taken)
+        assertEquals(Selection.ALL, k.open()!!.header.selection)
+        assertEquals(listOf("current"), files(k).filter { !it.startsWith("catalog-") })
+        assertEquals(1, files(k).count { it.endsWith(".lbcat") })
+    }
+
     @Test fun aManifestThatIsNotOneOrDoesNotMatchItsStoreIsRefused() {
         val k = keeper()
         val made = make(full)

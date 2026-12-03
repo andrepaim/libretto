@@ -164,6 +164,18 @@ class AppCatalogTest {
         assertTrue(reported.last(), reported.last().contains("in use: prepared of 2026-11-30"))
     }
 
+    @Test fun aStoreOfAnotherVersionLeavesTheSmallCatalogInUseAndIsNotCopied() = runTest {
+        val made = store(full)
+        val manifest = String(made.getValue(BundledCatalogs.STORE_MANIFEST)).replace("\"store_version\":1", "\"store_version\":9")
+        val assets = Assets(mapOf(BundledCatalogs.PREPARED to prepared) + made + (BundledCatalogs.STORE_MANIFEST to manifest.toByteArray()))
+        val app = app(assets)
+        app.start()
+        advanceUntilIdle()
+        assertEquals(Selection.PREPARED, app.catalog.value!!.header.selection)
+        assertTrue(app.status.value is CatalogStatus.Failed)
+        assertFalse(BundledCatalogs.STORE in assets.opened)
+    }
+
     @Test fun aDamagedStoreLeavesTheSmallCatalogInUse() = runTest {
         val made = store(full)
         val cut = made.getValue(BundledCatalogs.STORE).let { it.copyOf(it.size - 1) }

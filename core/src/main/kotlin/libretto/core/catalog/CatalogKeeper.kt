@@ -189,11 +189,11 @@ class CatalogKeeper(val dir: File) {
                 out.fd.sync()
             }
             if (!next.renameTo(pointer)) {
-                next.delete(); kept.delete()
+                catalog.close(); next.delete(); kept.delete()
                 return TakeInResult.Failed("Cannot switch to the new catalog")
             }
         } catch (e: IOException) {
-            kept.delete()
+            catalog.close(); kept.delete()
             return TakeInResult.Failed("Cannot switch to the new catalog: ${e.message}")
         }
         clean()
