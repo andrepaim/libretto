@@ -4,10 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
@@ -112,13 +109,10 @@ class LibraryScreensTest {
         waitForTag("result-w-white-nights")
         compose.onNodeWithTag("result-w-white-nights").performClick()
         waitForTag("work")
-        // The recordings are further down the page's list, which composes only what is shown.
-        val list = hasScrollAction() and hasAnyAncestor(hasTestTag("work"))
-        compose.waitUntilAtLeastOneExists(list, wait)
-        compose.onNode(list).performScrollToNode(hasTestTag("label-AUDIO_ONLY"))
-        compose.onAllNodesWithTag("label-AUDIO_ONLY").onFirst().assertExists()
-        compose.onAllNodesWithTag("label-TRANSCRIPT").assertCountEquals(0)
-        compose.onAllNodesWithTag("label-TEXT_AVAILABLE").assertCountEquals(0)
+        // A recording's row merges its labels into one node for TalkBack: they are found in the unmerged tree.
+        compose.waitUntil(wait) { compose.onAllNodesWithTag("label-AUDIO_ONLY", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithTag("label-TRANSCRIPT", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithTag("label-TEXT_AVAILABLE", useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithText("Listening only: no text or transcript yet.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Add to My books").performScrollTo().performClick()
         waitFor("Remove from My books")
