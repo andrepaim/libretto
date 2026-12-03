@@ -1,8 +1,11 @@
-# Libretto CI: the importer, core, build-logic and app unit tests, the Python tools' tests and the
-# app's debug build. Rebuilt small from DistillPod's .github/workflows/ci.yml at commit
+# Libretto CI: the Python tools' tests, the importer, core, build-logic and app unit tests, the
+# app's lint and debug build, and, when the release workflow calls it, the unsigned release build.
+# Rebuilt small from DistillPod's .github/workflows/ci.yml at commit
 # 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only), with the same pinned actions.
-# Nothing here reads data/ or needs a secret: the tests use the fixtures in the repository and
-# the debug build is made without a prepared edition.
+# The ordinary jobs read nothing from data/ and need no secret: the tests use the fixtures in the
+# repository and the debug build is made without a prepared edition or a catalog. Only the release
+# build (build_release) downloads the private build-data bundle named in release/build-data.json.
+# Device tests do not run here: they need an emulator (app/README.md).
 name: CI
 
 on:
@@ -11,6 +14,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      build_release:
+        description: Also build the unsigned release APK with the build data and upload it as an artifact.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,10 +49,12 @@ jobs:
   jvm_and_android:
     name: Importer, core and app
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The speech bridge builds whisper.cpp from the pinned submodule.
+          submodules: recursive
           persist-credentials: false
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -56,16 +67,16 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Install the pinned SDK packages
-        run: sdkmanager --install 'platforms;android-36' 'build-tools;35.0.0'
-      - name: Test and build
+        run: sdkmanager --install 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Test, lint and build
         run: >
           ./gradlew --no-daemon --stacktrace
           :importer:test :core:test :build-logic:test
-          :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: The debug build carries no prepared edition
+          :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: The debug build carries no prepared edition and no catalog
         run: |
-          if unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q 'assets/pack/.*\.json'; then
-            echo 'The CI build must not bundle a pack' >&2; exit 1
+          if unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -qE 'assets/(pack/.*\.json|catalog/)'; then
+            echo 'The CI build must not bundle a pack or a catalog' >&2; exit 1
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -83,4 +94,68 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+          compression-level: 0
+
+  release_build:
+    # Only when the release workflow calls this one; every other route shows it skipped.
+    if: inputs.build_release == true
+    name: Unsigned release build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+      - name: Install the pinned SDK packages
+        run: sdkmanager --install 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Download and verify the build data
+        # The bundle is an asset of a release in this private repository (docs/releases.md).
+        # Unpacking fails, and so the job, when it is missing or its size or SHA-256 differ from
+        # the committed manifest; it sets LIBRETTO_PACK and LIBRETTO_CATALOG for the build.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=release/build-data.json
+          tag="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tag"])' "$manifest")"
+          asset="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["asset"])' "$manifest")"
+          download="$RUNNER_TEMP/build-data-download"
+          mkdir -p "$download"
+          gh release download "$tag" --pattern "$asset" --dir "$download"
+          PYTHONPATH=tools python3 -m libretto_tools.build_data unpack --manifest "$manifest" \
+            --archive "$download/$asset" --dest "$RUNNER_TEMP/build-data" --github-env "$GITHUB_ENV"
+      - name: Lint and build the unsigned release APK
+        run: ./gradlew --no-daemon --stacktrace :app:lintRelease :app:assembleRelease
+      - name: Check the candidate's identity and data
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tools python3 -m libretto_tools.release_metadata \
+            --apk app/build/outputs/apk/release/app-release-unsigned.apk \
+            --build-tools "$ANDROID_HOME/build-tools/35.0.0" --build-data release/build-data.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-reports
+          path: app/build/reports
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libretto-unsigned-release
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
           compression-level: 0
