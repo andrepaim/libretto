@@ -72,6 +72,8 @@ sealed interface PlayerUiState {
         val waitsForWifi: Boolean = false,
         /** A prepared recording's current part is streamed: read-along starts when it has downloaded (P21). */
         val readAlongWaits: Boolean = false,
+        /** Every part of the recording, in listening order, for the list of parts (the Contents button). */
+        val parts: List<PlayerPart> = emptyList(),
     ) : PlayerUiState {
         /** Read along and the companion are offered: the build's book, or a recording with read-along. */
         val readsAlong: Boolean get() = offers?.readAlong ?: true
@@ -131,6 +133,12 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
                     waitsForWifi = p.parts.getOrNull(index) == PartPlay.WAITS_FOR_WIFI ||
                         (x.issue as? PlaybackIssue.StreamWaits)?.let { it.wifi && it.file == index } == true,
                     readAlongWaits = b.book.readAlong == ReadAlong.READY && (index in streams || p.parts.getOrNull(index) == PartPlay.STREAMED),
+                    parts = b.book.files.mapIndexed { i, f ->
+                        // P21, P23: a streamed part, or one whose bytes changed, plays as audio only.
+                        val play = p.parts.getOrNull(i)
+                        val readAlong = b.book.readAlong == ReadAlong.READY && parts.getOrNull(i)?.status != PartStatus.CHANGED && play != PartPlay.STREAMED
+                        PlayerPart(f.title, f.durationMs, play, readAlong)
+                    },
                 )
             }
         }
@@ -145,6 +153,16 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
     fun seekToFraction(fraction: Float) {
         val p = player.state.value
         player.seekTo(p.fileIndex, (p.fileDurationMs * fraction.coerceIn(0f, 1f)).toLong())
+    }
+
+    /**
+     * A part chosen in the list of parts: the player goes to its start, playing or paused as it
+     * was. The part already playing is left where it is.
+     */
+    fun choosePart(index: Int) {
+        val p = player.state.value
+        if (index == p.fileIndex || index !in p.fileDurationsMs.indices) return
+        player.skipToFile(index)
     }
 
     fun setSpeed(speed: Float) = player.setSpeed(speed)
@@ -169,6 +187,6 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
         onPlayLastReadAloud = ::playLastReadAloud, onDismissNotice = ::dismissNotice,
         onSleepAfter = ::sleepAfter, onSleepAtEndOfChapter = ::sleepAtEndOfChapter,
         onExtendSleep = ::extendSleep, onCancelSleep = ::cancelSleep, onDownload = ::download,
-        onUseMobileData = ::useMobileData,
+        onUseMobileData = ::useMobileData, onChoosePart = ::choosePart,
     )
 }

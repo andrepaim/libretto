@@ -53,8 +53,8 @@ sealed interface WorkPhase {
     /** The speech model is being downloaded: [bytes] of [SpeechModel.bytes]. */
     data class Model(val model: SpeechModel, val bytes: Long) : WorkPhase
 
-    /** Recording [recording] ([title]) is being recognised; [percent] of it is made. */
-    data class Recognising(val recording: String, val title: String?, val percent: Int) : WorkPhase
+    /** Recording [recording] ([title]) is being recognised; [percent] of it is made, and [progress] says per part. */
+    data class Recognising(val recording: String, val title: String?, val percent: Int, val progress: TranscriptProgress? = null) : WorkPhase
 }
 
 /**
@@ -147,7 +147,7 @@ class TranscriptWork(
             if (task == null) flowOf(null)
             else {
                 val title = titleOf(task.recording)
-                queue.status(task.recording).map { WorkPhase.Recognising(task.recording, title, it.percent) }
+                queue.status(task.recording).map { WorkPhase.Recognising(task.recording, title, it.percent, it) }
             }
         }
         combine(_download, recognising) { d, r ->

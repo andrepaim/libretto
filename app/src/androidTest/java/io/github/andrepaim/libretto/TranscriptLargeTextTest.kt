@@ -171,6 +171,11 @@ class TranscriptLargeTextTest {
         val states = listOf(
             "Waiting for the model, downloading" to progress(WholeState.Queued(Wait.MODEL), all(PartState.Queued(Wait.MODEL, 0))),
             "Being made" to progress(WholeState.Running(0, 40), listOf(PartState.Running(40)) + List(white.partCount - 1) { PartState.Queued(Wait.TURN, 0) }),
+            // The first part ready and the second being made, with its long title and the estimate: every line under the status.
+            "A part ready, the next being made" to progress(WholeState.Running(1, 40), listOf(PartState.Done, PartState.Running(40)) + List(white.partCount - 2) { PartState.Queued(Wait.TURN, 0) }).copy(
+                titles = List(white.partCount) { "The second night, in which the dreamer tells Nastenka the story of his life" },
+                listening = 0, estimateMs = 6 * 60_000L,
+            ),
             "Stopped" to progress(WholeState.Partly(30), listOf(PartState.Partly(30)) + List(white.partCount - 1) { PartState.None() }, requested = false),
             "Made" to progress(WholeState.Done, all(PartState.Done), requested = false),
             "Failed" to progress(WholeState.Failed(listOf(0)), listOf(PartState.Failed(libretto.core.transcript.PartFailure(libretto.core.transcript.FailReason.DAMAGED_AUDIO, "x"), 10)) + List(white.partCount - 1) { PartState.Done }),

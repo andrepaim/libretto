@@ -7,7 +7,10 @@
     <string name="transcript_channel">Transcripts</string>
     <string name="transcript_channel_description">A transcript while it is made on this phone</string>
     <string name="transcript_notification_title">Making a transcript</string>
-    <string name="transcript_notification_progress">Making the transcript · %1$d%%</string>
+    <!-- From the first part ready: “Part 1 is ready to read · making Part 2 of 18 · 40%”. -->
+    <string name="transcript_notification_ready_making">%1$s · making %2$s · %3$d%%</string>
+    <string name="transcript_notification_ready_one">%1$s is ready to read</string>
+    <string name="transcript_notification_ready_many">%1$d of %2$d parts ready to read</string>
     <string name="transcript_notification_model">Downloading the speech model</string>
     <string name="transcript_model_progress_bytes">%1$s of %2$s</string>
     <string name="transcript_notification_preparing">Getting ready</string>
@@ -32,7 +35,22 @@
     <string name="transcript_waits_audio">Transcript waits for the audio to download</string>
     <string name="transcript_waits_room">Transcript waits: the phone is full</string>
     <string name="transcript_waits_turn">Transcript waits for its turn</string>
+    <!-- A recording of one part -->
     <string name="transcript_making">Making the transcript · %1$d%%</string>
+    <!-- %1$s is “Part 2 of 18”; the percent is of that part -->
+    <string name="transcript_making_part">Making the transcript · %1$s · %2$d%%</string>
+    <string name="transcript_part_of">Part %1$d of %2$d</string>
+    <!-- Under the status, where there is room: the part being made, and what is ready -->
+    <string name="transcript_part_title">“%1$s”</string>
+    <string name="transcript_read_now">%1$s can be read now</string>
+    <string name="transcript_ready_count">%1$d of %2$d parts ready</string>
+    <string name="transcript_failed_count">%1$d failed</string>
+    <!-- How long the part being made will take, from the speed measured while making it -->
+    <string name="transcript_estimate_less">less than a minute for this part</string>
+    <string name="transcript_estimate_minute">about a minute for this part</string>
+    <string name="transcript_estimate_minutes">about %1$d minutes for this part</string>
+    <string name="transcript_estimate_hour">about an hour for this part</string>
+    <string name="transcript_estimate_hours">about %1$d hours for this part</string>
     <string name="transcript_stopped">Transcript stopped at %1$d%%</string>
     <string name="transcript_made">Transcript on this phone</string>
     <string name="transcript_failed_audio">Transcript failed: the audio of %1$s cannot be decoded</string>
@@ -73,7 +91,11 @@
     <string name="transcript_title">Transcript</string>
     <string name="transcript_part_none">%1$s has no transcript yet</string>
     <string name="transcript_part_making">%1$s · being made, %2$d%%</string>
+    <string name="transcript_part_making_estimate">%1$s · being made, %2$d%% · %3$s</string>
     <string name="transcript_part_waits">%1$s · waiting, %2$d%% made</string>
+    <string name="transcript_part_waits_turn">%1$s · waits for its turn</string>
+    <string name="transcript_part_waits_model">%1$s · waits for the speech model</string>
+    <string name="transcript_part_waits_room">%1$s · waits: the phone is full</string>
     <string name="transcript_part_waits_audio">%1$s · waits for its audio</string>
     <string name="transcript_part_stopped">%1$s · %2$d%% made, stopped</string>
     <string name="transcript_part_failed">%1$s · the transcript failed</string>

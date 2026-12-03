@@ -317,6 +317,31 @@ class ViewModelsTest {
         assertFalse((vm.state.value as PlayerUiState.Ready).readAlongWaits)
     }
 
+    @Test fun theListOfPartsGoesToAPartPlayingOrPausedAsItWas() = runTest {
+        ready(place)
+        val vm = PlayerViewModel(books, player, positions)
+        val parts = (vm.state.value as PlayerUiState.Ready).parts
+        assertEquals(listOf("Chapter One", book.files[1].title), parts.map { it.title })
+        assertEquals(book.files.map { it.durationMs }, parts.map { it.durationMs })
+        assertTrue(parts.all { it.readAlong })
+        // Paused: the other part is chosen, from its start, still paused.
+        vm.actions.onChoosePart(1)
+        var s = vm.state.value as PlayerUiState.Ready
+        assertEquals(2, s.partNumber)
+        assertEquals(0L, s.positionMs)
+        assertFalse(s.isPlaying)
+        // Playing: it goes on playing in the part chosen.
+        vm.togglePlay()
+        vm.actions.onChoosePart(0)
+        s = vm.state.value as PlayerUiState.Ready
+        assertEquals(1, s.partNumber)
+        assertTrue(s.isPlaying)
+        // The part playing, chosen again, is left where it is.
+        vm.forward30()
+        vm.actions.onChoosePart(0)
+        assertEquals(30_000L, (vm.state.value as PlayerUiState.Ready).positionMs)
+    }
+
     @Test fun aPartWithoutASectionTitleIsCalledByItsNumber() {
         books.book.value = BookState.Ready(book.copy(files = book.files.map { it.copy(title = null) }))
         player.load(book.files, null)
