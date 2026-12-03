@@ -191,9 +191,11 @@ class TranscriptQueue(
 
     override fun status(id: String): StateFlow<TranscriptProgress> = statuses.getOrPut(id) {
         flow {
-            val info = audio.recording(id)
+            val first = audio.recording(id)
             emitAll(
-                combine(store.observe(id), audio.onPhone(id), state) { found, onPhone, s ->
+                combine(store.observe(id), audio.onPhone(id), state) { found, phone, s ->
+                    // Watched before it was on the shelf (the book page): once queued, what the queue knows of it.
+                    val (info, onPhone) = latest(id, first, phone, s)
                     val t = info?.let { usable(id, it, found, onPhone) }
                     val running = s.running?.takeIf { it.recording == id }?.let { it.part to s.runningMs }
                     TranscriptProgress.of(id, info, t, onPhone, s.queued.firstOrNull { it.id == id }, running, s.blocked)
@@ -204,10 +206,24 @@ class TranscriptQueue(
 
     override fun transcript(id: String): StateFlow<RecordingTranscript?> = transcripts.getOrPut(id) {
         flow {
-            val info = audio.recording(id)
-            if (info == null) emit(null)
-            else emitAll(combine(store.observe(id), audio.onPhone(id)) { found, onPhone -> usable(id, info, found, onPhone) })
+            val first = audio.recording(id)
+            emitAll(
+                combine(store.observe(id), audio.onPhone(id), state) { found, phone, s ->
+                    val (info, onPhone) = latest(id, first, phone, s)
+                    info?.let { usable(id, it, found, onPhone) }
+                }.distinctUntilChanged(),
+            )
         }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
+    }
+
+    /**
+     * Recording [id] and its parts on the phone: as read when the flow began ([first], [phone]),
+     * or, when it was not on the shelf then, as the queue knows them since it was queued.
+     */
+    private fun latest(id: String, first: RecordingInfo?, phone: List<AudioOnPhone?>, s: State): Pair<RecordingInfo?, List<AudioOnPhone?>> {
+        if (first != null) return first to phone
+        val k = s.known[id] ?: return null to phone
+        return k.info to k.onPhone
     }
 
     private fun usable(id: String, info: RecordingInfo, found: List<PartTranscript>, onPhone: List<AudioOnPhone?>) =

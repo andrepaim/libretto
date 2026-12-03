@@ -226,14 +226,14 @@ private fun ShelfRowView(row: ShelfRow, storage: Boolean, onOpen: () -> Unit, tr
                     Text(row.audioLine, style = MaterialTheme.typography.bodySmall, color = audioColor)
                 }
                 OfferLabels(transcript?.labels(e.recording.offers) ?: e.recording.offers.labels, Modifier.padding(top = 4.dp))
+                ProgressLine(row.progress, Modifier.padding(top = 8.dp).semantics { contentDescription = percent })
                 // The transcript's line where there is one or one is asked for; on Downloaded, with what can be done.
                 if (transcript != null && transcripts != null && (storage || transcript.line != io.github.andrepaim.libretto.ui.transcript.StatusLine.NotMade)) {
                     io.github.andrepaim.libretto.ui.transcript.TranscriptLine(
                         transcript, { a -> transcripts.act(e.recording.id, a, io.github.andrepaim.libretto.ui.transcript.TranscriptStatus.audioReady(e)) },
-                        Modifier.testTag("transcript-${e.recording.id}"), actions = storage,
+                        Modifier.padding(top = 4.dp).testTag("transcript-${e.recording.id}"), actions = storage,
                     )
                 }
-                ProgressLine(row.progress, Modifier.padding(top = 8.dp).semantics { contentDescription = percent })
             }
         }
         if (storage) RecordingActions(row.actions, LibraryWords.readersName(e.recording), e.bytesOnPhone, onAction, Modifier.padding(start = 16.dp))

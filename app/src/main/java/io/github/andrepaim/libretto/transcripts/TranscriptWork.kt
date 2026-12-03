@@ -320,7 +320,8 @@ class TranscriptWork(
         scope.launch {
             _models.value = withContext(io) { speech.models.map { ModelOnPhone(it, runCatching { speech.state(it) }.getOrDefault(SpeechModelState.Absent)) } }
             val dir = transcriptsDir
-            if (dir != null) _bytes.value = withContext(io) { dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+            // The recordings' folders: the queue's own small file is not a transcript.
+            if (dir != null) _bytes.value = withContext(io) { dir.listFiles { f -> f.isDirectory }.orEmpty().sumOf { d -> d.walkTopDown().filter { it.isFile }.sumOf { it.length() } } }
         }
     }
 }

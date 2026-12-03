@@ -146,6 +146,8 @@ fun TranscriptLine(
         else -> c.muted
     }
     var confirm by remember { mutableStateOf<TranscriptAction?>(null) }
+    // What starts work in the background asks for the notification first (Android 13+), as a download does.
+    val ask = io.github.andrepaim.libretto.ui.rememberNotificationAsk()
     Column(modifier.testTag("transcript-line")) {
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SpriteIcon(if (status.line == StatusLine.Made) R.drawable.ic_check else R.drawable.ic_wave, null, size = 16.dp, tint = color)
@@ -157,7 +159,7 @@ fun TranscriptLine(
             FlowRow(Modifier.padding(top = 2.dp).testTag("transcript-actions"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (a in shown) {
                     val danger = a == TranscriptAction.CANCEL || a == TranscriptAction.REMOVE
-                    TextAction(actionWords(a), { if (danger) confirm = a else onAction(a) }, Modifier.testTag("transcript-${a.name}"), danger = danger)
+                    TextAction(actionWords(a), { if (danger) confirm = a else ask { onAction(a) } }, Modifier.testTag("transcript-${a.name}"), danger = danger)
                 }
             }
         }
@@ -180,6 +182,7 @@ fun TranscriptLine(
 /** What "Make transcript" asks first, over any screen: the download, or the sheet. */
 @Composable
 fun MakeTranscriptHost(vm: MakeTranscriptViewModel) {
+    val notify = io.github.andrepaim.libretto.ui.rememberNotificationAsk()
     when (val ask = vm.ask.collectAsStateWithLifecycle().value) {
         null -> Unit
         is MakeAsk.NeedsAudio -> ConfirmDialogPlain(
@@ -187,10 +190,10 @@ fun MakeTranscriptHost(vm: MakeTranscriptViewModel) {
             body = stringResource(R.string.transcript_needs_audio_body),
             confirm = stringResource(R.string.transcript_download_audio),
             dismiss = stringResource(R.string.transcript_not_now),
-            onConfirm = vm::downloadAudio,
+            onConfirm = { notify(vm::downloadAudio) },
             onDismiss = vm::dismiss,
         )
-        is MakeAsk.Sheet -> MakeTranscriptSheet(ask, vm.models.collectAsStateWithLifecycle().value.associate { it.model to it.state }, vm)
+        is MakeAsk.Sheet -> MakeTranscriptSheet(ask, vm.models.collectAsStateWithLifecycle().value.associate { it.model to it.state }, vm) { notify(vm::goAhead) }
     }
 }
 
@@ -215,9 +218,11 @@ private fun ConfirmDialogPlain(title: String, body: String, confirm: String, dis
  * and one button.
  */
 @Composable
-private fun MakeTranscriptSheet(ask: MakeAsk.Sheet, onPhone: Map<SpeechModel, SpeechModelState>, vm: MakeTranscriptViewModel) {
+private fun MakeTranscriptSheet(ask: MakeAsk.Sheet, onPhone: Map<SpeechModel, SpeechModelState>, vm: MakeTranscriptViewModel, onGo: () -> Unit) {
     val c = Libretto.colors
-    ModalBottomSheet(onDismissRequest = vm::dismiss, containerColor = c.s2, modifier = Modifier.testTag("make-sheet")) {
+    // Opened whole: the button at its foot is never under the navigation bar.
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = vm::dismiss, sheetState = sheetState, containerColor = c.s2, modifier = Modifier.testTag("make-sheet")) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
             Text(stringResource(R.string.transcript_sheet_title), style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp))
             Text(stringResource(R.string.transcript_sheet_body), style = MaterialTheme.typography.bodyMedium, color = c.text, modifier = Modifier.padding(horizontal = 20.dp))
@@ -250,7 +255,7 @@ private fun MakeTranscriptSheet(ask: MakeAsk.Sheet, onPhone: Map<SpeechModel, Sp
                 }
             }
             ActionButton(
-                stringResource(R.string.transcript_sheet_go), R.drawable.ic_wave, ActionKind.Filled, vm::goAhead,
+                stringResource(R.string.transcript_sheet_go), R.drawable.ic_wave, ActionKind.Filled, onGo,
                 Modifier.padding(horizontal = 20.dp).padding(top = 12.dp).fillMaxWidth().testTag("make-go"),
             )
         }

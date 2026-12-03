@@ -428,6 +428,31 @@ class TranscriptQueueTest {
         assertEquals(listOf("90001:0@0", "90002:0@0"), p.recogniser.asked())
     }
 
+    @Test fun aStatusWatchedBeforeTheRecordingWasOnTheShelfFollowsItOnceItIsQueued() = rigTest { rig ->
+        // The book page shows a recording before it is added; the download adds it, then Make transcript.
+        val p = rig.start(runner = { })
+        val status = p.queue.status("90001")
+        val transcript = p.queue.transcript("90001")
+        val watching = launch { status.collect {} }
+        val reading = launch { transcript.collect {} }
+        advanceUntilIdle()
+        assertEquals(WholeState.None, status.value.whole)
+        rig.recording("90001", 2, onPhone = emptySet())
+        p.queue.make("90001")
+        advanceUntilIdle()
+        assertEquals(listOf(PartState.Queued(Wait.DOWNLOAD, 0), PartState.Queued(Wait.DOWNLOAD, 0)), status.value.parts)
+        assertEquals(WholeState.Queued(Wait.DOWNLOAD), status.value.whole)
+        // Its audio arrives and is recognised: the transcript is there for the page too.
+        rig.audio.set("90001", 0, rig.file("90001", 0))
+        advanceUntilIdle()
+        p.queue.runAll()
+        advanceUntilIdle()
+        assertEquals(PartState.Done, status.value.parts[0])
+        assertEquals(true, transcript.value?.part(0)?.complete)
+        watching.cancel()
+        reading.cancel()
+    }
+
     @Test fun aRunCancelledPartWayIsAskedForAgainAtTheNextChange() = rigTest { rig ->
         // The service stopped at Android's time limit: its run is cancelled in the middle of a part.
         rig.recording("90001", 2)

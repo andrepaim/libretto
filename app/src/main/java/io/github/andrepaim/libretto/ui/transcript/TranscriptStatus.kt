@@ -77,6 +77,9 @@ data class TranscriptStatus(
     fun labels(offers: Offers) = (if (hasText && !offers.readAlong) offers.copy(transcript = true) else offers).labels
 
     companion object {
+        /** Not made, and none asked for: what a recording not on the shelf shows. */
+        val NOT_MADE = TranscriptStatus(StatusLine.NotMade, listOf(TranscriptAction.MAKE), hasText = false)
+
         /**
          * The status of [p], with the speech model's [download] and the model [chosen]. Null until
          * the queue knows the recording ([TranscriptProgress.known]).

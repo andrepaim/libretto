@@ -260,6 +260,7 @@ fun PlayerScreen(
 @Composable
 private fun TranscriptActions(t: PlayerTranscript, status: TranscriptStatus) {
     val c = Libretto.colors
+    val ask = rememberNotificationAsk()
     if (status.hasText || status.requested) {
         Row(
             Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).fillMaxWidth(),
@@ -277,7 +278,7 @@ private fun TranscriptActions(t: PlayerTranscript, status: TranscriptStatus) {
             modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp).testTag("no-read-along"),
         )
         ActionButton(
-            stringResource(R.string.transcript_make), R.drawable.ic_wave, ActionKind.Filled, { t.onAction(TranscriptAction.MAKE) },
+            stringResource(R.string.transcript_make), R.drawable.ic_wave, ActionKind.Filled, { ask { t.onAction(TranscriptAction.MAKE) } },
             Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp).fillMaxWidth().testTag("player-make-transcript"),
         )
     }

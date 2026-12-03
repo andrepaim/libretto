@@ -203,8 +203,14 @@ private fun RecordingsHead(count: Int, onLabels: () -> Unit) {
 private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: TranscriptUi?, onAction: (RecordingAction) -> Unit) {
     val c = Libretto.colors
     val name = LibraryWords.readersName(row.recording)
-    // A recording with a prepared edition keeps it: no transcript is offered there.
-    val transcript = transcripts?.takeIf { !row.recording.offers.readAlong }?.statusOf(row.recording.id)
+    // A recording with a prepared edition keeps it: no transcript is offered there. One not on the
+    // shelf has none to show (its audio is not on the phone): it is not asked of the queue, which
+    // knows only the shelf's recordings, and the line is there at once.
+    val transcript = when {
+        transcripts == null || row.recording.offers.readAlong -> null
+        row.entry == null -> TranscriptStatus.NOT_MADE
+        else -> transcripts.statusOf(row.recording.id)
+    }
     val note = if (transcript?.hasText == true) LibraryWords.offerNote(row.recording.offers.copy(transcript = true)) else row.note
     Column(
         Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.s1)

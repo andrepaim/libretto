@@ -21,6 +21,7 @@ import io.github.andrepaim.libretto.TestContainers
 import io.github.andrepaim.libretto.catalog.BundledCatalogs
 import io.github.andrepaim.libretto.data.BookSource
 import io.github.andrepaim.libretto.data.FileSettings
+import io.github.andrepaim.libretto.data.ThemeChoice
 import io.github.andrepaim.libretto.download.AudioDownloads
 import io.github.andrepaim.libretto.download.AudioStore
 import io.github.andrepaim.libretto.download.FileTransfer
@@ -218,9 +219,9 @@ class TranscriptEndToEndTest {
             compose.waitUntil(wait) { (part(1)?.throughMs ?: 0) >= 30_000 }
             waitForTag("para-1-0")
             shoot("transcript-light")
-            container.settings.setTheme(io.github.andrepaim.libretto.data.ThemeChoice.DARK)
+            container.settings.setTheme(ThemeChoice.DARK)
             shoot("transcript-dark")
-            container.settings.setTheme(io.github.andrepaim.libretto.data.ThemeChoice.SYSTEM)
+            container.settings.setTheme(ThemeChoice.SYSTEM)
             val p1 = part(1)!!
             Log.i(TAG, "part 2 so far: through ${p1.throughMs} ms, ${p1.phrases.size} phrases")
             assertFalse("part 2 is still being made when this test ends (the kill comes next)", p1.complete)
