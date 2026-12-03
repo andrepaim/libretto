@@ -53,7 +53,11 @@ sealed interface PlaybackIssue {
          */
         fun ofStream(errorCode: Int, httpCode: Int?, file: Int, now: PartPlay, wasPlaying: Boolean): PlaybackIssue = when (errorCode) {
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> StreamFailed(file, httpCode)
-            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE -> StreamFailed(file, httpCode ?: 416)
+            // Also a body cut short (fewer bytes than its length) with no answer of the archive's:
+            // when the network has gone meanwhile, it was the network.
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ->
+                if (httpCode == null) waiting(file, now, wasPlaying)?.takeIf { it is StreamWaits } ?: StreamFailed(file, 416)
+                else StreamFailed(file, httpCode)
             in NETWORK_ERRORS -> waiting(file, now, wasPlaying)?.takeIf { it is StreamWaits } ?: StreamFailed(file, null)
             in UNREACHABLE_ERRORS -> StreamFailed(file, httpCode)
             in DECODE_ERRORS -> CannotDecode(file)

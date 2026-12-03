@@ -60,6 +60,23 @@ class SearchViewModelTest {
         assertTrue(found.works.size >= 5)
     }
 
+    @Test fun aListCutAtTheSearchLimitIsCountedInFull() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val fake = FakeCatalog(backgroundScope, searchDelayMs = 0)
+        // A catalog that lists at most two works of a search, as the phone's lists at most 200.
+        val catalog = object : io.github.andrepaim.libretto.library.Catalog by fake {
+            override val searchLimit = 2
+            override suspend fun search(query: SearchQuery) = fake.search(query).take(2)
+            override suspend fun count(query: SearchQuery) = fake.search(query).size
+        }
+        val vm = SearchViewModel(catalog)
+        vm.setText("dostoevsky")
+        settle()
+        val found = vm.state.value.results as Results.Found
+        assertEquals(2, found.works.size)
+        assertEquals("the count is of every work found", fake.search(SearchQuery("dostoevsky")).size, found.total)
+    }
+
     @Test fun typingOnCancelsTheSearchBeforeIt() = runTest {
         val r = rig()
         r.vm.setText("dos")

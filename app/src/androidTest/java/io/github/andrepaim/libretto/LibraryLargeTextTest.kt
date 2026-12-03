@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.andrepaim.libretto.fake.FakeCatalog
+import io.github.andrepaim.libretto.ui.components.COVER_TAG
 import io.github.andrepaim.libretto.fake.FakeLibrary
 import io.github.andrepaim.libretto.library.Filters
 import io.github.andrepaim.libretto.library.SearchQuery
@@ -130,6 +131,8 @@ class LibraryLargeTextTest {
         val labels = SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)
         for (node in compose.onAllNodes(labels, useUnmergedTree = true).fetchSemanticsNodes()) {
             val layout = layoutOf(node) ?: continue
+            // A cover's type is fixed, whatever the font size, and clips a long title on purpose.
+            if (generateSequence(node.parent) { it.parent }.any { it.config.getOrNull(SemanticsProperties.TestTag) == COVER_TAG }) continue
             val name = describe(node)
             val tooWide = (0 until layout.lineCount).any { layout.getLineRight(it) - layout.getLineLeft(it) > layout.size.width + 0.5f }
             if (tooWide || layout.didOverflowHeight) problems += "$name does not fit its box (${layout.size}, ${layout.lineCount} lines)"

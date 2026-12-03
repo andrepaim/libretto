@@ -146,17 +146,20 @@ class WorkViewModel(private val catalog: Catalog, private val library: Library) 
 
     private data class Loaded(val id: String, val work: WorkDetail?)
 
-    val state: StateFlow<WorkUiState> = combine(detail, library.shelf, chosen, chooser) { loaded, shelf, chosenId, ask ->
+    val state: StateFlow<WorkUiState> = combine(detail, library.shelf, chosen, chooser, library.opened) { loaded, shelf, chosenId, ask, open ->
         when {
             loaded == null -> WorkUiState.Loading
             loaded.work == null -> WorkUiState.Gone
-            else -> ready(loaded.work, shelf, chosenId, ask)
+            else -> ready(loaded.work, shelf, chosenId, ask, open)
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, WorkUiState.Loading)
 
-    private fun ready(work: WorkDetail, shelf: List<ShelfEntry>, chosenId: String?, ask: StartChooser?): WorkUiState.Ready {
+    private fun ready(work: WorkDetail, shelf: List<ShelfEntry>, chosenId: String?, ask: StartChooser?, open: String?): WorkUiState.Ready {
         val mine = shelf.filter { it.recording.workId == work.id || it.work.id == work.id }
-        val last = mine.filter { it.started }.maxByOrNull { it.lastOpenedAt }
+        // The recording open in the player is the one played last, even before it has saved a place
+        // of its own by listening (just switched to: P5, the audio place is now its own).
+        val started = mine.filter { it.started }
+        val last = started.firstOrNull { it.recording.id == open } ?: started.maxByOrNull { it.lastOpenedAt }
         val selectedId = chosenId?.takeIf { id -> work.recordings.any { it.id == id } } ?: last?.recording?.id ?: work.recordings.first().id
         val rows = work.recordings.map { r ->
             val entry = mine.firstOrNull { it.recording.id == r.id }

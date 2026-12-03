@@ -40,6 +40,7 @@ import io.github.andrepaim.libretto.fake.InMemorySettings
 import io.github.andrepaim.libretto.fake.SimulatedDownloads
 import io.github.andrepaim.libretto.recordings.AppLibrary
 import io.github.andrepaim.libretto.recordings.InMemoryShelfStore
+import io.github.andrepaim.libretto.recordings.Listing
 import io.github.andrepaim.libretto.recordings.Recordings
 import io.github.andrepaim.libretto.recordings.OpenRecording
 import io.github.andrepaim.libretto.recordings.PackSource
@@ -215,6 +216,7 @@ class DefaultAppContainer(
         savePoints = saving
         recordings.beforeSwitch = { saving.beforeSwitch() }
         recordings.stopPlayback = { saving.pause() }
+        recordings.onRetitled = { id, book -> openBook.retitled(id, book) }
 
         scope.launch {
             recordings.loaded.first { it }
@@ -239,7 +241,10 @@ class DefaultAppContainer(
                 this@DefaultAppContainer.catalog.state.map { it.source to it.recordings }.distinctUntilChanged(),
                 ::Pair,
             ).collectLatest { (ids, _) ->
-                recordings.unlisted.value = ids.filter { it != own && !this@DefaultAppContainer.catalog.listed(it) }.toSet()
+                val judged = ids.filter { it != own }
+                recordings.listing.value = Listing(judged.toSet(), judged.filter { !this@DefaultAppContainer.catalog.listed(it) }.toSet())
+                // One name for a recording on every screen: the catalog's title once it knows the recording.
+                for (id in ids) this@DefaultAppContainer.catalog.recording(id)?.title?.let { recordings.retitle(id, it) }
             }
         }
         scope.launch {
@@ -284,7 +289,9 @@ class DefaultAppContainer(
         // Streaming (playback/StreamRule): each part not on the phone streams or waits, as the network and the person allow.
         val given = MutableStateFlow<Recording?>(null)
         if (installed != null) CoroutineScope(currentCoroutineContext()).launch { StreamWiring.downloadWhileStreaming(player.state, given, downloads.state) { openBook.startDownload() } }
-        val withheld = recordings.unlisted.map { o.id in it }.distinctUntilChanged()
+        // Before the catalog has said whether it is still listed, only the build's own recording streams.
+        val own = recordings.bundledInfo()?.id == o.id
+        val withheld = recordings.listing.map { !own && it.withholds(o.id) }.distinctUntilChanged()
         combine(downloads.onPhone, StreamWiring.conditions(downloads), withheld) { onPhone, conditions, unlisted ->
             // A recording no longer listed does not stream: its parts wait for a download that cannot come.
             onPhone to conditions.takeUnless { unlisted }

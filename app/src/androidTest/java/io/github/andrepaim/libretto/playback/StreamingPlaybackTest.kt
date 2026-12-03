@@ -385,8 +385,14 @@ class LocalArchive : Dispatcher() {
     /** Goes [offline] as soon as an answer of [breakAfter] has been given, so the player's next try finds no network. */
     @Volatile var offlineAfterBreak = false
 
+    /**
+     * Asked once, where the archive is made (off the main thread): MockWebServer.url looks up the
+     * loopback address's host name, which Android refuses on the main thread.
+     */
+    private val base = server.url("/")
+
     fun put(path: String, bytes: ByteArray) { files[path] = bytes }
-    fun url(path: String): String = server.url(path).toString()
+    fun url(path: String): String = base.resolve(path)!!.toString()
     fun close() = server.shutdown()
 
     override fun dispatch(request: RecordedRequest): MockResponse {

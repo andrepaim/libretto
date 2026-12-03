@@ -122,7 +122,10 @@ data class WorkSummary(
     val longestMs: Long,
     /** The best its recordings offer ([Offers.best]). */
     val offers: Offers,
-    /** The cover's colour: fixed per work. */
+    /**
+     * The cover's colour: fixed per work. In the app, the LibriVox id of its leading recording, so
+     * that the cover is the one Home and the player draw for that recording (a shelf row's: its own).
+     */
     val coverKey: String = id,
 )
 
@@ -227,6 +230,9 @@ interface Catalog {
      */
     suspend fun search(query: SearchQuery): List<WorkSummary>
 
+    /** At most this many works are listed by [search]; a list of this length may be cut short (then [count] tells). */
+    val searchLimit: Int get() = Int.MAX_VALUE
+
     /** How many works [query] finds in all ([search] may list only the first of them): the filter sheet's "Show 12 results". */
     suspend fun count(query: SearchQuery): Int = search(query).size
 
@@ -252,7 +258,8 @@ interface Catalog {
      * False when recording [recordingId] is no longer listed (docs/formats.md section 15,
      * "Recordings that disappear"): the catalog in use lists every recording and not this one. Its
      * shelf entry stays, plays what is downloaded and does not stream. True otherwise, also when the
-     * catalog in use is too small to tell.
+     * catalog in use is too small to tell. Suspends while the catalog kept on the phone is still
+     * being opened: until it answers, the app streams nothing but the build's own recording.
      */
     suspend fun listed(recordingId: String): Boolean = true
 

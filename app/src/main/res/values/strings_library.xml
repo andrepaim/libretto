@@ -19,6 +19,7 @@
     <string name="no_results_title">Nothing found</string>
     <string name="no_results_body">No book matches “%1$s” with these filters. Try fewer words, or remove a filter.</string>
     <string name="no_results_filters">No book matches these filters.</string>
+    <string name="no_results_words">No book matches “%1$s”. Try fewer words, or another spelling.</string>
     <string name="clear_filters">Clear filters</string>
     <plurals name="results_count">
         <item quantity="one">%1$d book</item>
@@ -49,6 +50,8 @@
     <!-- The filter sheet -->
     <string name="filter_language">Language</string>
     <string name="filter_any">Any</string>
+    <string name="filter_more_languages">More languages</string>
+    <string name="filter_more_genres">More genres</string>
     <string name="filter_length">Length</string>
     <string name="filter_genre">Genre</string>
     <string name="filter_offers">What a recording offers</string>

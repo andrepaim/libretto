@@ -83,7 +83,8 @@ class LibraryScreensTest {
     @Test fun aChipAndTheSheetFilterAndNothingFoundIsSaid() = launch {
         search("espronceda")
         waitForTag("no-results")
-        compose.onNodeWithText("Clear").performClick()
+        // The field's clear button: an icon, named for TalkBack.
+        compose.onNode(hasContentDescription("Clear")).performClick()
         waitForTag("search-empty")
         compose.onNodeWithTag("chip-filters").performClick()
         waitForTag("filter-sheet")
@@ -108,9 +109,10 @@ class LibraryScreensTest {
         waitForTag("result-w-white-nights")
         compose.onNodeWithTag("result-w-white-nights").performClick()
         waitForTag("work")
-        compose.onAllNodesWithTag("label-AUDIO_ONLY").onFirst().assertExists()
-        compose.onAllNodesWithTag("label-TRANSCRIPT").assertCountEquals(0)
-        compose.onAllNodesWithTag("label-TEXT_AVAILABLE").assertCountEquals(0)
+        // A recording's row merges its labels into one node for TalkBack: they are found in the unmerged tree.
+        compose.waitUntil(wait) { compose.onAllNodesWithTag("label-AUDIO_ONLY", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithTag("label-TRANSCRIPT", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithTag("label-TEXT_AVAILABLE", useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithText("Listening only: no text or transcript yet.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Add to My books").performScrollTo().performClick()
         waitFor("Remove from My books")
@@ -120,8 +122,8 @@ class LibraryScreensTest {
         compose.onNodeWithText("Audio only: this recording has no text or transcript yet, so nothing follows the voice and the companion is off.").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Read along").assertCountEquals(0)
         compose.onAllNodesWithTag("companion-spark").assertCountEquals(0)
-        // It is the app's own player: the made-up recording is open in it.
-        compose.onNodeWithText("White Nights").assertExists()
+        // It is the app's own player: the made-up recording is open in it (its title in the top bar and under the cover).
+        compose.onAllNodesWithText("White Nights").onFirst().assertExists()
         // The whole book's progress line is there for any recording.
         compose.onNode(hasText("Whole book", substring = true)).assertExists()
         scenario.pressBack()

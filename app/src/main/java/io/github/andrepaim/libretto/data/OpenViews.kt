@@ -86,6 +86,13 @@ class OpenBook(private val scope: CoroutineScope, private val library: Recording
         }
     }
 
+    /** The open recording [id]'s book is now [book]: the same book under its one name (RecordingLibrary.retitle). */
+    fun retitled(id: String, book: BookState) {
+        if (current?.id != id || _book.value !is BookState.Ready || book !is BookState.Ready) return
+        _book.value = book
+        _installed.value = book.installed
+    }
+
     private val id: String? get() = current?.id
 
     override fun startDownload() { id?.let(library::startDownload) }

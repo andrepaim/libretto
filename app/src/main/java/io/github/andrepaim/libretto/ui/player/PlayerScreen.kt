@@ -376,7 +376,7 @@ private fun StatusLine(state: PlayerUiState.Ready, actions: PlayerActions) {
                 stringResource(R.string.status_downloading, Format.megabytes(d.bytesDone), Format.megabytes(d.bytesTotal)),
                 style = small, color = c.muted, modifier = center,
             )
-            else -> if (state.part != null || d == DownloadState.Downloaded) {
+            else -> if (state.partOnPhone) {
                 SpriteIcon(R.drawable.ic_check, null, size = 16.dp, tint = c.success, modifier = center)
                 Text(stringResource(R.string.on_this_phone), style = small, color = c.success, modifier = Modifier.padding(start = 6.dp).align(Alignment.CenterVertically))
             }
@@ -384,7 +384,7 @@ private fun StatusLine(state: PlayerUiState.Ready, actions: PlayerActions) {
         if (skipped != null) {
             Text(" · " + stringResource(R.string.skipped_notice, Format.clock(skipped.durationMs)), style = small, color = c.muted, modifier = center)
             TextAction(stringResource(R.string.play_it), actions.onPlaySkipped, modifier = center)
-        } else if (state.skipNotices && !state.audioOnly) {
+        } else if (state.noticesSkipped) {
             Text(" · " + stringResource(R.string.notices_skipped), style = small, color = c.muted, modifier = center)
         }
     }

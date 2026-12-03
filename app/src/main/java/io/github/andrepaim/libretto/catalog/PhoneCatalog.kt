@@ -79,7 +79,7 @@ import libretto.core.catalog.HomeShelf as CoreShelf
  */
 class PhoneCatalog(
     private val catalogs: StateFlow<CoreCatalog?>,
-    status: StateFlow<CatalogStatus>,
+    private val status: StateFlow<CatalogStatus>,
     scope: CoroutineScope,
     /** The ids of the recordings whose prepared edition is on this phone. */
     private val prepared: suspend () -> Set<String>,
@@ -147,6 +147,8 @@ class PhoneCatalog(
         found(c, query, onPhone.await(), SEARCH_LIMIT).first
     }
 
+    override val searchLimit: Int get() = SEARCH_LIMIT
+
     override suspend fun count(query: SearchQuery): Int = withContext(io) {
         val c = current() ?: return@withContext 0
         found(c, query, onPhone.await(), SEARCH_LIMIT).second
@@ -188,7 +190,9 @@ class PhoneCatalog(
         )
     }
 
+    /** Answered once the kept catalog has been opened (it is null before, and could not tell). */
     override suspend fun listed(recordingId: String): Boolean = withContext(io) {
+        status.first { it != CatalogStatus.Starting }
         val c = current() ?: return@withContext true
         val id = recordingId.toIntOrNull() ?: return@withContext true
         c.header.selection != Selection.ALL || id in c
@@ -236,6 +240,8 @@ class PhoneCatalog(
         shortestMs = w.shortestSeconds * 1000L,
         longestMs = w.longestSeconds * 1000L,
         offers = Offers(readAlong = w.recordingIds.any { it.toString() in mine }, text = w.offers.text, transcript = w.offers.transcript),
+        // The cover of its leading recording, coloured by LibriVox id as Home and the player colour it.
+        coverKey = w.workRecordingId.toString(),
     )
 
     private fun offersOf(r: CatalogRecording, mine: Set<String>) =
@@ -271,6 +277,7 @@ class PhoneCatalog(
             shortestMs = list.minOf { it.durationMs },
             longestMs = list.maxOf { it.durationMs },
             offers = Offers.best(list.map { it.offers }),
+            coverKey = id.removePrefix(WORK),
         )
         val translators = authorLine(lead.translators.map { it.displayName })
         val byLine = listOfNotNull(summary.author, translators?.let { "translated by $it" }).joinToString(" · ").ifEmpty { null }

@@ -11,7 +11,9 @@ import io.github.andrepaim.libretto.library.ShelfKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -183,6 +185,26 @@ class PhoneCatalogTest {
         // The small catalog lists only the prepared recordings: absence from it says nothing.
         assertTrue(small.listed("8"))
         assertTrue(phone(null).listed("8"))
+    }
+
+    @Test fun aWorksCoverIsTheCoverOfItsLeadingRecordingAsHomeAndThePlayerDrawIt() = runBlocking {
+        val c = phone()
+        // Home's Continue card and the player colour a cover by the recording's LibriVox id.
+        assertEquals("2", c.search(SearchQuery("ivan")).first().coverKey)
+        assertEquals("2", c.work("work:2")!!.summary.coverKey)
+    }
+
+    @Test fun whetherARecordingIsListedIsAnsweredOnlyOnceTheKeptCatalogHasBeenOpened() = runBlocking {
+        // The first moments of a launch: the kept catalog is not open yet, so nothing can be told.
+        status.value = CatalogStatus.Starting
+        val opened = CatalogFiles.open(CatalogFiles.full, tmp.root)
+        val c = phone(null)
+        val answer = scope.async { c.listed("8") }
+        delay(200)
+        assertFalse("no answer before the catalog is open", answer.isCompleted)
+        catalogs.value = opened
+        status.value = CatalogStatus.Ready
+        assertFalse(withTimeout(5_000) { answer.await() })
     }
 
     @Test fun withNoCatalogNothingIsFoundAndNothingWaits() = runBlocking {

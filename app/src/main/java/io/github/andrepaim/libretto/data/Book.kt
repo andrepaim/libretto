@@ -75,4 +75,8 @@ sealed interface BookState {
      * a book made up in a test.
      */
     data class Ready(val book: BookInfo, val installed: InstalledBook? = null) : BookState
+
+    /** This book under [name] (a recording's one name, kept on the shelf); anything but [Ready] as it is. */
+    fun titled(name: String): BookState =
+        if (this !is Ready || name.isBlank() || name == book.title) this else Ready(book.copy(title = name), installed?.titled(name))
 }

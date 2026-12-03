@@ -78,6 +78,15 @@ sealed interface PlayerUiState {
         /** P23: the current part is on the phone with other bytes than the pack's; it plays as audio only. */
         val audioOnly: Boolean get() = part?.status == PartStatus.CHANGED
 
+        /** The current part's file is on the phone (checked, or changed since): "On this phone". */
+        val partOnPhone: Boolean get() = download == DownloadState.Downloaded || part?.status == PartStatus.VERIFIED || part?.status == PartStatus.CHANGED
+
+        /**
+         * "LibriVox notices skipped": the setting is on and this part's notices are checked, which
+         * needs a prepared edition's timings; a recording without them skips nothing.
+         */
+        val noticesSkipped: Boolean get() = skipNotices && readsAlong && !audioOnly
+
         /** The download is under way or waiting: a missing part will come by itself. */
         val downloading: Boolean get() = download is DownloadState.Downloading || download is DownloadState.Waiting
     }

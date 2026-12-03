@@ -12,6 +12,7 @@ import io.github.andrepaim.libretto.download.NetworkAccess
 import io.github.andrepaim.libretto.download.TestArchive
 import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.library.AudioOnPhone
+import io.github.andrepaim.libretto.library.Catalog
 import io.github.andrepaim.libretto.library.CatalogSource
 import io.github.andrepaim.libretto.library.Label
 import io.github.andrepaim.libretto.library.Refresh
@@ -24,6 +25,7 @@ import io.github.andrepaim.libretto.recordings.FileShelfStore
 import io.github.andrepaim.libretto.recordings.PackSource
 import io.github.andrepaim.libretto.recordings.RecordingLibrary
 import io.github.andrepaim.libretto.recordings.ShelfLibrary
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,7 +89,7 @@ class CatalogEndToEndTest {
     }
 
     /** One launch of the app: a process over the files the launches before it left. */
-    private inner class Launch(bundled: Map<String, ByteArray>, network: NetworkAccess?) {
+    private inner class Launch(bundled: Map<String, ByteArray>, network: NetworkAccess?, wrap: (Catalog) -> Catalog = { it }) {
         val network = MutableStateFlow(network)
         val player = FakePlayer(requireFiles = true)
         val keeper = CatalogKeeper(File(files, "catalog"))
@@ -110,7 +112,7 @@ class CatalogEndToEndTest {
                 )
                 DefaultAppContainer(
                     recordings, scope, player,
-                    catalog = DefaultAppContainer.catalogOnPhone(keeper, Bundled(bundled), archive = archive.url("/download/")),
+                    catalog = { c, s -> wrap(DefaultAppContainer.catalogOnPhone(keeper, Bundled(bundled), archive = archive.url("/download/"))(c, s)) },
                     library = DefaultAppContainer.SHELF,
                 )
             }
@@ -156,7 +158,7 @@ class CatalogEndToEndTest {
         assertEquals(listOf(Label.AUDIO_ONLY), r.offers.labels)
 
         onMain { one.library.add(r, work.summary) }
-        until("on the shelf") { one.entry("2") != null }
+        until("on the shelf, its phone looked at") { one.entry("2")?.let { it.audio != AudioOnPhone.Checking } == true }
         assertEquals(AudioOnPhone.Streams, one.entry("2")!!.audio)
         assertTrue(one.entry("2")!!.canStream)
         assertEquals("work:2", one.entry("2")!!.work.id)
@@ -239,5 +241,39 @@ class CatalogEndToEndTest {
         until("the shelf as it was") { four.entry("2")?.listed == false }
         assertEquals(1, onMain { four.library.shelf.value.size })
         four.close()
+    }
+
+    @Test fun untilTheCatalogHasSaidARecordingIsListedNothingOfItStreams() {
+        // First launch: recording 2, audio only, put on the shelf and opened; nothing of it downloaded.
+        val one = Launch(first, wifi)
+        until("the catalog of every recording is in use") { one.catalog.state.value.source == CatalogSource.Full("2026-11-30") }
+        val work = onMain { one.catalog.work("work:2")!! }
+        onMain { one.library.open(work.recordings.single(), work.summary) }
+        until("open") { onMain { one.player.recording?.id == "2" } }
+        one.close()
+
+        // Next launch, on Wi-Fi, with a catalog slow to say whether recording 2 is still listed.
+        val answer = CompletableDeferred<Unit>()
+        val two = Launch(first, wifi, wrap = { inner ->
+            object : Catalog by inner {
+                override suspend fun listed(recordingId: String): Boolean {
+                    answer.await()
+                    return inner.listed(recordingId)
+                }
+            }
+        })
+        until("reopened") { onMain { two.player.recording?.id == "2" } }
+        val requests = archive.requests.size
+        assertEquals(listOf(PartPlay.WAITS_FOR_DOWNLOAD, PartPlay.WAITS_FOR_DOWNLOAD), two.plays())
+        onMain { two.container.player.play() }
+        Thread.sleep(300)
+        assertEquals(listOf(PartPlay.WAITS_FOR_DOWNLOAD, PartPlay.WAITS_FOR_DOWNLOAD), two.plays())
+        assertEquals("nothing streamed before the catalog said", requests, archive.requests.size)
+        assertTrue("and it is not called unlisted meanwhile", two.entry("2")!!.listed)
+
+        // The catalog says it is listed: now it streams.
+        answer.complete(Unit)
+        until("streamed") { two.plays() == listOf(PartPlay.STREAMED, PartPlay.STREAMED) }
+        two.close()
     }
 }

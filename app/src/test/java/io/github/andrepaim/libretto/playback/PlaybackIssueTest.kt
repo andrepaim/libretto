@@ -34,6 +34,16 @@ class PlaybackIssueTest {
             PlaybackIssue.ofStream(PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED, null, file = 1, now = PartPlay.STREAMED, wasPlaying = true))
     }
 
+    @Test fun aConnectionCutShortAsTheNetworkGoesWaitsForItRatherThanBlamingTheArchive() {
+        // The body ended before its length (Media3: read position out of range) with no answer of
+        // the archive's, and the rule says the network is gone: it was the network, not a 416.
+        assertEquals(PlaybackIssue.StreamWaits(0, wifi = false, playsWhenBack = true),
+            PlaybackIssue.ofStream(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE, null, file = 0, now = PartPlay.WAITS_FOR_NETWORK, wasPlaying = true))
+        // An answer of 416 the archive did give stands.
+        assertEquals(PlaybackIssue.StreamFailed(0, 416),
+            PlaybackIssue.ofStream(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE, 416, file = 0, now = PartPlay.WAITS_FOR_NETWORK, wasPlaying = true))
+    }
+
     @Test fun aStreamThatLostTheNetworkWaitsForItAndGoesOnIfItWasPlaying() {
         for (code in listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)) {
             assertEquals(PlaybackIssue.StreamWaits(3, wifi = false, playsWhenBack = true),
