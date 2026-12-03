@@ -132,7 +132,11 @@ fun SearchScreen(
                     Column(Modifier.padding(16.dp, 8.dp).testTag("no-results")) {
                         NoticeCard(
                             stringResource(R.string.no_results_title),
-                            if (state.text.isBlank()) stringResource(R.string.no_results_filters) else stringResource(R.string.no_results_body, state.text.trim()),
+                            when (NoResultWords.of(state.text, state.filters)) {
+                                NoResultWords.FILTERS -> stringResource(R.string.no_results_filters)
+                                NoResultWords.WORDS -> stringResource(R.string.no_results_words, state.text.trim())
+                                NoResultWords.WORDS_AND_FILTERS -> stringResource(R.string.no_results_body, state.text.trim())
+                            },
                         )
                         if (!state.filters.isEmpty) TextAction(stringResource(R.string.clear_filters), actions.onClearFilters, Modifier.padding(top = 4.dp))
                     }
@@ -297,6 +301,19 @@ fun lengthName(b: LengthBucket): String = stringResource(
         LengthBucket.OVER_10_H -> R.string.length_over_10
     },
 )
+
+/** What "Nothing found" says: the words, the filters, or both; it speaks of filters only when some are set. */
+internal enum class NoResultWords {
+    FILTERS, WORDS, WORDS_AND_FILTERS;
+
+    companion object {
+        fun of(text: String, filters: Filters): NoResultWords = when {
+            text.isBlank() -> FILTERS
+            filters.isEmpty -> WORDS
+            else -> WORDS_AND_FILTERS
+        }
+    }
+}
 
 /**
  * The chips of one of the sheet's long lists (the catalog has 49 languages and many genres): the
