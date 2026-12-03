@@ -163,4 +163,27 @@ class FakeCompanionTest {
         assertTrue(fake.ask("[allowance] Who is she?").toList().last().let { it is Answer.Failed && it.problem is Problem.AllowanceUsedUp })
         assertEquals(Answer.Failed(Problem.NoAccess), fake.ask("[no access] Who is she?").toList().last())
     }
+
+    @Test fun aTranscriptRecordingHasAHeardLimitItsMissingPartsAndPhrases() = runTest {
+        val missing = listOf(io.github.andrepaim.libretto.companion.MissingPart(1, "Chapter Two", null))
+        val heard = Limit.Heard(part = 3, ms = 250_000, title = "Chapter Three", opening = "The bridge was gone…", missing = missing)
+        val fake = FakeCompanion(backgroundScope, MutableStateFlow(heard), signedIn = true)
+        assertEquals(missing, fake.state.value.missingParts)
+        // An answer made without part 2 says so.
+        assertEquals(missing, (fake.storySoFar().toList().last() as Answer.Done).missing)
+        // A phrase of the heard part or before it is heard by default; one of a later part is not.
+        assertTrue(fake.explainPhrase(2, 14, "en").toList().last() is Answer.Done)
+        assertTrue(fake.whoIsInPhrase("Mara", 0, 3).toList().last() is Answer.Done)
+        assertEquals(listOf(Answer.PastYourPlace), fake.explainPhrase(3, 0, "en").toList())
+        // A test says where in the part the place falls, and which parts have no transcript.
+        fake.script.phraseHeard = { part, phrase -> part < 2 || (part == 2 && phrase <= 20) }
+        fake.script.noTranscript = setOf(1)
+        assertEquals(listOf(Answer.PastYourPlace), fake.whoIsInPhrase("Mara", 2, 21).toList())
+        assertEquals(listOf(Answer.NotInBookYet), fake.explainPhrase(1, 0, "en").toList())
+        assertEquals(listOf("storySoFar", "explainPhrase 2 14 en", "whoIsInPhrase Mara 0 3"), fake.requests.toList())
+        // On a text recording, the phrase features are not for it.
+        val text = FakeCompanion(backgroundScope, MutableStateFlow(place), signedIn = true)
+        assertEquals(Answer.Failed(Problem.Failed), text.explainPhrase(0, 0, "en").toList().last())
+        assertEquals(emptyList<io.github.andrepaim.libretto.companion.MissingPart>(), (text.storySoFar().toList().last() as Answer.Done).missing)
+    }
 }

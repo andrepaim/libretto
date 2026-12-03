@@ -69,9 +69,9 @@ class LimitTest {
         assertEquals(place, on.book.limit)
         assertEquals(audio, on.otherAudio)
         // The audio place leads and a transcript exists: the transcript up to the audio place is
-        // the limit (P36), which core cannot cut yet, so it is off, offering the text place.
+        // the limit (P36), which this form is not given, so it is off, offering the text place.
         val audioLeads = textLeads.copy(lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 3))
-        assertEquals(Availability.Off(OffReason.TRANSCRIPT_NOT_SUPPORTED, e.place(place)), CompanionLimits.of(audioLeads, noMap, hasTranscript = true))
+        assertEquals(Availability.Off(OffReason.NO_TRANSCRIPT_YET, e.place(place)), CompanionLimits.of(audioLeads, noMap, hasTranscript = true))
         assertEquals(place, on(CompanionLimits.of(audioLeads, noMap, hasTranscript = true, useTextPlace = true)).book.limit)
         // Without a transcript the text place is the limit (P36: "or the text place when there is no transcript").
         assertEquals(place, on(CompanionLimits.of(audioLeads, noMap)).book.limit)

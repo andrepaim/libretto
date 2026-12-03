@@ -58,6 +58,16 @@ class FakeCompanion(
         /** Names Who is this? answers [Answer.NotInBookYet] for. */
         var notYetNamed: Set<String> = emptySet()
 
+        /**
+         * For a limit [Limit.Heard]: whether phrase (part, phrase), both from 0, was heard. When
+         * null, every phrase of a part up to the heard part is, and none after it; a test sets it
+         * to say where in the heard part the place falls.
+         */
+        var phraseHeard: ((part: Int, phrase: Int) -> Boolean)? = null
+
+        /** For a limit [Limit.Heard]: parts (from 0) with no transcript, where a phrase answers [Answer.NotInBookYet]. */
+        var noTranscript: Set<Int> = emptySet()
+
         /** Recap requests before the answer, each shown as [Answer.Preparing]. */
         var preparing: Int = 0
 
@@ -87,7 +97,10 @@ class FakeCompanion(
     private var serial = 0
     private var signing: Job? = null
 
-    /** What was sent, one line a request: "storySoFar", "ask <question>", "whoIs <name> <sentence>", "explain <sentence> <language>". */
+    /**
+     * What was sent, one line a request: "storySoFar", "ask <question>", "whoIs <name> <sentence>",
+     * "explain <sentence> <language>", "whoIsInPhrase <name> <part> <phrase>", "explainPhrase <part> <phrase> <language>".
+     */
     val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val reports: MutableList<AnswerReport> = Collections.synchronizedList(mutableListOf())
     var manageUsageOpened = 0
@@ -153,6 +166,24 @@ class FakeCompanion(
     override fun explain(sentence: Int, language: String): Flow<Answer> =
         if (past(sentence)) flow { emit(Answer.PastYourPlace) } else answer("explain $sentence $language", null) { script.explain(language) }
 
+    /** For a transcript recording (a limit [Limit.Heard]); on any other, [Answer.Failed], as the real one. */
+    override fun whoIsInPhrase(name: String, part: Int, phrase: Int): Flow<Answer> =
+        when {
+            limit.value !is Limit.Heard -> flow { emit(Answer.Failed(Problem.Failed)) }
+            part in script.noTranscript -> flow { emit(Answer.NotInBookYet) }
+            !heard(part, phrase) -> flow { emit(Answer.PastYourPlace) }
+            name in script.notYetNamed -> flow { emit(Answer.NotInBookYet) }
+            else -> answer("whoIsInPhrase $name $part $phrase", null) { script.whoIs(name) }
+        }
+
+    override fun explainPhrase(part: Int, phrase: Int, language: String): Flow<Answer> =
+        when {
+            limit.value !is Limit.Heard -> flow { emit(Answer.Failed(Problem.Failed)) }
+            part in script.noTranscript -> flow { emit(Answer.NotInBookYet) }
+            !heard(part, phrase) -> flow { emit(Answer.PastYourPlace) }
+            else -> answer("explainPhrase $part $phrase $language", null) { script.explain(language) }
+        }
+
     override suspend fun report(report: AnswerReport): Boolean {
         if (!script.keepsReports) return false
         reports += report
@@ -160,6 +191,9 @@ class FakeCompanion(
     }
 
     private fun past(sentence: Int): Boolean = (limit.value as? Limit.TextPlace)?.let { sentence > it.sentence } ?: false
+
+    private fun heard(part: Int, phrase: Int): Boolean =
+        script.phraseHeard?.invoke(part, phrase) ?: ((limit.value as? Limit.Heard)?.let { part + 1 <= it.part } ?: false)
 
     /** A problem named in a question, for the device check. */
     private fun magic(question: String): Problem? = when {
@@ -203,7 +237,8 @@ class FakeCompanion(
             }
             val ref = AnswerRef("fake-" + (++serial))
             if (question != null) _conversation.update { it + Exchange(question, sofar, ref) }
-            emit(Answer.Done(sofar, ref))
+            // As the real one: an answer made from a transcript names the parts it lacked.
+            emit(Answer.Done(sofar, ref, (limit.value as? Limit.Heard)?.missing.orEmpty()))
         }
     }
 

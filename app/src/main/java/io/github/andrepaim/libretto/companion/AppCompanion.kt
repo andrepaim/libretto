@@ -11,33 +11,41 @@ import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.PositionStore
 import io.github.andrepaim.libretto.data.Settings
 import io.github.andrepaim.libretto.fake.InMemorySettings
+import io.github.andrepaim.libretto.data.RulesBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import libretto.core.EditionVersion
 import libretto.core.JsonWriter
+import libretto.core.Position
 import libretto.core.companion.BookSoFar
 import libretto.core.companion.Budget
 import libretto.core.companion.CompanionDriver
 import libretto.core.companion.Completer
+import libretto.core.companion.PhraseIds
 import libretto.core.companion.Progress
 import libretto.core.companion.Reply
 import libretto.core.companion.Turn
+import libretto.core.transcript.RecordingTranscript
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -52,6 +60,11 @@ import io.github.andrepaim.libretto.ai.AccountState as AiAccount
  *   worked out by core ([libretto.core.companion.CompanionLimits]); [state] follows it. Each
  *   answer stops at the limit of the moment its feature is called: the place and the book are
  *   taken then, and the book is cut there before anything else happens.
+ * - **A recording without a prepared edition** is followed from its transcript ([transcriptOf]):
+ *   the limit is the transcript cut at the stored audio place (part and time), its label the
+ *   part and the opening of the last phrase heard, and [CompanionState.missingParts] the parts up
+ *   to the place it lacks. A recording with a prepared edition never uses a transcript, and its
+ *   transcript is not even asked for.
  * - **Nothing is sent** unless the account is signed in, and only what core's driver builds
  *   from the book so far. A passage past the limit sends nothing.
  * - **An answer** is a cold flow: nothing starts until it is collected, and cancelling the
@@ -76,6 +89,12 @@ class AppCompanion(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Where "Not now" is remembered across restarts: the person's settings. */
     private val settings: Settings = InMemorySettings(),
+    /**
+     * Recording [id]'s transcript as far as it is made ([io.github.andrepaim.libretto.transcripts.Transcripts.transcript]).
+     * Asked for only while the open recording has no prepared edition: a recording with one never
+     * uses a transcript.
+     */
+    private val transcriptOf: (id: String) -> StateFlow<RecordingTranscript?> = { NO_TRANSCRIPT },
 ) : ReadingCompanion {
     private val completer = Completer { instructions, input, onDelta -> gateway.complete(instructions, input, onDelta).text }
 
@@ -84,10 +103,27 @@ class AppCompanion(
     private val declined: StateFlow<Boolean> get() = settings.companionNotNow
     private val turns = MutableStateFlow<List<Turn>>(emptyList())
 
-    private val place: StateFlow<Place> = combine(positions.position, books.rulesBook, ::Pair)
-        .map { (p, b) -> SeamMapping.placeOf(p, b) }
+    /** The recording to follow from its transcript: the open one, when it has no prepared edition. */
+    private fun transcribed(b: RulesBook?): String? = b?.takeIf { it.edition == null }?.recording
+
+    /** The open recording's transcript, while it is followed from one; null otherwise. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val transcript: StateFlow<RecordingTranscript?> = books.rulesBook.map(::transcribed).distinctUntilChanged()
+        .flatMapLatest { id -> if (id == null) flowOf(null) else transcriptOf(id) }
+        .stateIn(scope, SharingStarted.Eagerly, transcribed(books.rulesBook.value)?.let { transcriptOf(it).value })
+
+    /** The parts' titles of the open recording, as its book lists them (LibriVox's section titles). */
+    private fun titlesOf(b: BookState): (Int) -> String? {
+        val files = (b as? BookState.Ready)?.book?.files.orEmpty()
+        return { i -> files.getOrNull(i)?.title }
+    }
+
+    private fun placeNow(p: Position?, b: RulesBook?, t: RecordingTranscript?, book: BookState): Place =
+        SeamMapping.placeOf(p, b, t?.takeIf { b != null && transcribed(b) == it.recording }, titlesOf(book))
+
+    private val place: StateFlow<Place> = combine(positions.position, books.rulesBook, transcript, books.book) { p, b, t, k -> placeNow(p, b, t, k) }
         .flowOn(compute)
-        .stateIn(scope, SharingStarted.Eagerly, SeamMapping.placeOf(positions.position.value, books.rulesBook.value))
+        .stateIn(scope, SharingStarted.Eagerly, placeNow(positions.position.value, books.rulesBook.value, transcript.value, books.book.value))
 
     override val state: StateFlow<CompanionState> =
         combine(place, account.state, cancelled, declined, books.book) { p, a, c, d, b -> stateOf(p, a, c, d, b) }
@@ -146,7 +182,8 @@ class AppCompanion(
         scope.launch {
             for (id in files.recordings()) {
                 val talk = files.of(id).stores().conversation
-                for (e in talk.all().map { it.edition }.distinct()) talk.clear(e)
+                for (e in talk.all().mapNotNull { it.edition }.distinct()) talk.clear(e)
+                for (r in talk.all().mapNotNull { it.transcript?.recording }.distinct()) talk.clearTranscript(r)
             }
         }
     }
@@ -165,15 +202,31 @@ class AppCompanion(
         d.ask(book, question, onDelta, onProgress)
     }
 
-    /** A name pressed in a sentence after the limit sends nothing, as a passage there does. */
+    /** A name pressed in a sentence after the limit sends nothing, as a passage there does. Only for a recording followed from its text. */
     override fun whoIs(name: String, sentence: Int): Flow<Answer> = answer(Feature.WHO_IS, name) { d, book, onDelta, onProgress ->
+        check(!book.isTranscript) { "a sentence is a place in a text" }
         if (sentence > book.limit) Reply.PastYourPlace(sentence) else d.whoIs(book, name, sentence, onDelta, onProgress)
     }
 
     override fun explain(sentence: Int, language: String): Flow<Answer> {
         val name = SeamMapping.languageName(language)
         return answer(Feature.EXPLAIN, "sentence $sentence, in $name") { d, book, onDelta, _ ->
+            check(!book.isTranscript) { "a sentence is a place in a text" }
             d.explain(book, sentence, sentence, name, onDelta)
+        }
+    }
+
+    /** Who is this? in a phrase of the transcript; one not yet heard sends nothing. Only for a recording followed from its transcript. */
+    override fun whoIsInPhrase(name: String, part: Int, phrase: Int): Flow<Answer> = answer(Feature.WHO_IS, name) { d, book, onDelta, onProgress ->
+        check(book.isTranscript) { "a phrase is a place in a transcript" }
+        d.whoIsInPhrase(book, name, part, phrase, onDelta, onProgress)
+    }
+
+    override fun explainPhrase(part: Int, phrase: Int, language: String): Flow<Answer> {
+        val name = SeamMapping.languageName(language)
+        return answer(Feature.EXPLAIN, "phrase $phrase of part $part, in $name") { d, book, onDelta, _ ->
+            check(book.isTranscript) { "a phrase is a place in a transcript" }
+            d.explainPhrase(book, part, phrase, name, onDelta)
         }
     }
 
@@ -182,14 +235,16 @@ class AppCompanion(
         asked: String?,
         request: suspend (CompanionDriver, BookSoFar, (String) -> Unit, (Progress) -> Unit) -> Reply,
     ): Flow<Answer> {
-        // The limit of the moment of the call.
+        // The limit of the moment of the call: the place, the book and the transcript as they are now.
         val position = positions.position.value
         val rules = books.rulesBook.value
+        val heardSoFar = transcript.value
+        val bookNow = books.book.value
         val id = rules?.recording
         return channelFlow {
             send(Answer.Waiting)
             if (account.state.value !is AiAccount.SignedIn) return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
-            val book = (SeamMapping.placeOf(position, rules) as? Place.On)?.book ?: return@channelFlow send(Answer.Failed(Problem.Failed))
+            val book = (placeNow(position, rules, heardSoFar, bookNow) as? Place.On)?.book ?: return@channelFlow send(Answer.Failed(Problem.Failed))
             val stores = files.of(id ?: return@channelFlow send(Answer.Failed(Problem.Failed))).stores()
             val driver = CompanionDriver(completer, stores.recaps, stores.conversation, budget, clock)
             val sofar = StringBuilder()
@@ -207,7 +262,7 @@ class AppCompanion(
             } catch (e: Exception) {
                 return@channelFlow send(Answer.Failed(Problem.Failed))
             }
-            send(outcome(reply, feature, book, asked, stores.conversation.turns(book.edition)))
+            send(outcome(reply, feature, book, asked, book.storedTurns(stores.conversation)))
         }.buffer(Channel.CONFLATED).flowOn(compute)
     }
 
@@ -218,14 +273,20 @@ class AppCompanion(
             // An answer to Ask is the turn the driver stored, so a report names it the same way from the page and from the conversation.
             val turn = if (feature == Feature.ASK) kept.lastOrNull { it.question == asked && it.answer == reply.text && it.limit == book.limit } else null
             val ref = turn?.let(::refOf) ?: AnswerRef("answer-${clock()}-${serial.incrementAndGet()}")
-            answers[ref.id] = Kept(feature, book.edition, book.limit, asked, reply.text)
-            Answer.Done(reply.text, ref)
+            val heard = book.heard?.let { h -> Heard(recording ?: "", h.part, h.ms) }
+            answers[ref.id] = Kept(feature, book.edition, heard, book.limit, asked, reply.text)
+            // Never a recap shown as complete when parts are missing: the answer carries what it lacked.
+            Answer.Done(reply.text, ref, SeamMapping.missingOf(book))
         }
     }
 
     // --- reports -------------------------------------------------------------------------------
 
-    private class Kept(val feature: Feature, val edition: EditionVersion, val limit: Int, val asked: String?, val answer: String)
+    /** The place heard an answer made from a transcript stopped at. */
+    private class Heard(val recording: String, val part: Int, val ms: Long)
+
+    /** An answer as a report names it: made from [edition] at sentence [limit], or from a transcript up to [heard] (phrase [limit]). */
+    private class Kept(val feature: Feature, val edition: EditionVersion?, val heard: Heard?, val limit: Int, val asked: String?, val answer: String)
 
     private val answers = ConcurrentHashMap<String, Kept>()
     private val serial = AtomicLong()
@@ -235,7 +296,7 @@ class AppCompanion(
     /** Kept on the phone in `reports.jsonl` (docs/formats.md section 14); sent nowhere. */
     override suspend fun report(report: AnswerReport): Boolean {
         val kept = answers[report.ref.id] ?: recording?.let { files.of(it).stores().conversation.all().firstOrNull { t -> refOf(t) == report.ref } }
-            ?.let { Kept(Feature.ASK, it.edition, it.limit, it.question, it.answer) }
+            ?.let { t -> Kept(Feature.ASK, t.edition, t.transcript?.let { Heard(it.recording, it.part, it.ms) }, t.limit, t.question, t.answer) }
         val w = JsonWriter().beginObject()
             .name("libretto_report").value(REPORT_VERSION)
             .name("at").value(clock())
@@ -244,14 +305,22 @@ class AppCompanion(
             .name("reason").value(report.reason.name.lowercase())
             .name("note").value(report.note)
         if (kept != null) {
-            w.name("edition").beginObject().name("text_sha256").value(kept.edition.textSha256).name("importer").value(kept.edition.importer).endObject()
-            w.name("limit").value(kept.limit).name("asked").value(kept.asked).name("answer").value(kept.answer)
+            if (kept.edition != null) {
+                w.name("edition").beginObject().name("text_sha256").value(kept.edition.textSha256).name("importer").value(kept.edition.importer).endObject()
+                w.name("limit").value(kept.limit)
+            } else if (kept.heard != null) {
+                w.name("heard").beginObject().name("recording").value(kept.heard.recording).name("part").value(kept.heard.part).name("ms").value(kept.heard.ms).endObject()
+                w.name("limit").beginObject().name("part").value(PhraseIds.part(kept.limit)).name("phrase").value(PhraseIds.phrase(kept.limit)).endObject()
+            }
+            w.name("asked").value(kept.asked).name("answer").value(kept.answer)
         }
         return files.keepReport(w.endObject().toString())
     }
 
     companion object {
         const val REPORT_VERSION = 1
+
+        private val NO_TRANSCRIPT: StateFlow<RecordingTranscript?> = MutableStateFlow<RecordingTranscript?>(null).asStateFlow()
 
         /** The companion's folder in the app's storage: `<id>/` for each recording, and the reports. */
         const val DIR = "companion"
@@ -268,7 +337,10 @@ class AppCompanion(
             compute: CoroutineDispatcher = Dispatchers.Default,
             clock: () -> Long = System::currentTimeMillis,
         ): (AppContainer, CoroutineScope) -> ReadingCompanion = { c, scope ->
-            AppCompanion(c.books, c.positions, c.account, c.ai, CompanionShelf(dir, io, scope, report), scope, budget, compute, clock, c.settings)
+            AppCompanion(c.books, c.positions, c.account, c.ai, CompanionShelf(dir, io, scope, report), scope, budget, compute, clock, c.settings) { id ->
+                // The container's transcripts are made only now, and only for a recording followed from its transcript.
+                c.transcripts.transcript(id)
+            }
         }
     }
 }

@@ -14,11 +14,12 @@ enum class StoreReason { NOT_JSON, WRONG_KIND, UNKNOWN_VERSION, DAMAGED }
 
 /**
  * The file form of the stored recaps (docs/formats.md section 14): compact JSON,
- * `{"libretto_recaps":1,"recaps":[…]}`, the recaps in a fixed order so the same recaps always give
- * the same text. [decode] is all or nothing and never throws, as PositionCodec's.
+ * `{"libretto_recaps":2,"recaps":[…]}`, the recaps in a fixed order so the same recaps always give
+ * the same text. Version 2 adds recaps made from a transcript; a file of version 1 (recaps of an
+ * edition only) is read as before. [decode] is all or nothing and never throws, as PositionCodec's.
  */
 object RecapsJson {
-    const val VERSION = 1
+    const val VERSION = 2
     private const val KEY = "libretto_recaps"
 
     sealed class Decoded {
@@ -26,12 +27,26 @@ object RecapsJson {
         data class Refused(val reason: StoreReason, val message: String) : Decoded()
     }
 
+    private val ORDER = compareBy<Recap>(
+        { it.edition?.textSha256 }, { it.edition?.importer }, { it.transcript?.recording }, { it.transcript?.sha256 },
+        { it.kind }, { it.from }, { it.to },
+    )
+
     fun encode(recaps: List<Recap>): String {
         val w = JsonWriter().beginObject().name(KEY).value(VERSION).name("recaps").beginArray()
-        for (r in recaps.sortedWith(compareBy({ it.edition.textSha256 }, { it.edition.importer }, { it.kind }, { it.from }, { it.to }))) {
+        for (r in recaps.sortedWith(ORDER)) {
             w.beginObject()
-            w.name("edition"); StoreJson.edition(w, r.edition)
-            w.name("kind").value(r.kind.name.lowercase()).name("from").value(r.from).name("to").value(r.to).name("text").value(r.text)
+            if (r.edition != null) {
+                w.name("edition"); StoreJson.edition(w, r.edition)
+                w.name("kind").value(r.kind.name.lowercase()).name("from").value(r.from).name("to").value(r.to)
+            } else {
+                val t = r.transcript!!
+                w.name("transcript").beginObject().name("recording").value(t.recording).name("sha256").value(t.sha256).endObject()
+                w.name("kind").value(r.kind.name.lowercase())
+                w.name("from"); StoreJson.phrase(w, r.from)
+                w.name("to"); StoreJson.phrase(w, r.to)
+            }
+            w.name("text").value(r.text)
             w.endObject()
         }
         return w.endArray().endObject().toString()
@@ -48,10 +63,23 @@ object RecapsJson {
                         "story" -> Recap.Kind.STORY
                         else -> damaged("a recap's `kind` is '$k', not part or story")
                     }
-                    val from = o.int("from")
-                    val to = o.int("to")
-                    if (from > to) damaged("a recap's `from` ($from) is after its `to` ($to)")
-                    Recap(edition(o.obj("edition")), kind, from, to, o.str("text"))
+                    when (source(o, d.version)) {
+                        StoreJson.Source.EDITION -> {
+                            val from = o.int("from")
+                            val to = o.int("to")
+                            if (from > to) damaged("a recap's `from` ($from) is after its `to` ($to)")
+                            Recap(edition(o.obj("edition")), kind, from, to, o.str("text"))
+                        }
+                        StoreJson.Source.TRANSCRIPT -> {
+                            val t = o.obj("transcript")
+                            val key = TranscriptKey(t.str("recording").ifEmpty { damaged("a recap's `recording` is empty") }, t.sha256("sha256"))
+                            val from = o.phrase("from")
+                            val to = o.phrase("to")
+                            if (from > to) damaged("a recap's `from` is after its `to`")
+                            if (kind == Recap.Kind.PART && PhraseIds.part(from) != PhraseIds.part(to)) damaged("a recap of one piece runs across parts")
+                            Recap(null, kind, from, to, o.str("text"), key)
+                        }
+                    }
                 }
             })
         } catch (e: StoreJson.Damaged) {
@@ -62,10 +90,11 @@ object RecapsJson {
 
 /**
  * The file form of the conversation (docs/formats.md section 14):
- * `{"libretto_conversation":1,"turns":[…]}`, the turns in the order they were made.
+ * `{"libretto_conversation":2,"turns":[…]}`, the turns in the order they were made. Version 2 adds
+ * turns made from a transcript; a file of version 1 is read as before.
  */
 object ConversationJson {
-    const val VERSION = 1
+    const val VERSION = 2
     private const val KEY = "libretto_conversation"
 
     sealed class Decoded {
@@ -77,8 +106,16 @@ object ConversationJson {
         val w = JsonWriter().beginObject().name(KEY).value(VERSION).name("turns").beginArray()
         for (t in turns) {
             w.beginObject()
-            w.name("edition"); StoreJson.edition(w, t.edition)
-            w.name("limit").value(t.limit).name("question").value(t.question).name("answer").value(t.answer).name("at").value(t.at)
+            if (t.edition != null) {
+                w.name("edition"); StoreJson.edition(w, t.edition)
+                w.name("limit").value(t.limit)
+            } else {
+                val s = t.transcript!!
+                w.name("transcript").beginObject().name("recording").value(s.recording).name("part").value(s.part).name("ms").value(s.ms)
+                    .name("audio_sha1").value(s.audioSha1).endObject()
+                w.name("limit"); StoreJson.phrase(w, t.limit)
+            }
+            w.name("question").value(t.question).name("answer").value(t.answer).name("at").value(t.at)
             w.endObject()
         }
         return w.endArray().endObject().toString()
@@ -90,7 +127,18 @@ object ConversationJson {
             Decoded.Ok(d.items.map { item ->
                 with(StoreJson) {
                     val o = item as? JsonValue.Obj ?: damaged("a turn is not an object")
-                    Turn(edition(o.obj("edition")), o.int("limit"), o.str("question"), o.str("answer"), o.long("at"))
+                    when (source(o, d.version)) {
+                        StoreJson.Source.EDITION -> Turn(edition(o.obj("edition")), o.int("limit"), o.str("question"), o.str("answer"), o.long("at"))
+                        StoreJson.Source.TRANSCRIPT -> {
+                            val t = o.obj("transcript")
+                            val sha1 = if (t.field("audio_sha1") == JsonValue.Null) null else t.str("audio_sha1")
+                            if (sha1 != null && !HEX40.matches(sha1)) damaged("an `audio_sha1` is not 40 lower-case hex digits")
+                            val stop = TranscriptStop(t.str("recording").ifEmpty { damaged("a turn's `recording` is empty") }, t.int("part"), t.long("ms"), sha1)
+                            val limit = o.phrase("limit")
+                            if (PhraseIds.part(limit) != stop.part) damaged("a turn's `limit` is not in the part it stopped in")
+                            Turn(null, limit, o.str("question"), o.str("answer"), o.long("at"), stop)
+                        }
+                    }
                 }
             })
         } catch (e: StoreJson.Damaged) {
@@ -105,10 +153,11 @@ internal object StoreJson {
     fun damaged(message: String): Nothing = throw Damaged(message)
 
     sealed class Opened {
-        class Ok(val items: List<JsonValue>) : Opened()
+        class Ok(val items: List<JsonValue>, val version: Int) : Opened()
         class Refused(val reason: StoreReason, val message: String) : Opened()
     }
 
+    /** Opens a file of [key], reading every version from 1 to [version]. */
     fun open(s: String, key: String, version: Int, list: String): Opened {
         val value = try {
             JsonReader.fromString(s).let { r -> r.readValue().also { r.endDocument() } }
@@ -117,15 +166,41 @@ internal object StoreJson {
         }
         val o = value as? JsonValue.Obj ?: return Opened.Refused(StoreReason.WRONG_KIND, "The stored file is not an object.")
         val v = o[key] ?: return Opened.Refused(StoreReason.WRONG_KIND, "The stored file has no `$key` version.")
-        if (v.intOrNull() != version.toLong()) return Opened.Refused(StoreReason.UNKNOWN_VERSION, "The stored file is version ${repr(v)}; this app reads version $version.")
+        val read = v.intOrNull()?.takeIf { it in 1..version.toLong() }?.toInt()
+            ?: return Opened.Refused(StoreReason.UNKNOWN_VERSION, "The stored file is version ${repr(v)}; this app reads versions 1 to $version.")
         val items = (o[list] as? JsonValue.Arr)?.items ?: return Opened.Refused(StoreReason.DAMAGED, "The stored file's `$list` is not a list.")
-        return Opened.Ok(items)
+        return Opened.Ok(items, read)
+    }
+
+    enum class Source { EDITION, TRANSCRIPT }
+
+    /** What an entry was made from: an edition, or (from version 2) a transcript; exactly one. */
+    fun source(o: JsonValue.Obj, version: Int): Source {
+        val e = "edition" in o.fields
+        val t = "transcript" in o.fields
+        if (t && version < 2) damaged("an entry made from a transcript in a file of version $version")
+        if (e == t) damaged(if (e) "an entry names both an edition and a transcript" else "an entry names neither an edition nor a transcript")
+        return if (e) Source.EDITION else Source.TRANSCRIPT
     }
 
     private val HEX64 = Regex("[0-9a-f]{64}")
+    val HEX40 = Regex("[0-9a-f]{40}")
 
     fun edition(w: JsonWriter, e: EditionVersion) {
         w.beginObject().name("text_sha256").value(e.textSha256).name("importer").value(e.importer).endObject()
+    }
+
+    /** A phrase as the files keep it: `{"part":<from 0>,"phrase":<index in the part>}`. */
+    fun phrase(w: JsonWriter, id: Int) {
+        w.beginObject().name("part").value(PhraseIds.part(id)).name("phrase").value(PhraseIds.phrase(id)).endObject()
+    }
+
+    fun JsonValue.Obj.phrase(name: String): Int {
+        val p = obj(name)
+        val part = p.int("part")
+        val phrase = p.int("phrase")
+        if (!PhraseIds.fits(part, phrase)) damaged("`$name` is phrase $phrase of part $part, beyond what a transcript can have")
+        return PhraseIds.of(part, phrase)
     }
 
     fun JsonValue.Obj.field(name: String): JsonValue = fields[name] ?: damaged("`$name` is missing")
@@ -137,6 +212,8 @@ internal object StoreJson {
     fun JsonValue.Obj.long(name: String): Long = field(name).intOrNull()?.takeIf { it >= 0 } ?: damaged("`$name` is not a whole number of at least 0")
 
     fun JsonValue.Obj.int(name: String): Int = long(name).also { if (it > Int.MAX_VALUE) damaged("`$name` is too large") }.toInt()
+
+    fun JsonValue.Obj.sha256(name: String): String = str(name).also { if (!HEX64.matches(it)) damaged("a `$name` is not 64 lower-case hex digits") }
 
     fun edition(o: JsonValue.Obj): EditionVersion {
         val sha = o.str("text_sha256")
