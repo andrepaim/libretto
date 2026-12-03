@@ -49,6 +49,8 @@
     <!-- The filter sheet -->
     <string name="filter_language">Language</string>
     <string name="filter_any">Any</string>
+    <string name="filter_more_languages">More languages</string>
+    <string name="filter_more_genres">More genres</string>
     <string name="filter_length">Length</string>
     <string name="filter_genre">Genre</string>
     <string name="filter_offers">What a recording offers</string>

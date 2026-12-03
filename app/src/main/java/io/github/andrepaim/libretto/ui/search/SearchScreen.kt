@@ -36,6 +36,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -294,18 +298,42 @@ fun lengthName(b: LengthBucket): String = stringResource(
     },
 )
 
+/**
+ * The chips of one of the sheet's long lists (the catalog has 49 languages and many genres): the
+ * mockup's few, the most common first, then the one chosen if it is further down, and [more] when
+ * the rest are hidden behind a More chip; every choice once the person asked for more.
+ */
+internal data class SheetChips<T>(val shown: List<T>, val more: Boolean) {
+    companion object {
+        /** As many as the mockup's sheet shows. */
+        const val FEW = 5
+
+        fun <T> of(choices: List<T>, chosen: T?, expanded: Boolean): SheetChips<T> {
+            // One more than the few takes the room of a More chip: then all are shown.
+            if (expanded || choices.size <= FEW + 1) return SheetChips(choices, more = false)
+            val few = choices.take(FEW)
+            val shown = if (chosen != null && chosen !in few && chosen in choices) few + chosen else few
+            return SheetChips(shown, more = true)
+        }
+    }
+}
+
 /** The mockup's "Filters" sheet: every filter, and one filled button that says what it will show. */
 @Composable
 private fun FilterSheetView(state: SearchUiState, sheet: FilterSheet, actions: SearchActions) {
     val c = Libretto.colors
     val f = sheet.pending
     val choices = state.choices
+    var allLanguages by rememberSaveable { mutableStateOf(false) }
+    var allGenres by rememberSaveable { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = actions.onCloseSheet, containerColor = c.s2) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp).testTag("filter-sheet")) {
             Text(stringResource(R.string.filters), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp))
             Section(stringResource(R.string.filter_language))
+            val languages = SheetChips.of(choices.languages, choices.languages.firstOrNull { it.code == f.language }, allLanguages)
             FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (l in choices.languages) FilterChip(l.name, f.language == l.code, { actions.onPending(f.copy(language = if (f.language == l.code) null else l.code)) })
+                for (l in languages.shown) FilterChip(l.name, f.language == l.code, { actions.onPending(f.copy(language = if (f.language == l.code) null else l.code)) })
+                if (languages.more) FilterChip(stringResource(R.string.filter_more_languages), false, { allLanguages = true }, Modifier.testTag("more-languages"))
                 FilterChip(stringResource(R.string.filter_any), f.language == null, { actions.onPending(f.copy(language = null)) })
             }
             Section(stringResource(R.string.filter_length))
@@ -314,8 +342,10 @@ private fun FilterSheetView(state: SearchUiState, sheet: FilterSheet, actions: S
             }
             if (choices.genres.isNotEmpty()) {
                 Section(stringResource(R.string.filter_genre))
+                val genres = SheetChips.of(choices.genres, f.genre, allGenres)
                 FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (g in choices.genres) FilterChip(g, f.genre == g, { actions.onPending(f.copy(genre = if (f.genre == g) null else g)) })
+                    for (g in genres.shown) FilterChip(g, f.genre == g, { actions.onPending(f.copy(genre = if (f.genre == g) null else g)) })
+                    if (genres.more) FilterChip(stringResource(R.string.filter_more_genres), false, { allGenres = true }, Modifier.testTag("more-genres"))
                 }
             }
             if (choices.readAlong || choices.transcripts) {
