@@ -95,9 +95,9 @@ it runs only when asked, so the ordinary device tests skip it. The command is
 LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json LIBRETTO_CATALOG=data/published/2026-11-30 \
     ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
 
-# Record, on an emulator started as in app/README.md (its serial below)
+# Record, on an emulator started as in app/README.md
 cd tools
-.venv/bin/python -m libretto_tools.docs_tour capture --serial emulator-5584 \
+.venv/bin/python -m libretto_tools.docs_tour capture --serial emulator-<port> \
     --apk ../app/build/outputs/apk/debug/app-debug.apk \
     --test-apk ../app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
     --book-audio ../data/recordings/11117/audio --other-audio ../data/recordings/16158/audio \

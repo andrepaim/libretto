@@ -1,6 +1,6 @@
 """The one-minute tour video of docs/demos/: capture it on an emulator, then render it.
 
-    python -m libretto_tools.docs_tour capture --serial emulator-5584 --apk APP.apk --test-apk TEST.apk \\
+    python -m libretto_tools.docs_tour capture --serial emulator-<port> --apk APP.apk --test-apk TEST.apk \\
         --book-audio DIR --other-audio DIR --model ggml-tiny.bin --out RAW
     python -m libretto_tools.docs_tour render --raw RAW --out docs/demos [--ffmpeg PATH]
 
