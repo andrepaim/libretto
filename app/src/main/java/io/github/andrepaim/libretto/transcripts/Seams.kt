@@ -14,7 +14,7 @@ import java.io.File
 data class ReadyModel(val model: SpeechModel, val file: File)
 
 /** "Is a model ready": the model the person chose, when it is on the phone and checked; null when none is. */
-fun interface SpeechModels {
+fun interface ModelGate {
     suspend fun ready(): ReadyModel?
 }
 
@@ -61,7 +61,7 @@ class RecognitionFailure(val kind: Kind, message: String, cause: Throwable? = nu
 }
 
 /** The recogniser: one audio file at a time, window by window. */
-interface Recogniser {
+interface PartRecogniser {
     /**
      * Recognises [request]'s file from [RecognitionRequest.startMs] to its end, calling
      * [onWindow] after each window, in order, and [onProgress] in between with how far it has got

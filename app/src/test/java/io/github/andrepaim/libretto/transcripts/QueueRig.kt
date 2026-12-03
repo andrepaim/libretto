@@ -1,7 +1,7 @@
 package io.github.andrepaim.libretto.transcripts
 
-import io.github.andrepaim.libretto.fake.FakeRecogniser
-import io.github.andrepaim.libretto.fake.FakeSpeechModels
+import io.github.andrepaim.libretto.fake.FakePartRecogniser
+import io.github.andrepaim.libretto.fake.FakeModelGate
 import io.github.andrepaim.libretto.fake.FakeTranscriptAudio
 import io.github.andrepaim.libretto.recordings.PartInfo
 import io.github.andrepaim.libretto.recordings.RecordingInfo
@@ -21,22 +21,22 @@ import java.security.MessageDigest
  */
 class QueueRig(val root: File, private val test: TestScope, val lengthMs: Long = 4_000) {
     val audio = FakeTranscriptAudio()
-    val models = FakeSpeechModels()
+    val models = FakeModelGate()
     private val scopes = ArrayList<CoroutineScope>()
     val reports: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
 
     /** One process: its scope, store and queue. */
-    inner class Process(val recogniser: FakeRecogniser, runner: TranscriptRunner?, storeRoot: File) {
+    inner class Process(val recogniser: FakePartRecogniser, runner: TranscriptRunner?, storeRoot: File) {
         private val dispatcher = StandardTestDispatcher(test.testScheduler)
         val scope = CoroutineScope(SupervisorJob() + dispatcher).also { scopes += it }
         val store = TranscriptStore(storeRoot, dispatcher) { reports += it }
         val queue = TranscriptQueue(File(root, "transcripts/${TranscriptQueue.QUEUE_FILE}"), store, audio, recogniser, models, scope, dispatcher, runner) { reports += it }
     }
 
-    fun recogniser() = FakeRecogniser(lengthOf = { lengthMs })
+    fun recogniser() = FakePartRecogniser(lengthOf = { lengthMs })
 
     fun start(
-        recogniser: FakeRecogniser = recogniser(),
+        recogniser: FakePartRecogniser = recogniser(),
         runner: TranscriptRunner? = null,
         storeRoot: File = File(root, "transcripts"),
     ) = Process(recogniser, runner, storeRoot)

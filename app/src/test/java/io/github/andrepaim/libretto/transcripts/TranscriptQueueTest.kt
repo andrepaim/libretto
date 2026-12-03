@@ -1,7 +1,7 @@
 package io.github.andrepaim.libretto.transcripts
 
-import io.github.andrepaim.libretto.fake.FakeRecogniser
-import io.github.andrepaim.libretto.fake.FakeSpeechModels
+import io.github.andrepaim.libretto.fake.FakePartRecogniser
+import io.github.andrepaim.libretto.fake.FakeModelGate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -38,7 +38,7 @@ class TranscriptQueueTest {
         }
     }
 
-    private fun FakeRecogniser.asked() = requests.map { "${it.recording}:${it.part}@${it.startMs}" }
+    private fun FakePartRecogniser.asked() = requests.map { "${it.recording}:${it.part}@${it.startMs}" }
 
     /** Holds recognition the first time it reaches [at] of [part] of [recording], until [release]. */
     private class Hold(val recording: String, val part: Int, val at: Long) {
@@ -105,7 +105,7 @@ class TranscriptQueueTest {
         assertEquals(listOf("90001:1@0", "90001:3@0", "90001:0@0", "90001:1@2000", "90001:2@0"), p.recogniser.asked())
         val one = p.transcript("90001", 1)!!
         assertTrue(one.complete)
-        assertEquals(FakeRecogniser.invented("1.mp3", 4_000), one.phrases)
+        assertEquals(FakePartRecogniser.invented("1.mp3", 4_000), one.phrases)
         assertEquals(1, p.recogniser.mostAtOnce)
     }
 
@@ -202,7 +202,7 @@ class TranscriptQueueTest {
         assertEquals(listOf("90001:0@2000", "90001:1@0", "90001:2@0", "90002:0@0"), second.recogniser.asked())
         val part0 = second.transcript("90001", 0)!!
         assertTrue(part0.complete)
-        assertEquals("the phrases of one uninterrupted run, each once", FakeRecogniser.invented("0.mp3", 4_000), part0.phrases)
+        assertEquals("the phrases of one uninterrupted run, each once", FakePartRecogniser.invented("0.mp3", 4_000), part0.phrases)
         val status = second.queue.status("90001")
         val watching = second.scope.launch { status.collect {} }
         advanceUntilIdle()
@@ -341,7 +341,7 @@ class TranscriptQueueTest {
         assertEquals(emptyList<String>(), p.recogniser.asked())
         assertEquals(listOf(PartState.Queued(Wait.MODEL, 0), PartState.Queued(Wait.MODEL, 0)), status.value.parts)
         assertEquals(WholeState.Queued(Wait.MODEL), status.value.whole)
-        rig.models.model = FakeSpeechModels.READY
+        rig.models.model = FakeModelGate.READY
         p.queue.wake()
         advanceUntilIdle()
         assertEquals(listOf("90001:0@0", "90001:1@0"), p.recogniser.asked())
@@ -438,7 +438,7 @@ class TranscriptQueueTest {
         assertEquals(listOf("pt", null), p.recogniser.requests.map { it.language })
         assertEquals("pt", p.transcript("90001", 0)!!.language)
         assertNull(p.transcript("90002", 0)!!.language)
-        assertEquals(FakeSpeechModels.READY.model, p.transcript("90001", 0)!!.model)
+        assertEquals(FakeModelGate.READY.model, p.transcript("90001", 0)!!.model)
     }
 
     @Test fun anotherModelStartsAHalfMadePartAgain() = rigTest { rig ->

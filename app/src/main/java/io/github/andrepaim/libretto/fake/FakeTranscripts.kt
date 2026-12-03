@@ -4,10 +4,10 @@ import io.github.andrepaim.libretto.recordings.RecordingInfo
 import io.github.andrepaim.libretto.transcripts.AudioOnPhone
 import io.github.andrepaim.libretto.transcripts.ReadyModel
 import io.github.andrepaim.libretto.transcripts.RecognisedWindow
-import io.github.andrepaim.libretto.transcripts.Recogniser
+import io.github.andrepaim.libretto.transcripts.PartRecogniser
 import io.github.andrepaim.libretto.transcripts.RecognitionFailure
 import io.github.andrepaim.libretto.transcripts.RecognitionRequest
-import io.github.andrepaim.libretto.transcripts.SpeechModels
+import io.github.andrepaim.libretto.transcripts.ModelGate
 import io.github.andrepaim.libretto.transcripts.TranscriptAudio
 import io.github.andrepaim.libretto.transcripts.TranscriptProgress
 import io.github.andrepaim.libretto.transcripts.Transcripts
@@ -35,11 +35,11 @@ import java.util.concurrent.ConcurrentHashMap
  * it to stop recognition part-way); [failAt] makes it fail. It records every request and how
  * many ran at once.
  */
-class FakeRecogniser(
+class FakePartRecogniser(
     private val lengthOf: (File) -> Long,
     private val script: (File) -> List<Phrase> = { f -> invented(f.name, lengthOf(f)) },
     private val windowMs: Long = 1_000,
-) : Recogniser {
+) : PartRecogniser {
     val requests: MutableList<RecognitionRequest> = Collections.synchronizedList(ArrayList())
     @Volatile var running = 0
         private set
@@ -85,7 +85,7 @@ class FakeRecogniser(
 }
 
 /** "Is a model ready", as a test sets it. */
-class FakeSpeechModels(@Volatile var model: ReadyModel? = READY) : SpeechModels {
+class FakeModelGate(@Volatile var model: ReadyModel? = READY) : ModelGate {
     override suspend fun ready(): ReadyModel? = model
 
     companion object {
