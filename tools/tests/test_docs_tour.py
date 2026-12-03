@@ -7,17 +7,17 @@ from libretto_tools import docs_tour
 
 
 def sample_marks():
-    """Marks as the walkthrough writes them, seconds from the start of each shot's recording."""
+    """Marks as the walkthrough wrote them in a real capture: seconds from the start of each shot's recording."""
     return {
-        "find": {"start": 1.5, "home": 1.5, "search": 3.2, "results": 6.0, "book": 8.6, "recordings": 11.5,
-                 "recordings-end": 13.7, "stop": 14.3},
-        "read": {"start": 1.5, "reader": 2.4, "playing": 4.2, "read-end": 17.3, "stop": 18.6},
-        "ask": {"start": 1.5, "sheet": 2.3, "page": 5.3, "typed": 8.1, "sent": 8.9, "answered": 13.0,
-                "ask-end": 16.6, "stop": 17.2},
-        "transcript": {"start": 1.5, "card": 1.5, "sheet": 3.6, "making": 7.4, "player": 11.8,
-                       "player-transcript": 24.0, "page": 25.6, "story": 41.0, "transcript-end": 50.2,
-                       "stop": 50.8},
-        "companion_request_ends": "a fixed charge in the Arcade.",
+        "find": {"start": 1.501, "home": 1.501, "search": 3.913, "results": 7.529, "book": 10.23, "recordings": 29.93,
+                 "recordings-end": 32.336, "stop": 32.936},
+        "read": {"start": 1.501, "reader": 2.344, "playing": 4.085, "read-end": 17.343, "stop": 18.195},
+        "ask": {"start": 1.5, "sheet": 2.81, "page": 5.678, "typed": 10.775, "sent": 11.859, "answered": 18.33,
+                "ask-end": 22.231, "stop": 22.832},
+        "companion_requests": 2,
+        "transcript": {"start": 1.501, "card": 1.501, "sheet": 4.321, "making": 7.596, "chooser": 13.561, "player": 16.072,
+                       "player-transcript": 16.645, "parts": 21.523, "parts-closed": 25.984, "page": 27.19,
+                       "story": 34.66, "transcript-end": 43.947, "stop": 44.549},
     }
 
 
@@ -29,7 +29,7 @@ def test_the_segments_follow_the_plan_in_order_and_add_up_to_about_a_minute():
     order = [shot for i, shot in enumerate(shots) if i == 0 or shots[i - 1] != shot]
     assert order == ["find", "read", "transcript", "ask"]
     total = sum(s.duration for s in segments)
-    assert 55 <= total <= 66, total
+    assert 56 <= total <= 64, total
     assert all(s.duration > 0.5 for s in segments)
     assert all(s.caption for s in segments)
 

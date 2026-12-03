@@ -6,7 +6,7 @@
 
 ``capture`` refuses anything but an emulator. It clears the app's data, installs the two APKs
 (a debug build with the prepared book and the catalog, and its test APK), turns on airplane mode
-and Android's demo status bar (a fixed clock, a full battery, no notifications) and "Show taps",
+and Android's demo status bar (a fixed clock, a full battery, no notifications),
 copies the prepared recording's audio, the other reader's audio and the tiny speech model into the
 app's storage (the app checks them as it does a download), and runs the instrumented walkthrough
 ``DocsTourWalkthrough``, which records each shot with ``screenrecord`` and takes the screenshots.
@@ -99,14 +99,14 @@ OPENING = ("Libretto", "Free LibriVox audiobooks, with the book’s text followi
 PLAN: tuple[Scene, ...] = (
     Scene("Find a book", "Every LibriVox recording, in a catalog on the phone", (
         Step("find", "home", -0.2, "search", 0.2, "Home: shelves from the whole catalog"),
-        Step("find", "search", 0.4, "results", 1.4, "Search works offline, on the phone"),
+        Step("find", "search", 0.6, "results", 1.0, "Search works offline, on the phone"),
         Step("find", "results", 1.4, "book", 1.4, "The book’s page"),
         Step("find", "recordings", -0.7, "recordings-end", 0.0, "Two readers: one is read-along ready"),
     )),
     Scene("Read along", "Dostoyevsky’s The Crocodile, read by Tony Addison", (
         Step("read", "start", -0.2, "reader", 1.3, "Read opens the book’s real text"),
-        Step("read", "reader", 1.3, "playing", 4.0, "Play: the sentence being read is lit"),
-        Step("read", "playing", 4.0, "playing", 10.0, "The text follows the voice"),
+        Step("read", "reader", 1.3, "playing", 3.5, "Play: the sentence being read is lit"),
+        Step("read", "playing", 3.5, "playing", 8.5, "The text follows the voice"),
     )),
     Scene("Make a transcript", "Phillip Cryan’s recording has no prepared text", (
         Step("transcript", "card", 0.6, "sheet", 0.0, "This recording is audio only"),
@@ -115,13 +115,13 @@ PLAN: tuple[Scene, ...] = (
         Step("transcript", "player-transcript", -0.2, "player-transcript", 2.2, "Part 1 can be read while it is made"),
         Step("transcript", "parts", -0.4, "parts", 2.3, "Contents: the parts, with transcripts"),
         Step("transcript", "parts-closed", -0.1, "page", 1.5, "Open the transcript"),
-        Step("transcript", "story", -0.3, "story", 5.7, "The lit phrase follows the voice"),
+        Step("transcript", "story", -0.3, "story", 4.9, "The lit phrase follows the voice"),
     )),
     Scene("Ask the companion", "Example answer, supplied · no account, nothing sent", (
         Step("ask", "start", -0.2, "sheet", 2.4, "The companion knows your place"),
         Step("ask", "page", -0.1, "page", 1.4, "Ask about the book"),
         Step("ask", "typed", -1.2, "sent", 0.2, "Ask about the book"),
-        Step("ask", "sent", 0.2, "answered", 2.6, "The answer stops at your place"),
+        Step("ask", "sent", 0.9, "answered", 2.2, "The answer stops at your place"),
     )),
 )
 
@@ -290,7 +290,6 @@ class Device:
 def demo_mode(device: Device, on: bool) -> None:
     if not on:
         device.shell("am", "broadcast", "-a", "com.android.systemui.demo", "-e", "command", "exit", check=False)
-        device.shell("settings", "put", "system", "show_touches", "0", check=False)
         return
     device.shell("settings", "put", "global", "sysui_demo_allowed", "1")
     for extras in (["command", "enter"], ["command", "clock", "-e", "hhmm", "0941"],
@@ -298,7 +297,6 @@ def demo_mode(device: Device, on: bool) -> None:
                    ["command", "network", "-e", "wifi", "hide", "-e", "mobile", "hide", "-e", "airplane", "show"],
                    ["command", "notifications", "-e", "visible", "false"]):
         device.shell("am", "broadcast", "-a", "com.android.systemui.demo", "-e", *extras)
-    device.shell("settings", "put", "system", "show_touches", "1")
 
 
 def place(device: Device, source: Path, target: str) -> None:

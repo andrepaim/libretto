@@ -15,14 +15,9 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -66,8 +61,8 @@ import java.io.File
  * the renderer cuts at written to `tour/marks.json` in the app's external files folder:
  * `find` (Home, Search, the book page), `read` (Read along with the prepared book), `ask` (the
  * companion in the reader) and `transcript` (Make transcript for the other reader's recording,
- * then its transcript following the voice). Taps are real touches on the screen, so Android's
- * "Show taps" draws them.
+ * then its transcript following the voice). Taps are real touches through Android's input, so the
+ * app sees them as a finger's. The test rule's clock is run in step with real time ([realTime]).
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -86,7 +81,7 @@ class DocsTourWalkthrough {
      * The question gets [EXAMPLE_ANSWER]; any other request (the app first asks for a recap of the
      * pages before the current chapter, which is not shown) gets the gateway's own stand-in words.
      */
-    private val gateway = FakeGateway(pieceDelayMs = 70).also {
+    private val gateway = FakeGateway(pieceDelayMs = 50).also {
         it.respond = { r -> if ("== The reader's question ==" in r.input) EXAMPLE_ANSWER else FakeGateway.standInAnswer(r.input) }
     }
 
@@ -193,8 +188,17 @@ class DocsTourWalkthrough {
         compose.waitUntilAtLeastOneExists(hasTestTag("reader-text"), wait)
         compose.onNode(hasTestTag("reader-text")).performScrollToNode(firstSentence)
         compose.waitUntilAtLeastOneExists(firstSentence, wait)
+        // Wholly on the screen, so that the long-press lands on its first sentence (and not on the top bar).
+        val sx = screen.widthPixels * 0.5f
+        val sh = screen.heightPixels.toFloat()
+        for (i in 0 until 5) {
+            val top = node(firstSentence).positionOnScreen.y
+            if (top >= sh * 0.15f && top <= sh * 0.7f) break
+            if (top < sh * 0.15f) swipe(Offset(sx, sh * 0.40f), Offset(sx, sh * 0.60f)) else swipe(Offset(sx, sh * 0.60f), Offset(sx, sh * 0.40f))
+        }
         Thread.sleep(800)
         val block = node(firstSentence)
+        check(block.positionOnScreen.y > screen.heightPixels * 0.1f) { "the paragraph is not on the screen" }
         touch(block.positionOnScreen + Offset(60f, 30f), holdMs = 900)
         tap(hasText("Play from here"))
         waitUntil { container.player.state.value.isPlaying }
@@ -206,6 +210,11 @@ class DocsTourWalkthrough {
         compose.onNode(hasTestTag("search-field")).performTextClearance()
         hideKeyboard()
         backTo("home")
+        // Home keeps its list where it was, so the Continue card, added above it meanwhile, is out of view: scroll to the top.
+        val x = screen.widthPixels * 0.5f
+        val h = screen.heightPixels.toFloat()
+        swipe(Offset(x, h * 0.30f), Offset(x, h * 0.80f))
+        swipe(Offset(x, h * 0.30f), Offset(x, h * 0.80f))
         Thread.sleep(1500)
     }
 
@@ -219,8 +228,9 @@ class DocsTourWalkthrough {
         mark("search")
         Thread.sleep(700)
         tap(hasTestTag("search-field"))
-        for (ch in "crocodile") {
-            compose.onNode(hasTestTag("search-field")).performTextInput(ch.toString())
+        // Typed a few letters at a time: each input waits for the app to settle, so letter by letter is slow on the emulator.
+        for (piece in "crocodile".chunked(3)) {
+            compose.onNode(hasTestTag("search-field")).performTextInput(piece)
             Thread.sleep(60)
         }
         compose.waitUntilAtLeastOneExists(crocodileResult, wait)
@@ -274,8 +284,8 @@ class DocsTourWalkthrough {
         mark("page")
         Thread.sleep(900)
         tap(hasTestTag("composer"))
-        for (ch in QUESTION) {
-            compose.onNode(hasTestTag("composer")).performTextInput(ch.toString())
+        for (piece in QUESTION.chunked(4)) {
+            compose.onNode(hasTestTag("composer")).performTextInput(piece)
             Thread.sleep(30)
         }
         hideKeyboard()
@@ -406,7 +416,7 @@ class DocsTourWalkthrough {
     private fun shell(command: String): String =
         ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(command)).use { it.readBytes().decodeToString() }
 
-    // --- Touches: real ones, through Android's input, so that Show taps draws them ---
+    // --- Touches: real ones, through Android's input, as a finger gives them ---
 
     private fun node(matcher: SemanticsMatcher, unmerged: Boolean = false): SemanticsNode =
         compose.onAllNodes(matcher, useUnmergedTree = unmerged).fetchSemanticsNodes().first()
