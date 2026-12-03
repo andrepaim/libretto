@@ -85,6 +85,10 @@ Downloads: one `AudioDownloads` per recording, all behind one `DownloadQueue` th
 
 My books' storage line counts the downloaded audio (what Delete audio gives back), with the catalog's size on its own line and the space left on the phone.
 
+**One name and one cover per recording.** Once the catalog in use knows a shelf recording, its title (LibriVox's, with the article it drops restored: *The Crocodile*) becomes the recording's name, kept in `shelf.json` (`RecordingLibrary.retitle`); the open book is renamed at once, the player's notification at the next launch. Without a catalog the stored name, at first the pack's (*Crocodile*), stays. Home's Continue card, the player, the reader and My books' row show that name, and every cover is coloured by a LibriVox id: a recording's own, a work's that of its leading recording.
+
+**No stream before the catalog has said.** In the first moments of a launch, until the kept catalog is open and has answered whether each shelf recording is still listed (`Listing`), only the build's own recording may stream; downloads already under way are not held back.
+
 ### The stored place
 
 The place is core's `Position`, encoded by `PositionCodec`, one per recording in `files/places/<id>.json` (`data/FilePositionStore.kt`; alpha 2 kept one in `files/position.json`): read once at start, written on the IO dispatcher to a temporary file that is flushed and renamed over the old one. A file that cannot be used (damaged, torn, another version) is refused: the app starts with no place, says so once on Home and in the log (`Libretto`), and keeps the file as `<id>.json.refused`.
