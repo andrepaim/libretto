@@ -1,6 +1,6 @@
 # Libretto
 
-Read-along audiobooks for Android: free LibriVox recordings with the book's text following the voice, and an AI companion. The plan and the decisions made so far are in `docs/proposal.md`. Phase 0 (feasibility) ended on 1 December 2026 without its test being run (proposal, section 11). Phase 1 (design) was approved the same day: the mockups are in `design/mockups/` and the position rules in `docs/position-rules.md`. Phase 2 (the first Android build, one prepared book) produced alpha 1, which is on the owner's phone; its check continues there. Phase 3 (the AI companion, on the user's own ChatGPT account) produced alpha 2, also on the phone. Phase 4 (the catalog and the full player) produced alpha 3, also on the phone. The owner then brought transcripts made on the phone forward, ahead of Phase 5 (proposal, section 11, "Transcripts on the phone, brought forward"); that work is on branch `transcripts` and produced alpha 4. Nothing is published at a public address until the owner has decided the rights rule.
+Read-along audiobooks for Android: free LibriVox recordings with the book's text following the voice, and an AI companion. The plan and the decisions made so far are in `docs/proposal.md`. Phase 0 (feasibility) ended on 1 December 2026 without its test being run (proposal, section 11). Phase 1 (design) was approved the same day: the mockups are in `design/mockups/` and the position rules in `docs/position-rules.md`. Phase 2 (the first Android build, one prepared book) produced alpha 1, which is on the owner's phone; its check continues there. Phase 3 (the AI companion, on the user's own ChatGPT account) produced alpha 2, also on the phone. Phase 4 (the catalog and the full player) produced alpha 3, also on the phone. The owner then brought transcripts made on the phone forward, ahead of Phase 5 (proposal, section 11, "Transcripts on the phone, brought forward"); that work produced alpha 4, also on the phone. Since 3 December 2026 `main` holds all of it, and releases are made by the pipeline from a version tag (`docs/releases.md`), signed with the same development key as the hand-built alphas; the first is alpha 5. Nothing is published at a public address until the owner has decided the rights rule.
 
 ## Layout
 
@@ -12,6 +12,7 @@ Read-along audiobooks for Android: free LibriVox recordings with the book's text
 - `design/`: the approved mockups, palette and icon.
 - `tools/`: Python package `libretto_tools`, the desktop preparation tools. One module per command.
 - `testdata/`: small fixtures shared by the Kotlin and Python tests.
+- `release/`: the signing certificate releases must carry and the manifest of the build data; `docs/releases.md`: how a release is cut.
 - `third_party/`: pinned upstream sources as Git submodules.
 - `data/`: ignored. Audio, book texts, models, recognition output and labels live here and nowhere else.
 
@@ -33,6 +34,10 @@ git submodule update --init third_party/whisper.cpp && tools/scripts/build_whisp
 LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json ./gradlew :app:assembleDebug   # without it: no book
 LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json LIBRETTO_CATALOG=data/published/2026-11-30 ./gradlew :app:assembleDebug   # alpha 3 and 4: the book and the catalog of every recording; without LIBRETTO_CATALOG: no catalog
 ANDROID_SERIAL=emulator-<port> ./gradlew :app:connectedDebugAndroidTest   # emulators only; see app/README.md
+
+# Release (docs/releases.md): pushing tag v<version> on main publishes a signed alpha in the private repository's Releases
+PYTHONPATH=tools python3 -m libretto_tools.release_metadata --tag v<version>   # tag, version and floor
+LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json LIBRETTO_CATALOG=data/published/2026-11-30 ./gradlew :app:lintRelease :app:assembleRelease   # unsigned release APK
 ```
 
 ## Rules
