@@ -1,0 +1,91 @@
+"""The tour video's capture and render steps that run without a device or FFmpeg."""
+from __future__ import annotations
+
+import pytest
+
+from libretto_tools import docs_tour
+
+
+def sample_marks():
+    """Marks as the walkthrough writes them, seconds from the start of each shot's recording."""
+    return {
+        "find": {"start": 1.5, "home": 1.5, "search": 3.2, "results": 6.0, "book": 8.6, "recordings": 11.5,
+                 "recordings-end": 13.7, "stop": 14.3},
+        "read": {"start": 1.5, "reader": 2.4, "playing": 4.2, "read-end": 17.3, "stop": 18.6},
+        "ask": {"start": 1.5, "sheet": 2.3, "page": 5.3, "typed": 8.1, "sent": 8.9, "answered": 13.0,
+                "ask-end": 16.6, "stop": 17.2},
+        "transcript": {"start": 1.5, "card": 1.5, "sheet": 3.6, "making": 7.4, "player": 11.8,
+                       "player-transcript": 24.0, "page": 25.6, "story": 41.0, "transcript-end": 50.2,
+                       "stop": 50.8},
+        "companion_request_ends": "a fixed charge in the Arcade.",
+    }
+
+
+def test_the_segments_follow_the_plan_in_order_and_add_up_to_about_a_minute():
+    segments = docs_tour.segments(sample_marks(), lag=0.0)
+    assert [s.shot for s in segments][:1] == ["title"]
+    shots = [s.shot for s in segments if s.shot != "title"]
+    # The scenes in the order the owner asked for: find, read along, transcript, companion.
+    order = [shot for i, shot in enumerate(shots) if i == 0 or shots[i - 1] != shot]
+    assert order == ["find", "read", "transcript", "ask"]
+    total = sum(s.duration for s in segments)
+    assert 55 <= total <= 66, total
+    assert all(s.duration > 0.5 for s in segments)
+    assert all(s.caption for s in segments)
+
+
+def test_a_segment_is_cut_at_its_marks_less_the_recorders_lag():
+    marks = sample_marks()
+    first = next(s for s in docs_tour.segments(marks, lag=0.0) if s.shot == "find")
+    late = next(s for s in docs_tour.segments(marks, lag=0.4) if s.shot == "find")
+    assert late.start == pytest.approx(first.start - 0.4)
+    assert late.end == pytest.approx(first.end - 0.4)
+    assert first.start >= 0
+
+
+def test_a_missing_mark_is_named():
+    marks = sample_marks()
+    del marks["transcript"]["story"]
+    with pytest.raises(docs_tour.TourError, match="transcript.*story"):
+        docs_tour.segments(marks, lag=0.0)
+
+
+def test_the_captions_run_back_to_back_with_one_title_per_scene():
+    segments = docs_tour.segments(sample_marks(), lag=0.0)
+    ass = docs_tour.captions(segments)
+    assert ass.startswith("[Script Info]")
+    lines = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+    steps = [line for line in lines if ",Step," in line]
+    assert len(steps) == len(segments) - 1
+    assert steps[0].split(",")[1] == docs_tour.stamp(docs_tour.TITLE_SECONDS)
+    assert [line.split(",")[2] for line in steps] == [line.split(",")[1] for line in steps[1:]] + [steps[-1].split(",")[2]]
+    assert any(",Card," in line and line.endswith("Libretto") for line in lines)
+    titles = [line.split(",,0,0,0,,")[1] for line in lines if ",Title," in line]
+    assert titles == ["Find a book", "Read along", "Make a transcript", "Ask the companion"]
+    notes = " ".join(line for line in lines if ",Note," in line)
+    assert "nothing sent" in notes
+
+
+def test_a_caption_with_a_comma_or_brace_survives_the_ass_format():
+    assert docs_tour.ass_text("Who, {why}?\nNext") == "Who, \\{why\\}?\\NNext"
+
+
+def test_the_stamps_are_ass_centiseconds():
+    assert docs_tour.stamp(0) == "0:00:00.00"
+    assert docs_tour.stamp(61.256) == "0:01:01.26"
+
+
+def test_only_an_emulator_is_accepted():
+    with pytest.raises(docs_tour.TourError, match="emulator"):
+        docs_tour.check_serial("R5CT1234567")
+    docs_tour.check_serial("emulator-5584")
+
+
+def test_the_audio_goes_where_the_app_keeps_each_part(tmp_path):
+    for name in ["crocodile_02_dostoyevsky_64kb.mp3", "crocodile_01_dostoyevsky_64kb.mp3", "crocodile_01_dostoyevsky_64kb.mp3.headers.json"]:
+        (tmp_path / name).write_bytes(b"x")
+    placed = docs_tour.audio_names(tmp_path)
+    assert [(p.name, n) for p, n in placed] == [
+        ("crocodile_01_dostoyevsky_64kb.mp3", "000-crocodile_01_dostoyevsky_64kb.mp3"),
+        ("crocodile_02_dostoyevsky_64kb.mp3", "001-crocodile_02_dostoyevsky_64kb.mp3"),
+    ]
