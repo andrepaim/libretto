@@ -579,7 +579,6 @@ class PositionRulesTest {
         assertEquals(AudioPlace("200", 1, other, 0), switched.position.audio)
     }
 
-    @Ignore("issue pending: Undo after the first tap on a sentence does not stop playback")
     @Test
     fun P12_undoingTheFirstTapStopsThePlaybackItStarted() {
         // A book never played: the first tap on a timed sentence starts playback (P10).
@@ -589,7 +588,10 @@ class PositionRulesTest {
         assertNull(undone.position.audio)
         assertNull(undone.position.text)
         // P12: playback returns to its state then, which was paused; the player must be told.
-        assertNotNull("Undo leaves the player playing", undone.play)
+        assertEquals("Undo leaves the player playing", PlayCommand.Pause, undone.play)
+        // Any action undone back to no audio place while paused: the player is paused.
+        val marked = R.markPlace(Position(), book1(), 6, now, playing = false)
+        assertEquals(PlayCommand.Pause, R.undo(marked.position, marked.undo!!, now + 1).play)
     }
 
     @Ignore("issue pending: P28 rewinds an audio place that already agrees with the text place")

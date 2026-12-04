@@ -282,6 +282,7 @@ class ReaderViewModel(
             is PlayCommand.PlayFrom -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); player.play() }
             is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (playing) player.pause() }
             is PlayCommand.SkipTo -> { player.willMoveTo(c.to); player.seekTo(c.to.file, c.to.ms) }
+            PlayCommand.Pause -> if (playing) player.pause() // P12: undone back to no audio place
             is PlayCommand.ToDownloadedFile, null -> Unit
         }
         if (o.position != before) viewModelScope.launch { positions.save(o.position) }

@@ -147,11 +147,15 @@ object PositionRules {
         return Outcome(q, PlayCommand.PlayFrom(place), Follow.ON, Notice.Moved(p.audio, p.text), undoOf(p, playing, now))
     }
 
-    /** P12: Undo, while its chip shows. */
+    /**
+     * P12: Undo, while its chip shows. Playback returns to its state then: playing at the old
+     * place, or paused there; with no old audio place (the first tap in a book), paused.
+     */
     fun undo(p: Position, undo: Undo, now: Long): Outcome {
         if (undo.expired(now)) return Outcome(p)
         val q = p.copy(audio = undo.audio, text = undo.text, lastSet = undo.lastSet, changedAt = undo.changedAt)
         val play = undo.audio?.let { if (undo.wasPlaying) PlayCommand.PlayFrom(it) else PlayCommand.Load(it) }
+            ?: PlayCommand.Pause.takeIf { !undo.wasPlaying }
         return Outcome(q, play)
     }
 

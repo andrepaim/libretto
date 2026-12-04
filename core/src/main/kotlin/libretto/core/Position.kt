@@ -130,6 +130,9 @@ sealed class PlayCommand {
 
     /** Move from the stream to the checked download at the same millisecond, without a gap (P22). */
     data class ToDownloadedFile(val place: AudioPlace) : PlayCommand()
+
+    /** Be paused, with no place to be at (P12: Undo back to a Position with no audio place). */
+    object Pause : PlayCommand() { override fun toString() = "Pause" }
 }
 
 enum class Follow { ON, OFF }
