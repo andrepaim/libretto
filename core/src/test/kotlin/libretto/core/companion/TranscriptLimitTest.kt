@@ -10,6 +10,7 @@ import libretto.core.Which
 import libretto.core.transcript.TranscriptPlace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /** P36 for a recording with no text: the transcript up to the audio place. */
@@ -43,5 +44,24 @@ class TranscriptLimitTest {
         // An audio place of another recording is no place in this one.
         val elsewhere = at(1, 5000).copy(audio = AudioPlace("other", 1, "", 5000))
         assertEquals(Availability.Off(OffReason.NO_TRANSCRIPT_YET), of(elsewhere, LanternFerry.transcript()))
+    }
+
+    /**
+     * P24: a place saved in a part's old audio is not trusted at the millisecond once the part has
+     * other audio. The transcript of the new audio may not be cut at the old millisecond: the
+     * listener has heard none of the new file yet.
+     */
+    @Ignore("issue pending: a saved time from replaced audio can open unheard transcript text")
+    @Test fun aPlaceInAPartsOldAudioDoesNotOpenTheTranscriptOfItsNewAudio() {
+        val newAudio = LanternFerry.audio(2, variant = 1)
+        val now = Book(LanternFerry.RECORDING, (0..3).map { AudioFileState(if (it == 2) newAudio.sha1 else LanternFerry.audio(it).sha1, downloaded = true) })
+        val parts = (0..3).map { if (it == 2) LanternFerry.part(2, audio = newAudio) else LanternFerry.part(it) }
+        val t = libretto.core.transcript.RecordingTranscript.of(LanternFerry.RECORDING, 4, parts) { i -> if (i == 2) newAudio else LanternFerry.audio(i) }
+        // Twenty-five phrases into part 2's old audio (its checksum is the old one).
+        val place = at(2, LanternFerry.end(25))
+        assertEquals(LanternFerry.audio(2).sha1, place.audio!!.sha1)
+        val on = CompanionLimits.of(place, now, t, LanternFerry.titles::getOrNull) as? Availability.On ?: return
+        val sent = (0 until 40).filter { on.book.contains(PhraseIds.of(2, it)) }
+        assertEquals("phrases of the new audio sent at the old audio's millisecond", emptyList<Int>(), sent)
     }
 }

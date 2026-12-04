@@ -5,6 +5,7 @@ import libretto.core.transcript.RecordingTranscript
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -96,6 +97,37 @@ class TranscriptStoresTest {
         assertTrue(talk.turns(e).none { it.transcript != null })
         val book = SaltRoad.cut(SaltRoad.sentenceIds.last())
         assertTrue(talk.all().filter { it.transcript != null }.none { book.mayUse(it) })
+    }
+
+    /**
+     * A part recognised again from the same audio (another model) can put a phrase later than the
+     * first transcript did. A turn made from the first transcript must not bring it back before
+     * the place where the new transcript has it.
+     */
+    @Ignore("issue pending: an old turn can carry a phrase a remade transcript puts after the place")
+    @Test fun aTurnMadeFromAnEarlierTranscriptOfTheSameAudioDoesNotCarryAPhraseNowAfterThePlace() {
+        val talk = InMemoryConversationStore()
+        val first = LanternFerry.transcript()
+        val (part, i) = LanternFerry.facts.getValue("zandrethil")
+        runSync { CompanionDriver(Recorder(words), InMemoryRecapStore(), talk, Budget(8000)).ask(LanternFerry.cut(first, part, LanternFerry.end(i)), "What did the flood do?") }
+        assertTrue("the first answer names the fact", talk.all().single().answer.contains("zandrethil"))
+        // The same audio heard again by another model: the phrase that names the fact is now the next one.
+        val again = LanternFerry.part(part, model = LanternFerry.tiny).let { p ->
+            p.copy(phrases = p.phrases.mapIndexed { k, ph ->
+                when (k) {
+                    i -> ph.copy(text = "The rope creaked against the post. Line 3.$i.")
+                    i + 1 -> ph.copy(text = "The flood carried away the house of old Zandrethil.")
+                    else -> ph
+                }
+            })
+        }
+        val remade = LanternFerry.transcript((0..3).map { if (it == part) again else LanternFerry.part(it) })
+        val book = LanternFerry.cut(remade, part, LanternFerry.end(i))
+        assertFalse("the fact is after the place in the remade transcript", (0..i).any { book.passage(PhraseIds.of(part, it))?.text?.lowercase()?.contains("zandrethil") == true })
+        val rec = Recorder(words)
+        val question = "And now?"
+        runSync { CompanionDriver(rec, InMemoryRecapStore(), talk, Budget(8000)).ask(book, question) }
+        for (c in rec.calls) assertFalse("a fact after the place was sent:\n${c.input}", c.input.replace(question, "").lowercase().contains("zandrethil"))
     }
 
     // --- the files ------------------------------------------------------------------------------

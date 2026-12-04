@@ -3,7 +3,11 @@ package libretto.core.companion
 import libretto.core.EditionVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** The stored recaps and conversation: in memory, and the JSON the app keeps in files. */
 class StoresTest {
@@ -51,5 +55,40 @@ class StoresTest {
         assertTrue(refused.message, refused.message.contains("from"))
         assertEquals(StoreReason.DAMAGED, (ConversationJson.decode("""{"libretto_conversation":1,"turns":[{"limit":1}]}""") as ConversationJson.Decoded.Refused).reason)
         assertEquals(RecapsJson.Decoded.Ok(emptyList()), RecapsJson.decode(RecapsJson.encode(emptyList())))
+    }
+
+    /**
+     * Two changes on two threads: the first one's snapshot is held back before it is handed on.
+     * What the store hands on last (what the app saves and shows) must be the latest state.
+     */
+    @Ignore("issue pending: concurrent store changes can save an older snapshot last")
+    @Test fun theLastSnapshotHandedOnIsTheLatestEvenWhenChangesOverlap() {
+        val firstTaken = CountDownLatch(1)
+        val secondDone = CountDownLatch(1)
+        val handed = java.util.Collections.synchronizedList(ArrayList<List<String>>())
+        val store = InMemoryConversationStore(onChange = { all ->
+            if (Thread.currentThread().name == "first") {
+                firstTaken.countDown()
+                check(secondDone.await(10, TimeUnit.SECONDS))
+            }
+            handed += all.map { it.question }
+        })
+        val first = thread(name = "first") { store.add(Turn(e, 1, "A", "a", 1)) }
+        check(firstTaken.await(10, TimeUnit.SECONDS))
+        thread(name = "second") { store.add(Turn(e, 2, "B", "b", 2)) }.join()
+        secondDone.countDown()
+        first.join()
+        assertEquals(listOf("A", "B"), store.all().map { it.question })
+        assertEquals("the last state handed on to be saved", listOf("A", "B"), handed.last())
+    }
+
+    /** An answer that came back empty (a refusal, or nothing written) is not kept as the recap of a piece. */
+    @Ignore("issue pending: a refusal or an empty answer is stored as a recap")
+    @Test fun anEmptyAnswerIsNotStoredAsARecap() {
+        val recaps = InMemoryRecapStore()
+        val empty = Completer { instructions, _, _ -> if ("Write a recap of the part" in instructions) "" else "The story so far." }
+        val book = SaltRoad.cut(SaltRoad.chapterSentences("CHAPTER III. The Bridge").last())
+        runCatching { runSync { CompanionDriver(empty, recaps, InMemoryConversationStore(), Budget(1200)).storySoFar(book) } }
+        assertEquals("recaps stored with no text", emptyList<Recap>(), recaps.all().filter { it.text.isBlank() })
     }
 }
