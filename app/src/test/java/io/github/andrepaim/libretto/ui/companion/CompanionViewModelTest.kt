@@ -475,7 +475,7 @@ class CompanionViewModelTest {
      * the question sent last. Under an earlier failed question it asks the later one again, and
      * when that one is already kept the page's [Answer.Done] cast fails as its new answer starts.
      */
-    @Ignore("issue pending: Try again under an earlier companion question retries the last one and can crash")
+    @Ignore("issue pending: Try again under an earlier companion question retries the last and can crash")
     @Test fun tryAgainUnderAnEarlierFailedQuestionAsksThatQuestion() = runTest {
         val r = rig()
         r.fake.script.ask = { q -> "An answer to $q" }
