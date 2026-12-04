@@ -14,7 +14,7 @@ The version is `librettoVersionName` and `librettoVersionCode` in `gradle.proper
 
 ## What the pipeline does
 
-`.github/workflows/release.yml` runs on a pushed tag `v*`. GitHub reads the workflow from the tagged commit, so a tag on a commit older than this file starts nothing at all; that is why the four historical tags are safe whenever they are pushed.
+`.github/workflows/release.yml` runs on a pushed tag `v*`. GitHub reads the workflow from the tagged commit, so a tag on a commit older than this file starts nothing at all; that is why the four historical tags are safe whenever they are pushed. It also means every check below is only as good as the tagged commit's copy of the file: see "Who can reach the signing key".
 
 1. **Verify tagged source.** The tagged commit is on `main`; the tag equals the version in `gradle.properties`; the version code is not below the floor; `docs/releases/current.md` names the version (`python -m libretto_tools.release_metadata --tag`).
 2. **Validation.** The whole of `.github/workflows/ci.yml`, called with `build_release: true`: the Python tools' tests, the importer, core, build-logic and app unit tests, `lintDebug`, the debug build without data, and the **unsigned release build**. That job downloads the build-data bundle (below), checks its size and SHA-256 against `release/build-data.json`, unpacks it outside the checkout and points `LIBRETTO_PACK` and `LIBRETTO_CATALOG` at it, runs `:app:lintRelease :app:assembleRelease`, checks the APK's package, version, that it is not debuggable and that it carries exactly the bundle's pack, `recording.json` and prepared catalog and a catalog store that matches its manifest, and keeps the APK as an artifact for one day. A missing bundle, a bundle that does not verify, or an APK without its data fails the run: it never ships an empty app.
@@ -109,7 +109,16 @@ gh release create build-data-2026-11-30 --repo "$repo" --target main --prereleas
 
 `keytool` prints the fingerprint with colons and in capitals; it is the same value. After step 3, `gh release view build-data-2026-11-30 --repo "$repo" --json assets --jq '.assets[] | [.name, .size]'` must show the asset name and the size in `release/build-data.json`.
 
-Environments and environment secrets on a **private** repository need a paid GitHub plan (Pro, Team or Enterprise). If step 1 is refused for that reason, set the four secrets as repository secrets instead (the same commands without `--env alpha-release`): the workflow reads them unchanged, but then any workflow on any branch of the repository could read them, not only tag runs; forks never can.
+Observed on 4 December 2026 in this private repository: the environment `alpha-release` with its tag policy `v*` and its four secrets was created by the commands above and used by the release of alpha 5, while rulesets and branch protection were refused (HTTP 403, "Upgrade to GitHub Pro or make this repository public"). Whether GitHub enforces the environment's tag policy on this plan has not been tested. Keep the secrets in the environment only: never as repository secrets, which every workflow on every branch could read.
+
+### Who can reach the signing key
+
+**Write access to this repository is access to the signing key.** GitHub runs the `release.yml` of the tagged commit, and the check that the commit is on `main` is a step of that same file; the environment checks only that the tag's name matches `v*`. So whoever can push a tag can push a commit whose `release.yml` leaves the check out and hands the secrets to anything, tag it `v<something>`, and receive the key that signs Libretto and DistillPod. A mistaken tag on an unmerged commit is safe: that commit's own workflow still checks and stops before the publish job.
+
+Today only the owner can push (the one collaborator, no deploy keys), and the owner already holds the key. Therefore:
+
+- Give no one else write access (a collaborator, a deploy key with write, an app or token with `contents: write`) while this key signs DistillPod's releases.
+- When the plan or a public repository allows them, add a tag ruleset that lets only the owner create, move or delete `v*` tags, and a required reviewer (the owner) on the `alpha-release` environment, so a tag run waits for approval before it gets the secrets. Both are changes on GitHub for the owner.
 
 ## Cutting a release
 
