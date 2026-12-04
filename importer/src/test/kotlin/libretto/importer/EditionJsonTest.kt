@@ -3,6 +3,7 @@ package libretto.importer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 class EditionJsonTest {
@@ -89,5 +90,21 @@ class EditionJsonTest {
         val e = Fixtures.edition("collection.txt").copy(checks = listOf(Check("no_chapters", null, 3, "a \"sign\"")))
         val json = String(EditionJson.write(e), Charsets.UTF_8)
         assertTrue(json, json.endsWith("  \"checks\": [\n    {\"sign\": \"no_chapters\", \"chapter\": null, \"block\": 3, \"detail\": \"a \\\"sign\\\"\"}\n  ]\n}\n"))
+    }
+
+    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+
+    @Ignore("issue pending: A character outside the BMP in a markup check stops the import")
+    @Test
+    fun aCheckQuotingTextCutInsideASurrogatePairIsWritten() {
+        // A paragraph with markup left in it whose 60th UTF-16 unit is the first half of 𝄞: the
+        // check `markup_left` quotes the paragraph's first 60 units.
+        val paragraph = "a".repeat(59) + "𝄞 had passed [Footnote: The honorific Chan is changed to San.] into girlhood."
+        val source = ("Title: A Test\n\n*** START OF THE PROJECT GUTENBERG EBOOK 1 ***\n\n\n\nCHAPTER I\n\n" + paragraph +
+            "\n\n*** END OF THE PROJECT GUTENBERG EBOOK 1 ***\n").toByteArray(Charsets.UTF_8)
+        val e = Importer.import(source, "u")
+        assertTrue(e.checks.toString(), e.checks.any { it.sign == "markup_left" })
+        val json = String(EditionJson.write(e), Charsets.UTF_8)
+        assertTrue(json.contains("markup_left"))
     }
 }

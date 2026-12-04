@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -208,5 +209,65 @@ class CompactCatalogTest {
         assertTrue(runCatching { CompactCatalog.open(file) }.exceptionOrNull() is CompactCatalog.DamagedException)
         file.writeBytes(ByteArray(0))
         assertTrue(runCatching { CompactCatalog.open(file) }.exceptionOrNull() is CompactCatalog.DamagedException)
+    }
+
+    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+
+    /** The store of the shared fixture, and the offsets its footer gives. */
+    private fun storeOfTheFixture(): Pair<File, java.nio.ByteBuffer> {
+        val file = File(tmp.root, "damaged.lbcat")
+        check(CompactCatalog.build(CatalogFixtures.oneFile.inputStream(), file) is CatalogReadResult.Read)
+        return file to java.nio.ByteBuffer.wrap(file.readBytes())
+    }
+
+    /** Section [i] of the footer (8 sections of 8 bytes, then the 8-byte end mark). */
+    private fun java.nio.ByteBuffer.section(i: Int): Int = getLong(capacity() - (8 * 8 + 8) + i * 8).toInt()
+
+    @Ignore("issue pending: A damaged catalog store can crash the app instead of being refused")
+    @Test fun aStoreWithADamagedRecordingCountIsRefusedAsDamaged() {
+        val (file, buf) = storeOfTheFixture()
+        // The count of recordings, at the start of section 0, damaged on the disk.
+        buf.putInt(buf.section(0), Int.MAX_VALUE)
+        file.writeBytes(buf.array())
+        val thrown = try { CompactCatalog.open(file).close(); null } catch (t: Throwable) { t }
+        assertTrue("open threw $thrown", thrown is CompactCatalog.DamagedException)
+    }
+
+    @Ignore("issue pending: A damaged catalog store can crash the app instead of being refused")
+    @Test fun aStoreWithADamagedPostingIsRefusedOrSearchedWithoutCrashing() {
+        val (file, buf) = storeOfTheFixture()
+        // The first term of the word list, and its list of recordings damaged: one recording,
+        // number 126, in a catalog of 8.
+        val terms = buf.section(4)
+        val termCount = buf.getInt(terms)
+        val termBytesAt = terms + 4 + 2 * 4 * (termCount + 1)
+        val firstLength = buf.getInt(terms + 8) - buf.getInt(terms + 4)
+        val first = String(buf.array(), termBytesAt + buf.getInt(terms + 4), firstLength, Charsets.UTF_8)
+        val postings = buf.section(5)
+        buf.put(postings, 1.toByte())
+        buf.put(postings + 1, 127.toByte())
+        file.writeBytes(buf.array())
+        val c = try { CompactCatalog.open(file) } catch (e: CompactCatalog.DamagedException) { return } // refused: fine
+        opened += c
+        try {
+            c.search(first)
+        } catch (e: CompactCatalog.DamagedException) {
+            // refused when read: fine
+        }
+    }
+
+    @Ignore("issue pending: Search orders works matched in the title by the wrong recording's rank")
+    @Test fun aWorkMatchedInItsTitleIsOrderedByItsBestRankedMatchingRecording() {
+        // Work 9 (Sea Songs): recording 6 (rank 1) matches "zebra" only in its description,
+        // recording 9 (rank 7) in its title. Work 2: recording 2 (rank 2) matches in its title.
+        // Both works are matched in a title; work 9's best matching recording has rank 1.
+        val tree = CatalogFixtures.tree(CatalogFixtures.oneFile)
+        val ids = tree.recordings().map { (it.fields["id"] as JsonValue.Num).long.toInt() }
+        var changed = tree
+        changed = changed.withRecording(ids.indexOf(6)) { it.with("work", int(9)).with("description", str("A zebra in the poems.")) }
+        changed = changed.withRecording(ids.indexOf(9)) { it.with("title", str("Zebra Songs")) }
+        changed = changed.withRecording(ids.indexOf(2)) { it.with("title", str("The Zebra Tale")) }
+        val c = open(changed.toJson().toByteArray())
+        assertEquals(listOf(6, 2), c.leads("zebra"))
     }
 }

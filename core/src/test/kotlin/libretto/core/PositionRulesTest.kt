@@ -9,8 +9,10 @@ import libretto.core.World.book4
 import libretto.core.World.t
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -550,5 +552,77 @@ class PositionRulesTest {
         val viewOnly = pos(r3a, null).copy(views = mapOf(ViewKey.Edition(World.E) to ViewPlace(6, 1)))
         assertEquals(CompanionLimit.Off, R.companionLimit(viewOnly, book3(), hasTranscript = false))
         assertEquals(CompanionLimit.TranscriptUpTo(r3a, null), R.companionLimit(viewOnly, book3(), hasTranscript = true))
+    }
+
+    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+
+    @Ignore("issue pending: P36 lets a transcript lead for a recording with a prepared edition")
+    @Test
+    fun P36_aRecordingWithAPreparedEditionIsNeverFollowedFromATranscript() {
+        // Only an audio place, in a file of R1 that is not linked yet (streamed, P5).
+        val p = Position("100", at(1, 8_000), null, LastSet(Which.AUDIO, SetBy.LISTENING, 0), 0)
+        assertEquals(CompanionLimit.Off, R.companionLimit(p, book1(downloaded = setOf(0)), hasTranscript = true))
+    }
+
+    @Ignore("issue pending: Play and switching seek to a prepared time in audio of other bytes")
+    @Test
+    fun P21_P31_aPreparedTimeIsNotUsedInAFileTheRecordingListsWithOtherBytes() {
+        val other = "f".repeat(40)
+        // Play with only a text place: R1's file 1 is streamed, and the checksum the recording
+        // lists for it is not the timing map's (the part was replaced after it was prepared).
+        val onlyText = Position("100", null, t(6), LastSet(Which.TEXT, SetBy.READING, 0), 0)
+        val played = R.play(onlyText, book1(downloaded = setOf(0), sha = mapOf(1 to other)), now, paused)
+        assertEquals(PlayCommand.PlayFrom(AudioPlace("100", 1, other, 0)), played.play)
+        // Switching to R2, whose file 1 is listed with other bytes than its timing map's.
+        val r2 = Book("200", listOf(AudioFileState("c".repeat(40), true), AudioFileState(other, false)), World.r2, World.textE)
+        val switched = R.switchRecording(pos(at(0, 16_000), t(6)), r2, now)
+        assertEquals(AudioPlace("200", 1, other, 0), switched.position.audio)
+    }
+
+    @Ignore("issue pending: Undo after the first tap on a sentence does not stop playback")
+    @Test
+    fun P12_undoingTheFirstTapStopsThePlaybackItStarted() {
+        // A book never played: the first tap on a timed sentence starts playback (P10).
+        val tapped = R.tapSentence(Position(), book1(), 6, now, playing = false)
+        assertEquals(PlayCommand.PlayFrom(at(1, 5_000)), tapped.play)
+        val undone = R.undo(tapped.position, tapped.undo!!, now + 1_000)
+        assertNull(undone.position.audio)
+        assertNull(undone.position.text)
+        // P12: playback returns to its state then, which was paused; the player must be told.
+        assertNotNull("Undo leaves the player playing", undone.play)
+    }
+
+    @Ignore("issue pending: P28 rewinds an audio place that already agrees with the text place")
+    @Test
+    fun P28_placesThatAlreadyAgreeAreLeftAlone() {
+        // Paused at 8 s in file 1, inside sentence 6 (5 s to 12 s), while file 1 was streamed;
+        // sentence 6 marked as the place. The download is checked: t = text(a), so P28 does not apply.
+        val p = pos(at(1, 8_000), t(6), Which.TEXT, SetBy.READING)
+        val o = R.becameConvertible(p, book1(), now)
+        assertEquals(p, o.position)
+        assertNull(o.notice)
+    }
+
+    @Ignore("issue pending: A chapter whose title repeats cannot be reached or recovered")
+    @Test
+    fun P09_aChapterWhoseTitleRepeatsIsReachedFromContents() {
+        // A collection: two chapters titled "Chapter II" at the same level (sentences 5 and 9).
+        val twice = World.retitled(EditionVersion("5".repeat(64), "0.3.0"), listOf("Chapter I", "Chapter II", "Chapter II"))
+        val book = Book("100", book1().files, null, twice)
+        assertEquals(5, R.contents(Position(), book, ChapterRef("Chapter II", 1), playing = false).second)
+    }
+
+    @Ignore("issue pending: A chapter whose title repeats cannot be reached or recovered")
+    @Test
+    fun P27_step4UsesTheChaptersTitleAndNumber() {
+        val titles = listOf("Chapter I", "Chapter II", "Chapter II")
+        val before = World.retitled(EditionVersion("5".repeat(64), "0.3.0"), titles)
+        // E′: sentence 6 reworded, so its quote is found nowhere; no audio place to place it by.
+        val after = World.reworded(EditionVersion("6".repeat(64), "0.3.0"), titles)
+        val p = Position("100", null, before.place(6), LastSet(Which.TEXT, SetBy.READING, 0), 0)
+        val o = R.editionUpdated(p, Book("100", book1().files, null, after), now)
+        // Step 4: exactly one chapter of E′ has the title and number (the second) of t's chapter.
+        assertEquals(5, o.position.text?.sentence)
+        assertTrue("${o.notice}", o.notice is Notice.EditionUpdatedToChapter)
     }
 }

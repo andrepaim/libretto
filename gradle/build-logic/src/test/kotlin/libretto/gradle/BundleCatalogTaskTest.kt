@@ -5,6 +5,7 @@ import org.gradle.testkit.runner.TaskOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -160,5 +161,16 @@ class BundleCatalogTaskTest {
         val result = runner("-PlibrettoCatalog=${published.absolutePath}").buildAndFail()
         assertTrue(result.output, result.output.contains("ids: the ids are not in order"))
         assertTrue(out.list().orEmpty().none { it.startsWith("all.") })
+    }
+
+    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+
+    @Ignore("issue pending: A published catalog folder missing one of its catalogs builds silently")
+    @Test fun aPublishedFolderWithoutOneOfItsCatalogsFailsTheBuild() {
+        // The folder "brings both"; without its catalog of every recording, the build would carry
+        // only the small catalog of the prepared recordings, and Search would find almost nothing.
+        File(published, "one-file/catalog.json").delete()
+        val result = runner("-PlibrettoCatalog=${published.absolutePath}").buildAndFail()
+        assertTrue(result.output, result.output.contains("one-file/catalog.json"))
     }
 }

@@ -2,6 +2,7 @@ package libretto.importer
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /** Survey fault I7: the two imports that failed. */
@@ -74,6 +75,17 @@ class SourceTest {
     @Test
     fun aFileThatIsNotUtf8IsStillRefusedWhenItDeclaresUtf8OrNothing() {
         for (declared in listOf(null, "UTF-8")) {
+            val error = runCatching { Importer.import(latin1File(declared), "u") }.exceptionOrNull()
+            assertTrue("$declared: $error", error is ImportException)
+        }
+    }
+
+    @Ignore("issue pending: The importer reads ISO-8859-15 and similar sources as Windows-1252")
+    @Test
+    fun aFileDeclaringAnotherLatinCharacterSetIsRefused() {
+        // ISO-8859-15 (Latin-9) has the euro sign at 0xA4, where Windows-1252 has the currency
+        // sign: read as Windows-1252, the book's characters would change without a word.
+        for (declared in listOf("ISO-8859-15", "ISO-8859-14", "ISO Latin-10")) {
             val error = runCatching { Importer.import(latin1File(declared), "u") }.exceptionOrNull()
             assertTrue("$declared: $error", error is ImportException)
         }

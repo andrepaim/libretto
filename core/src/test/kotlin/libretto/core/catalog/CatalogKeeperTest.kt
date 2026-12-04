@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -274,5 +275,18 @@ class CatalogKeeperTest {
         assertEquals(CatalogIdentity(1, CatalogShape.ONE_FILE, "2026-11-30", "882856fae9ad1534d0df27005293d82df79662459457f27a45c206692f1df773", Selection.ALL), peek)
         assertNull(CatalogReader.peek("[1,2]".byteInputStream()))
         assertNull(CatalogReader.peek("{\"format\":1,".byteInputStream()))
+    }
+
+    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+
+    @Ignore("issue pending: A catalog date with a line break deletes the kept catalog")
+    @Test fun aCatalogDateWithALineBreakDoesNotLoseTheKeptCatalog() {
+        val k = keeper()
+        assertTrue(k.takeIn(source(full)) is TakeInResult.Taken)
+        // A newer catalog whose date ends in an escaped line break: valid JSON, a string the
+        // reader accepts as a date, and a file name the pointer `current` cannot hold on one line.
+        val r = k.takeIn(source(withDate(full, "2026-12-01\\n")))
+        val again = keeper().open()
+        assertNotNull("after $r the folder holds ${files(k)}: no catalog opens", again)
     }
 }

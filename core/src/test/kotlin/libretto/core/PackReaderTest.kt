@@ -5,6 +5,7 @@ import java.io.InputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 class PackReaderTest {
@@ -133,14 +134,17 @@ class PackReaderTest {
     }
 
     /** A made-up pack of [n] sentences in one file, produced as it is read, never held whole. */
-    private fun bigPack(n: Int): InputStream {
+    private fun bigPack(n: Int, skips: Int = 0): InputStream {
         val sentenceText = "Alice was beginning to get very tired of sitting by her sister on the bank."
         val len = sentenceText.length
         val parts = sequence {
             yield("{\"format\":1,\"version\":1,\"tool\":{\"name\":\"t\",\"version\":\"1\"},")
             yield("\"recording\":{\"librivox_id\":1,\"ia_identifier\":\"x\",\"files\":[{\"name\":\"a.mp3\",\"size\":1,")
             yield("\"sha1\":\"${"a".repeat(40)}\",\"duration_ms\":${n * 3000L + 10},\"etag\":null}]},")
-            yield("\"timing\":{\"method\":\"C\",\"config\":{},\"unread\":[],\"files\":[{\"name\":\"a.mp3\",\"state\":\"matched\",\"skips\":[],\"sentences\":[")
+            yield("\"timing\":{\"method\":\"C\",\"config\":{},\"unread\":[],\"files\":[{\"name\":\"a.mp3\",\"state\":\"matched\",\"skips\":[")
+            // Each skip covers the whole file, so overlaps every sentence: a malformed pack.
+            for (k in 0 until skips) yield((if (k > 0) "," else "") + "{\"start_ms\":0,\"end_ms\":${n * 3000L},\"kind\":\"notice\"}")
+            yield("],\"sentences\":[")
             for (i in 0 until n) yield((if (i > 0) "," else "") + "{\"id\":$i,\"start_ms\":${i * 3000L},\"end_ms\":${i * 3000L + 2500}}")
             yield("]}]},")
             yield("\"review\":{\"reviewed\":true,\"checklist\":\"1\",\"reviewed_at\":\"x\",\"minutes\":1,\"problems\":[],")
@@ -187,5 +191,17 @@ class PackReaderTest {
         assertEquals(n, p.text.included!!.sentences.size)
         assertEquals(n, p.timing.files[0].sentences.size)
         println("PackReaderTest: $n sentences read and validated in $ms ms")
+    }
+
+    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+
+    @Ignore("issue pending: Pack validation keeps one problem per skip and sentence pair, without a bound")
+    @Test
+    fun aPackWithManyOverlappingSkipsIsRefusedWithABoundedListOfProblems() {
+        // 500 sentences and 500 skips that each overlap every one of them.
+        val r = PackReader.read(bigPack(500, skips = 500))
+        assertTrue(r is PackResult.Refused)
+        val problems = (r as PackResult.Refused).problems
+        assertTrue("${problems.size} problems kept for one file", problems.size <= 1000)
     }
 }

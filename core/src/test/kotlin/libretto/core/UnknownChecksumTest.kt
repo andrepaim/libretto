@@ -3,6 +3,7 @@ package libretto.core
 import libretto.core.PositionRules as R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -50,5 +51,17 @@ class UnknownChecksumTest {
         val o = R.play(p, book(), now, Playback(playing = false))
         assertEquals(PlayCommand.PlayFrom(AudioPlace("500", 1, "1".repeat(40), 0)), o.play)
         assertEquals(Notice.FileChanged(fromText = false), o.notice)
+    }
+
+    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+
+    @Ignore("issue pending: Listening to a part the timing map does not know crashes the rules")
+    @Test
+    fun aPartAddedAfterThePackWasMadeIsPlacedWithAnEmptyChecksum() {
+        // R1's timing map knows two files; the recording now lists a third, streamed, of
+        // unknown checksum (a part added to the recording after the pack was made).
+        val grown = Book("100", World.book1().files + AudioFileState(null, false), World.r1, World.textE)
+        val o = R.listen(Position(), grown, 2, 12_000, now, Playback(playing = true))
+        assertEquals(AudioPlace("100", 2, "", 12_000), o.position.audio)
     }
 }
