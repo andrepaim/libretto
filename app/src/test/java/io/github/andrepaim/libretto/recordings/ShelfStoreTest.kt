@@ -69,6 +69,29 @@ class ShelfStoreTest {
         assertTrue(File(file.parentFile, "shelf.json.refused").isFile)
     }
 
+    @org.junit.Ignore("issue pending: a shelf that cannot be read once is replaced by an empty one")
+    @Test fun aShelfThatCannotBeReadOnceIsNotWrittenOver() {
+        // Review round 1, area A, finding 1. A read that fails (here: the file cannot be opened)
+        // must not let the next change replace the stored shelf with one that has lost its entries.
+        val file = File(tmp.root, "library/shelf.json")
+        file.parentFile!!.mkdirs()
+        file.writeText(ShelfCodec.encode(shelf))
+        val stored = file.readText()
+        assertTrue(file.setReadable(false))
+        try {
+            val first = store(file)
+            first.read()
+            // What the library does at every start: the build's recording is put on the shelf.
+            runBlocking { first.update { it.with(StoredRecording(prepared.copy(id = "90002"), addedAt = 99)) } }
+            scopes.forEach { it.cancel() }
+        } finally {
+            file.setReadable(true)
+        }
+        val after = store(file).read()
+        assertEquals("every entry survives", setOf("70001", "90001"), after.entries.map { it.id }.toSet() - "90002")
+        assertTrue("the shelf on disk was not replaced: ${file.readText()}", file.readText() == stored || after.entries.size == 3)
+    }
+
     @Test fun anotherVersionIsRefused() {
         val text = ShelfCodec.encode(shelf).replace("\"libretto_shelf\":1", "\"libretto_shelf\":2")
         assertTrue(ShelfCodec.decode(text) is ShelfCodec.Decoded.Refused)

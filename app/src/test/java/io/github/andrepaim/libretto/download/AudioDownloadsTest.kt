@@ -244,6 +244,32 @@ class AudioDownloadsTest {
         assertArrayEquals(Fixtures.first, f.readBytes())
     }
 
+    @org.junit.Ignore("issue pending: downloading a changed part again deletes the playable copy before the new one arrives")
+    @Test
+    fun `a changed part that plays stays on the phone when fetching its replacement fails`() {
+        // Review round 1, area A, finding 2. A part whose bytes differ from the target's plays as
+        // audio only (P23); a download that fails must not leave the phone without it.
+        val first = downloads()
+        first.settled()
+        first.start(book)
+        first.await { it == DownloadState.Downloaded }
+        val f = AudioStore(root).file(pack, 0)
+        val changed = Fixtures.bytes(77, Fixtures.first.size)
+        val time = f.lastModified()
+        f.writeBytes(changed)
+        f.setLastModified(time + 5_000)
+
+        val next = downloads()
+        assertEquals(FileState.CHANGED, next.settled().files[0].state)
+        assertEquals("it plays from the phone", f.path, next.pathOf(0))
+        archive.scripted += okhttp3.mockwebserver.MockResponse().setResponseCode(404) // the archive no longer has it
+        next.start(book)
+        runBlocking { withTimeout(10_000) { next.detail.first { !it.running && it.failure != null } } }
+        assertTrue("the part that played is still on the phone", f.isFile)
+        assertArrayEquals(changed, f.readBytes())
+        assertEquals(f.path, next.pathOf(0))
+    }
+
     @Test
     fun `deleting the book's audio leaves nothing and says NotDownloaded`() {
         val d = downloads()
@@ -426,6 +452,24 @@ class AudioDownloadsTest {
         assertEquals(NetworkDecision.WAIT_FOR_WIFI, NetworkRule.decide(mobile, MobileDataAnswer.DECLINED))
         assertEquals(NetworkDecision.WAIT_FOR_NETWORK, NetworkRule.decide(null, MobileDataAnswer.ALLOWED))
         assertEquals(NetworkDecision.WAIT_FOR_NETWORK, NetworkRule.decide(NetworkAccess(blocked = true, metered = false), MobileDataAnswer.ALLOWED))
+    }
+
+    @org.junit.Ignore("issue pending: a mobile-data answer that cannot be saved throws to the caller")
+    @Test
+    fun `an answer that cannot be saved does not throw, and what is in memory says what is stored`() {
+        // Review round 1, area A, finding 6. The player's "Use mobile data for this book" calls this
+        // on the main thread; a storage error must not escape it, and the answer kept in memory
+        // must not differ from the one on disk.
+        val blocker = File(tmp.root, "not-a-folder").apply { writeText("x") }
+        answersFile = File(blocker, "download-answers.properties") // its folder cannot be made: every write fails
+        val d = downloads()
+        d.settled()
+        try {
+            d.answerMobileData(allow = true)
+        } catch (e: Exception) {
+            throw AssertionError("the answer threw to its caller: $e", e)
+        }
+        assertEquals("not stored, so not used", MobileDataAnswer.UNASKED, MobileDataAnswers(answersFile)["90001"])
     }
 
     @Test

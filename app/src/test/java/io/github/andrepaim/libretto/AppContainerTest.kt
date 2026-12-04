@@ -284,6 +284,45 @@ class AppContainerTest {
         assertEquals(marked, store.position.value)
     }
 
+    @org.junit.Ignore("issue pending: opening another recording puts back the text place over a newer reading mark")
+    @Test fun aPlaceMarkedInTheReaderIsNotPutBackWhenAnotherRecordingIsOpened() = scope.run {
+        // Review round 1, area A, finding 3. Paused in a linked part, the person marks a place in
+        // the reader whose sentence is not in a linked part (P13: the audio place stays, the text
+        // place moves). Opening another recording must not put the paused place's sentence back.
+        val store = InMemoryPositionStore()
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), store)
+        app.player.play()
+        fake.advance(25_000)
+        app.player.pause()
+        advanceUntilIdle()
+        val paused = store.position.value!!
+        val edition = app.books.rulesBook.value!!.edition!!
+        val other = if (paused.text?.sentence == 7) 8 else 7
+        val marked = paused.copy(text = edition.place(other), lastSet = LastSet(Which.TEXT, SetBy.READING, 1), changedAt = 1)
+        launch { store.save(marked) }
+        advanceUntilIdle()
+        app.recordings.beforeSwitch("90001") // what the library calls just before it opens another recording
+        advanceUntilIdle()
+        assertEquals(marked, store.position.value)
+    }
+
+    @org.junit.Ignore("issue pending: a reading place in an older edition is not carried into the installed one")
+    @Test fun aReadingPlaceInAnEarlierEditionIsCarriedIntoTheInstalledOne() = scope.run {
+        // Review round 1, area A, finding 9. P27 step 2: the text place of an edition this build
+        // replaced is found by its quote in the installed one; the reader opens there.
+        val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())
+        val book = probe.books.rulesBook.value!!
+        val edition = book.edition!!
+        val now = edition.place(7)
+        val older = now.copy(edition = libretto.core.EditionVersion("0".repeat(64), "0.0.1"))
+        val store = InMemoryPositionStore(Position(recording = "90001", text = older, lastSet = LastSet(Which.TEXT, SetBy.READING, 1), changedAt = 1))
+        val app = app(process(), FakePlayer(), linked(), store)
+        val place = app.positions.position.value!!
+        assertEquals(7, libretto.core.PositionRules.readerOpens(place, app.books.rulesBook.value!!, playing = false, lit = null).sentence)
+        assertEquals(edition.version, place.text?.edition)
+    }
+
     @Test fun aMoveTheRulesDecidedIsStoredAsTheRuleSaidAndItsSeekStoresNothingOverIt() = scope.run {
         // P10 from the reader: a tap on a sentence. The reader stores the rule's Position (last set
         // is text, by reading); the seek it asks of the player stores nothing over it, in whatever

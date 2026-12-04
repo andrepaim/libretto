@@ -50,6 +50,18 @@ class CatalogDetailsTest {
         assertEquals(1, server.requestCount)
     }
 
+    @org.junit.Ignore("issue pending: the detail cache uses the catalog's date as a folder name unchecked")
+    @Test fun aCatalogDateThatIsAPathDoesNotPutADetailFileOutsideItsFolder() {
+        // Review round 1, area A, finding 15. The reader only checks that catalog_date is a string.
+        val text = File(fixtures, "split/index.json").readText().replace("\"catalog_date\":\"2026-11-30\"", "\"catalog_date\":\"../escaped\"")
+        val index = CatalogFiles.open(text.toByteArray(), tmp.newFolder("open"))
+        server.enqueue(MockResponse().setBody(File(fixtures, "split/recordings/1.json").readText()))
+        val dir = File(tmp.root, "details").apply { mkdirs() } // as after an earlier detail was kept
+        val r = CatalogDetails(OkHttpClient(), dir).files(index, 1, base)
+        val outside = tmp.root.walkTopDown().filter { it.isFile && it.name == "1.json" && !it.canonicalPath.startsWith(dir.canonicalPath + File.separator) }.toList()
+        assertTrue("written outside its folder: $outside (result $r)", outside.isEmpty())
+    }
+
     @Test fun aWrongOrFailedDetailIsNotKept() {
         val index = catalog("split/index.json")
         val d = details()

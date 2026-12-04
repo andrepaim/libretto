@@ -79,4 +79,13 @@ class StreamRuleTest {
         assertNull(StreamAddress.of("   "))
         assertNull(StreamAddress.of(null))
     }
+
+    @org.junit.Ignore("issue pending: a catalog address that is not a web address is played as a local file")
+    @Test fun anAddressThatIsNotAWebAddressIsNeverStreamed() {
+        // Review round 1, area A, finding 14. PartSources gives every scheme but http and https to
+        // the player's local-file source; only web addresses may come from the catalog.
+        for (u in listOf("file:///data/data/io.github.andrepaim.libretto/files/x.mp3", "content://some.provider/x", "asset:///x.mp3", "/sdcard/x.mp3")) {
+            assertNull(u, StreamAddress.of(u))
+        }
+    }
 }
