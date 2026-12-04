@@ -24,7 +24,12 @@ object PositionRules {
 
     // --- conversions inside linked files ---------------------------------------------------
 
-    private fun Book.place(file: Int, ms: Long) = AudioPlace(recording, file, sha1Of(file) ?: map?.sha1Of(file) ?: "", ms)
+    /**
+     * An audio place in [file], with the checksum of the file available now; empty when it is not
+     * known ([AudioPlace]). Never the timing map's: that one is of the prepared bytes, which a
+     * stream of unknown checksum has not been shown to be, and the map may not know the file.
+     */
+    private fun Book.place(file: Int, ms: Long) = AudioPlace(recording, file, sha1Of(file) ?: "", ms)
 
     /** The audio place is in a linked file of this book, of the bytes it was saved from. */
     private fun Book.linkedAudio(a: AudioPlace?): Boolean = a != null && a.recording == recording && linked(a.file) && a.sha1 == sha1Of(a.file)
