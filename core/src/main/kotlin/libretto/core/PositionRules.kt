@@ -361,6 +361,9 @@ object PositionRules {
             }
             Which.TEXT -> {
                 if (!book.mapsText(t)) return Outcome(p)
+                // P28 is for t ≠ text(a): an audio place inside t itself already agrees with it.
+                // P26 (announce = false) moves the audio place to audio(t) under the new map anyway.
+                if (announce && book.linkedAudio(a) && book.map.textAt(a!!.file, a.ms) == t!!.sentence) return Outcome(p)
                 val newA = book.audioOf(t!!) ?: return Outcome(p)
                 if (newA == a) return Outcome(p)
                 Outcome(p.changed(newA, t, p.lastSet, now), notice = if (announce && a != null) Notice.AlsoHad(readUpTo = null, listenedUpTo = a) else null)

@@ -594,7 +594,6 @@ class PositionRulesTest {
         assertEquals(PlayCommand.Pause, R.undo(marked.position, marked.undo!!, now + 1).play)
     }
 
-    @Ignore("issue pending: P28 rewinds an audio place that already agrees with the text place")
     @Test
     fun P28_placesThatAlreadyAgreeAreLeftAlone() {
         // Paused at 8 s in file 1, inside sentence 6 (5 s to 12 s), while file 1 was streamed;
