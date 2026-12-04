@@ -31,7 +31,7 @@ The scripts are modules of `tools/libretto_tools/` (standard library only), test
 
 ## The signing key
 
-<!-- ORCHESTRATOR: the owner decided on 3 December 2026 to keep the debug key ("Keep the debug key"). This section is written for that answer. If the owner ever moves to a dedicated key, replace this section with "Moving to a dedicated key" below and change certificateSha256 in release/release.json in the same commit. -->
+<!-- ORCHESTRATOR: the owner decided on 3 December 2026 to keep the debug key ("Keep the debug key"). This section is written for that answer. If the owner ever moves to a dedicated key, follow "Changing the key" below (a rotation, not an uninstall) and change certificateSha256 in release/release.json in the same commit; never delete the debug keystore, which DistillPod's releases need. -->
 
 **Published alphas are signed with the development key that signed alphas 1 to 4.** That is the Android debug keystore of the owner's machine, which Android Studio and Gradle create by themselves (alias `androiddebugkey`). Its certificate SHA-256 is:
 
@@ -39,19 +39,19 @@ The scripts are modules of `tools/libretto_tools/` (standard library only), test
 5f384697c782acfaba9db54bca0149b1a7f59bfb9b21fcef70360b3c392fc5c7
 ```
 
-The owner chose it for continuity: Android installs an update only when it is signed with the same key as the app on the phone, so a release signed with this key installs over alpha 4 and keeps the book, the place, the downloaded audio, the transcripts and the ChatGPT connection. A new key would have cost one uninstall and everything stored with it.
+The owner chose it for continuity: Android installs an update only when it is signed with the same key as the app on the phone, or with a newer key the old one has vouched for (below), so a release signed with this key installs over alpha 4 and keeps the book, the place, the downloaded audio, the transcripts and the ChatGPT connection.
 
-It is a development key, a weaker identity than a dedicated one: it was made without a chosen password (Android's default, `android`), it lives as an ordinary file on a development machine, and the same file signs every debug build made there, DistillPod's too, which has the same certificate. Anyone holding a copy can sign an APK that installs over Libretto on the owner's phone. That is acceptable for private alphas installed by their owner and for nothing more.
+It is a development key, a weaker identity than a dedicated one: it was made without a chosen password (Android's default, `android`), it lives as an ordinary file on a development machine, and the same file signs every debug build made there, DistillPod's too, which has the same certificate. **DistillPod's published releases are signed with this same key**, so it is DistillPod's release key as much as Libretto's. Anyone holding a copy can sign an APK that installs over Libretto, and over DistillPod, on any phone that has them. That is acceptable for private alphas installed by their owner and for nothing more.
 
 The fingerprint above is pinned in `release/release.json` (`certificateSha256`). The publish job compares the signed APK's certificate with it and fails if they differ, so a wrong secret can never publish an APK that would not install over the last one.
 
-**Moving to a dedicated key later costs every installed copy one uninstall** (and with it the app's stored data), because Android refuses an update signed by another key. Today that is one phone. It must be done before the app is offered to anyone else, while the cost is one person's, and in any case before Google Play (proposal, section 9, plans a separate upload key there).
+The four secrets of the `alpha-release` environment hold the keystore: `ALPHA_KEYSTORE_BASE64` (the file, base64), `ALPHA_KEYSTORE_PASSWORD`, `ALPHA_KEY_ALIAS` and `ALPHA_KEY_PASSWORD`. Keep a private backup of the keystore outside the repository. **Never delete this keystore or its backups**, whatever Libretto is later signed with: DistillPod needs it for every update, and Libretto needs it to vouch for any newer key.
 
-The four secrets of the `alpha-release` environment hold the keystore: `ALPHA_KEYSTORE_BASE64` (the file, base64), `ALPHA_KEYSTORE_PASSWORD`, `ALPHA_KEY_ALIAS` and `ALPHA_KEY_PASSWORD`. Keep a private backup of the keystore outside the repository; losing it means the uninstall above.
+### Changing the key
 
-### Moving to a dedicated key
+Libretto must move to a key of its own before it is offered to anyone else, and in any case before Google Play (proposal, section 9, plans a separate upload key there). Three different cases; only the last one costs an uninstall.
 
-Run in a private folder outside the repository; `keytool` asks for a password, and a PKCS12 keystore uses the same one for the store and the key.
+**A planned move, the old key at hand: rotate.** Since Android 9 (API 28), APK Signature Scheme v3 carries a *lineage*: a record, signed by the old key, that the new key succeeds it. An update signed with the new key and carrying that lineage installs over the old one and keeps all of the app's data. Libretto's `minSdk` is 29, so this holds on every phone it supports; no uninstall. In a private folder outside the repository (`keytool` asks for a password; a PKCS12 keystore uses the same one for the store and the key):
 
 ```sh
 keytool -genkeypair -keystore libretto-alpha.p12 -storetype PKCS12 \
@@ -59,9 +59,24 @@ keytool -genkeypair -keystore libretto-alpha.p12 -storetype PKCS12 \
   -validity 10000 -dname "CN=Libretto alpha"
 keytool -list -v -keystore libretto-alpha.p12 -alias libretto-alpha \
   | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d : | tr A-F a-f      # the new fingerprint
+apksigner rotate --out libretto.lineage \
+  --old-signer --ks ~/.android/debug.keystore --ks-key-alias androiddebugkey \
+  --new-signer --ks libretto-alpha.p12 --ks-key-alias libretto-alpha
+apksigner sign --ks ~/.android/debug.keystore --ks-key-alias androiddebugkey \
+  --next-signer --ks libretto-alpha.p12 --ks-key-alias libretto-alpha \
+  --lineage libretto.lineage --rotation-min-sdk-version 28 --out signed.apk aligned.apk
+apksigner verify --verbose --print-certs signed.apk   # v3 signer: the new key, with the lineage
 ```
 
-Then set the four secrets as in "Before the first release" below, put the new fingerprint in `release/release.json` in the release commit, and say in that release's notes that the app must be uninstalled first (Settings, Apps, Libretto, Uninstall; this deletes the downloaded audio, places, transcripts and the ChatGPT connection). The same steps rotate a key that is lost or exposed. Delete the old keystore and its backups afterwards.
+`--rotation-min-sdk-version 28` makes the new key apply on every supported level; without it recent `apksigner` applies it only from Android 13. Before the first release with the new key:
+
+1. Change the publish job and `release_metadata` together: the job signs as above (the old key and the lineage also become secrets), and the certificate check accepts exactly this lineage, the new key last, instead of one certificate. Put the new fingerprint in `release/release.json` in the same commit.
+2. Prove it on both emulators, with throwaway keys made the same way: install a build signed with the "old" throwaway key on `Libretto_api29` and `Libretto_api35`, save a place and download a part, install the rotated build with `adb -s emulator-<port> install -r`, and check the place and the part are still there. Only then sign a release.
+3. Keep the old keystore and its backups (above). DistillPod goes on with it unchanged.
+
+**The key is exposed** (someone else may hold a copy). The old key still exists, so rotate as above; there is no uninstall. Check with `apksigner lineage --in libretto.lineage --print-certs` that the old signer is not allowed to roll back, so a phone that has taken the rotated update refuses a later update signed with the old key alone. An exposed debug key is exposed for DistillPod too: it needs the same rotation in its own repository. Keep the old keystore: it is still the only key that can sign the lineage.
+
+**The key is lost** (no copy anywhere). Nothing can vouch for a new key, so this is the one case that costs an uninstall. Make the new key as above, set the four secrets as in "Before the first release" below, put its fingerprint in `release/release.json` in the release commit, and say in that release's notes that the app must be uninstalled first (Settings, Apps, Libretto, Uninstall; this deletes the downloaded audio, places, transcripts and the ChatGPT connection). DistillPod has lost its key too and needs the same.
 
 ## Before the first release (once)
 
