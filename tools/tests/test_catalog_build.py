@@ -202,6 +202,12 @@ def test_death_years_are_read_as_the_latest_year_the_text_allows(text, year):
     assert cb.death_year(text) == year
 
 
+@pytest.mark.xfail(reason="issue pending: An open-ended death date is read as an exact year", strict=True)
+@pytest.mark.parametrize("text,year", [("after 1940", None), ("1940s", 1949)])
+def test_a_death_date_with_no_latest_year_or_a_decade_is_not_read_as_its_first_year(text, year):
+    assert cb.death_year(text) == year
+
+
 @pytest.mark.parametrize("html,text", [
     ("Plain.", "Plain."),
     ("<p>One</p><p>Two  words</p>", "One\nTwo words"),
@@ -423,6 +429,35 @@ def test_write_puts_both_shapes_the_prepared_catalog_and_the_report_under_publis
     before = (folder / "one-file" / "catalog.json").read_bytes()
     cb.write(build(data), data / "published" / DATE)
     assert (folder / "one-file" / "catalog.json").read_bytes() == before
+
+
+@pytest.mark.xfail(reason="issue pending: An interrupted catalog rebuild leaves files of two builds mixed", strict=True)
+def test_a_rebuild_stopped_half_way_leaves_the_published_files_of_one_build(data, monkeypatch):
+    folder = cb.write(build(data), data / "published" / DATE)  # recording 1 has read-along
+    again = cb.build(catalog.load(data / "catalog" / DATE), cb.Packs(), corrections=NO_CORRECTIONS)  # none has
+    real = cb._write
+
+    def stopped_at_the_prepared_catalog(path, body):
+        if path.parts[-2:] == ("prepared", "catalog.json"):
+            raise KeyboardInterrupt
+        real(path, body)
+
+    monkeypatch.setattr(cb, "_write", stopped_at_the_prepared_catalog)
+    with pytest.raises(KeyboardInterrupt):
+        cb.write(again, folder)
+    one = json.loads((folder / "one-file" / "catalog.json").read_bytes())
+    assert (folder / "prepared" / "catalog.json").read_bytes() == cb.dumps(cb.prepared(one))
+
+
+@pytest.mark.xfail(reason="issue pending: The catalog keeps LibriVox's section order, the fetcher sorts by number",
+                   strict=True)
+def test_sections_listed_out_of_order_are_published_in_section_order_and_keep_the_pack(data):
+    records = books()
+    records[0]["sections"] = list(reversed(records[0]["sections"]))  # recording 1: sections 3, 2, 1
+    write_copy(data, records, items())
+    one = by_id(build(data).catalog)[1]
+    assert [f["name"] for f in one["files"]] == ["file_01_64kb.mp3", "file_02_64kb.mp3", "file_03_64kb.mp3"]
+    assert one["offers"]["read_along"] is True
 
 
 def test_a_rebuild_removes_detail_files_of_recordings_that_went(data):

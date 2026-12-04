@@ -81,6 +81,34 @@ def test_only_an_emulator_is_accepted():
     docs_tour.check_serial("emulator-5584")
 
 
+@pytest.mark.xfail(reason="issue pending: Device tools act on an emulator without checking its AVD name", strict=True)
+def test_the_capture_touches_nothing_on_an_emulator_that_is_not_a_libretto_avd(tmp_path):
+    """A stand-in adb: an emulator (ro.kernel.qemu is 1) whose AVD is another project's."""
+    import argparse
+
+    log = tmp_path / "adb-calls.txt"
+    adb = tmp_path / "adb"
+    adb.write_text("#!/bin/bash\n"
+                   f'echo "$*" >> "{log}"\n'
+                   'case "$*" in\n'
+                   '  *"getprop ro.kernel.qemu"*) echo 1 ;;\n'
+                   '  *"emu avd name"*) printf "DistillPod_api35\\r\\nOK\\r\\n" ;;\n'
+                   'esac\n')
+    adb.chmod(0o755)
+    for folder in ("book", "other"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "part_01.mp3").write_bytes(b"x")
+    for name in ("app.apk", "test.apk", "model.bin"):
+        (tmp_path / name).write_bytes(b"x")
+    args = argparse.Namespace(adb=str(adb), serial="emulator-5560", apk=tmp_path / "app.apk",
+                              test_apk=tmp_path / "test.apk", book_audio=tmp_path / "book",
+                              other_audio=tmp_path / "other", model=tmp_path / "model.bin", out=tmp_path / "raw")
+    with pytest.raises(docs_tour.TourError):
+        docs_tour.capture(args)
+    calls = log.read_text().splitlines()
+    assert not [c for c in calls if " install " in f" {c} " or " clear " in f" {c} " or "airplane" in c], calls
+
+
 def test_the_audio_goes_where_the_app_keeps_each_part(tmp_path):
     for name in ["crocodile_02_dostoyevsky_64kb.mp3", "crocodile_01_dostoyevsky_64kb.mp3", "crocodile_01_dostoyevsky_64kb.mp3.headers.json"]:
         (tmp_path / name).write_bytes(b"x")

@@ -155,6 +155,25 @@ def test_the_command_line_makes_then_unpacks_into_the_github_env_file(tmp_path, 
                             str(tmp_path / "out" / manifest["asset"]), "--dest", str(tmp_path / "u2")]) == 1
 
 
+@pytest.mark.xfail(reason="issue pending: The build-data bundle takes a pack without checking it", strict=True)
+def test_a_pack_that_does_not_pass_the_publication_check_is_refused(tmp_path):
+    pack, catalog = data_dir(tmp_path / "data")  # the pack is '{"format": "libretto-edition-pack"}'
+    (catalog / "prepared" / "catalog.json").write_text(
+        '{"kind": "libretto-catalog", "selection": "prepared", "recordings": [{"id": 11117}]}')
+    with pytest.raises(BuildDataError):
+        build_data.make(pack, catalog, tmp_path / "out", tag="t")
+
+
+@pytest.mark.xfail(reason="issue pending: The build-data bundle takes a pack without checking it", strict=True)
+def test_a_valid_pack_of_a_recording_the_prepared_catalog_does_not_list_is_refused(tmp_path):
+    from support_catalog_build import pack_for
+
+    pack, catalog = data_dir(tmp_path / "data")  # the prepared catalog lists no recording
+    pack.write_text(json.dumps(pack_for(11117, "item11117_librivox", ["a_01.mp3", "a_02.mp3", "a_03.mp3"])))
+    with pytest.raises(BuildDataError):
+        build_data.make(pack, catalog, tmp_path / "out", tag="t")
+
+
 def test_the_committed_manifest_is_well_formed():
     manifest = json.loads((build_data.ROOT / "release" / "build-data.json").read_text())
     assert manifest["kind"] == "libretto-build-data"

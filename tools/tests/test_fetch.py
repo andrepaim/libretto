@@ -383,3 +383,97 @@ def test_the_pause_is_counted_from_the_end_of_the_answer_not_from_its_headers(mo
     assert list(http.open("https://one.example/a").iter_chunks()) == [b"x" * 10]
     http.open("https://one.example/b")
     assert slept == [5.0]
+
+
+# --- the real fetch.Http against a server on 127.0.0.1 (nothing else can be reached) ---
+
+class _LocalMirrors:
+    """A server on 127.0.0.1 that plays the mirrors: `routes` maps a path to (status, headers, body).
+    A header value may name the server's port as {port}."""
+
+    def __init__(self, routes):
+        import http.server
+        import threading
+
+        outer = self
+        self.routes = routes
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                status, headers, body = outer.routes.get(self.path, (404, {}, b""))
+                self.send_response(status)
+                for key, value in headers.items():
+                    self.send_header(key, value.format(port=outer.port))
+                if "Content-Length" not in headers:
+                    self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)  # HTTP/1.0: the connection is closed after this
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def offline(monkeypatch):
+    """Fails closed: only 127.0.0.1 can be reached; a connection to a gutenberg.org host is recorded
+    and sent to 127.0.0.1 instead. Returns the list of Gutenberg hosts that were asked for."""
+    import socket
+
+    for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    real = socket.create_connection
+    gutenberg = []
+
+    def connect(address, *args, **kwargs):
+        host, port = address[0], address[1]
+        if host == "gutenberg.org" or host.endswith(".gutenberg.org"):
+            gutenberg.append(host)
+            return real(("127.0.0.1", port), *args, **kwargs)
+        if host not in ("127.0.0.1", "localhost"):
+            raise OSError(f"blocked in the test: {host}")
+        return real(address, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    return gutenberg
+
+
+FULL_TEXT = b"The Project Gutenberg EBook of The Crocodile\r\n" * 40
+
+
+@pytest.mark.xfail(reason="issue pending: A text cut short by a mirror is cached as the whole book", strict=True)
+def test_a_text_cut_short_by_a_mirror_is_not_kept_and_the_next_mirror_is_tried(data, offline):
+    server = _LocalMirrors({
+        # the first mirror announces the whole text and closes the connection after 100 bytes
+        "/one/1/12/12-0.txt": (200, {"Content-Length": str(len(FULL_TEXT))}, FULL_TEXT[:100]),
+        "/two/1/12/12-0.txt": (200, {}, FULL_TEXT),
+    })
+    try:
+        base = f"http://127.0.0.1:{server.port}"
+        fetch.fetch_text(12, http=fetch.Http(pause_s=0, timeout_s=10), mirrors=(base + "/one", base + "/two"))
+    finally:
+        server.close()
+    assert (data / "texts" / "12" / "source.txt").read_bytes() == FULL_TEXT
+
+
+@pytest.mark.xfail(reason="issue pending: A mirror's redirect can send the text fetcher to gutenberg.org", strict=True)
+def test_a_mirror_redirect_to_gutenberg_org_is_not_followed(data, offline):
+    server = _LocalMirrors({
+        "/one/1/12/12-0.txt": (302, {"Location": "http://www.gutenberg.org:{port}/cache/epub/12/pg12.txt"}, b""),
+        "/cache/epub/12/pg12.txt": (200, {}, b"served by the host the tools must never ask"),
+        "/two/1/12/12-0.txt": (200, {}, FULL_TEXT),
+    })
+    try:
+        base = f"http://127.0.0.1:{server.port}"
+        fetch.fetch_text(12, http=fetch.Http(pause_s=0, timeout_s=10), mirrors=(base + "/one", base + "/two"))
+    finally:
+        server.close()
+    assert offline == [], f"requests went to {offline}"
+    assert (data / "texts" / "12" / "source.txt").read_bytes() == FULL_TEXT
