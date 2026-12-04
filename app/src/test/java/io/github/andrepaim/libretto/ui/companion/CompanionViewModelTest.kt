@@ -33,6 +33,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /** The companion's screens as their view model sees them, fed by the fake. */
@@ -467,5 +468,36 @@ class CompanionViewModelTest {
         r.vm.open(Origin.READER)
         settle()
         assertEquals(MenuContent.Reconnect, r.menu)
+    }
+
+    /**
+     * Every answer bubble's "Try again" calls the same [CompanionViewModel.tryAgain], which runs
+     * the question sent last. Under an earlier failed question it asks the later one again, and
+     * when that one is already kept the page's [Answer.Done] cast fails as its new answer starts.
+     */
+    @Ignore("issue pending: Try again under an earlier companion question retries the last one and can crash")
+    @Test fun tryAgainUnderAnEarlierFailedQuestionAsksThatQuestion() = runTest {
+        val r = rig()
+        r.fake.script.ask = { q -> "An answer to $q" }
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openAsk()
+        val page = { r.ui.page as CompanionPage.Ask }
+        r.fake.script.problem = Problem.NoNetwork
+        r.vm.setDraft("Who is the Hatter?")
+        r.vm.send()
+        settle()
+        assertEquals(Answer.Failed(Problem.NoNetwork), page().turns.single().answer)
+        r.fake.script.problem = null
+        r.vm.setDraft("Why is the Queen angry?")
+        r.vm.send()
+        settle()
+        assertTrue(page().turns.last().answer is Answer.Done)
+        // "Try again" under the first, failed, question.
+        r.vm.tryAgain()
+        settle()
+        assertEquals(listOf("ask Who is the Hatter?", "ask Why is the Queen angry?", "ask Who is the Hatter?"), r.fake.requests)
+        assertEquals(listOf("Who is the Hatter?", "Why is the Queen angry?"), page().turns.map { it.question })
+        assertTrue(page().turns.all { it.answer is Answer.Done })
     }
 }

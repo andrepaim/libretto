@@ -20,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /** The work page as its view model sees it: the recordings with their labels and actions, the place, Play and P32's chooser. */
@@ -151,5 +152,39 @@ class WorkViewModelTest {
         assertEquals(WorkPrimary.RESUME, r.ui.primary)
         assertTrue(r.vm.primary())
         assertEquals(b.id, r.library.opened.value)
+    }
+
+    /**
+     * The work's details and the shelf's work of each recording are looked up again separately
+     * when the catalog changes over. Between the two, the shelf can still put the recording played
+     * last in a work whose new details no longer list it; `ready()` takes it as the one chosen
+     * without checking, no row is selected, and `rows.first { it.selected }` throws.
+     */
+    @Ignore("issue pending: The work page crashes when its last-played recording leaves the work")
+    @Test fun theRecordingPlayedLastLeavingTheWorkLeavesARowChosen() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val fake = FakeCatalog(backgroundScope, searchDelayMs = 0)
+        val whole = fake.work("w-frankenstein")!!
+        val movedOut = whole.recordings.last()
+        // The catalog's new grouping: the recording is no longer in this work.
+        val catalog = object : io.github.andrepaim.libretto.library.Catalog by fake {
+            override suspend fun work(id: String) = if (id == whole.id) whole.copy(recordings = whole.recordings - movedOut) else fake.work(id)
+        }
+        // The shelf as it was: the recording, played last and open, still in that work.
+        val entry = io.github.andrepaim.libretto.library.ShelfEntry(
+            movedOut, whole.summary, AudioOnPhone.Streams, 0, ListeningPlace(1, "Letter 1", 10_000), lastOpenedAt = 1,
+        )
+        val shelf = kotlinx.coroutines.flow.MutableStateFlow(listOf(entry))
+        val opened = kotlinx.coroutines.flow.MutableStateFlow<String?>(movedOut.id)
+        val library = object : io.github.andrepaim.libretto.library.Library by FakeLibrary(backgroundScope) {
+            override val shelf = shelf
+            override val opened = opened
+        }
+        val vm = WorkViewModel(catalog, library)
+        vm.show(whole.id)
+        settle()
+        val ui = vm.state.value as WorkUiState.Ready
+        assertEquals(1, ui.rows.count { it.selected })
+        assertTrue(ui.rows.none { it.recording.id == movedOut.id })
     }
 }

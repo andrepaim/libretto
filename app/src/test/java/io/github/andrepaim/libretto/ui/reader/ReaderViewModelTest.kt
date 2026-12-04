@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -41,6 +42,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Test
 import java.io.File
 
@@ -582,6 +584,39 @@ class ReaderViewModelTest {
         r.vm.nextSentence() // after the last sentence of part 1: the first of part 2
         runCurrent()
         assertEquals("seek 1 15000", r.player.commands.last())
+        done(r)
+    }
+
+    // ------------------------------------------------------------------ P14 when the book comes late
+
+    /** [real]'s book and rules, held back until [gate] opens, as while the library switches recordings. */
+    private class Late(private val real: BookRepository, gate: kotlinx.coroutines.flow.StateFlow<Boolean>, scope: kotlinx.coroutines.CoroutineScope) : BookRepository by real {
+        override val book = kotlinx.coroutines.flow.combine(gate, real.book) { g, b -> if (g) b else io.github.andrepaim.libretto.data.BookState.Loading }
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, io.github.andrepaim.libretto.data.BookState.Loading)
+        override val rulesBook = kotlinx.coroutines.flow.combine(gate, real.rulesBook) { g, b -> if (g) b else null }
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+    }
+
+    /**
+     * Read on the work page opens the recording in the library's queue and shows the reader at
+     * once. The reader calls [ReaderViewModel.opened] once, when it is composed; with the book not
+     * there yet it returns without a scroll, and nothing asks for P14's scroll once the book is.
+     */
+    @Ignore("issue pending: The reader opened during a recording switch loses the saved reading view")
+    @Test fun aReaderOpenedBeforeItsBookIsThereGoesToTheSavedViewOnceItIs() = runTest(dispatcher) {
+        val gate = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val key = ViewKey.Edition(TestPacks.lantern.edition!!.version)
+        val rules = TestPacks.rules(TestPacks.lantern, 2)
+        val saved = PositionRules.readerLeft(listened(TestPacks.lantern, rules, 0, 33_000), key, 7, wall0 - 60_000)
+        val r = rig(ms = 33_000, position = saved, repository = {
+            Late(BundledBookRepository(io.github.andrepaim.libretto.data.BookSource.once(folder("pack"), dispatcher), SimulatedDownloads(backgroundScope, onPhone = TestPacks.onPhone(it, 2)), backgroundScope), gate, backgroundScope)
+        })
+        // The reader is on the screen while the recording is still being opened.
+        r.vm.opened()
+        runCurrent()
+        gate.value = true
+        runCurrent()
+        assertEquals("P14: the view the reader was left at", ScrollTarget(7, Anchor.READING_LINE), r.ui.scroll?.target)
         done(r)
     }
 

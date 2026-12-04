@@ -31,6 +31,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Test
 
 /** The transcript page as its view model sees it: parts, paragraphs, gaps, the phrase spoken, following, a tap, the menu. */
@@ -169,5 +170,53 @@ class TranscriptViewModelTest {
         assertEquals(listOf("h0", "g0", "h1", "g1"), ready(vm).items.map { it.key })
         books.book.value = BookState.NoBook
         assertEquals(TranscriptUiState.NoBook, vm.state.value)
+    }
+
+    /**
+     * "Move my place here" on the companion's sheet for a phrase not heard yet does what
+     * TranscriptScreen gives it (TranscriptScreen.kt, `val move = ...`): Play from here while
+     * playing, a tap while paused. Both go to the phrase's start, and the companion's cut
+     * (TranscriptSoFar) keeps only phrases that ended at or before the place, so the phrase asked
+     * about is still past it.
+     */
+    @Ignore("issue pending: Move my place here on a transcript phrase stops short of that phrase")
+    @Test fun moveMyPlaceHereLetsTheCompanionHaveThePhrase() {
+        val t = RecordingTranscript.of("2", 2, listOf(part0())) { null }
+        transcripts.set("2", t)
+        val vm = vm()
+        player.seekTo(0, 2_000)
+        val asked = PhraseRef(0, 3) // "Nobody waved.", 12 to 15 s, not heard yet
+        val move = { if (vm.playing()) vm.playFrom(asked) else vm.tap(asked) }
+        move()
+        val p = player.state.value
+        val cut = libretto.core.transcript.TranscriptSoFar.cut(t, libretto.core.transcript.TranscriptPlace(p.fileIndex, p.positionMs))!!
+        assertEquals("the phrase asked about is now within the place", asked, cut.last)
+    }
+
+    /** P7: a tap on a phrase plays from it, with an Undo for 5 seconds (P12). */
+    @Ignore("issue pending: A tap on a transcript phrase moves the place without playing or Undo")
+    @Test fun aTapOnAPhrasePlaysFromIt() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val vm = vm()
+        player.seekTo(0, 5_000)
+        assertFalse(player.state.value.isPlaying)
+        vm.tap(PhraseRef(0, 3))
+        assertEquals(12_000L, player.state.value.positionMs)
+        assertTrue("P7: playback runs from the phrase", player.state.value.isPlaying)
+    }
+
+    /** P6: the lit phrase is the one whose time span holds the place; in a silence none is. */
+    @Ignore("issue pending: The transcript keeps a phrase lit through the silence after it")
+    @Test fun inASilenceBetweenPhrasesNothingIsLit() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val vm = vm()
+        player.seekTo(0, 7_999)
+        assertEquals(PhraseRef(0, 2), vm.lit.value)
+        player.seekTo(0, 10_000) // "The ferry left at dawn." ended at 8 s; "Nobody waved." starts at 12 s
+        assertNull(vm.lit.value)
+        player.seekTo(0, 12_000)
+        assertEquals(PhraseRef(0, 3), vm.lit.value)
+        player.seekTo(0, 40_000) // after the last phrase of the part
+        assertNull(vm.lit.value)
     }
 }

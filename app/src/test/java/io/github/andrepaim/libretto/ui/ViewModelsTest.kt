@@ -30,6 +30,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Test
 import libretto.core.AudioPlace
 import libretto.core.EditionVersion
@@ -369,5 +370,29 @@ class ViewModelsTest {
         assertEquals(101_000L, state.positionMs)
         vm.forward30()
         assertEquals(131_000L, (vm.state.value as ReaderUiState.Ready).positionMs)
+    }
+
+    /**
+     * A shelf entry with `"parts": []` is accepted by the shelf's reader and opens as a book with
+     * no files; the player's and the reader's `coerceIn(0, files.lastIndex)` is then `coerceIn(0, -1)`.
+     */
+    @Ignore("issue pending: A recording with no parts crashes the player and reader view models")
+    @Test fun aRecordingWithNoPartsBreaksNeitherThePlayerNorTheReader() = runTest {
+        books.book.value = BookState.Ready(book.copy(files = emptyList()))
+        val playerState = PlayerViewModel(books, player, positions).state.value
+        val readerState = ReaderViewModel(books, player, positions).state.value
+        assertTrue(playerState.toString(), playerState is PlayerUiState.NoBook || playerState is PlayerUiState.Ready)
+        assertTrue(readerState.toString(), readerState is ReaderUiState.NoBook || readerState is ReaderUiState.Ready)
+    }
+
+    /** P21: a streamed part of a prepared recording skips nothing, so the player does not say its notices are skipped. */
+    @Ignore("issue pending: The player claims read-along and skipped notices for parts that have neither")
+    @Test fun aStreamedPartOfAPreparedRecordingDoesNotSayItsNoticesAreSkipped() = runTest {
+        ready(place)
+        books.streaming.value = setOf(0)
+        val s = PlayerViewModel(books, player, positions).state.value as PlayerUiState.Ready
+        assertTrue(s.streaming)
+        assertTrue("read-along waits for the download", s.readAlongWaits)
+        assertFalse("P21: no skip is applied to a streamed part", s.noticesSkipped)
     }
 }

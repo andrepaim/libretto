@@ -24,6 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /** Every state a recording's transcript shows, its words' kind, what can be done, and the label. */
@@ -113,5 +114,19 @@ class TranscriptStatusTest {
         assertFalse(TranscriptStatus.audioReady(DownloadState.Partly(0, 2, 0, 10, null)))
         assertFalse(TranscriptStatus.audioReady(DownloadState.NotDownloaded))
         assertFalse(TranscriptStatus.audioReady(null as io.github.andrepaim.libretto.library.ShelfEntry?))
+    }
+
+    /**
+     * Thirty seconds of a two-hour part recognised and kept, then stopped: the part rounds down to
+     * 0%, so `hasText` (from the percentages) is false while `readable` says its text is on the
+     * phone, and the player offers "Make transcript" instead of the Transcript button.
+     */
+    @Ignore("issue pending: Saved transcript text is hidden when its progress rounds to 0%")
+    @Test fun aStoppedPartWithSavedPhrasesHasTextAtZeroPercent() {
+        val p = progress(WholeState.Partly(0), listOf(PartState.Partly(0))).copy(readable = listOf(true))
+        assertTrue(p.canRead(0))
+        val s = of(p)
+        assertEquals(StatusLine.Stopped(0), s.line)
+        assertTrue("its saved phrases can be read", s.hasText)
     }
 }
