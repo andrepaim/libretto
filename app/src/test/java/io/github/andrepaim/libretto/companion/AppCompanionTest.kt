@@ -38,6 +38,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -306,6 +307,40 @@ class AppCompanionTest {
         assertTrue(app.companion.conversation.value.isEmpty())
         assertFalse(File(rig.recordingDir, CompanionFiles.CONVERSATION).readText().contains("bridge"))
         assertEquals(recaps, File(rig.recordingDir, CompanionFiles.RECAPS).readText())
+    }
+
+    /** A gateway whose answer to Ask waits until the test lets it go; everything else is answered at once. */
+    private class HeldAsk : AiGateway {
+        val inner = FakeGateway().also { it.respond = SaltRoadApp::echo }
+        val reached = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        override suspend fun complete(instructions: String, input: String, onDelta: (String) -> Unit): AiText {
+            if ("Answer the reader's question" in instructions) {
+                reached.complete(Unit)
+                release.await()
+            }
+            return inner.complete(instructions, input, onDelta)
+        }
+    }
+
+    @Ignore("issue pending: an answer finishing after sign-out puts its turn back")
+    @Test fun anAnswerThatFinishesAfterSigningOutIsNotKept() = runTest(dispatcher) {
+        val held = HeldAsk()
+        val rig = rig(gateway = held)
+        val app = rig.process()
+        app.markPlace(lastOf("CHAPTER I."))
+        val question = "A question asked just before signing out?"
+        val asking = launch { app.companion.ask(question).toList() }
+        held.reached.await()
+        // Signed out while the answer is still arriving (the menu can open over the Ask page).
+        app.companion.signOut()
+        advanceUntilIdle()
+        held.release.complete(Unit)
+        asking.join()
+        advanceUntilIdle()
+        assertFalse("the turn is shown after signing out", app.companion.conversation.value.any { it.question == question })
+        val file = File(rig.recordingDir, CompanionFiles.CONVERSATION)
+        assertFalse("the turn is kept on the phone after signing out", file.exists() && file.readText().contains(question))
     }
 
     @Test fun manageUsageOpensOpenAIsPage() = runTest(dispatcher) {

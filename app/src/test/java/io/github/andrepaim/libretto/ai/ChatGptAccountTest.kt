@@ -27,6 +27,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Ignore
 import org.junit.Test
 
 class ChatGptAccountTest {
@@ -256,6 +257,36 @@ class ChatGptAccountTest {
         fails = false
         account.refreshModels()
         assertEquals(AccountState.SignedIn(listOf("gpt-a", "gpt-b")), withTimeout(10_000) { account.state.first { it is AccountState.SignedIn && it.models.isNotEmpty() } })
+    }
+
+    @Ignore("issue pending: cancelling a sign-in while its tokens are written leaves it signed in")
+    @Test fun `cancelling while the tokens are being written leaves no connection`() = runBlocking {
+        val writing = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        val vault = object : CredentialStore {
+            @Volatile var value: String? = null
+            override fun read() = value
+            override fun write(value: String?) {
+                // The Keystore-backed write of the new tokens takes a moment; Cancel is pressed during it.
+                if (value != null && writing.count > 0) { writing.countDown(); check(proceed.await(10, TimeUnit.SECONDS)) }
+                this.value = value
+            }
+        }
+        val account = ChatGptAccount(scope, vault, Store(null), server.url("/"), { listOf("gpt-test") },
+            installationId = { "urn:uuid:00000000-0000-0000-0000-000000000001" }, foreground = foreground, main = Dispatchers.Unconfined)
+        assertEquals(AccountState.SignedOut(), account.settle())
+        val browser = TestBrowser()
+        account.signIn(browser)
+        val authorize = browser.authorize()
+        grant(authorize.queryParameter("nonce"))
+        assertEquals(200, browserGet(approved(authorize)).first)
+        assertTrue(writing.await(10, TimeUnit.SECONDS))
+        account.cancelSignIn()
+        Thread.sleep(100)
+        proceed.countDown()
+        val end = account.settle()
+        assertNull("the tokens written as the sign-in was cancelled are kept", vault.value)
+        assertEquals(AccountState.SignedOut(AiProblem.SignInDeclined), end)
     }
 
     @Test fun `an attempt left pending when the app stopped is taken up again`() = runBlocking {

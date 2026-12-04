@@ -9,6 +9,7 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
+import org.junit.Ignore
 import org.junit.Test
 
 class LoopbackCallbackServerTest {
@@ -195,6 +196,21 @@ class LoopbackCallbackServerTest {
             }
             assertFullyClosed(port(server))
         } finally { server.close(); executor.shutdownNow() }
+    }
+
+    // Libretto's (review round 1).
+    @Ignore("issue pending: a malformed callback address ends a valid sign-in")
+    @Test fun `a callback address that is not a valid URI cannot terminate the pending attempt`() {
+        LoopbackCallbackServer(timeoutMs = 3000).use { server ->
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val received = executor.submit<String> { server.awaitCallback(attempt(server)) }
+                // Printable, so the request line is read; but '|' is not allowed in a URI.
+                assertTrue(request(server, "/auth/callback?state=expected-state|x").startsWith("HTTP/1.1 400"))
+                assertTrue(request(server, valid).startsWith("HTTP/1.1 200"))
+                assertTrue(received.get(2, TimeUnit.SECONDS).endsWith(valid))
+            } finally { executor.shutdownNow() }
+        }
     }
 
     @Test fun `missing callback has a bounded timeout`() {
