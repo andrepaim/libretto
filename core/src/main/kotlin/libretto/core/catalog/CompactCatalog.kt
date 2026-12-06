@@ -42,6 +42,9 @@ class CompactCatalog private constructor(private val file: File, private val buf
 
         private val NOT_A_PERSON = setOf("various", "anonymous", "unknown")
 
+        /** No recording's JSON is near this; a record inflating past it is damaged. */
+        private const val MAX_RECORD = 8 shl 20
+
         private val Char.b get() = code.toByte()
 
         /**
@@ -93,7 +96,17 @@ class CompactCatalog private constructor(private val file: File, private val buf
 
     // --- what open reads ---------------------------------------------------------------------
 
-    private val section = IntArray(SECTIONS) { buf.getLong(buf.capacity() - FOOTER + it * 8).toInt() }
+    /** Where each section starts, checked in `Long` before it is narrowed: in order, inside the file. */
+    private val section: IntArray = run {
+        val limit = (buf.capacity() - FOOTER).toLong()
+        var before = MAGIC.size.toLong()
+        IntArray(SECTIONS) {
+            val at = buf.getLong(buf.capacity() - FOOTER + it * 8)
+            damagedUnless(at in before..limit) { "its sections are out of order" }
+            before = at
+            at.toInt()
+        }
+    }
     private val n: Int
     private val ids: IntArray
     private val ranks: IntArray
@@ -122,27 +135,63 @@ class CompactCatalog private constructor(private val file: File, private val buf
     private val workMembers: IntArray
 
     init {
-        for (i in 1 until SECTIONS) require(section[i] >= section[i - 1] && section[i] <= buf.capacity() - FOOTER) { "sections out of order" }
+        // Every count, offset and length the file gives is checked against the section that holds
+        // it before anything is allocated or read by it: a file damaged on the disk is refused
+        // here, as DamagedException, not met later as a crash. O(n + terms); the postings are
+        // checked as a search reads them (termBits).
         var p = section[0]
-        n = buf.getInt(p); p += 4
-        fun ints(count: Int): IntArray = IntArray(count).also { a -> buf.duplicate().apply { position(p) }.asIntBuffer().get(a); p += 4 * count }
+        val fixedEnd = section[1].toLong()
+        fun int(end: Long): Int { damagedUnless(p + 4L <= end) { "it is cut short" }; return buf.getInt(p).also { p += 4 } }
+        fun ints(count: Int): IntArray {
+            damagedUnless(count >= 0 && p + 4L * count <= fixedEnd) { "a count is larger than its section" }
+            return IntArray(count).also { a -> buf.duplicate().apply { position(p) }.asIntBuffer().get(a); p += 4 * count }
+        }
+        n = int(fixedEnd)
         ids = ints(n); ranks = ints(n); works = ints(n); seconds = ints(n); langs = ints(n); flags = ints(n); recordAt = ints(n + 1)
         genreStart = ints(n + 1); genreList = ints(genreStart[n])
         authorStart = ints(n + 1); authorList = ints(authorStart[n])
+        for (i in 1 until n) damagedUnless(ids[i] > ids[i - 1]) { "its ids are out of order" }
+        damagedUnless(recordAt[0] >= MAGIC.size && recordAt[n] <= section[0]) { "its records lie outside their section" }
+        for (i in 0 until n) damagedUnless(recordAt[i] <= recordAt[i + 1]) { "its records are out of order" }
+        for (start in listOf(genreStart, authorStart)) {
+            damagedUnless(start[0] == 0) { "a list does not start at 0" }
+            for (i in 0 until n) damagedUnless(start[i] <= start[i + 1]) { "a list is out of order" }
+        }
         p = section[2]
+        val stringsEnd = section[3].toLong()
         fun strings(): List<String> {
-            val count = buf.getInt(p); p += 4
-            return List(count) { val len = buf.getInt(p); p += 4; utf8(p, len).also { p += len } }
+            val count = int(stringsEnd)
+            damagedUnless(count >= 0 && p + 4L * count <= stringsEnd) { "a count of names is larger than its section" }
+            return List(count) {
+                val len = int(stringsEnd)
+                damagedUnless(len >= 0 && p + len.toLong() <= stringsEnd) { "a name is longer than its section" }
+                utf8(p, len).also { p += len }
+            }
         }
         languageNames = strings()
         genreNames = strings()
+        for (s in 0 until n) damagedUnless(langs[s] in languageNames.indices) { "a language is not in its list" }
+        for (g in genreList) damagedUnless(g in genreNames.indices) { "a genre is not in its list" }
         p = section[4]
-        termCount = buf.getInt(p)
-        termOffsetsAt = p + 4
-        postOffsetsAt = termOffsetsAt + 4 * (termCount + 1)
-        termBytesAt = postOffsetsAt + 4 * (termCount + 1)
+        termCount = int(section[5].toLong())
+        termOffsetsAt = p
+        postOffsetsAt = termOffsetsAt + 4 * (termCount.coerceAtLeast(0) + 1)
+        termBytesAt = postOffsetsAt + 4 * (termCount.coerceAtLeast(0) + 1)
+        damagedUnless(termCount >= 0 && termOffsetsAt + 8L * (termCount + 1) <= section[5]) { "its word list is larger than its section" }
         postingsAt = section[5]
-        header = CatalogJson.readHeader(utf8(section[6], section[7] - section[6]))
+        for ((at, limit) in listOf(termOffsetsAt to section[5] - termBytesAt, postOffsetsAt to section[6] - section[5])) {
+            damagedUnless(buf.getInt(at) == 0) { "a list of offsets does not start at 0" }
+            for (t in 0 until termCount) {
+                val a = buf.getInt(at + 4 * t)
+                val b = buf.getInt(at + 4 * (t + 1))
+                damagedUnless(a <= b && b <= limit) { "its word list is out of order" }
+            }
+        }
+        header = try {
+            CatalogJson.readHeader(utf8(section[6], section[7] - section[6]))
+        } catch (e: JsonException) {
+            throw DamagedException("$file is damaged: its header does not read")
+        }
         require(header.recordings == n) { "the header counts ${header.recordings} recordings, the file holds $n" }
 
         val order = LongArray(n) { (ranks[it].toLong() shl 32) or it.toLong() }
@@ -247,16 +296,14 @@ class CompactCatalog private constructor(private val file: File, private val buf
         val key = prefix.toByteArray(Charsets.UTF_8)
         var t = lowerBound(key)
         while (t < termCount && startsWith(t, key)) {
-            var p = postingsAt + buf.getInt(postOffsetsAt + 4 * t)
+            // Bounded to this word's own postings: damage is refused, never read past.
+            val r = Cursor(postingsAt + buf.getInt(postOffsetsAt + 4 * t), postingsAt + buf.getInt(postOffsetsAt + 4 * (t + 1)))
             for (field in 0..1) {
-                var count = 0
-                var shift = 0
-                while (true) { val b = buf.get(p++).toInt(); count = count or ((b and 0x7f) shl shift); if (b >= 0) break; shift += 7 }
+                val count = r.varint()
                 var s = -1
                 repeat(count) {
-                    var d = 0
-                    var sh = 0
-                    while (true) { val b = buf.get(p++).toInt(); d = d or ((b and 0x7f) shl sh); if (b >= 0) break; sh += 7 }
+                    val d = r.varint()
+                    damagedUnless(d >= 1 && d <= n - 1 - s) { "a word's list names a recording it does not hold" }
                     s += d
                     val m = 1L shl s
                     any[s ushr 6] = any[s ushr 6] or m
@@ -336,24 +383,32 @@ class CompactCatalog private constructor(private val file: File, private val buf
 
     override fun authors(limit: Int): List<AuthorFacet> {
         var p = section[3]
-        val count = buf.getInt(p); p += 4
-        val out = ArrayList<AuthorFacet>(minOf(limit, count))
+        val end = section[4].toLong()
+        fun int(): Int { damagedUnless(p + 4L <= end) { "its authors are cut short" }; return buf.getInt(p).also { p += 4 } }
+        fun string(): String {
+            val len = int()
+            damagedUnless(len >= 0 && p + len.toLong() <= end) { "an author's name is cut short" }
+            return utf8(p, len).also { p += len }
+        }
+        val count = int()
+        damagedUnless(count >= 0) { "its count of authors is negative" }
+        val out = ArrayList<AuthorFacet>(minOf(limit, count, 4096))
         for (i in 0 until minOf(limit, count)) {
-            val id = buf.getInt(p); val recs = buf.getInt(p + 4); val ws = buf.getInt(p + 8); p += 12
-            val firstLen = buf.getInt(p); p += 4
-            val first = utf8(p, firstLen); p += firstLen
-            val lastLen = buf.getInt(p); p += 4
-            val last = utf8(p, lastLen); p += lastLen
+            val id = int(); val recs = int(); val ws = int()
+            val first = string()
+            val last = string()
             out += AuthorFacet(id, AuthorName(id, first, last), recs, ws)
         }
         return out
     }
 
     private fun readSummary(s: Int): Pair<String, List<AuthorName>> {
-        val r = Cursor(recordAt[s])
+        val r = Cursor(recordAt[s], recordAt[s + 1])
         r.varint() // the summary's length
         val title = r.string()
-        val authors = List(r.varint()) {
+        val count = r.varint()
+        damagedUnless(count <= r.left) { "recording ${ids[s]} names more authors than it holds" }
+        val authors = List(count) {
             val id = r.varint() - 1
             AuthorName(if (id < 0) null else id, r.string(), r.string())
         }
@@ -361,10 +416,10 @@ class CompactCatalog private constructor(private val file: File, private val buf
     }
 
     private fun detail(s: Int): CatalogRecording {
-        val r = Cursor(recordAt[s])
-        val summaryLength = r.varint()
-        r.p += summaryLength
+        val r = Cursor(recordAt[s], recordAt[s + 1])
+        r.skip(r.varint())
         val len = r.varint()
+        damagedUnless(len <= r.left) { "recording ${ids[s]} is cut short" }
         val packed = ByteArray(len).also { buf.duplicate().apply { position(r.p) }.get(it) }
         val inflater = Inflater()
         val json = try {
@@ -375,8 +430,11 @@ class CompactCatalog private constructor(private val file: File, private val buf
                 val k = inflater.inflate(chunk)
                 if (k == 0 && (inflater.needsInput() || inflater.needsDictionary())) throw DamagedException("$file: recording ${ids[s]} is cut short")
                 out.write(chunk, 0, k)
+                damagedUnless(out.size() <= MAX_RECORD) { "recording ${ids[s]} inflates beyond ${MAX_RECORD} bytes" }
             }
             out.toString("UTF-8")
+        } catch (e: java.util.zip.DataFormatException) {
+            throw DamagedException("$file: recording ${ids[s]} does not inflate: ${e.message}")
         } finally {
             inflater.end()
         }
@@ -386,14 +444,30 @@ class CompactCatalog private constructor(private val file: File, private val buf
             ?: throw DamagedException("$file: recording ${ids[s]}: ${problems.list}")
     }
 
-    private inner class Cursor(var p: Int) {
+    /** Reads whole numbers and strings from [p] up to [end], and refuses to read past it. */
+    private inner class Cursor(var p: Int, private val end: Int) {
+        val left get() = end - p
+
+        /** A non-negative whole number in at most five bytes, as the writer's varint writes it. */
         fun varint(): Int {
             var v = 0
             var shift = 0
-            while (true) { val b = buf.get(p++).toInt(); v = v or ((b and 0x7f) shl shift); if (b >= 0) return v; shift += 7 }
+            while (true) {
+                damagedUnless(p < end && shift <= 28) { "a number is cut short" }
+                val b = buf.get(p++).toInt()
+                v = v or ((b and 0x7f) shl shift)
+                if (b >= 0) { damagedUnless(v >= 0) { "a number is out of range" }; return v }
+                shift += 7
+            }
         }
 
-        fun string(): String { val len = varint(); return utf8(p, len).also { p += len } }
+        fun skip(len: Int) { damagedUnless(len <= left) { "a record is cut short" }; p += len }
+
+        fun string(): String { val len = varint(); damagedUnless(len <= left) { "a name is cut short" }; return utf8(p, len).also { p += len } }
+    }
+
+    private inline fun damagedUnless(ok: Boolean, why: () -> String) {
+        if (!ok) throw DamagedException("$file is damaged: ${why()}")
     }
 
     private fun utf8(at: Int, len: Int): String {

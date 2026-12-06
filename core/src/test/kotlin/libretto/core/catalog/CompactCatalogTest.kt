@@ -223,7 +223,6 @@ class CompactCatalogTest {
     /** Section [i] of the footer (8 sections of 8 bytes, then the 8-byte end mark). */
     private fun java.nio.ByteBuffer.section(i: Int): Int = getLong(capacity() - (8 * 8 + 8) + i * 8).toInt()
 
-    @Ignore("issue pending: A damaged catalog store can crash the app instead of being refused")
     @Test fun aStoreWithADamagedRecordingCountIsRefusedAsDamaged() {
         val (file, buf) = storeOfTheFixture()
         // The count of recordings, at the start of section 0, damaged on the disk.
@@ -233,7 +232,26 @@ class CompactCatalogTest {
         assertTrue("open threw $thrown", thrown is CompactCatalog.DamagedException)
     }
 
-    @Ignore("issue pending: A damaged catalog store can crash the app instead of being refused")
+    @Test fun aStoreDamagedAnywhereIsRefusedOrReadWithoutAnyOtherFailure() {
+        val (file, clean) = storeOfTheFixture()
+        val bytes = clean.array().copyOf()
+        val random = java.util.Random(11)
+        repeat(400) {
+            val damaged = bytes.copyOf()
+            // One to three bytes changed, between the magic number and the end mark.
+            repeat(1 + random.nextInt(3)) { damaged[8 + random.nextInt(damaged.size - 16)] = random.nextInt(256).toByte() }
+            file.writeBytes(damaged)
+            try {
+                val c = CompactCatalog.open(file)
+                for (q in listOf("", "a", "the", "crocodile", "ivan sea")) c.search(q)
+                for (id in 1..9) { c.recording(id); c.work(id) }
+                c.languages(); c.genres(); c.authors(50)
+            } catch (e: CompactCatalog.DamagedException) {
+                // refused: fine
+            }
+        }
+    }
+
     @Test fun aStoreWithADamagedPostingIsRefusedOrSearchedWithoutCrashing() {
         val (file, buf) = storeOfTheFixture()
         // The first term of the word list, and its list of recordings damaged: one recording,
