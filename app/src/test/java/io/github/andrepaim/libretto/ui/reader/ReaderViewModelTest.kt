@@ -300,6 +300,21 @@ class ReaderViewModelTest {
         done(r)
     }
 
+    @Test fun undoingTheFirstTapInABookPausesThePlaybackItStarted() = runTest(dispatcher) {
+        val r = rig() // no Position yet
+        r.vm.tap(7)
+        runCurrent()
+        assertTrue(r.player.state.value.isPlaying)
+        r.player.commands.clear()
+        r.vm.undo()
+        runCurrent()
+        assertEquals(listOf("pause"), r.player.commands)
+        assertFalse(r.player.state.value.isPlaying)
+        assertNull(r.position?.audio)
+        assertNull(r.position?.text)
+        done(r)
+    }
+
     @Test fun undoWhilePlayingPlaysFromTheOldPlace() = runTest(dispatcher) {
         val rules = TestPacks.rules(TestPacks.lantern, 2)
         val r = rig(ms = 33_000, playing = true, position = listened(TestPacks.lantern, rules, 0, 33_000))

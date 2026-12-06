@@ -69,6 +69,9 @@ object World {
     fun reworded(version: EditionVersion, titles: List<String> = TITLES): EditionText =
         edition(version, BLOCKS.map { b -> b.copy(third = b.third.map { it.replace("Curiouser and curiouser, cried Alice", "How very odd, said Alice") }) }, titles)
 
+    /** E's text under another [version], with chapters titled [titles]. */
+    fun retitled(version: EditionVersion, titles: List<String>): EditionText = edition(version, BLOCKS, titles)
+
     val E3 = EditionVersion("3".repeat(64), "0.3.0")
     val E4 = EditionVersion("4".repeat(64), "0.3.0")
     val textE3: EditionText = reworded(E3)

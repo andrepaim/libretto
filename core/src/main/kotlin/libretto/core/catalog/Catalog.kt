@@ -17,8 +17,9 @@ interface Catalog : Closeable {
      * an author's or translator's name, or the description that begins with it, with or without its
      * accents and regardless of case) and pass [filter]. An empty query matches every recording.
      *
-     * Order: works matched in their title or names come before works matched only through a
-     * description; within each, by the catalog's `rank` of the work's best-ranked matching recording.
+     * Order: works with a recording matched in its title or names come before works matched only
+     * through a description; within each, by the catalog's `rank` of the work's best-ranked
+     * matching recording, whichever field that one matched in.
      */
     fun search(query: String, filter: CatalogFilter = CatalogFilter.NONE, limit: Int = 50): SearchResult
 

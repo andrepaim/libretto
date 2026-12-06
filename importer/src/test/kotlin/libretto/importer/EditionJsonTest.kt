@@ -90,4 +90,43 @@ class EditionJsonTest {
         val json = String(EditionJson.write(e), Charsets.UTF_8)
         assertTrue(json, json.endsWith("  \"checks\": [\n    {\"sign\": \"no_chapters\", \"chapter\": null, \"block\": 3, \"detail\": \"a \\\"sign\\\"\"}\n  ]\n}\n"))
     }
+
+    // --- Codex review, round 1 (area D) ------------------------------------------------------
+
+    @Test
+    fun aCheckQuotingTextCutInsideASurrogatePairIsWritten() {
+        // A paragraph with markup left in it whose 60th UTF-16 unit is the first half of 𝄞: the
+        // check `markup_left` quotes the paragraph's first 60 units.
+        val paragraph = "a".repeat(59) + "𝄞 had passed [Footnote: The honorific Chan is changed to San.] into girlhood."
+        val source = ("Title: A Test\n\n*** START OF THE PROJECT GUTENBERG EBOOK 1 ***\n\n\n\nCHAPTER I\n\n" + paragraph +
+            "\n\n*** END OF THE PROJECT GUTENBERG EBOOK 1 ***\n").toByteArray(Charsets.UTF_8)
+        val e = Importer.import(source, "u")
+        assertTrue(e.checks.toString(), e.checks.any { it.sign == "markup_left" })
+        val json = String(EditionJson.write(e), Charsets.UTF_8)
+        assertTrue(json.contains("markup_left"))
+        // The quote stops before the character it would have cut in two.
+        val detail = e.checks.single { it.sign == "markup_left" }.detail
+        assertTrue(detail, detail.endsWith("the first \"" + "a".repeat(59) + "\""))
+    }
+
+    @Test
+    fun anEditionThatCannotBeWrittenLeavesTheFileThereAsItWas() {
+        val dir = java.nio.file.Files.createTempDirectory("edition").toFile()
+        try {
+            val target = java.io.File(dir, "edition.json")
+            target.writeText("the edition made before")
+            // A lone surrogate cannot be written as UTF-8: the write fails half-way.
+            val bad = Fixtures.edition("collection.txt").copy(checks = listOf(Check("markup_left", null, 0, "cut \uD834")))
+            val error = runCatching { writeEdition(bad, target) }.exceptionOrNull()
+            assertTrue("$error", error != null)
+            assertEquals("the edition made before", target.readText())
+            assertEquals(listOf("edition.json"), dir.list()!!.toList())
+            // A good one replaces it.
+            writeEdition(Fixtures.edition("collection.txt"), target)
+            assertTrue(target.readText().startsWith("{\n  \"format\": 1"))
+            assertEquals(listOf("edition.json"), dir.list()!!.toList())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

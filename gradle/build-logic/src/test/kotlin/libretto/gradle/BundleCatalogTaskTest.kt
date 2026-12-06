@@ -116,8 +116,10 @@ class BundleCatalogTaskTest {
             import java.nio.file.*;
             public class BundledStore {
                 public static void main(String[] args) throws Exception {
-                    String catalog = new String(Files.readAllBytes(Paths.get(args[0])), "UTF-8");
+                    boolean check = args[0].equals("--check");
+                    String catalog = new String(Files.readAllBytes(Paths.get(args[check ? 1 : 0])), "UTF-8");
                     if (catalog.contains("refuse")) { System.err.println("ids: the ids are not in order"); System.exit(1); }
+                    if (check) System.exit(0);
                     Files.write(Paths.get(args[1]), ("store of " + catalog).getBytes("UTF-8"));
                     Files.write(Paths.get(args[2]), "{${q}kind${q}:${q}libretto-catalog-store${q}}".getBytes("UTF-8"));
                 }
@@ -160,5 +162,29 @@ class BundleCatalogTaskTest {
         val result = runner("-PlibrettoCatalog=${published.absolutePath}").buildAndFail()
         assertTrue(result.output, result.output.contains("ids: the ids are not in order"))
         assertTrue(out.list().orEmpty().none { it.startsWith("all.") })
+    }
+
+    @Test fun aPublishedFolderWithoutOneOfItsCatalogsFailsTheBuild() {
+        // The folder "brings both"; without its catalog of every recording, the build would carry
+        // only the small catalog of the prepared recordings, and Search would find almost nothing.
+        File(published, "one-file/catalog.json").delete()
+        val result = runner("-PlibrettoCatalog=${published.absolutePath}").buildAndFail()
+        assertTrue(result.output, result.output.contains("one-file/catalog.json"))
+        // And the other way round.
+        File(published, "one-file/catalog.json").writeText(catalog("all"))
+        File(published, "prepared/catalog.json").delete()
+        val other = runner("-PlibrettoCatalog=${published.absolutePath}").buildAndFail()
+        assertTrue(other.output, other.output.contains("prepared/catalog.json"))
+    }
+
+    @Test fun withTheToolASmallCatalogItRefusesFailsTheBuildAndSaysWhy() {
+        withTool()
+        File(published, "prepared/catalog.json").writeText(catalog("prepared").replace("\"recordings\"", "\"refuse\":1,\"recordings\""))
+        val result = runner("-PlibrettoCatalog=${published.absolutePath}").buildAndFail()
+        assertTrue(result.output, result.output.contains("ids: the ids are not in order"))
+        assertTrue(out.list().orEmpty().none { it.startsWith("prepared.") })
+        // The small catalog named alone is checked too.
+        val alone = runner("-PlibrettoCatalog=${File(published, "prepared/catalog.json").absolutePath}").buildAndFail()
+        assertTrue(alone.output, alone.output.contains("ids: the ids are not in order"))
     }
 }

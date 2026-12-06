@@ -51,4 +51,18 @@ class UnknownChecksumTest {
         assertEquals(PlayCommand.PlayFrom(AudioPlace("500", 1, "1".repeat(40), 0)), o.play)
         assertEquals(Notice.FileChanged(fromText = false), o.notice)
     }
+
+    // --- Codex review, round 1 (area D) ------------------------------------------------------
+
+    @Test
+    fun aPartAddedAfterThePackWasMadeIsPlacedWithAnEmptyChecksum() {
+        // R1's timing map knows two files; the recording now lists a third, streamed, of
+        // unknown checksum (a part added to the recording after the pack was made).
+        val grown = Book("100", World.book1().files + AudioFileState(null, false), World.r1, World.textE)
+        val o = R.listen(Position(), grown, 2, 12_000, now, Playback(playing = true))
+        assertEquals(AudioPlace("100", 2, "", 12_000), o.position.audio)
+        // A part the map knows, streamed with no known checksum: not given the prepared file's.
+        val unknown = Book("100", listOf(World.book1().files[0], AudioFileState(null, false)), World.r1, World.textE)
+        assertEquals(AudioPlace("100", 1, "", 9_000), R.listen(Position(), unknown, 1, 9_000, now, Playback(playing = true)).position.audio)
+    }
 }

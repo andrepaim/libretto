@@ -267,6 +267,24 @@ class BundledStoreTest {
         assertEquals(0, opened)
     }
 
+    @Test fun theBuildCanCheckACatalogWithoutMakingAStore() {
+        assertEquals(0, BundledStore.run(arrayOf("--check", CatalogFixtures.prepared.path)))
+        val bad = File(tmp.root, "bad.json").apply { writeText(CatalogFixtures.prepared.readText().replace("\"catalog_date\":\"2026-11-30\"", "\"catalog_date\":\"soon\"")) }
+        assertEquals(1, BundledStore.run(arrayOf("--check", bad.path)))
+        assertEquals(1, BundledStore.run(arrayOf("--check", File(tmp.root, "missing.json").path)))
+        assertEquals(listOf("bad.json"), tmp.root.list()!!.toList())
+    }
+
+    @Test fun aManifestWhoseDateIsNotADateIsRefused() {
+        val k = keeper()
+        val made = make(full)
+        val bad = String(made.manifest).replace("\"catalog_date\":\"2026-11-30\"", "\"catalog_date\":\"2026-12-01\\n\"").toByteArray()
+        var opened = 0
+        val r = k.takeInStore({ bad.inputStream() }, { opened++; made.store.inputStream() })
+        assertEquals("$r", "not_store", (r as TakeInResult.Refused).problems.single().code)
+        assertEquals(0, opened)
+    }
+
     @Test fun aStoreWhoseHeaderIsNotItsManifestsIsRefused() {
         val k = keeper()
         val made = make(full)
