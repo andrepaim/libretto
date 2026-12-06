@@ -482,7 +482,8 @@ object PositionRules {
         if (t != null && book.mapsText(t)) return CompanionLimit.Text(t, null)
         val leader = p.lastSet?.which ?: if (t != null) Which.TEXT else Which.AUDIO
         if (leader == Which.TEXT && t != null) return CompanionLimit.Text(t, a)
-        if (a != null && hasTranscript) return CompanionLimit.TranscriptUpTo(a, t)
+        // "A recording with a prepared edition is always followed from its text, never from a transcript."
+        if (a != null && hasTranscript && book.map == null) return CompanionLimit.TranscriptUpTo(a, t)
         if (t != null) return CompanionLimit.Text(t, a)
         return CompanionLimit.Off
     }

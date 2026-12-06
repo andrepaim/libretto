@@ -556,12 +556,15 @@ class PositionRulesTest {
 
     // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
 
-    @Ignore("issue pending: P36 lets a transcript lead for a recording with a prepared edition")
     @Test
     fun P36_aRecordingWithAPreparedEditionIsNeverFollowedFromATranscript() {
         // Only an audio place, in a file of R1 that is not linked yet (streamed, P5).
         val p = Position("100", at(1, 8_000), null, LastSet(Which.AUDIO, SetBy.LISTENING, 0), 0)
         assertEquals(CompanionLimit.Off, R.companionLimit(p, book1(downloaded = setOf(0)), hasTranscript = true))
+        // A text place in another edition (P35 could not carry it) with the audio leading: still
+        // the text place, which the companion then reports as of another edition; never the transcript.
+        val other = p.copy(text = t(6, World.textE4))
+        assertEquals(CompanionLimit.Text(t(6, World.textE4), at(1, 8_000)), R.companionLimit(other, book1(downloaded = setOf(0)), hasTranscript = true))
     }
 
     @Ignore("issue pending: Play and switching seek to a prepared time in audio of other bytes")
