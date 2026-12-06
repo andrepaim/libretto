@@ -25,7 +25,7 @@ import java.util.zip.Inflater
  * is in, straight from the map, and decodes only the results it returns. Plain Kotlin and
  * `java.nio`, so it is the same code and the same file on a desktop and on Android.
  */
-class CompactCatalog private constructor(private val file: File, private val buf: ByteBuffer) : Catalog {
+class CompactCatalog private constructor(internal val file: File, private val buf: ByteBuffer) : Catalog {
     class DamagedException(message: String) : IOException(message)
 
     companion object {
