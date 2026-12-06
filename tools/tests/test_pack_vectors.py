@@ -132,3 +132,24 @@ def test_vector(name):
 def test_the_codes_are_distinct():
     codes = [code for code, _ in CODES]
     assert len(codes) == len(set(codes))
+
+
+def test_the_problems_stop_at_the_hundredth_in_check_order():
+    # core's PackReader.MAX_PROBLEMS: enough to refuse a pack, and a bound on the work and memory a
+    # malformed one can cost. 300 skips that each cover the three sentences of 'a.mp3' would be 900 overlaps.
+    pack = json.loads((VECTORS / "valid.json").read_text(encoding="utf-8"))
+    first = pack["timing"]["files"][0]
+    assert [s["id"] for s in first["sentences"]] == [4, 5, 6]
+    first["skips"] += [{"start_ms": 4000, "end_ms": 31000, "kind": "notice"} for _ in range(300)]
+    problems = validate_pack(pack)
+    assert len(problems) == 100
+    assert all(code_of(p) == "skip_overlap" for p in problems)
+    # per skip, in the file's sentence order: skip 1 with 4, 5 and 6, then skip 2 ...
+    shown = [re.search(r"skip (\d+) .* sentence (\d+)", p).groups() for p in problems]
+    assert shown[:4] == [("1", "4"), ("1", "5"), ("1", "6"), ("2", "4")]
+    assert shown[-1] == ("34", "4")
+    # A problem found earlier in the check order comes first and counts towards the hundred.
+    pack["version"] = 0
+    problems = validate_pack(pack)
+    assert len(problems) == 100 and code_of(problems[0]) == "version"
+    assert re.search(r"skip (\d+) .* sentence (\d+)", problems[-1]).groups() == shown[98]
