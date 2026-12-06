@@ -49,7 +49,14 @@ boot() {  # boot() <api> <port>: start the emulator unless it already runs, wait
             -no-boot-anim -accel "$ACCEL" -gpu swiftshader_indirect > "$OUT/logs/emulator-$api.log" 2>&1 &
         echo "$want" > "$OUT/logs/started-$port"
         sleep "$BOOT_WAIT"
+        # The emulator may need longer than BOOT_WAIT before it answers at all: ask until it names
+        # an AVD, then judge the name once. (Judging the first, empty answer refused a slow start.)
+        local asked=0
         found=$(avd_name "$serial")
+        while [ -z "$found" ] && [ $asked -lt 120 ]; do
+            sleep "$POLL_WAIT"; asked=$((asked + 1))
+            found=$(avd_name "$serial")
+        done
         if [ "$found" != "$want" ]; then
             say "refusing $serial: after starting $want it answers as '${found:-unknown}'"
             rm -f "$OUT/logs/started-$port"

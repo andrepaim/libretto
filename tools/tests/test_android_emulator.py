@@ -49,7 +49,7 @@ def run(sdk, steps):
               'say() { echo "$*"; }\n'
               f'source "{SCRIPT}"\n' + steps)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(sdk), "STATE": str(sdk / "state"), "ANDROID_AVD_HOME": str(sdk / "avd"),
-           "BOOT_WAIT": "0", "POLL_WAIT": "0", "ROOT_WAIT": "0"}
+           "BOOT_WAIT": "0", "POLL_WAIT": "0.05", "ROOT_WAIT": "0"}
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
     calls_file = sdk / "state" / "calls"
     return result, calls_file.read_text().splitlines() if calls_file.exists() else []
@@ -87,6 +87,17 @@ def test_a_stopped_avd_is_booted_without_wiping_it_and_shut_down_after(sdk):
     assert "-wipe-data" not in started
     assert "adb -s emulator-5670 emu kill" in calls
     assert not (sdk / "state" / "running-emulator-5670").exists()
+
+
+def test_an_emulator_slow_to_answer_is_waited_for_not_refused(sdk):
+    # The stand-in emulator writes its state only after a moment, as a real one answers adb only
+    # after a while. (On a slow machine this happened by itself and the start was refused.)
+    emulator = sdk / "sdk" / "emulator" / "emulator"
+    emulator.write_text(emulator.read_text().replace('echo "$name" >', 'sleep 0.5; echo "$name" >'))
+    result, calls = run(sdk, "avd 35; boot 35 5670; shut_down 35 5670")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "refusing" not in result.stdout
+    assert "adb -s emulator-5670 emu kill" in calls
 
 
 def test_a_missing_avd_is_created(sdk):
