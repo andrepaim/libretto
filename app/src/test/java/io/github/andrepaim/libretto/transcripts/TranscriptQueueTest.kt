@@ -269,7 +269,10 @@ class TranscriptQueueTest {
         watching.cancel()
     }
 
-    @Ignore("issue pending: every queued recording's whole transcript is read into memory at start")
+    // Issue #80, left open: the queue learns which parts are made by reading their files whole. Not
+    // reading them at start needs a small per-recording summary file (a change to formats.md
+    // section 17) or a reader of a file's head that relies on the order of its keys.
+    @Ignore("issue #80, open: every queued recording's whole transcript is read into memory at start")
     @Test fun aRestartDoesNotReadTheTranscriptsOfMadeRecordingsNobodyLooksAt() = rigTest { rig ->
         rig.recording("90001", 3)
         val first = rig.start()
