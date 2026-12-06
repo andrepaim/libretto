@@ -69,7 +69,7 @@ class PlayerStatusTest {
             val vm = PlayerViewModel(books, player, io.github.andrepaim.libretto.fake.InMemoryPositionStore())
             notices.value = libretto.core.Notice.PartChanged(0)
             assertEquals(libretto.core.Notice.PartChanged(0), (vm.state.value as PlayerUiState.Ready).notice)
-            assertEquals(io.github.andrepaim.libretto.R.string.notice_part_changed, noticeWords(libretto.core.Notice.PartChanged(0)))
+            assertEquals(io.github.andrepaim.libretto.ui.NoticeWords(io.github.andrepaim.libretto.R.string.notice_part_changed), io.github.andrepaim.libretto.ui.noticeWords(libretto.core.Notice.PartChanged(0)))
         } finally {
             kotlinx.coroutines.Dispatchers.resetMain()
         }

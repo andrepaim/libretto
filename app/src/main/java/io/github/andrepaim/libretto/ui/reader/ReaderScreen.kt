@@ -84,6 +84,8 @@ import io.github.andrepaim.libretto.reader.ReaderText
 import io.github.andrepaim.libretto.reader.ReadingLine
 import io.github.andrepaim.libretto.reader.VisibleBlock
 import io.github.andrepaim.libretto.ui.Format
+import io.github.andrepaim.libretto.ui.noticeWords
+import io.github.andrepaim.libretto.ui.text
 import io.github.andrepaim.libretto.ui.components.IconBtn
 import io.github.andrepaim.libretto.ui.components.PlayButton
 import io.github.andrepaim.libretto.ui.components.ProgressLine
@@ -423,6 +425,18 @@ private fun Banner(state: ReaderUiState.Ready) {
 private fun Floating(state: ReaderUiState.Ready, actions: ReaderActions, modifier: Modifier) {
     val c = Libretto.colors
     Column(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // P27: the text of the book was updated; where the place is now, or where it was.
+        state.notice?.let(::noticeWords)?.let { words ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.inverse, RoundedCornerShape(12.dp)).padding(start = 16.dp, end = 4.dp).testTag("reader-notice"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(words.text(), style = MaterialTheme.typography.bodyMedium, color = c.onInverse, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+                TextButton(onClick = actions::dismissNotice, modifier = Modifier.heightIn(min = 48.dp), colors = ButtonDefaults.textButtonColors(contentColor = c.inverseAccent)) {
+                    Text(stringResource(R.string.ok), style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
         state.chip?.let { chip ->
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.inverse, RoundedCornerShape(12.dp)).padding(start = 16.dp, end = 4.dp).testTag("chip"),

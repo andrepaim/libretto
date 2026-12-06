@@ -56,6 +56,8 @@ import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.playback.PlaybackIssue
 import io.github.andrepaim.libretto.playback.SleepStatus
 import io.github.andrepaim.libretto.ui.Format
+import io.github.andrepaim.libretto.ui.noticeWords
+import io.github.andrepaim.libretto.ui.text
 import io.github.andrepaim.libretto.ui.components.ActionButton
 import io.github.andrepaim.libretto.ui.components.ActionKind
 import io.github.andrepaim.libretto.ui.components.Chip
@@ -406,7 +408,7 @@ private fun IssueLine(state: PlayerUiState.Ready, actions: PlayerActions) {
         }
     }
     val notice = state.notice
-    val noticeText = notice?.let(::noticeWords)?.let { stringResource(it) } ?: return
+    val noticeText = notice?.let(::noticeWords)?.text() ?: return
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).testTag("notice"), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(noticeText, style = MaterialTheme.typography.bodySmall, color = c.text)
         FlowRow(horizontalArrangement = Arrangement.Center) {
@@ -538,19 +540,4 @@ private fun PlaybackSheet(state: PlayerUiState.Ready, actions: PlayerActions, on
             }
         }
     }
-}
-
-/**
- * The words of a notice from Play or a recording switch (P17, P22 to P25), or null for those the
- * player does not show: the reader's (P10, P28), and P21's, which the issue line says.
- */
-internal fun noticeWords(notice: Notice): Int? = when (notice) {
-    is Notice.FileChanged -> if (notice.fromText) R.string.notice_file_changed_text else R.string.notice_file_changed
-    is Notice.RecordingChanged -> if (notice.fromText) R.string.notice_recording_changed_text else R.string.notice_recording_changed
-    is Notice.NotInRecording -> R.string.notice_not_in_recording
-    is Notice.RecordingEndsBefore -> R.string.notice_ends_before
-    Notice.ReadAlongOn -> R.string.notice_read_along_on
-    // P23: a part changed since its read-along was made, downloaded or known so from its listed checksum.
-    is Notice.PartChanged -> R.string.notice_part_changed
-    else -> null
 }
