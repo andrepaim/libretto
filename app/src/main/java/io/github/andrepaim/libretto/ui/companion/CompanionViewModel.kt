@@ -165,11 +165,17 @@ class CompanionViewModel(
     /** The request to run again by "Try again". */
     private var again: (() -> Unit)? = null
 
-    /** A passage asked about before the companion was on: asked once it is. */
+    /**
+     * A passage asked about before the companion was on, or an answer's request waiting for the
+     * sign-in to be renewed: asked once it is on, unless the sheet or page it was for is left first.
+     */
     private var waiting: (() -> Unit)? = null
 
     /** What "Move my place here" does for the passage on the sheet. */
     private var move: (() -> Unit)? = null
+
+    /** "Move my place here" waiting for the place to be stored before asking again; it ends with its sheet. */
+    private var moving: Job? = null
 
     private val pause = AnswerPause(player, viewModelScope) { held -> _state.update { it.copy(heldAudio = held) } }
 
@@ -205,6 +211,8 @@ class CompanionViewModel(
         if (sheet is CompanionSheet.WhoIs || sheet is CompanionSheet.Explain) stop()
         waiting = null
         move = null
+        moving?.cancel()
+        moving = null
         _state.update { it.copy(sheet = null) }
         leftIfDone()
     }
@@ -328,6 +336,8 @@ class CompanionViewModel(
         askPage?.cancel()
         askPage = null
         asked = mutableListOf()
+        // A request kept for once the sign-in is renewed was this page's: it is not asked any more.
+        waiting = null
         _state.update { it.copy(page = null, report = null) }
         leftIfDone()
     }
@@ -430,6 +440,8 @@ class CompanionViewModel(
 
     private fun passage(move: () -> Unit, ask: () -> Unit) {
         val c = companion()
+        moving?.cancel()
+        moving = null
         this.move = move
         again = ask
         if (c.state.value.availability == Availability.ON) {
@@ -448,8 +460,11 @@ class CompanionViewModel(
         val ask = again ?: return
         val before = current.limit
         m()
-        viewModelScope.launch {
+        moving?.cancel()
+        // Cancelled when the sheet is closed or another passage is asked about meanwhile.
+        moving = viewModelScope.launch {
             withTimeoutOrNull(MOVE_WAIT_MS) { companion().state.first { it.limit != before } }
+            moving = null
             ask()
         }
     }

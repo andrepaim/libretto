@@ -33,7 +33,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -416,7 +415,6 @@ class CompanionPauseTest {
      * "Move my place here" waits in the view model's scope for the place to be stored, then asks
      * again with the request it captured. Closing the sheet meanwhile does not stop that wait.
      */
-    @Ignore("issue pending: A dismissed companion request can start again and pause the book")
     @Test fun aSheetClosedWhileThePlaceIsStoredAsksNothingAfterwards() = runTest {
         val r = rig()
         r.vm.explain(sentence = 52, passage = "And she went on planning to herself how she would manage it.", move = {
@@ -443,7 +441,6 @@ class CompanionPauseTest {
      * "Continue with ChatGPT" under an answer that needs the sign-in renewed keeps the request to
      * ask once signed in ([CompanionViewModel.reconnect]); leaving the page does not drop it.
      */
-    @Ignore("issue pending: A dismissed companion request can start again and pause the book")
     @Test fun aPageLeftBeforeTheSignInIsRenewedAsksNothingAfterwards() = runTest {
         val r = rig()
         r.fake.script.problem = Problem.NeedsReconnecting
