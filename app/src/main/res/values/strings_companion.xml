@@ -89,7 +89,8 @@
     <string name="co_problem_failed">Something went wrong.</string>
     <string name="co_problem_failed_body">The answer did not come. Trying again may help.</string>
     <string name="co_problem_no_access_body">The companion needs a ChatGPT plan that allows its use in other apps.</string>
-    <string name="co_problem_declined">ChatGPT declined to answer this. Try asking it another way.</string>
+    <string name="co_problem_declined">ChatGPT declined to answer this.</string>
+    <string name="co_problem_declined_body">Try asking it another way.</string>
 
     <string name="past_place_title">This passage is past your place.</string>
     <string name="past_place_body">The companion uses only the book up to your place, so nothing was sent. Move your place here to ask about it.</string>

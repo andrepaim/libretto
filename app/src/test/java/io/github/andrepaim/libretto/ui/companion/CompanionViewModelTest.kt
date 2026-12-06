@@ -513,6 +513,30 @@ class CompanionViewModelTest {
     }
 
     /** While one answer is still being made, another question's Try again waits: the answer under way is not cut off. */
+    /**
+     * #70: a question ChatGPT declined comes back to the field, to be asked another way; one being
+     * written there already is left alone. Try again under it is offered too, as for a failed answer.
+     */
+    @Test fun aDeclinedQuestionComesBackToTheFieldToBeAskedAnotherWay() = runTest {
+        val r = rig()
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openAsk()
+        val page = { r.ui.page as CompanionPage.Ask }
+        r.fake.script.problem = Problem.Declined
+        r.vm.setDraft("Who wins in the end?")
+        r.vm.send()
+        settle()
+        assertEquals(Answer.Failed(Problem.Declined), page().turns.single().answer)
+        assertEquals("Who wins in the end?", page().draft)
+        // Asked again as it was, it is declined again: what the person has started writing stays.
+        r.vm.setDraft("What happens in chapter one?")
+        r.vm.retry(page().turns.single())
+        settle()
+        assertEquals("What happens in chapter one?", page().draft)
+        assertEquals(listOf("ask Who wins in the end?", "ask Who wins in the end?"), r.fake.requests)
+    }
+
     @Test fun tryAgainWaitsForTheAnswerBeingMade() = runTest {
         val r = rig()
         r.vm.open(Origin.READER)

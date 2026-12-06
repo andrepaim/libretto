@@ -12,6 +12,7 @@ import io.github.andrepaim.libretto.companion.CompanionState
 import io.github.andrepaim.libretto.companion.Feature
 import io.github.andrepaim.libretto.companion.Limit
 import io.github.andrepaim.libretto.companion.NoPlace
+import io.github.andrepaim.libretto.companion.Problem
 import io.github.andrepaim.libretto.companion.ReportReason
 import io.github.andrepaim.libretto.companion.SignInProblem
 import io.github.andrepaim.libretto.data.Player
@@ -362,6 +363,10 @@ class CompanionViewModel(
             run({ c.ask(question) }) { a ->
                 mine.answer = a
                 showAsk()
+                // Declined: the question comes back to the field, to be asked another way (unless another is being written).
+                if (a == Answer.Failed(Problem.Declined)) {
+                    _state.update { u -> (u.page as? CompanionPage.Ask)?.takeIf { it.draft.isBlank() }?.let { u.copy(page = it.copy(draft = question)) } ?: u }
+                }
             }
         }
         mine.ask = ::ask
