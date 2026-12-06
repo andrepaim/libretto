@@ -11,7 +11,7 @@ import libretto.core.Sentences
 import libretto.importer.Importer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Ignore
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -57,7 +57,6 @@ class HeadingTitleTest {
         assertEquals("CHAPTER I. A Single Man", edition.included.chapterOfSentence(number)?.title)
     }
 
-    @Ignore("issue pending: a chapter title can send the subtitle that follows the place")
     @Test fun atThePlaceOnTheChapterNumberTheSubtitleIsNotSent() {
         val book = BookSoFar.cut(edition, edition.place(sentence("CHAPTER I.")))!!
         val rec = Recorder(emptyList())
@@ -66,5 +65,17 @@ class HeadingTitleTest {
         runSync { d.ask(book, "What has happened?") }
         runSync { d.explain(book, book.limit) }
         for (c in rec.calls) assertFalse("the subtitle after the place was sent:\n${c.input}", c.input.contains("Single"))
+        // The chapter is named by the heading it has so far.
+        assertEquals("CHAPTER I.", book.sections().last().title)
+        assertTrue(rec.calls.first().input, rec.calls.first().input.contains("== The text of CHAPTER I., from its start up to the reader's place"))
+        // The label on the sheet is shown, not sent: it keeps the whole title.
+        assertEquals("CHAPTER I. A Single Man", book.label.chapter)
+    }
+
+    @Test fun onceTheSubtitleIsReachedTheWholeTitleIsUsed() {
+        val book = BookSoFar.cut(edition, edition.place(sentence("A Single Man")))!!
+        assertEquals("CHAPTER I. A Single Man", book.sections().last().title)
+        val later = BookSoFar.cut(edition, edition.place(edition.included.sentences.id(edition.included.sentences.size - 1)))!!
+        assertTrue(later.sections().map { it.title }.contains("CHAPTER I. A Single Man"))
     }
 }

@@ -156,9 +156,32 @@ class BookSoFar private constructor(
                 }
                 sectionIndex[k] = sections.size
             }
-            sections += Section(sections.size, title, ids[from], ids[last])
+            sections += Section(sections.size, titleInCut(inc, text, title, from, last, starts, ends), ids[from], ids[last])
+            // The label is shown, never sent: it keeps the chapter's whole title.
             val label = LimitLabel(inc.chapterOfSentence(place.sentence)?.title, opening(text, starts[last], ends[last]))
             return BookSoFar(edition.version, place, text, ids, starts, ends, sectionIndex, sections, label)
+        }
+
+        /** What the requests call a chapter whose title is not yet in the book so far, and whose heading has no sentence in it either. */
+        const val CURRENT_CHAPTER = "the current chapter"
+
+        /**
+         * The title of the section holding the place, rows [from] to [last] of [text], as the
+         * requests may name it: [title] when every word of it is in the section so far. A title
+         * made of heading blocks that run past the place ("CHAPTER I." then "A Single Man", the
+         * place on the first) is not: the section is then named by its heading sentences in the
+         * book so far, or [CURRENT_CHAPTER].
+         */
+        private fun titleInCut(inc: libretto.core.IncludedText, text: String, title: String?, from: Int, last: Int, starts: IntArray, ends: IntArray): String? {
+            if (title == null) return null
+            val have = Norm.words(text.substring(starts[from], ends[last])).toSet()
+            if (Norm.words(title).all { it in have }) return title
+            val s = inc.sentences
+            val heading = (from..last).takeWhile { k ->
+                val b = inc.blocks.indexOf(s.block(k))
+                b >= 0 && inc.blocks.kind(b) == libretto.core.BlockKind.HEADING
+            }.joinToString(" ") { k -> text.substring(starts[k], ends[k]).trim() }.replace(Regex("\\s+"), " ").trim()
+            return heading.ifEmpty { CURRENT_CHAPTER }
         }
 
         private const val QUOTES = "\"'“”‘’«»„‚‹›([ "
