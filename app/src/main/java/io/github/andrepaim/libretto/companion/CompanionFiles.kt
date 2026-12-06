@@ -32,9 +32,11 @@ import java.util.concurrent.atomic.AtomicReference
  * the phone (sent nowhere), one file for the installation ([CompanionShelf]).
  *
  * - Nothing is read or written until [stores] is first called; then both files are read on [io].
- * - A file that cannot be used (not UTF-8, not JSON, damaged, another version or kind) is empty:
- *   [report] is told, and the file is moved aside to `<name>.refused` so the next change writes
- *   a fresh one. Nothing here throws for a bad file.
+ * - A file that cannot be used (not UTF-8, not JSON, damaged, another version or kind) or cannot
+ *   be read (an I/O error, twice) is empty: [report] is told, and the file is moved aside to
+ *   `<name>.refused` so the next change writes a fresh one and never writes over it. When it
+ *   cannot even be moved, nothing is written to it until the app closes. Nothing here throws for
+ *   a bad file.
  * - Every change is written on [io], as FilePositionStore writes the place: to `<name>.tmp`,
  *   flushed to the disk, then renamed over the old file in one step, so a kill leaves the old
  *   file or the new one. Changes close together end with the last.
@@ -64,13 +66,13 @@ class CompanionFiles(
 
     private fun load(): Stores {
         beforeIo()
-        val recaps = read(File(dir, RECAPS), "recaps", emptyList()) { text ->
+        val recaps = read(File(dir, RECAPS), recapsSlot, "recaps", emptyList()) { text ->
             when (val d = RecapsJson.decode(text)) {
                 is RecapsJson.Decoded.Ok -> d.recaps
                 is RecapsJson.Decoded.Refused -> throw Refused(d.message)
             }
         }
-        val talk = read(File(dir, CONVERSATION), "conversation", ConversationJson.Decoded.Ok(emptyList())) { text ->
+        val talk = read(File(dir, CONVERSATION), conversationSlot, "conversation", ConversationJson.Decoded.Ok(emptyList())) { text ->
             when (val d = ConversationJson.decode(text)) {
                 is ConversationJson.Decoded.Ok -> d
                 is ConversationJson.Decoded.Refused -> throw Refused(d.message)
@@ -89,20 +91,31 @@ class CompanionFiles(
 
     private class Refused(message: String) : Exception(message)
 
-    /** [file] decoded, or [empty] when there is none or it cannot be used. */
-    private fun <T> read(file: File, what: String, empty: T, decode: (String) -> T): T {
+    /**
+     * [file] decoded, or [empty] when there is none or it cannot be used. A file that cannot be
+     * read (an I/O error, twice) is set aside as a damaged one is, so the next change cannot write
+     * over it; if even that fails, [slot] keeps the changes in memory only.
+     */
+    private fun <T> read(file: File, slot: Slot, what: String, empty: T, decode: (String) -> T): T {
         if (!file.exists()) return empty
+        val bytes = try {
+            file.readBytes()
+        } catch (e: IOException) {
+            try {
+                file.readBytes()
+            } catch (again: IOException) {
+                if (!setAside(file, what, "it could not be read (${again.message})")) slot.freeze()
+                return empty
+            }
+        }
         return try {
             val text = Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(file.readBytes())).toString()
+                .decode(ByteBuffer.wrap(bytes)).toString()
             decode(text)
         } catch (e: CharacterCodingException) {
             setAside(file, what, "it is not UTF-8 text"); empty
-        } catch (e: IOException) {
-            report("The stored $what could not be read (${e.message}); the companion starts without it.")
-            empty
         } catch (e: Refused) {
             setAside(file, what, e.message.orEmpty().removeSuffix(".")); empty
         } catch (e: RuntimeException) {
@@ -110,15 +123,18 @@ class CompanionFiles(
         }
     }
 
-    private fun setAside(file: File, what: String, why: String) {
+    /** Moves [file] aside to `<name>.refused`; false when it could not be moved. */
+    private fun setAside(file: File, what: String, why: String): Boolean {
         val aside = File(file.parentFile, file.name + ".refused")
-        val kept = try {
+        val moved = try {
             Files.move(file.toPath(), aside.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            " It is kept as ${aside.name}."
+            true
         } catch (e: IOException) {
-            ""
+            false
         }
+        val kept = if (moved) " It is kept as ${aside.name}." else ""
         report("The stored $what could not be used: $why. The companion starts without it.$kept")
+        return moved
     }
 
     /**
@@ -168,11 +184,20 @@ class CompanionFiles(
         /** Writes asked for and not yet done. */
         private val pending = MutableStateFlow(0)
 
+        /** The file could be neither read nor set aside: nothing is written over it; changes are kept until the app closes. */
+        @Volatile private var frozen = false
+
+        fun freeze() {
+            frozen = true
+            report("The companion's ${file.name} is left as it is; changes to it are kept until the app closes.")
+        }
+
         suspend fun flush() {
             pending.first { it == 0 }
         }
 
         fun offer(encode: () -> String) {
+            if (frozen) return
             latest.set(encode)
             pending.update { it + 1 }
             scope.launch(io) {
