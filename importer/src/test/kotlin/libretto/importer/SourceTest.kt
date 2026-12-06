@@ -2,7 +2,6 @@ package libretto.importer
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /** Survey fault I7: the two imports that failed. */

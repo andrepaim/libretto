@@ -6,7 +6,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -211,7 +210,7 @@ class CompactCatalogTest {
         assertTrue(runCatching { CompactCatalog.open(file) }.exceptionOrNull() is CompactCatalog.DamagedException)
     }
 
-    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+    // --- Codex review, round 1 (area D) ------------------------------------------------------
 
     /** The store of the shared fixture, and the offsets its footer gives. */
     private fun storeOfTheFixture(): Pair<File, java.nio.ByteBuffer> {

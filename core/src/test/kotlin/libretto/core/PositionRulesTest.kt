@@ -9,10 +9,8 @@ import libretto.core.World.book4
 import libretto.core.World.t
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -554,7 +552,7 @@ class PositionRulesTest {
         assertEquals(CompanionLimit.TranscriptUpTo(r3a, null), R.companionLimit(viewOnly, book3(), hasTranscript = true))
     }
 
-    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+    // --- Codex review, round 1 (area D) ------------------------------------------------------
 
     @Test
     fun P36_aRecordingWithAPreparedEditionIsNeverFollowedFromATranscript() {

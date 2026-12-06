@@ -3,7 +3,6 @@ package libretto.importer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 class EditionJsonTest {
@@ -92,7 +91,7 @@ class EditionJsonTest {
         assertTrue(json, json.endsWith("  \"checks\": [\n    {\"sign\": \"no_chapters\", \"chapter\": null, \"block\": 3, \"detail\": \"a \\\"sign\\\"\"}\n  ]\n}\n"))
     }
 
-    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+    // --- Codex review, round 1 (area D) ------------------------------------------------------
 
     @Test
     fun aCheckQuotingTextCutInsideASurrogatePairIsWritten() {

@@ -3,7 +3,6 @@ package libretto.core
 import libretto.core.PositionRules as R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -53,7 +52,7 @@ class UnknownChecksumTest {
         assertEquals(Notice.FileChanged(fromText = false), o.notice)
     }
 
-    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+    // --- Codex review, round 1 (area D) ------------------------------------------------------
 
     @Test
     fun aPartAddedAfterThePackWasMadeIsPlacedWithAnEmptyChecksum() {

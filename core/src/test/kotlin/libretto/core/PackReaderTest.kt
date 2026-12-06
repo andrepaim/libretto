@@ -5,7 +5,6 @@ import java.io.InputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 class PackReaderTest {
@@ -193,7 +192,7 @@ class PackReaderTest {
         println("PackReaderTest: $n sentences read and validated in $ms ms")
     }
 
-    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+    // --- Codex review, round 1 (area D) ------------------------------------------------------
 
     @Test
     fun aPackWithManyOverlappingSkipsIsRefusedWithABoundedListOfProblems() {

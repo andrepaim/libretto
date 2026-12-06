@@ -6,7 +6,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -277,7 +276,7 @@ class CatalogKeeperTest {
         assertNull(CatalogReader.peek("{\"format\":1,".byteInputStream()))
     }
 
-    // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
+    // --- Codex review, round 1 (area D) ------------------------------------------------------
 
     @Test fun aCatalogDateWithALineBreakDoesNotLoseTheKeptCatalog() {
         val k = keeper()
