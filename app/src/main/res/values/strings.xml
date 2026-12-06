@@ -170,6 +170,7 @@
     <string name="play_last_read_aloud">Play the last part read aloud</string>
     <string name="notice_read_along_on">Read-along is on.</string>
     <string name="notice_part_changed">This part of the recording has changed since its read-along was made. It plays without read-along.</string>
+    <string name="issue_not_in_catalog">This recording is no longer in the catalog, so this part cannot be downloaded. What is on the phone still plays.</string>
     <string name="notice_edition_to_chapter">The text of this book was updated. Your place is now the start of %1$s.</string>
     <string name="notice_edition_place_lost">The text of this book was updated and your place could not be found. It was in %1$s: “%2$s”.</string>
     <string name="notice_edition_place_lost_no_chapter">The text of this book was updated and your place could not be found. It was at “%1$s”.</string>

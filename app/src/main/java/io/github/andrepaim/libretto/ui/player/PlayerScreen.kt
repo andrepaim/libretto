@@ -397,7 +397,8 @@ private fun IssueLine(state: PlayerUiState.Ready, actions: PlayerActions) {
     if (issueText != null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).testTag("issue"), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(issueText, style = MaterialTheme.typography.bodySmall, color = if (issue == PlaybackIssue.RecordingEnded) c.muted else c.error)
-            if ((issue is PlaybackIssue.FileMissing || issue is PlaybackIssue.StreamFailed) && !state.downloading) TextAction(stringResource(R.string.download_part), actions.onDownload)
+            if (state.offersDownload) TextAction(stringResource(R.string.download_part), actions.onDownload)
+            if (state.saysNotInCatalog) Text(stringResource(R.string.issue_not_in_catalog), style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(top = 2.dp).testTag("not-in-catalog"))
             if (state.waitsForWifi) TextAction(stringResource(R.string.use_mobile_data_for_book), actions.onUseMobileData, modifier = Modifier.testTag("use-mobile-data"))
         }
     } else if (state.waitsForWifi) {

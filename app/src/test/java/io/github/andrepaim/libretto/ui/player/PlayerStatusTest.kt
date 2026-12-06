@@ -39,6 +39,16 @@ class PlayerStatusTest {
         assertFalse(ready(PartDownload(0, 1, 1, PartStatus.CHANGED)).noticesSkipped)
     }
 
+    /** #50: a part not on the phone offers Download, unless the catalog no longer lists the recording (it would only fail). */
+    @Test fun aRecordingNoLongerInTheCatalogOffersNoDownload() {
+        val missing = ready(PartDownload(0, 1, 0, PartStatus.NOT_DOWNLOADED)).copy(issue = io.github.andrepaim.libretto.playback.PlaybackIssue.FileMissing(0))
+        assertTrue(missing.offersDownload)
+        assertFalse(missing.copy(listed = false).offersDownload)
+        assertTrue(missing.copy(listed = false).saysNotInCatalog)
+        assertFalse("nothing is missing: nothing to say", ready(PartDownload(0, 1, 1, PartStatus.VERIFIED)).copy(listed = false).saysNotInCatalog)
+        assertFalse("under way already", missing.copy(download = DownloadState.Downloading(0, 4, 0, 100)).offersDownload)
+    }
+
     /**
      * P23 from Play (or a switch): a part whose listed checksum differs from the timing map's
      * starts at 0 without read-along; the player carries the rules' notice and says P23's words,

@@ -226,7 +226,7 @@ fun LibrettoApp(container: AppContainer) {
                 )
                 Screen.Player -> {
                     val canSwitch = switcher.canSwitch.collectAsStateWithLifecycle().value
-                    val state = player.state.collectAsStateWithLifecycle().value.let { if (it is PlayerUiState.Ready) it.copy(canSwitch = canSwitch) else it }
+                    val state = player.state.collectAsStateWithLifecycle().value.let { if (it is PlayerUiState.Ready) it.copy(canSwitch = canSwitch, listed = shelvesState.opened?.takeIf { e -> e.recording.id == it.book.librivoxId }?.listed != false) else it }
                     val readsAlong = (state as? PlayerUiState.Ready)?.readsAlong != false
                     val ready = state as? PlayerUiState.Ready
                     // A recording without read-along: its transcript, made on the phone.
