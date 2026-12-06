@@ -115,6 +115,8 @@ class FileTransfer(
      */
     suspend fun fetch(target: DownloadTarget, index: Int, store: AudioStore, progress: (Long) -> Unit = {}, mayGoOn: () -> Boolean = { true }): LocalFile {
         val expected = target.files.getOrNull(index) ?: throw DownloadFailure.NotTheAudio(index, FileFit.NotInPack)
+        // Targets refuse such an address before (DownloadTarget); the HTTP client is never given one.
+        if (!io.github.andrepaim.libretto.playback.StreamAddress.isWeb(expected.url)) throw DownloadFailure.Unavailable(index, 0)
         try {
             withContext(Dispatchers.IO) { store.prepare(target) }
         } catch (e: IOException) {

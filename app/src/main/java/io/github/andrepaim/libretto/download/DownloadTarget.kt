@@ -67,7 +67,8 @@ data class DownloadTarget(
          * before any request.
          */
         fun prepared(pack: Pack, list: RecordingList): DownloadTarget {
-            val urls = list.files.associate { it.index to it.url }
+            // An address that is not a web address is no address: never handed to the HTTP client.
+            val urls = list.files.associate { it.index to it.url.takeIf(io.github.andrepaim.libretto.playback.StreamAddress::isWeb) }
             val fit = list.fit(pack)
             val refusal = if (fit.verdict == PackFit.Verdict.DOES_NOT_FIT) {
                 DownloadProblem.NotForThisRecording(fit.reasons, pack.recording.librivoxId, list.librivoxId, pack.recording.files.size, list.files.size)
@@ -95,6 +96,7 @@ data class DownloadTarget(
             val refusal = when {
                 files.isEmpty() -> DownloadProblem.NoList("the recording lists no audio files")
                 files.any { it.url.isEmpty() } -> DownloadProblem.NoList("the address of a part is not known")
+                files.any { !io.github.andrepaim.libretto.playback.StreamAddress.isWeb(it.url) } -> DownloadProblem.NoList("the address of a part is not a web address")
                 else -> null
             }
             return DownloadTarget(info.id, files, pack?.takeIf { files.size == it.recording.files.size }, refusal)
