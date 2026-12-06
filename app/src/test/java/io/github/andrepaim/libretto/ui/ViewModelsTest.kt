@@ -30,7 +30,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 import libretto.core.AudioPlace
 import libretto.core.EditionVersion
@@ -387,7 +386,6 @@ class ViewModelsTest {
     }
 
     /** P21: a streamed part of a prepared recording skips nothing, so the player does not say its notices are skipped. */
-    @Ignore("issue pending: The player claims read-along and skipped notices for parts that have neither")
     @Test fun aStreamedPartOfAPreparedRecordingDoesNotSayItsNoticesAreSkipped() = runTest {
         ready(place)
         books.streaming.value = setOf(0)
@@ -395,5 +393,32 @@ class ViewModelsTest {
         assertTrue(s.streaming)
         assertTrue("read-along waits for the download", s.readAlongWaits)
         assertFalse("P21: no skip is applied to a streamed part", s.noticesSkipped)
+        // Downloaded, it is linked again: its notices are skipped.
+        books.streaming.value = emptySet()
+        assertTrue((PlayerViewModel(books, player, positions).state.value as PlayerUiState.Ready).noticesSkipped)
+    }
+
+    /**
+     * #41: the list of parts says "Read along" for a part of a prepared recording whose audio is
+     * not on the phone yet (it will, once downloaded), not for a part its timing map does not time;
+     * nor are that part's notices said to be skipped.
+     */
+    @Test fun aPartWithoutTimingsIsNotSaidToReadAlong() = runTest {
+        val lantern = io.github.andrepaim.libretto.reader.TestPacks.rules(io.github.andrepaim.libretto.reader.TestPacks.lantern, 1)
+        // A third file the lantern's timing map has nothing for.
+        val rules = libretto.core.Book(lantern.recording, lantern.files + libretto.core.AudioFileState("c".repeat(40), downloaded = true), lantern.timeline, lantern.edition)
+        val three = book.copy(files = book.files + AudioFile("three.mp3", "Chapter Three", 9_000_000, "c".repeat(40), 1_000_000))
+        positions = InMemoryPositionStore(place)
+        books.book.value = BookState.Ready(three)
+        books.rulesBook.value = rules
+        player.load(three.files, place.audio)
+        val vm = PlayerViewModel(books, player, positions)
+        val parts = (vm.state.value as PlayerUiState.Ready).parts
+        assertTrue("part 2 is not on the phone yet, and will read along", parts[1].readAlong)
+        assertFalse("part 3 has no timings", parts[2].readAlong)
+        vm.actions.onChoosePart(2)
+        val s = vm.state.value as PlayerUiState.Ready
+        assertEquals(3, s.partNumber)
+        assertFalse(s.noticesSkipped)
     }
 }
