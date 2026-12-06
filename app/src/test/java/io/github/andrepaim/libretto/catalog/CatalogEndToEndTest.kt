@@ -243,7 +243,6 @@ class CatalogEndToEndTest {
         four.close()
     }
 
-    @org.junit.Ignore("issue pending: a recording the catalog no longer lists can still be downloaded")
     @Test fun aRecordingTheCatalogNoLongerListsIsNotDownloadedFromThePlayer() {
         // Review round 1, area A, finding 8. Its parts' addresses are withheld (formats.md section
         // 15): the player's "Download" on a part that waits must fetch nothing.

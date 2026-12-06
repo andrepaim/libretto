@@ -104,9 +104,11 @@ class PhoneCatalog(
         scope.launch(io) {
             var counted: CoreCatalog? = null
             var counts = Pair(0, 0)
+            var generation = 0L
             combine(catalogs, status, ::Pair).collect { (c, s) ->
                 if (c !== counted) {
                     counted = c
+                    generation++
                     counts = c?.let { it.search("", CatalogFilter.NONE, 0).let { r -> r.totalWorks to r.totalRecordings } } ?: (0 to 0)
                 }
                 _state.value = CatalogState(
@@ -119,6 +121,7 @@ class PhoneCatalog(
                     recordings = counts.second,
                     refresh = refreshOf(s),
                     refreshable = false,
+                    generation = generation,
                 )
             }
         }

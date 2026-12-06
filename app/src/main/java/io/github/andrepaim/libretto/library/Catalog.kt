@@ -209,6 +209,8 @@ data class CatalogState(
     val recordings: Int,
     val refresh: Refresh = Refresh.Idle,
     val refreshable: Boolean = true,
+    /** Changes whenever another catalog is put in use, even one of the same date and counts (a corrected one). */
+    val generation: Long = 0,
 )
 
 /**

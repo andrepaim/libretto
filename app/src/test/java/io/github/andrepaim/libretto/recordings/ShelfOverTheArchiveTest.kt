@@ -83,4 +83,44 @@ class ShelfOverTheArchiveTest {
         assertTrue(shelf.contains(archive.url("/${r.id}/${r.id}_1_64kb.mp3")))
         assertTrue(!shelf.contains("w-usher"))
     }
+
+    @Test fun aRecordingTheCatalogStopsListingStopsDownloadingAndKeepsWhatIsOnThePhone() = runBlocking {
+        // docs/formats.md section 15, "Recordings that disappear" (issue #50).
+        val r = RecordingInfo(
+            "70011", "Two Parts", listOf("An Author"), emptyList(),
+            listOf(PartInfo("a.mp3", null, archive.url("/a.mp3"), 1_000), PartInfo("b.mp3", null, archive.url("/b.mp3"), 1_000)),
+        )
+        archive.put("/a.mp3", Fixtures.bytes(41, 9_000))
+        archive.put("/b.mp3", Fixtures.bytes(42, 200_000))
+        archive.slow += "/b.mp3"
+        val store = AudioStore(File(tmp.root, "audio"))
+        val transfer = FileTransfer(LibrettoHttp.client("test"), sleep = {})
+        val answers = MobileDataAnswers(File(tmp.root, "answers.properties"))
+        val recordings = RecordingLibrary(
+            scope = scope,
+            shelfStore = InMemoryShelfStore(Shelf(listOf(StoredRecording(r, addedAt = 1)))),
+            places = FilePositionStores(File(tmp.root, "places"), Dispatchers.IO, scope, report = { error(it) }),
+            packs = PackSource { null },
+            bundled = { BookState.NoBook },
+            downloadsFor = { _, source -> AudioDownloads(source, store, transfer, { NetworkAccess(blocked = false, metered = false) }, answers, scope) },
+        )
+        recordings.judging = true
+        recordings.listing.value = Listing(setOf("70011"))
+        recordings.startDownload("70011")
+        val d = recordings.downloadsOf("70011") as AudioDownloads
+        withTimeout(10_000) { d.detail.first { (it.files.getOrNull(1)?.bytesOnPhone ?: 0) > 2_000 } }
+        // The catalog no longer lists it: the download stops, and nothing more is asked of the archive.
+        recordings.listing.value = Listing(setOf("70011"), setOf("70011"))
+        withTimeout(10_000) { d.detail.first { !it.running && !it.queued } }
+        kotlinx.coroutines.delay(300)
+        val asked = archive.requests.size
+        recordings.startDownload("70011")
+        kotlinx.coroutines.delay(500)
+        assertEquals("nothing more is fetched", asked, archive.requests.size)
+        assertTrue("the part under way was not finished", d.detail.value.files[1].state != io.github.andrepaim.libretto.data.PartStatus.VERIFIED)
+        assertEquals("the queue would drop it", null, recordings.downloadsOf("70011"))
+        // What is on the phone stays, and still plays.
+        assertTrue(d.onPhone.value[0] != null)
+        assertEquals(store.file(d.detail.value.let { _ -> io.github.andrepaim.libretto.download.DownloadTarget.of(r) }, 0).path, d.pathOf(0))
+    }
 }
