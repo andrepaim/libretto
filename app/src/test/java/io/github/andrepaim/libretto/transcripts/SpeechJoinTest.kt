@@ -72,7 +72,6 @@ class SpeechJoinTest {
         assertEquals(listOf<Long?>(null, null, 300_000), windows.map { it.durationMs })
     }
 
-    @Ignore("issue pending: a header length shorter than the audio drops phrases from a finished part")
     @Test fun aHeaderShorterThanTheAudioLosesNoPhraseOnceSavedAsTheQueueSavesIt() = runBlocking {
         // A 300-second part whose header says 60 seconds (a VBR MP3 without a Xing header), heard
         // in 30-second windows: the first windows end before the header's end, the later ones after it.
