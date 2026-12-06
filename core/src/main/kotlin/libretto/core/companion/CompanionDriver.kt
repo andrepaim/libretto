@@ -10,6 +10,9 @@ fun interface Completer {
     suspend fun complete(instructions: String, input: String, onDelta: (String) -> Unit): String
 }
 
+/** The model gave an answer with no text (a refusal reaches the driver as one): nothing of the request is stored. */
+class EmptyAnswer : Exception("The model's answer was empty")
+
 /** What a feature gives back. */
 sealed class Reply {
     /** The model's answer, built from the book up to [label]'s place. */
@@ -151,7 +154,11 @@ class CompanionDriver(
         if (PhraseIds.fits(part, phrase)) PhraseIds.of(part, phrase) else book.limit + 1
 
     private suspend fun send(r: Request, book: BookSoFar, onDelta: (String) -> Unit): Reply =
-        Reply.Answered(completer.complete(r.instructions, r.input, onDelta), book.label)
+        Reply.Answered(complete(r, onDelta), book.label)
+
+    /** The model's answer to [r]; an empty one is never kept as a recap, a turn or an answer ([EmptyAnswer]). */
+    private suspend fun complete(r: Request, onDelta: (String) -> Unit): String =
+        completer.complete(r.instructions, r.input, onDelta).also { if (it.isBlank()) throw EmptyAnswer() }
 
     private fun newestThatFit(turns: List<Turn>, chars: Int): List<Turn> {
         val out = ArrayList<Turn>()
@@ -190,7 +197,7 @@ class CompanionDriver(
         for (p in after) {
             val r = stored(p) ?: run {
                 val req = Requests.recapPart(book, p, pieces)
-                val text = completer.complete(req.instructions, req.input) {}
+                val text = complete(req) {}
                 book.newRecap(Recap.Kind.PART, p.from, p.to, text).also { recaps.put(it); onProgress(Progress(++done, total)) }
             }
             parts += p to r
@@ -203,7 +210,7 @@ class CompanionDriver(
             val taken = parts.subList(0, n).toList()
             total++
             val req = Requests.fold(book, story, taken, pieces)
-            val text = completer.complete(req.instructions, req.input) {}
+            val text = complete(req) {}
             val last = taken.last().first
             val r = book.newRecap(Recap.Kind.STORY, book.firstSentence, last.to, text)
             recaps.put(r)

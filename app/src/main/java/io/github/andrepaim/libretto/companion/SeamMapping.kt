@@ -80,7 +80,7 @@ internal object SeamMapping {
         AiProblem.NoAccess -> SignInProblem.NO_ACCESS
         AiProblem.NoNetwork -> SignInProblem.NO_NETWORK
         AiProblem.ServiceUnavailable -> SignInProblem.SERVICE_BUSY
-        AiProblem.AllowanceUsedUp, AiProblem.NeedsReconnecting, AiProblem.Failed -> SignInProblem.FAILED
+        AiProblem.AllowanceUsedUp, AiProblem.NeedsReconnecting, AiProblem.Declined, AiProblem.Failed -> SignInProblem.FAILED
     }
 
     fun problemOf(p: AiProblem): Problem = when (p) {
@@ -89,6 +89,7 @@ internal object SeamMapping {
         AiProblem.ServiceUnavailable -> Problem.ServiceBusy
         AiProblem.NeedsReconnecting -> Problem.NeedsReconnecting
         AiProblem.NoAccess -> Problem.NoAccess
+        AiProblem.Declined -> Problem.Declined
         AiProblem.SignInDeclined, AiProblem.Failed -> Problem.Failed
     }
 

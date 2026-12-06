@@ -46,6 +46,7 @@ import libretto.core.companion.Budget
 import libretto.core.companion.CompanionDriver
 import libretto.core.companion.Completer
 import libretto.core.companion.ConversationOwner
+import libretto.core.companion.EmptyAnswer
 import libretto.core.companion.ConversationStore
 import libretto.core.companion.InMemoryConversationStore
 import libretto.core.companion.PhraseIds
@@ -387,6 +388,8 @@ class AppCompanion(
                 return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
             } catch (e: AiFailure) {
                 return@channelFlow send(Answer.Failed(SeamMapping.problemOf(e.problem)))
+            } catch (e: EmptyAnswer) {
+                return@channelFlow send(Answer.Failed(Problem.Declined))
             } catch (e: Exception) {
                 return@channelFlow send(Answer.Failed(Problem.Failed))
             }

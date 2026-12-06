@@ -3,7 +3,6 @@ package libretto.core.companion
 import libretto.core.EditionVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -116,7 +115,6 @@ class StoresTest {
     }
 
     /** An answer that came back empty (a refusal, or nothing written) is not kept as the recap of a piece. */
-    @Ignore("issue pending: a refusal or an empty answer is stored as a recap")
     @Test fun anEmptyAnswerIsNotStoredAsARecap() {
         val recaps = InMemoryRecapStore()
         val empty = Completer { instructions, _, _ -> if ("Write a recap of the part" in instructions) "" else "The story so far." }

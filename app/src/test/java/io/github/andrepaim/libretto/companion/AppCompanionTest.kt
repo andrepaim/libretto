@@ -395,6 +395,23 @@ class AppCompanionTest {
         assertEquals(listOf("Theirs?"), app.companion.conversation.value.map { it.question })
     }
 
+    @Test fun aRefusalOrAnEmptyAnswerIsShownAsDeclinedAndNothingOfItIsKept() = runTest(dispatcher) {
+        val gateway = FakeGateway().also { g -> g.respond = { r -> if ("Write a recap of the part" in r.instructions) "" else SaltRoadApp.echo(r) } }
+        val rig = rig(gateway = gateway)
+        val app = rig.process()
+        app.markPlace(lastOf("CHAPTER IV."))
+        assertEquals(Answer.Failed(Problem.Declined), app.companion.storySoFar().toList().last())
+        advanceUntilIdle()
+        val recaps = File(rig.recordingDir, CompanionFiles.RECAPS)
+        assertFalse("an empty recap is kept", recaps.exists() && recaps.readText().contains("\"text\":\"\""))
+        // A refusal reported by the gateway: no turn is kept.
+        gateway.respond = SaltRoadApp::echo
+        gateway.failure = AiProblem.Declined
+        assertEquals(Answer.Failed(Problem.Declined), app.companion.ask("Will you?").toList().last())
+        advanceUntilIdle()
+        assertTrue(app.companion.conversation.value.isEmpty())
+    }
+
     @Test fun manageUsageOpensOpenAIsPage() = runTest(dispatcher) {
         val app = rig().process()
         val opened = mutableListOf<String>()

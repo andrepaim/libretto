@@ -171,7 +171,6 @@ class ChatGptGatewayTest {
         }
     }
 
-    @Ignore("issue pending: a refusal or an empty answer is stored as a recap")
     @Test fun `a refusal with no text is not a finished answer`() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(catalog("gpt-a"))
@@ -181,6 +180,23 @@ class ChatGptGatewayTest {
                     "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"))
             val outcome = runCatching { gateway(server).complete("Write a recap of the part", "text") }
             assertTrue("a refusal came back as the answer ${outcome.getOrNull()}", outcome.isFailure)
+            assertEquals(AiProblem.Declined, (outcome.exceptionOrNull() as AiFailure).problem)
         }
+    }
+
+    @Test fun `a completed reply with no text is declined too, and a refusal after text is not an answer`() {
+        val empty = ResponseStream()
+        empty.accept("""{"type":"response.completed","response":{"status":"completed"}}""")
+        assertThrows(AiDeclined::class.java) { empty.result() }
+        val blank = ResponseStream()
+        blank.accept("""{"type":"response.output_text.delta","delta":"  \n"}""")
+        blank.accept("""{"type":"response.completed","response":{"status":"completed"}}""")
+        assertThrows(AiDeclined::class.java) { blank.result() }
+        val mixed = ResponseStream()
+        mixed.accept("""{"type":"response.output_text.delta","delta":"Some text"}""")
+        mixed.accept("""{"type":"response.refusal.delta","delta":"but no."}""")
+        mixed.accept("""{"type":"response.completed","response":{"status":"completed"}}""")
+        assertThrows(AiDeclined::class.java) { mixed.result() }
+        assertEquals(AiProblem.Declined, aiProblemOf(AiDeclined()))
     }
 }
