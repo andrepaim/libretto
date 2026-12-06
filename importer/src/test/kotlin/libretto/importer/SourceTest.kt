@@ -80,14 +80,17 @@ class SourceTest {
         }
     }
 
-    @Ignore("issue pending: The importer reads ISO-8859-15 and similar sources as Windows-1252")
     @Test
     fun aFileDeclaringAnotherLatinCharacterSetIsRefused() {
         // ISO-8859-15 (Latin-9) has the euro sign at 0xA4, where Windows-1252 has the currency
         // sign: read as Windows-1252, the book's characters would change without a word.
-        for (declared in listOf("ISO-8859-15", "ISO-8859-14", "ISO Latin-10")) {
+        for (declared in listOf("ISO-8859-15", "ISO-8859-14", "ISO-8859-13", "ISO-8859-16", "ISO Latin-10", "Windows-12520")) {
             val error = runCatching { Importer.import(latin1File(declared), "u") }.exceptionOrNull()
             assertTrue("$declared: $error", error is ImportException)
+        }
+        // The names of ISO-8859-1 and its kin still are read, also with a note after them.
+        for (declared in listOf("ISO-8859-1 (Latin-1)", "Latin1", "Windows-1252", "US-ASCII", "iso-8859-1")) {
+            assertTrue(declared, Importer.import(latin1File(declared), "u").checks.any { it.sign == "source_not_utf8" })
         }
     }
 

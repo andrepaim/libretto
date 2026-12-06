@@ -84,9 +84,23 @@ internal object Gutenberg {
         return null
     }
 
+    /**
+     * The declared name is ASCII, ISO-646, ISO-8859-1 (Latin-1) or Windows-1252: one of these names,
+     * whole, so that ISO-8859-15, Latin-10 or another part whose name begins the same way is not
+     * taken for it (those are refused).
+     */
     private fun readAsWindows1252(declared: String): Boolean {
         val u = Chars.asciiUpper(declared)
-        return !u.contains("UTF") && listOf("ASCII", "ISO-646", "8859-1", "LATIN-1", "LATIN1", "1252").any { u.contains(it) }
+        if (u.contains("UTF")) return false
+        fun digit(i: Int) = i in u.indices && u[i] in '0'..'9'
+        for (name in listOf("ASCII", "ISO-646", "8859-1", "LATIN-1", "LATIN1", "1252")) {
+            var at = u.indexOf(name)
+            while (at >= 0) {
+                if (!digit(at - 1) && !digit(at + name.length)) return true
+                at = u.indexOf(name, at + 1)
+            }
+        }
+        return false
     }
 
     fun splitLines(text: String): List<String> {
