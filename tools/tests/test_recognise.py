@@ -440,13 +440,14 @@ def test_tuning_refuses_an_unknown_config(tmp_path):
     assert calls == []
 
 
-@pytest.mark.xfail(reason="issue pending: tuning.sh evaluates a configuration name as Python", strict=True)
 def test_tuning_takes_a_config_name_as_a_name_never_as_python(tmp_path):
     marker = tmp_path / "evaluated"
     name = f"tiny-phone'].tokens or __import__('pathlib').Path('{marker}').touch() or recognise.CONFIGS['tiny-phone"
     result, calls, _ = run_tuning(tmp_path, name)
     assert not marker.exists()
-    assert result.returncode != 0 and calls == []
+    assert result.returncode != 0 and calls == [] and "unknown configuration" in result.stderr
+    result, calls, _ = run_tuning(tmp_path, "it's")
+    assert result.returncode != 0 and calls == [] and "unknown configuration \"it's\"" in result.stderr
 
 
 def test_tuning_without_configs_matches_the_usual_four(tmp_path):
