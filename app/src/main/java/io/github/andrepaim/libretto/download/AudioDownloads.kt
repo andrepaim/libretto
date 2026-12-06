@@ -83,12 +83,15 @@ data class BookDownload(
     /** Per part, in listening order: the checksum and size of the finished file on the phone, or null. */
     val onPhone: List<LocalFile?> = emptyList(),
 ) {
+    /** The sizes known: a part whose size the catalog does not give counts once it is on the phone (0 until then). */
     val bytesTotal: Long get() = files.sumOf { it.sizeBytes }
     val filesDone: Int get() = files.count { it.state == FileState.VERIFIED }
+
+    /** What is on the phone of the parts: a partial part counts up to its size, or all of it when its size is not known. */
     val bytesDone: Long get() = files.sumOf {
         when (it.state) {
             FileState.VERIFIED -> it.sizeBytes
-            FileState.DOWNLOADING, FileState.PARTLY, FileState.FAILED -> it.bytesOnPhone.coerceAtMost(it.sizeBytes)
+            FileState.DOWNLOADING, FileState.PARTLY, FileState.FAILED -> if (it.sizeBytes > 0) it.bytesOnPhone.coerceAtMost(it.sizeBytes) else it.bytesOnPhone
             else -> 0
         }
     }

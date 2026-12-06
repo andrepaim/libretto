@@ -183,6 +183,20 @@ class DownloadQueueTest {
         assertEquals("the download went on: ${one.state.value}, queue ${r.queue.queued.value}", DownloadState.Downloaded, done)
     }
 
+    @Test fun aRecordingWhosePartSizesAreNotKnownStoppedPartWayIsPartlyDownloaded() {
+        // Issue #58: the catalog gives no part sizes; what is on the phone still counts.
+        archive.slow += "/1-a.mp3"
+        val r = Rig()
+        val one = r.add("1")
+        one.await { it != DownloadState.Checking }
+        one.start(emptyList())
+        runBlocking { withTimeout(10_000) { one.detail.first { (it.files.firstOrNull()?.bytesOnPhone ?: 0) > 2_000 } } }
+        one.pause()
+        val stopped = one.await { it !is DownloadState.Downloading && it !is DownloadState.Waiting }
+        assertTrue("stopped part-way: $stopped", stopped is DownloadState.Partly)
+        assertTrue((stopped as DownloadState.Partly).bytesDone > 2_000)
+    }
+
     @Test fun theQueueSurvivesARestart() {
         network = null
         val r = Rig()
