@@ -370,10 +370,10 @@ class ReaderViewModel(
         val book = rules() ?: return
         val text = text.value ?: return
         val entry = text.contents.getOrNull(index) ?: return
-        val (o, sentence) = PositionRules.contents(current(book), book, ChapterRef(entry.chapter.title, entry.chapter.level), playing)
+        val (o, sentence) = PositionRules.contents(current(book), book, ChapterRef(entry.chapter.title, entry.chapter.level, entry.chapter.id), playing)
         view.update { it.copy(contentsOpen = false, following = if (o.follow == Follow.OFF) false else it.following) }
-        // The rules find a chapter by its title; where two chapters share one, they find none, and
-        // the view goes to the chosen entry's own first sentence (see the report).
+        // The rules find the chapter by its number, so a repeated title is no obstacle; should they
+        // find none, the view goes to the chosen entry's own first sentence.
         val target = sentence ?: text.sentenceIds(entry.firstBlock).firstOrNull() ?: return
         request(ScrollTarget(target, Anchor.READING_LINE))
     }

@@ -635,6 +635,22 @@ A reader refuses a file where: `part`, `through_ms` or a time is not a whole num
 
 **Kept and removed.** Deleting a recording's audio, or taking it off the shelf, leaves its transcripts (as its place is left, so that putting it back keeps them); only "Remove transcript" deletes the recording's folder. A part file that cannot be used is moved aside to `<name>.refused` and the part has no transcript.
 
+## 18. Places on the phone: `files/places/`
+
+Not under `data/`: the place of each recording the person has opened (docs/position-rules.md, "What is stored"), one file per recording, `files/places/<librivox id>.json`, written by the app's `FilePositionStore` in the form of core's `PositionCodec`. Compact JSON, UTF-8, every field always written (null where empty), maps in a fixed order, so one Position always gives the same text. Read back all or nothing: a file that is damaged, of another version or not a position is refused with a reason and kept aside as `<id>.json.refused`.
+
+Version 1: `{ "libretto_position": 1, "recording", "audio", "text", "last_set", "changed_at", "memory", "views", "lost_text" }`.
+
+| Field | Holds |
+|---|---|
+| `recording` | The current recording's LibriVox id, or null |
+| `audio` | `{ "recording", "file", "sha1", "ms" }`: the file's index in the recording, its SHA-1 (40 lower-case hex digits, or `""` when the checksum was not known: a stream the catalog gives none for), milliseconds; or null |
+| `text`, `lost_text` | `{ "edition": { "text_sha256", "importer" }, "sentence", "quote": { "before", "opening", "after" }, "chapter" }`, or null. `chapter` is `{ "title", "level", "number" }` or null: `level` may be null, and `number` is the chapter's position in its edition's list of chapters (the `id` of (1)'s and (5)'s chapters). A place stored before chapters had numbers has no `number` field; it is read as null, and P27 then finds the chapter by its title alone |
+| `last_set` | `{ "which": "audio" \| "text", "by": "listening" \| "reading" \| "switching" \| "update", "at" }`, or null |
+| `changed_at` | When the audio or text place last changed (the caller's clock, milliseconds), or null |
+| `memory` | The last audio place of every other recording of the work played before, ordered by recording id |
+| `views` | `{ "edition" \| "transcript", "sentence", "at" }`: the view place of one edition (`{ "text_sha256", "importer" }`) or one transcript (`{ "recording", "file", "sha1" }`) |
+
 ## Commands
 
 Each tool is one module, run from `tools/` with the project's virtual environment.

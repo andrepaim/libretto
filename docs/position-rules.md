@@ -237,7 +237,7 @@ The transcript place is never stored on its own. A transcript is made from the a
 1. last set is audio and the audio place is in a file linked under *E′*: text(*a*);
 2. *t*'s quote is found in exactly one place in *E′*: that sentence;
 3. the audio place is in a file linked under *E′*: text(*a*);
-4. exactly one chapter of *E′* has the title and number of *t*'s chapter: the first sentence of that chapter;
+4. exactly one chapter of *E′* has the title and number of *t*'s chapter: the first sentence of that chapter. The number is the chapter's position in its edition's list of chapters, kept with the text place. When the chapter of that number in *E′* has another title (a chapter was added or removed before it), or the place was stored before chapters had numbers, a title that only one chapter of *E′* has will do;
 5. none: the text place is empty and the old quote is kept for the screen.
 
 The audio place does not change: it belongs to the audio, not the text.

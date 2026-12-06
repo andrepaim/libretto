@@ -37,7 +37,7 @@ class PositionRulesTest {
         assertEquals(ResumeButton.RESUME, view.main)
         assertNull(view.second)
         // The screen's line: chapter, time and opening words are all in the places.
-        assertEquals(ChapterRef("Chapter I", 1), t(2).chapter)
+        assertEquals(ChapterRef("Chapter I", 1, 0), t(2).chapter)
         assertTrue(t(2).quote.opening.startsWith("Once or twice she had peeped"))
     }
 
@@ -417,7 +417,7 @@ class PositionRulesTest {
         // 4. Exactly one chapter of E′ has the title of t's chapter.
         val four = R.editionUpdated(pos(at(0, 16_000), t(6), Which.TEXT), Book("100", book1().files, null, World.textE3), now)
         assertEquals(t(5, World.textE3), four.position.text)
-        assertEquals(Notice.EditionUpdatedToChapter(ChapterRef("Chapter II", 1)), four.notice)
+        assertEquals(Notice.EditionUpdatedToChapter(ChapterRef("Chapter II", 1, 1)), four.notice)
         // 5. None: the text place is empty and the old quote is kept for the screen.
         val five = R.editionUpdated(pos(at(0, 16_000), t(6), Which.TEXT), Book("100", book1().files, null, World.textE4), now)
         assertNull(five.position.text)
@@ -610,16 +610,18 @@ class PositionRulesTest {
         assertNull(o.notice)
     }
 
-    @Ignore("issue pending: A chapter whose title repeats cannot be reached or recovered")
     @Test
     fun P09_aChapterWhoseTitleRepeatsIsReachedFromContents() {
         // A collection: two chapters titled "Chapter II" at the same level (sentences 5 and 9).
         val twice = World.retitled(EditionVersion("5".repeat(64), "0.3.0"), listOf("Chapter I", "Chapter II", "Chapter II"))
         val book = Book("100", book1().files, null, twice)
-        assertEquals(5, R.contents(Position(), book, ChapterRef("Chapter II", 1), playing = false).second)
+        // Contents names the chosen chapter by its number too: each reaches its own heading.
+        assertEquals(5, R.contents(Position(), book, ChapterRef("Chapter II", 1, 1), playing = false).second)
+        assertEquals(9, R.contents(Position(), book, ChapterRef("Chapter II", 1, 2), playing = false).second)
+        // By title alone (a place stored before chapters had numbers) a repeated title finds none.
+        assertNull(R.contents(Position(), book, ChapterRef("Chapter II", 1), playing = false).second)
     }
 
-    @Ignore("issue pending: A chapter whose title repeats cannot be reached or recovered")
     @Test
     fun P27_step4UsesTheChaptersTitleAndNumber() {
         val titles = listOf("Chapter I", "Chapter II", "Chapter II")
@@ -630,6 +632,11 @@ class PositionRulesTest {
         val o = R.editionUpdated(p, Book("100", book1().files, null, after), now)
         // Step 4: exactly one chapter of E′ has the title and number (the second) of t's chapter.
         assertEquals(5, o.position.text?.sentence)
-        assertTrue("${o.notice}", o.notice is Notice.EditionUpdatedToChapter)
+        assertEquals(Notice.EditionUpdatedToChapter(ChapterRef("Chapter II", 1, 1)), o.notice)
+        // The number names a chapter of another title in E′ (a chapter added before it): a title
+        // only one chapter has will still do.
+        val added = World.reworded(EditionVersion("7".repeat(64), "0.3.0"), listOf("Preface", "Chapter I", "Chapter II"))
+        val p2 = Position("100", null, World.textE.place(6), LastSet(Which.TEXT, SetBy.READING, 0), 0)
+        assertEquals(9, R.editionUpdated(p2, Book("100", book1().files, null, added), now).position.text?.sentence)
     }
 }

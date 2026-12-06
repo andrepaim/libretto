@@ -79,6 +79,7 @@ object PositionCodec {
         if (c == null) w.nullValue() else {
             w.beginObject().name("title").value(c.title).name("level")
             c.level?.let { w.value(it) } ?: w.nullValue()
+            w.name("number"); c.number?.let { w.value(it) } ?: w.nullValue()
             w.endObject()
         }
         w.endObject()
@@ -163,7 +164,14 @@ object PositionCodec {
         TextPlace(
             edition(it.obj("edition")), it.int("sentence"),
             Quote(q.str("before"), q.str("opening"), q.str("after")),
-            c?.let { ch -> ChapterRef(ch.str("title"), ch.longOrNull("level")?.let { l -> if (l < Int.MIN_VALUE || l > Int.MAX_VALUE) throw Damaged("a chapter `level` is too large") else l.toInt() }) },
+            c?.let { ch ->
+                ChapterRef(
+                    ch.str("title"),
+                    ch.longOrNull("level")?.let { l -> if (l < Int.MIN_VALUE || l > Int.MAX_VALUE) throw Damaged("a chapter `level` is too large") else l.toInt() },
+                    // Absent in a place stored before chapters had numbers: read as none.
+                    if ("number" !in ch.fields || ch.fields["number"] == JsonValue.Null) null else ch.int("number"),
+                )
+            },
         )
     }
 
