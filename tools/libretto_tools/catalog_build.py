@@ -626,6 +626,8 @@ def build(copy: catalog.CatalogCopy, packs: dict | None = None, corrections: dic
     for n, r in enumerate(sorted(kept, key=_rank_key), 1):
         r["rank"] = n
     rule = {"rule": "death-year", "term_years": term_years, "year": year}
+    if not is_date(copy.date):
+        raise BuildError(f"the copy's date {copy.date!r} is not a catalog_date YYYY-MM-DD")
     cat = {"format": 1, "kind": KIND_ONE, "catalog_date": copy.date, "copy_sha256": copy.manifest_sha256,
            "downloads_read_at": copy.downloads_read_at, "tool": dict(TOOL), "selection": "all",
            "rights": rule if rights == "death-year" else {"rule": "none"},
@@ -865,6 +867,8 @@ def _check_recording(r, kind: str, details, problems: list[str]) -> None:
                     problems.append(f"{where}: the detail file is not a detail file of format 1")
                 elif d.get("id") != r.get("id"):
                     problems.append(f"{where}: the detail file names recording {d.get('id')}")
+                elif not is_date(d.get("catalog_date")):
+                    problems.append(f"{where}: the detail file's catalog_date {d.get('catalog_date')!r} is not a date YYYY-MM-DD")
                 else:
                     files = d.get("files")
                     _check_files(files, reader_ids, f"{where} detail", problems)
@@ -879,6 +883,15 @@ def _check_recording(r, kind: str, details, problems: list[str]) -> None:
                 problems.append(f"{where}.one_reader is true but the files do not all name one reader")
 
 
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def is_date(value) -> bool:
+    """A catalog date: YYYY-MM-DD in ASCII digits, nothing else (docs/formats.md section 15). The same
+    rule as core's CatalogReader.isDate: the phone names its catalog files by it."""
+    return isinstance(value, str) and _DATE.fullmatch(value) is not None
+
+
 def validate(cat, details: dict | None = None) -> list[str]:
     """What is wrong with a published catalog file (and, for an index, its detail files)."""
     problems: list[str] = []
@@ -889,9 +902,10 @@ def validate(cat, details: dict | None = None) -> list[str]:
     kind = cat.get("kind")
     if kind not in (KIND_ONE, KIND_INDEX):
         return [f"kind {kind!r} is not a catalog"]
-    for k in ("catalog_date", "downloads_read_at"):
-        if not _is_str(cat.get(k)):
-            problems.append(k)
+    if not is_date(cat.get("catalog_date")):
+        problems.append(f"catalog_date: {cat.get('catalog_date')!r} is not a date YYYY-MM-DD")
+    if not _is_str(cat.get("downloads_read_at")):
+        problems.append("downloads_read_at")
     if not (_is_str(cat.get("copy_sha256")) and _HEX64.match(cat["copy_sha256"])):
         problems.append("copy_sha256")
     tool = cat.get("tool")

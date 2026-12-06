@@ -417,6 +417,25 @@ def test_validate_refuses_what_the_format_forbids(data):
     assert cb.validate_bytes(b"\xff")
 
 
+@pytest.mark.parametrize("date", ["2026-12-01\n", "2026-12-1", "2026/12/01", "26-12-01", "2026-12-01 ", "",
+                                  "２０２６-12-01", "2026-12-01T00:00Z"])
+def test_a_catalog_date_that_is_not_yyyy_mm_dd_in_ascii_digits_is_refused(data, date):
+    # The phone names its catalog files by the date and refuses such a date too (core's CatalogReader.isDate).
+    cat = json.loads(cb.dumps(build(data).catalog))
+    cat["catalog_date"] = date
+    assert any("catalog_date" in p for p in cb.validate(cat))
+    index, details = cb.split(json.loads(cb.dumps(build(data).catalog)))
+    details[1]["catalog_date"] = date
+    assert any("catalog_date" in p for p in cb.validate(index, details))
+
+
+def test_the_builder_refuses_a_copy_whose_date_is_not_a_date(data):
+    copy = catalog.load(data / "catalog" / DATE)
+    copy.date = "2026-11-30\n"
+    with pytest.raises(cb.BuildError, match="catalog_date"):
+        cb.build(copy, cb.load_packs(data), corrections=NO_CORRECTIONS)
+
+
 # --- writing, sizes, previous catalogs --------------------------------------------------------------
 
 def test_write_puts_both_shapes_the_prepared_catalog_and_the_report_under_published(data):
