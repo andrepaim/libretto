@@ -108,7 +108,8 @@ data class TranscriptStatus(
          */
         fun of(p: TranscriptProgress, download: ModelDownload, chosen: SpeechModel?): TranscriptStatus? {
             if (!p.known) return null
-            val text = p.parts.any { it == PartState.Done || percentOf(it) > 0 }
+            // Some text is on the phone: saved phrases, even of a part that rounds down to 0%.
+            val text = p.parts.indices.any(p::canRead)
             val running = p.whole as? WholeState.Running
             val detail = when (p.whole) {
                 WholeState.None, WholeState.Done -> StatusDetail(partCount = p.partCount)
