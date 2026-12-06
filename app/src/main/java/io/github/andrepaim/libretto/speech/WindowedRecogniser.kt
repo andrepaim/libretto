@@ -6,7 +6,9 @@
 // file once, in order, instead of decoding each window to a WAV file.
 package io.github.andrepaim.libretto.speech
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -14,6 +16,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -39,13 +42,30 @@ class WindowedRecogniser(
         val began = nanoTime()
         if (!request.model.isFile) throw SpeechFailure(SpeechFailure.Kind.MODEL, "no model at ${request.model}")
         if (!request.audio.isFile) throw SpeechFailure(SpeechFailure.Kind.AUDIO, "no audio at ${request.audio}")
-        val source = withContext(Dispatchers.IO) { audio.open(request.audio, request.startMs) }
+        val source = open(request)
         try {
             run(request, source, onProgress, onWindow, began)
         } finally {
-            withContext(Dispatchers.IO) { runCatching { source.close() } }
+            // Also after a cancel: a plain withContext would throw at once and never close it.
+            close(source)
         }
     }
+
+    /**
+     * Opens the request's audio on an IO thread. A cancel that comes while it opens cannot stop
+     * the opening, and withContext then throws away what it opened: that is closed here.
+     */
+    private suspend fun open(request: SpeechRequest): SpeechAudio {
+        val opened = AtomicReference<SpeechAudio?>(null)
+        try {
+            return withContext(Dispatchers.IO) { audio.open(request.audio, request.startMs).also { opened.set(it) } }
+        } catch (e: CancellationException) {
+            opened.get()?.let { close(it) }
+            throw e
+        }
+    }
+
+    private suspend fun close(source: SpeechAudio) = withContext(NonCancellable + Dispatchers.IO) { runCatching { source.close() } }
 
     private suspend fun run(
         request: SpeechRequest,

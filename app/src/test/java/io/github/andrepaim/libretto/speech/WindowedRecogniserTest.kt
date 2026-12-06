@@ -273,7 +273,6 @@ class WindowedRecogniserTest {
         }
     }
 
-    @Ignore("issue pending: a cancelled recognition never closes its audio decoder")
     @Test
     fun `cancelling while the engine hears a window closes the decoder`() = runBlocking {
         val stopped = CountDownLatch(1)
@@ -294,7 +293,6 @@ class WindowedRecogniserTest {
         assertEquals("every decoder opened is closed", files.opens.get(), files.closes.get())
     }
 
-    @Ignore("issue pending: a cancelled recognition never closes its audio decoder")
     @Test
     fun `cancelling while the decoder is being opened closes it once it is open`() = runBlocking {
         val gate = CountDownLatch(1)
