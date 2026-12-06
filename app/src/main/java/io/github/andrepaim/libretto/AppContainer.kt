@@ -289,7 +289,8 @@ class DefaultAppContainer(
         openBook.attach(o, o?.book ?: recordings.openBook.value)
         openPlace.attach(o?.positions)
         if (o == null) {
-            started.complete(null)
+            // None open (the open one was removed): nothing is left for the lock screen or a headset to play.
+            if (!started.complete(null)) player.unload()
             return
         }
         val info = (o.book as? BookState.Ready)?.book

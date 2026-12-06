@@ -259,7 +259,6 @@ class LibraryContainerTest {
         assertEquals(setOf("70001"), a.recordings.listing.value.unlisted)
     }
 
-    @org.junit.Ignore("issue pending: removing the open recording leaves it loaded in the player")
     @Test fun removingTheOpenRecordingLeavesNothingToPlayFromTheLockScreen() = test.run {
         // Review round 1, area A, finding 12. After the open recording is removed, a headset's or
         // the lock screen's Play (the player's own play, not the app's) must not play it.

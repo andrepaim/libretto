@@ -52,6 +52,13 @@ interface AudiobookPlayer : Player {
     /** Asks for a save point now, for [reason] (going to the background); none when nothing was played or moved. */
     fun saveNow(reason: SaveReason)
 
+    /**
+     * No recording is open any more (the open one was removed): the player lets go of it, its
+     * playlist, its place and any play it waited to make, so that nothing (the lock screen, a
+     * headset) plays it again. Saves nothing.
+     */
+    fun unload()
+
     override fun setSkipNotices(on: Boolean)
     override fun playSkipped()
     override fun sleepAfter(minutes: Int)
@@ -118,6 +125,18 @@ class ServicePlayer(
         hub.recording.value = recording
         // The service reads the latest recording when the command arrives: one waiting is enough.
         if (waiting.none { it.first == PlaybackCommands.UPDATE || it.first == PlaybackCommands.LOAD }) custom(PlaybackCommands.UPDATE, Bundle.EMPTY)
+    }
+
+    override fun unload() = onMain {
+        lastRecording = null
+        reloadOnConnect = false
+        hub.recording.value = null
+        hub.issue.value = null
+        hub.skipped.value = null
+        hub.state.value = PlayerState(speed = hub.state.value.speed)
+        waiting.removeAll { it.first == PlaybackCommands.LOAD || it.first == PlaybackCommands.UPDATE || it.first == PlaybackCommands.PLAY }
+        // A service that is not running holds nothing; it is not started just to let go.
+        if (controller?.isConnected == true) custom(PlaybackCommands.UNLOAD, Bundle.EMPTY)
     }
 
     /** Only a connected service has a place to save; one that is not running has saved its last already. */

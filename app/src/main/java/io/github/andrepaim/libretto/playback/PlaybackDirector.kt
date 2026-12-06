@@ -193,6 +193,30 @@ internal class PlaybackDirector(
         else -> false
     }
 
+    /**
+     * No recording is open any more: the player stops and lets go of the playlist, the recording
+     * and any play it waited to make, so that the lock screen or a headset has nothing to play.
+     * Nothing is saved: the recording's place was saved before it was closed.
+     */
+    fun unload() {
+        exo.pause()
+        sleep.cancel()
+        restoreVolume()
+        touched = false
+        playWhenAvailable = false
+        ownPause = false
+        recording = null
+        latest = null
+        durations = emptyList()
+        scheduleSleepStop()
+        exo.stop()
+        exo.clearMediaItems()
+        hub.skipped.value = null
+        hub.issue.value = null
+        publishSleep()
+        publish()
+    }
+
     /** [items] are the media items of the recording the app last gave ([PlaybackHub.recording]): load it at [start]. */
     fun loadItems(items: List<MediaItem>, start: FilePoint): Boolean {
         val rec = hub.recording.value ?: return false
@@ -240,6 +264,8 @@ internal class PlaybackDirector(
      * issue; a part that is not on the phone then plays as soon as it is ([update]).
      */
     fun readyToPlay(): Boolean {
+        // Nothing open (the recording was removed): nothing to play.
+        if (recording == null || exo.mediaItemCount == 0) return false
         prepareIfOnPhone()
         if (hub.issue.value != PlaybackIssue.RecordingEnded) hub.issue.value = null
         if (!checkMissing()) return true
@@ -311,6 +337,7 @@ internal class PlaybackDirector(
                 load(rec, FilePoint(args.getInt(PlaybackCommands.FILE), args.getLong(PlaybackCommands.MS)))
             }
             PlaybackCommands.UPDATE.customAction -> update(hub.recording.value ?: return false)
+            PlaybackCommands.UNLOAD.customAction -> unload()
             PlaybackCommands.SEEK_BY.customAction -> seekBy(args.getLong(PlaybackCommands.DELTA_MS))
             PlaybackCommands.PLAY_SKIPPED.customAction -> playSkipped()
             PlaybackCommands.SLEEP_FOR.customAction -> sleepFor(args.getLong(PlaybackCommands.DURATION_MS))

@@ -122,6 +122,16 @@ class FakePlayer(private val requireFiles: Boolean = false, private val clock: (
 
     override fun saveNow(reason: SaveReason) = emit(reason)
 
+    override fun unload() {
+        recording = null
+        touched = false
+        played = 0
+        playWhenAvailable = false
+        _issue.value = null
+        _skipped.value = null
+        _state.value = PlayerState(speed = _state.value.speed)
+    }
+
     private fun missing(file: Int): Boolean = requireFiles && recording?.files?.getOrNull(file)?.source.let { it == null || it == PartSource.Waiting }
 
     override fun play() {
