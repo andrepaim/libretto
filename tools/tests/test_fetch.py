@@ -448,7 +448,6 @@ def offline(monkeypatch):
 FULL_TEXT = b"The Project Gutenberg EBook of The Crocodile\r\n" * 40
 
 
-@pytest.mark.xfail(reason="issue pending: A text cut short by a mirror is cached as the whole book", strict=True)
 def test_a_text_cut_short_by_a_mirror_is_not_kept_and_the_next_mirror_is_tried(data, offline):
     server = _LocalMirrors({
         # the first mirror announces the whole text and closes the connection after 100 bytes
@@ -461,6 +460,22 @@ def test_a_text_cut_short_by_a_mirror_is_not_kept_and_the_next_mirror_is_tried(d
     finally:
         server.close()
     assert (data / "texts" / "12" / "source.txt").read_bytes() == FULL_TEXT
+    meta = json.loads((data / "texts" / "12" / "source.json").read_text())
+    assert meta["mirror"].endswith("/two")
+    assert "cut short" in meta["tried"][0]["error"]
+
+
+def test_a_download_cut_short_keeps_its_part_file_and_installs_nothing(tmp_path, offline):
+    server = _LocalMirrors({"/a.mp3": (200, {"Content-Length": str(len(AUDIO_1))}, AUDIO_1[:50])})
+    dest = tmp_path / "a.mp3"
+    expected = {"size": len(AUDIO_1), "sha1": hashlib.sha1(AUDIO_1).hexdigest(), "md5": hashlib.md5(AUDIO_1).hexdigest()}
+    try:
+        with pytest.raises(fetch.FetchError, match="cut short"):
+            fetch.download(fetch.Http(pause_s=0, timeout_s=10), f"http://127.0.0.1:{server.port}/a.mp3", dest, expected)
+    finally:
+        server.close()
+    assert not dest.exists()
+    assert (tmp_path / "a.mp3.part").read_bytes() == AUDIO_1[:50]  # the next run resumes from here
 
 
 @pytest.mark.xfail(reason="issue pending: A mirror's redirect can send the text fetcher to gutenberg.org", strict=True)

@@ -60,6 +60,12 @@ class ChecksumMismatch(FetchError):
     pass
 
 
+class IncompleteBody(FetchError, OSError):
+    """The connection closed before the body was as long as its Content-Length said. Python's
+    `http.client` returns an empty read in that case instead of raising, so it is checked here. An
+    OSError too, so that `fetch_text` treats it like any other failed transfer and tries the next mirror."""
+
+
 # --- HTTP ---------------------------------------------------------------------------------------
 
 class _Response:
@@ -80,13 +86,20 @@ class _Response:
         return data
 
     def iter_chunks(self, size: int = 1 << 16) -> Iterator[bytes]:
+        """The body in pieces; IncompleteBody at the end if it is shorter than its Content-Length."""
         if not self._raw:
             return
+        announced = _header(self, "Content-Length")
+        announced = int(announced) if announced and announced.strip().isdigit() else None
+        received = 0
         try:
             while chunk := self._raw.read(size):
+                received += len(chunk)
                 yield chunk
         finally:
             self._finished()
+        if announced is not None and received != announced:
+            raise IncompleteBody(f"the answer was cut short: {received} of the {announced} bytes announced")
 
 
 class Http:
