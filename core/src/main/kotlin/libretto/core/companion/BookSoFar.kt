@@ -416,6 +416,21 @@ class BookSoFar private constructor(
         return gather(scored.map { it.first }, maxChars, exclude, neighbours)
     }
 
+    private val wordSet: Set<String> by lazy { norms.flatMapTo(HashSet()) { it } }
+
+    /**
+     * [name] with only the words the book so far has, each as it was given, or null when it has
+     * none of them. A name read from the page can run on past the place (the end of the last
+     * phrase heard, and the start of the next): the words not yet heard or read are left out,
+     * short and small ones too, so nothing after the place goes with the name.
+     */
+    fun knownPartOf(name: String): String? {
+        val kept = Norm.wordSpans(name).map { name.substring(it.start, it.end) }.filter { w ->
+            Norm.normalizeWord(w).let { it.isNotEmpty() && it in wordSet }
+        }
+        return kept.joinToString(" ").ifEmpty { null }
+    }
+
     /** The sentences of the book so far that name [name]: each of its words (less small words) in one sentence. */
     fun mentions(name: String): List<Int> {
         val q = terms(name).ifEmpty { Norm.words(name).toSet() }

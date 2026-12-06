@@ -71,12 +71,18 @@ class CompanionDriver(
 
     /**
      * Who is this? [name] is what the person long-pressed; [pressedAt] the sentence it was
-     * pressed in. The name is sent even when it was pressed after the place, since the person
-     * chose it; the sentence it was pressed in is sent only if it is at or before the place, and
-     * the context is only the book so far. A name the book so far never mentions sends nothing.
+     * pressed in. Only the words of the name that the book so far has are sent (a name read from
+     * the page can run on past the place); the sentence it was pressed in is sent only if it is at
+     * or before the place, and the context is only the book so far. A name the book so far never
+     * mentions sends nothing.
      */
     suspend fun whoIs(book: BookSoFar, name: String, pressedAt: Int? = null, onDelta: (String) -> Unit = {}, onProgress: (Progress) -> Unit = {}): Reply {
         require(name.isNotBlank()) { "an empty name" }
+        val known = book.knownPartOf(name) ?: return Reply.NotInBookYet(name)
+        return whoIsKnown(book, known, pressedAt, onDelta, onProgress)
+    }
+
+    private suspend fun whoIsKnown(book: BookSoFar, name: String, pressedAt: Int?, onDelta: (String) -> Unit, onProgress: (Progress) -> Unit): Reply {
         val mentions = book.mentions(name)
         if (mentions.isEmpty()) return Reply.NotInBookYet(name)
         val (c, pieces) = context(book, onProgress)

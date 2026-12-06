@@ -14,7 +14,6 @@ import libretto.core.transcript.RecordingTranscript
 import libretto.core.transcript.SpeechModel
 import libretto.core.transcript.TranscriptPlace
 import org.junit.Assert.assertFalse
-import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -29,7 +28,6 @@ class NameAcrossThePlaceTest {
         Phrase(8_000, 11_000, "Li arrived with the post."),
     )
 
-    @Ignore("issue pending: Who is this? can send a name that runs on past the place")
     @Test fun aNameRunningOnIntoThePhraseNotYetHeardSendsNothingOfThatPhrase() = runBlocking {
         // The paragraph as the transcript page lays it out: the phrases joined by a space.
         val paragraph = phrases.joinToString(" ") { it.text }
