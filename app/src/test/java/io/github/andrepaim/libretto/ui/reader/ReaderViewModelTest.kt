@@ -42,7 +42,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 import java.io.File
 
@@ -600,9 +599,8 @@ class ReaderViewModelTest {
     /**
      * Read on the work page opens the recording in the library's queue and shows the reader at
      * once. The reader calls [ReaderViewModel.opened] once, when it is composed; with the book not
-     * there yet it returns without a scroll, and nothing asks for P14's scroll once the book is.
+     * there yet, P14's opening waits for it (#36), and the view is kept for the book it was of.
      */
-    @Ignore("issue pending: The reader opened during a recording switch loses the saved reading view")
     @Test fun aReaderOpenedBeforeItsBookIsThereGoesToTheSavedViewOnceItIs() = runTest(dispatcher) {
         val gate = kotlinx.coroutines.flow.MutableStateFlow(false)
         val key = ViewKey.Edition(TestPacks.lantern.edition!!.version)
@@ -617,6 +615,31 @@ class ReaderViewModelTest {
         gate.value = true
         runCurrent()
         assertEquals("P14: the view the reader was left at", ScrollTarget(7, Anchor.READING_LINE), r.ui.scroll?.target)
+        // The page went there; leaving keeps that view.
+        r.vm.scrollDone(r.ui.scroll!!.serial)
+        r.vm.viewMoved(ReaderViewport(readingLine = 7, placeOnScreen = false, screensAway = 1.5))
+        r.vm.left()
+        runCurrent()
+        assertEquals(7, r.position!!.views[key]?.sentence)
+        done(r)
+    }
+
+    /** Left before its book came, the reader stores no view, and the book arriving later does not move a reader no longer shown. */
+    @Test fun aReaderLeftBeforeItsBookCameStoresNothing() = runTest(dispatcher) {
+        val gate = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val key = ViewKey.Edition(TestPacks.lantern.edition!!.version)
+        val rules = TestPacks.rules(TestPacks.lantern, 2)
+        val saved = PositionRules.readerLeft(listened(TestPacks.lantern, rules, 0, 33_000), key, 7, wall0 - 60_000)
+        val r = rig(ms = 33_000, position = saved, repository = {
+            Late(BundledBookRepository(io.github.andrepaim.libretto.data.BookSource.once(folder("pack"), dispatcher), SimulatedDownloads(backgroundScope, onPhone = TestPacks.onPhone(it, 2)), backgroundScope), gate, backgroundScope)
+        })
+        r.vm.opened()
+        r.vm.left()
+        runCurrent()
+        gate.value = true
+        runCurrent()
+        assertNull(r.ui.scroll)
+        assertEquals(saved, r.position)
         done(r)
     }
 

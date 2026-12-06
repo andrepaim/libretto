@@ -304,9 +304,26 @@ class ReaderViewModel(
 
     // --- P14: opening and leaving ------------------------------------------------------------------
 
+    /** The reader is on the screen: from [opened] until [left]. */
+    private var onScreen = false
+
+    /** The edition the reader opened at (P14), whose view leaving it stores; null until it has opened at one. */
+    private var openedAt: libretto.core.EditionVersion? = null
+
+    init {
+        // Read on a book page opens its recording a moment after the reader is shown: P14's
+        // opening is done again once that book's text (and its place) is there.
+        viewModelScope.launch {
+            combine(text, positions.loaded) { t, loaded -> t?.version?.takeIf { loaded } }.collect { v -> if (v != null && onScreen && v != openedAt) opened() }
+        }
+    }
+
     override fun opened() {
-        val book = rules() ?: return
+        onScreen = true
+        val book = rules()
         val text = text.value
+        openedAt = text?.version?.takeIf { book != null && positions.loaded.value }
+        if (book == null) return
         val p = current(book)
         val lit = lit.value
         // P21: the part playing, or waiting to play until it has downloaded, while it is not linked.
@@ -325,7 +342,10 @@ class ReaderViewModel(
     }
 
     override fun left() {
+        onScreen = false
         val text = text.value ?: return
+        // Only the view of the edition the reader opened at: not the top of a book that came after.
+        if (openedAt != null && text.version != openedAt) return
         val s = view.value.viewport.readingLine ?: return
         val p = positions.position.value ?: Position()
         val saved = PositionRules.readerLeft(p, ViewKey.Edition(text.version), s, wallClock())
