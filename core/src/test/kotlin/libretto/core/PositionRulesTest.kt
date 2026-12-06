@@ -567,7 +567,6 @@ class PositionRulesTest {
         assertEquals(CompanionLimit.Text(t(6, World.textE4), at(1, 8_000)), R.companionLimit(other, book1(downloaded = setOf(0)), hasTranscript = true))
     }
 
-    @Ignore("issue pending: Play and switching seek to a prepared time in audio of other bytes")
     @Test
     fun P21_P31_aPreparedTimeIsNotUsedInAFileTheRecordingListsWithOtherBytes() {
         val other = "f".repeat(40)
@@ -576,10 +575,14 @@ class PositionRulesTest {
         val onlyText = Position("100", null, t(6), LastSet(Which.TEXT, SetBy.READING, 0), 0)
         val played = R.play(onlyText, book1(downloaded = setOf(0), sha = mapOf(1 to other)), now, paused)
         assertEquals(PlayCommand.PlayFrom(AudioPlace("100", 1, other, 0)), played.play)
+        assertEquals(Notice.PartChanged(1), played.notice) // P23: it plays without read-along
         // Switching to R2, whose file 1 is listed with other bytes than its timing map's.
         val r2 = Book("200", listOf(AudioFileState("c".repeat(40), true), AudioFileState(other, false)), World.r2, World.textE)
         val switched = R.switchRecording(pos(at(0, 16_000), t(6)), r2, now)
         assertEquals(AudioPlace("200", 1, other, 0), switched.position.audio)
+        assertEquals(Notice.PartChanged(1), switched.notice)
+        // Listed with the map's checksum but not yet downloaded: the prepared time, as P31 says.
+        assertEquals(AudioPlace("200", 1, "d".repeat(40), 3_000), R.switchRecording(pos(at(0, 16_000), t(6)), book2(downloaded = setOf(0)), now).position.audio)
     }
 
     @Test

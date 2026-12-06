@@ -187,7 +187,7 @@ The transcript place is never stored on its own. A transcript is made from the a
 
 **Given** a recording with a timing map, and the file to play is not downloaded and its stream cannot be tied to the timing map.
 **When** the person plays it.
-**Then** P5 applies: the file plays as audio only and no skip is applied. The app downloads the file (on Wi-Fi, or on mobile data once allowed; confirm 13). The text place does not change.
+**Then** P5 applies: the file plays as audio only and no skip is applied. The app downloads the file (on Wi-Fi, or on mobile data once allowed; confirm 13). The text place does not change. When playback starts from a text place (P3, P17, P31), it starts at the time the timing map gives the sentence if the checksum the recording lists for the stream is the timing map's (not yet checked, but expected to match); if the listed checksum is another one, the map's times are for other bytes, so the file starts at 0 ms and P23's line is shown instead.
 **Screen**: the player says "Read-along starts when this part has downloaded · 3.1 of 15.6 MB". The reader opens at the first sentence of the stretch the timing map gives this file (a checked pairing), lights nothing and shows the same line.
 
 ### P22. The download is checked and read-along starts

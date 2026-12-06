@@ -31,6 +31,17 @@ object PositionRules {
      */
     private fun Book.place(file: Int, ms: Long) = AudioPlace(recording, file, sha1Of(file) ?: "", ms)
 
+    /**
+     * The checksum the phone has for [file] (the download's, or the one the recording lists for the
+     * stream) is known and is not the timing map's: the map's times are for other bytes (P23, P24).
+     * An unknown checksum, or the map's own on a stream not yet checked, is not this (P21).
+     */
+    private fun Book.listedOtherThanMap(file: Int): Boolean {
+        val m = map ?: return false
+        val sha = sha1Of(file)
+        return !sha.isNullOrEmpty() && file < m.fileCount && sha != m.sha1Of(file)
+    }
+
     /** The audio place is in a linked file of this book, of the bytes it was saved from. */
     private fun Book.linkedAudio(a: AudioPlace?): Boolean = a != null && a.recording == recording && linked(a.file) && a.sha1 == sha1Of(a.file)
 
@@ -255,7 +266,10 @@ object PositionRules {
                     q = q.changed(book.place(target.file, target.ms), t, q.lastSet, now)
                     if (target.sentence != t.sentence) notice = Notice.NotInRecording(target.sentence) // P17
                 }
-                is AudioOf.NotLinked -> {
+                is AudioOf.NotLinked -> if (book.listedOtherThanMap(target.file)) { // P23, P24
+                    q = q.changed(book.place(target.file, 0), t, q.lastSet, now)
+                    notice = Notice.PartChanged(target.file)
+                } else {
                     q = q.changed(book.place(target.file, target.ms), t, q.lastSet, now)
                     notice = if (target.sentence != t.sentence) Notice.NotInRecording(target.sentence) else null
                 }
@@ -449,7 +463,10 @@ object PositionRules {
                     q = q.changed(to.place(target.file, target.ms), carried, q.lastSet, now)
                     notice = if (target.sentence != carried.sentence) Notice.NotInRecording(target.sentence) else null // P17
                 }
-                is AudioOf.NotLinked -> { // P21
+                is AudioOf.NotLinked -> if (to.listedOtherThanMap(target.file)) { // P23, P24
+                    q = q.changed(to.place(target.file, 0), carried, q.lastSet, now)
+                    notice = Notice.PartChanged(target.file)
+                } else { // P21
                     q = q.changed(to.place(target.file, target.ms), carried, q.lastSet, now)
                     notice = Notice.WaitingForDownload(target.file, m.firstSentenceOf(target.file))
                 }
