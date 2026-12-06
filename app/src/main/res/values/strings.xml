@@ -72,7 +72,7 @@
     <string name="whole_book">Whole book · %1$d%% · %2$s left</string>
     <string name="on_this_phone">On this phone</string>
     <string name="status_not_downloaded">Not downloaded yet</string>
-    <string name="status_downloading">Downloading · %1$s of %2$s</string>
+    <string name="status_downloading">Downloading · %1$s</string>
 
     <!-- Reader -->
     <string name="part_of">%1$s · %2$s of %3$s</string>
@@ -100,7 +100,7 @@
     <string name="marker_closing">End of chapter · not in the text</string>
     <string name="marker_not_in_text">Not in the text</string>
     <string name="reader_waiting">Read-along starts when this part has downloaded.</string>
-    <string name="reader_waiting_progress">Read-along starts when this part has downloaded · %1$s of %2$s</string>
+    <string name="reader_waiting_progress">Read-along starts when this part has downloaded · %1$s</string>
     <string name="reader_no_timings">This recording has no sentence timings for this text. The text keeps its own place; the audio keeps another.</string>
     <string name="reader_untimed_part">This part of the recording has no sentence timings. The text keeps its own place.</string>
     <string name="reader_no_text">This edition came without the book’s text, so there is nothing to read here. The recording plays as audio only.</string>
@@ -170,6 +170,10 @@
     <string name="play_last_read_aloud">Play the last part read aloud</string>
     <string name="notice_read_along_on">Read-along is on.</string>
     <string name="notice_part_changed">This part of the recording has changed since its read-along was made. It plays without read-along.</string>
+    <string name="issue_not_in_catalog">This recording is no longer in the catalog, so this part cannot be downloaded. What is on the phone still plays.</string>
+    <string name="notice_edition_to_chapter">The text of this book was updated. Your place is now the start of %1$s.</string>
+    <string name="notice_edition_place_lost">The text of this book was updated and your place could not be found. It was in %1$s: “%2$s”.</string>
+    <string name="notice_edition_place_lost_no_chapter">The text of this book was updated and your place could not be found. It was at “%1$s”.</string>
     <string name="ok">OK</string>
 
     <!-- Player: speed, sleep and notices sheet (design/mockups/screens/player.html, "Speed, sleep and notices") -->

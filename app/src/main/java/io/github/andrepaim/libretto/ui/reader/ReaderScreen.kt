@@ -84,6 +84,8 @@ import io.github.andrepaim.libretto.reader.ReaderText
 import io.github.andrepaim.libretto.reader.ReadingLine
 import io.github.andrepaim.libretto.reader.VisibleBlock
 import io.github.andrepaim.libretto.ui.Format
+import io.github.andrepaim.libretto.ui.noticeWords
+import io.github.andrepaim.libretto.ui.text
 import io.github.andrepaim.libretto.ui.components.IconBtn
 import io.github.andrepaim.libretto.ui.components.PlayButton
 import io.github.andrepaim.libretto.ui.components.ProgressLine
@@ -397,7 +399,7 @@ private fun Banner(state: ReaderUiState.Ready) {
     val download = whole?.let { if (part != null) it.copy(bytesDone = part.bytesOnPhone, bytesTotal = part.sizeBytes) else it }
     val words = when (state.readAlong) {
         ReadAlongMode.WAITING ->
-            if (download != null) stringResource(R.string.reader_waiting_progress, Format.megabytes(download.bytesDone), Format.megabytes(download.bytesTotal))
+            if (download != null) stringResource(R.string.reader_waiting_progress, Format.bytesOf(download.bytesDone, download.bytesTotal))
             else stringResource(R.string.reader_waiting)
         ReadAlongMode.UNTIMED_PART -> stringResource(R.string.reader_untimed_part)
         ReadAlongMode.NO_TIMINGS -> stringResource(R.string.reader_no_timings)
@@ -412,7 +414,7 @@ private fun Banner(state: ReaderUiState.Ready) {
         Column(Modifier.weight(1f)) {
             Text(words, style = MaterialTheme.typography.bodySmall, color = c.text)
             if (download != null && state.readAlong == ReadAlongMode.WAITING) {
-                ProgressLine(if (download.bytesTotal > 0) download.bytesDone.toFloat() / download.bytesTotal else 0f, Modifier.padding(top = 6.dp))
+                Format.fractionOf(download.bytesDone, download.bytesTotal)?.let { ProgressLine(it, Modifier.padding(top = 6.dp)) }
             }
         }
     }
@@ -423,6 +425,18 @@ private fun Banner(state: ReaderUiState.Ready) {
 private fun Floating(state: ReaderUiState.Ready, actions: ReaderActions, modifier: Modifier) {
     val c = Libretto.colors
     Column(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // P27: the text of the book was updated; where the place is now, or where it was.
+        state.notice?.let(::noticeWords)?.let { words ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.inverse, RoundedCornerShape(12.dp)).padding(start = 16.dp, end = 4.dp).testTag("reader-notice"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(words.text(), style = MaterialTheme.typography.bodyMedium, color = c.onInverse, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+                TextButton(onClick = actions::dismissNotice, modifier = Modifier.heightIn(min = 48.dp), colors = ButtonDefaults.textButtonColors(contentColor = c.inverseAccent)) {
+                    Text(stringResource(R.string.ok), style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
         state.chip?.let { chip ->
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).background(c.inverse, RoundedCornerShape(12.dp)).padding(start = 16.dp, end = 4.dp).testTag("chip"),

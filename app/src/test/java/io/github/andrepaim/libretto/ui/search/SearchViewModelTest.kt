@@ -166,10 +166,18 @@ class SearchViewModelTest {
         val takingIn = note(Refresh.Refreshing, refreshable = false)
         assertEquals(io.github.andrepaim.libretto.R.string.catalog_taking_in, takingIn.text)
         assertEquals(null, takingIn.action)
-        val failed = note(Refresh.Failed(RefreshProblem.DAMAGED), refreshable = false)
+        val failed = note(Refresh.Failed(RefreshProblem.SERVICE), refreshable = false)
         assertEquals(io.github.andrepaim.libretto.R.string.catalog_take_in_failed, failed.text)
         assertEquals(null, failed.action)
         assertTrue(failed.error)
+        // #2: the catalog kept on the phone was found damaged: the small one that came with the app is in use.
+        val damaged = note(Refresh.Failed(RefreshProblem.DAMAGED), refreshable = false)
+        assertEquals(io.github.andrepaim.libretto.R.string.catalog_kept_damaged, damaged.text)
+        assertEquals(null, damaged.action)
+        assertEquals(io.github.andrepaim.libretto.R.string.try_again, note(Refresh.Failed(RefreshProblem.DAMAGED), refreshable = true).action)
+        // A full catalog still in use, and a damaged download: the refresh failed and nothing changed.
+        val full = catalogNote(io.github.andrepaim.libretto.library.CatalogState(io.github.andrepaim.libretto.library.CatalogSource.Full("2026-11-30"), 3, 3, Refresh.Failed(RefreshProblem.DAMAGED), true))
+        assertEquals(io.github.andrepaim.libretto.R.string.catalog_failed, full.text)
         // With an address, Refresh and Try again are offered.
         assertEquals(io.github.andrepaim.libretto.R.string.catalog_refresh, note(Refresh.Idle, refreshable = true).action)
         assertEquals(io.github.andrepaim.libretto.R.string.try_again, note(Refresh.Failed(RefreshProblem.SERVICE), refreshable = true).action)

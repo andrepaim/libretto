@@ -41,6 +41,7 @@
     <string name="catalog_comes_with_app">A newer catalog comes with an update of Libretto.</string>
     <string name="catalog_taking_in">Preparing the catalog of every recording on this phone… This can take a while; until it is ready, search uses the catalog above.</string>
     <string name="catalog_take_in_failed">The catalog of every recording could not be added: %1$s. Nothing changed; Libretto tries again the next time it starts.</string>
+    <string name="catalog_kept_damaged">The catalog on this phone was damaged. Libretto is using the smaller one that came with the app.</string>
     <string name="refresh_no_network">no connection</string>
     <string name="refresh_service">the server did not answer</string>
     <string name="refresh_damaged">the download was damaged</string>

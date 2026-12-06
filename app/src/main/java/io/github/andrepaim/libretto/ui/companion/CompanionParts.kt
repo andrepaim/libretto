@@ -343,18 +343,19 @@ internal fun ProblemBlock(problem: Problem, actions: AnswerActions) {
         Problem.ServiceBusy -> stringResource(R.string.co_problem_busy) to stringResource(R.string.co_problem_busy_body)
         Problem.NeedsReconnecting -> stringResource(R.string.co_problem_reconnect) to stringResource(R.string.reconnect_body)
         Problem.NoAccess -> stringResource(R.string.co_problem_no_access) to stringResource(R.string.co_problem_no_access_body)
-        Problem.Declined -> stringResource(R.string.co_problem_declined) to ""
+        Problem.Declined -> stringResource(R.string.co_problem_declined) to stringResource(R.string.co_problem_declined_body)
         Problem.Failed -> stringResource(R.string.co_problem_failed) to stringResource(R.string.co_problem_failed_body)
     }
     Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag("problem"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall, color = c.text)
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = c.muted)
+        if (body.isNotEmpty()) Text(body, style = MaterialTheme.typography.bodyMedium, color = c.muted)
         Row(Modifier.padding(top = 4.dp)) {
             when (problem) {
                 is Problem.AllowanceUsedUp -> TextAction(stringResource(R.string.co_manage_usage), actions.manageUsage)
-                Problem.NoNetwork, Problem.ServiceBusy, Problem.Failed -> CompanionButton(stringResource(R.string.co_try_again), ButtonKind.Tonal, actions.tryAgain)
+                // Declined: asked again it may be answered; on the Ask page the question is also back in the field.
+                Problem.NoNetwork, Problem.ServiceBusy, Problem.Failed, Problem.Declined -> CompanionButton(stringResource(R.string.co_try_again), ButtonKind.Tonal, actions.tryAgain)
                 Problem.NeedsReconnecting -> CompanionButton(stringResource(R.string.continue_with_chatgpt), ButtonKind.Filled, actions.reconnect)
-                Problem.NoAccess, Problem.Declined -> Unit
+                Problem.NoAccess -> Unit
             }
         }
     }

@@ -74,6 +74,8 @@ sealed interface PlayerUiState {
         val readAlongWaits: Boolean = false,
         /** Every part of the recording, in listening order, for the list of parts (the Contents button). */
         val parts: List<PlayerPart> = emptyList(),
+        /** The catalog still lists the recording (the screen sets it from the shelf): its parts can be downloaded. */
+        val listed: Boolean = true,
     ) : PlayerUiState {
         /** Read along and the companion are offered: the build's book, or a recording with read-along. */
         val readsAlong: Boolean get() = offers?.readAlong ?: true
@@ -91,6 +93,13 @@ sealed interface PlayerUiState {
 
         /** The download is under way or waiting: a missing part will come by itself. */
         val downloading: Boolean get() = download is DownloadState.Downloading || download is DownloadState.Waiting
+
+        /** The part is not on the phone, or could not stream: "Download", when the recording can still be downloaded. */
+        private val partMissing: Boolean get() = issue is PlaybackIssue.FileMissing || issue is PlaybackIssue.StreamFailed
+        val offersDownload: Boolean get() = partMissing && !downloading && listed
+
+        /** In place of Download: the catalog no longer lists the recording; what is on the phone still plays. */
+        val saysNotInCatalog: Boolean get() = partMissing && !downloading && !listed
     }
 }
 

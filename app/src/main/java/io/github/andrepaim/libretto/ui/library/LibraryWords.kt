@@ -64,7 +64,8 @@ object LibraryWords {
         AudioOnPhone.Streams -> "Not downloaded · streams"
         is AudioOnPhone.AskMobileData -> "On mobile data: download " + Format.megabytes(audio.bytesLeft) + " now?" + partsDone(audio.partsDone, audio.partCount)
         AudioOnPhone.Downloaded -> "On this phone · " + Format.megabytes(bytesOnPhone)
-        is AudioOnPhone.Downloading -> "Downloading part ${(audio.partsDone + 1).coerceAtMost(audio.partCount)} of ${audio.partCount} · ${mb(audio.bytesDone)} of ${Format.megabytes(audio.bytesTotal)}"
+        is AudioOnPhone.Downloading -> "Downloading part ${(audio.partsDone + 1).coerceAtMost(audio.partCount)} of ${audio.partCount} · " +
+            (if (Format.fractionOf(audio.bytesDone, audio.bytesTotal) != null) "${mb(audio.bytesDone)} of ${Format.megabytes(audio.bytesTotal)}" else Format.megabytes(audio.bytesDone))
         is AudioOnPhone.Waiting -> (if (audio.forWifi) "Waiting for Wi-Fi" else "Waiting for a connection") + partsDone(audio.partsDone, audio.partCount)
         is AudioOnPhone.Paused -> if (audio.partsDone == 0) "Not downloaded · streams" else "Streams" + partsDone(audio.partsDone, audio.partCount)
         is AudioOnPhone.Failed -> "Download stopped: " + problem(audio.problem) + partsDone(audio.partsDone, audio.partCount)

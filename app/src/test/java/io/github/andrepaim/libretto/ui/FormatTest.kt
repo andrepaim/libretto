@@ -45,4 +45,16 @@ class FormatTest {
         assertEquals("Read by A, B and C", Format.readBy(listOf("A", "B", "C")))
         assertEquals(null, Format.readBy(emptyList()))
     }
+
+    /** #58: with part sizes unknown the bytes done can pass the total: then no total is said, and no bar drawn. */
+    @Test fun bytesOfATotalOnlyWhenTheTotalHoldsThem() {
+        assertEquals("9.6 MB of 41 MB", Format.bytesOf(9_600_000, 41_000_000))
+        assertEquals("52 MB", Format.bytesOf(52_000_000, 41_000_000))
+        assertEquals("3.0 MB", Format.bytesOf(3_000_000, 0))
+        assertEquals(0.25f, Format.fractionOf(10, 40)!!, 0.001f)
+        assertEquals(null, Format.fractionOf(52, 41))
+        assertEquals(null, Format.fractionOf(0, 0))
+        val over = io.github.andrepaim.libretto.library.AudioOnPhone.Downloading(2, 12, 52_000_000, 41_000_000)
+        assertEquals("Downloading part 3 of 12 · 52 MB", io.github.andrepaim.libretto.ui.library.LibraryWords.audioLine(over, 0))
+    }
 }

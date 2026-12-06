@@ -12,6 +12,7 @@ import io.github.andrepaim.libretto.reader.LitTracker
 import io.github.andrepaim.libretto.reader.LitView
 import io.github.andrepaim.libretto.reader.Playhead
 import io.github.andrepaim.libretto.reader.ReaderText
+import io.github.andrepaim.libretto.ui.isEditionUpdate
 import io.github.andrepaim.libretto.ui.snapshots
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -112,6 +113,8 @@ sealed interface ReaderUiState {
         val pill: Pill? = null,
         val offerMoveHere: Boolean = false,
         val chip: ChipView? = null,
+        /** P27: the text of the book was updated, and where the place is now (or was); OK dismisses it. */
+        val notice: Notice? = null,
         /** P11: a tap where there are no timings shows or hides the top bar and the dock. */
         val controlsVisible: Boolean = true,
         val menu: SentenceMenu? = null,
@@ -147,6 +150,9 @@ interface ReaderActions {
 
     /** Where the audio is now, for following a sentence taller than the screen; null when nothing is loaded. */
     fun playheadNow(): Playhead?
+
+    /** OK under P27's notice of an updated edition. */
+    fun dismissNotice() {}
 }
 
 /**
@@ -196,6 +202,8 @@ class ReaderViewModel(
         val viewport: ReaderViewport = ReaderViewport(null, placeOnScreen = true, screensAway = 0.0),
         /** P14: the reader opened at its view place, away from the text place. */
         val openedAway: Boolean = false,
+        /** P27: the player's notice of an updated edition, when there is one. */
+        val notice: Notice? = null,
     )
 
     private val view = MutableStateFlow(View())
@@ -205,7 +213,9 @@ class ReaderViewModel(
     private val mode = lit.map { it.linked to it.waiting }.distinctUntilChanged()
 
     /** The view as shown: follow is on only while "Follow the voice" is. */
-    private val shown = combine(view, followVoice) { v, follow -> if (follow) v else v.copy(following = false) }
+    private val shown = combine(view, followVoice, player.notice) { v, follow, n ->
+        (if (follow) v else v.copy(following = false)).copy(notice = n?.takeIf { it.isEditionUpdate() })
+    }
 
     val state: StateFlow<ReaderUiState> = combine(snapshots(books, player, positions), text, mode, shown, books.parts) { s, text, (linked, waiting), v, parts ->
         when (val b = s.book) {
@@ -247,6 +257,7 @@ class ReaderViewModel(
                     pill = pill,
                     offerMoveHere = offer,
                     chip = v.chip,
+                    notice = v.notice,
                     controlsVisible = v.controlsVisible,
                     menu = v.menu,
                     contentsOpen = v.contentsOpen,
@@ -436,6 +447,8 @@ class ReaderViewModel(
     }
 
     override fun dismissMenu() = view.update { it.copy(menu = null) }
+
+    override fun dismissNotice() = player.dismissNotice()
 
     override fun playFrom(sentence: Int) {
         view.update { it.copy(menu = null) }

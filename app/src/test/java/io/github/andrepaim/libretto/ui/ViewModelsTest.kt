@@ -421,4 +421,24 @@ class ViewModelsTest {
         assertEquals(3, s.partNumber)
         assertFalse(s.noticesSkipped)
     }
+
+    /** #51: the reader shows P27's notices of an updated edition, and OK dismisses them; the player's other notices are not the reader's. */
+    @Test fun theReaderShowsAnUpdatedEditionsNotice() = runTest {
+        ready(place)
+        val notices = MutableStateFlow<libretto.core.Notice?>(null)
+        var dismissed = 0
+        val withNotice = object : io.github.andrepaim.libretto.data.Player by player {
+            override val notice = notices
+            override fun dismissNotice() { dismissed++; notices.value = null }
+        }
+        val vm = ReaderViewModel(books, withNotice, positions)
+        val toChapter = libretto.core.Notice.EditionUpdatedToChapter(libretto.core.ChapterRef("II", 2, 2))
+        notices.value = toChapter
+        assertEquals(toChapter, (vm.state.value as ReaderUiState.Ready).notice)
+        vm.dismissNotice()
+        assertEquals(1, dismissed)
+        assertNull((vm.state.value as ReaderUiState.Ready).notice)
+        notices.value = libretto.core.Notice.ReadAlongOn
+        assertNull("the player's", (vm.state.value as ReaderUiState.Ready).notice)
+    }
 }
