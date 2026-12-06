@@ -33,7 +33,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /** The companion's screens as their view model sees them, fed by the fake. */
@@ -471,11 +470,10 @@ class CompanionViewModelTest {
     }
 
     /**
-     * Every answer bubble's "Try again" calls the same [CompanionViewModel.tryAgain], which runs
-     * the question sent last. Under an earlier failed question it asks the later one again, and
-     * when that one is already kept the page's [Answer.Done] cast fails as its new answer starts.
+     * Each question's "Try again" asks that question again ([CompanionViewModel.retry]), not the one
+     * sent last, and the page keeps every exchange once, where it was asked (issue #29: one shared
+     * Try again asked the later, kept, question again, and showing it crashed).
      */
-    @Ignore("issue pending: Try again under an earlier companion question retries the last and can crash")
     @Test fun tryAgainUnderAnEarlierFailedQuestionAsksThatQuestion() = runTest {
         val r = rig()
         r.fake.script.ask = { q -> "An answer to $q" }
@@ -494,10 +492,34 @@ class CompanionViewModelTest {
         settle()
         assertTrue(page().turns.last().answer is Answer.Done)
         // "Try again" under the first, failed, question.
-        r.vm.tryAgain()
+        val failed = page().turns.first()
+        assertEquals("Who is the Hatter?", failed.question)
+        r.vm.retry(failed)
         settle()
         assertEquals(listOf("ask Who is the Hatter?", "ask Why is the Queen angry?", "ask Who is the Hatter?"), r.fake.requests)
         assertEquals(listOf("Who is the Hatter?", "Why is the Queen angry?"), page().turns.map { it.question })
         assertTrue(page().turns.all { it.answer is Answer.Done })
+    }
+
+    /** While one answer is still being made, another question's Try again waits: the answer under way is not cut off. */
+    @Test fun tryAgainWaitsForTheAnswerBeingMade() = runTest {
+        val r = rig()
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openAsk()
+        val page = { r.ui.page as CompanionPage.Ask }
+        r.fake.script.problem = Problem.NoNetwork
+        r.vm.setDraft("Who is the Hatter?")
+        r.vm.send()
+        settle()
+        r.fake.script.problem = null
+        r.vm.setDraft("Why is the Queen angry?")
+        r.vm.send()
+        settle(250)
+        assertTrue(page().turns.last().answer is Answer.Arriving)
+        r.vm.retry(page().turns.first())
+        settle()
+        assertEquals(listOf("ask Who is the Hatter?", "ask Why is the Queen angry?"), r.fake.requests)
+        assertTrue(page().turns.last().answer is Answer.Done)
     }
 }

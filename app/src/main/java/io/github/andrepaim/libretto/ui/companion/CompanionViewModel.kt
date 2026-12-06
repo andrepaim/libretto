@@ -112,7 +112,14 @@ sealed interface CompanionPage {
     data class Ask(val limit: Limit?, val turns: List<Turn>, val draft: String) : CompanionPage
 }
 
-data class Turn(val question: String, val answer: Answer)
+/**
+ * One exchange on the Ask page. [mine]: for a question of this visit, its place among them, so
+ * that its own "Try again" asks it again ([CompanionViewModel.retry]); null for a kept exchange.
+ */
+data class Turn(val question: String, val answer: Answer, val mine: Int? = null)
+
+/** An answer still being made: nothing else is asked until it ends. */
+internal val Answer.inFlight: Boolean get() = this is Answer.Waiting || this is Answer.Preparing || this is Answer.Arriving
 
 enum class ReportSaved { KEPT, NOT_KEPT }
 
@@ -269,7 +276,10 @@ class CompanionViewModel(
      * sent, to tell its own exchange from those read since. [kept]: its exchange has been in the
      * conversation, so if it leaves it (the place moved back before it) it leaves the page too.
      */
-    private class Asked(val question: String, var answer: Answer, val before: Set<AnswerRef>, var kept: Boolean = false)
+    private class Asked(val question: String, var answer: Answer, val before: Set<AnswerRef>, var kept: Boolean = false) {
+        /** Sends this question, and shows its answer where it was asked. */
+        var ask: () -> Unit = {}
+    }
 
     /** The questions of this visit to the Ask page, oldest first. */
     private var asked = mutableListOf<Asked>()
@@ -306,8 +316,9 @@ class CompanionViewModel(
         // An answer still being written may already be kept: shown once, where it was asked.
         val writing = asked.filter { it.answer !is Answer.Done }
         val kept = talk.filter { e -> e.ref !in mine && writing.none { w -> e.question == w.question && e.ref !in w.before } }
-        val shown = asked.filter { a -> !a.kept || (a.answer as Answer.Done).ref in inTalk }
-        val turns = kept.map { Turn(it.question, Answer.Done(it.answer, it.ref)) } + shown.map { Turn(it.question, it.answer) }
+        // A kept exchange that has left the conversation leaves the page; one being asked again stays.
+        val shown = asked.withIndex().filter { (_, a) -> !a.kept || (a.answer as? Answer.Done)?.let { it.ref in inTalk } ?: true }
+        val turns = kept.map { Turn(it.question, Answer.Done(it.answer, it.ref)) } + shown.map { (i, a) -> Turn(a.question, a.answer, mine = i) }
         val limit = c.state.value.limit
         _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(limit = limit, turns = turns)) } ?: u }
     }
@@ -326,7 +337,7 @@ class CompanionViewModel(
     fun send() {
         val page = _state.value.page as? CompanionPage.Ask ?: return
         val question = page.draft.trim()
-        if (question.isEmpty() || page.turns.lastOrNull()?.answer.let { it is Answer.Waiting || it is Answer.Preparing || it is Answer.Arriving }) return
+        if (question.isEmpty() || page.turns.any { it.answer.inFlight }) return
         val c = companion()
         val mine = Asked(question, Answer.Waiting, c.conversation.value.mapTo(HashSet()) { it.ref })
         asked += mine
@@ -338,8 +349,24 @@ class CompanionViewModel(
                 showAsk()
             }
         }
+        mine.ask = ::ask
         again = ::ask
         ask()
+    }
+
+    /** "Try again" under [turn], a question of this visit: that question is asked again, unless another answer is still being made. */
+    fun retry(turn: Turn) {
+        val a = turn.mine?.let { asked.getOrNull(it) } ?: return
+        if (asked.any { it.answer.inFlight }) return
+        again = a.ask
+        a.ask()
+    }
+
+    /** "Continue with ChatGPT" under [turn]: signs in, then asks that question again. */
+    fun reconnect(browser: (url: String) -> Unit, turn: Turn) {
+        val a = turn.mine?.let { asked.getOrNull(it) } ?: return
+        again = a.ask
+        reconnect(browser)
     }
 
     /** "Ask more" under Who is this?: the conversation, with a question about the name to send or change. */
