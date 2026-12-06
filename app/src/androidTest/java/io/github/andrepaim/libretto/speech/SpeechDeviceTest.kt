@@ -20,6 +20,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
 
 /**
@@ -228,7 +229,12 @@ class SpeechDeviceTest {
 
         // Starting near the end costs decoding what comes before it.
         val t0 = System.nanoTime()
-        MediaCodecAudio.open(clip, done.endMs - 1_000).use { assertTrue(it.read(FloatArray(16), 0, 16) > 0) }
+        MediaCodecAudio.open(clip, done.endMs - 1_000).use { a ->
+            // While it skips, a read gives 0 every so often (a moment to see a cancel), then the samples.
+            var n = 0
+            while (n == 0) n = a.read(FloatArray(16), 0, 16)
+            assertTrue(n > 0)
+        }
         Log.i(TAG, "long clip: a start at ${done.endMs - 1_000} ms took ${(System.nanoTime() - t0) / 1_000_000} ms to reach")
 
         // Resumed from the second window's start, as after the app was killed there: the same phrases, at the same times.
@@ -247,6 +253,44 @@ class SpeechDeviceTest {
             // starts: a resumed run's windows lie elsewhere. The phrases, their text and order are the same.
             assertTrue("$a against $b", kotlin.math.abs(a.startMs - b.startMs) <= 1_500 && kotlin.math.abs(a.endMs - b.endMs) <= 1_500)
         }
+    }
+
+    /**
+     * A recognition resumed far into a long MP3 decodes the part before its start and drops it.
+     * A cancel during that skip stops it within a moment (issue #83), and the decoder is closed
+     * (issue #77): jfk.mp3's frames 64 times over (about 12 minutes), resumed 30 s before its end.
+     */
+    @Test
+    fun aCancelWhileAResumedStartIsReachedStopsPromptlyAndClosesTheDecoder() = runBlocking {
+        val clip = File(context.cacheDir, "speech-test-twelve-minutes.mp3")
+        repeatFrames(asset("jfk.mp3").readBytes(), 64, clip)
+        val opened = AtomicInteger()
+        val closed = AtomicInteger()
+        val reads = AtomicInteger()
+        val counted = SpeechAudioOpener { f, start ->
+            val a = MediaCodecAudio.open(f, start)
+            opened.incrementAndGet()
+            object : SpeechAudio by a {
+                override fun read(into: FloatArray, offset: Int, length: Int): Int = a.read(into, offset, length).also { reads.incrementAndGet() }
+                override fun close() {
+                    closed.incrementAndGet()
+                    a.close()
+                }
+            }
+        }
+        val recogniser = WindowedRecogniser(WhisperEngine(), counted)
+        val job = async(Dispatchers.Default) { recogniser.recognise(SpeechRequest(clip, model, "en", startMs = 11_088L * 64 - 30_000)) }
+        // The skip is under way once the decoder is open and the first read has begun.
+        withTimeout(60_000) { while (opened.get() == 0) delay(10) }
+        delay(300)
+        assertTrue("the skip ended before it could be cancelled", job.isActive)
+        val t0 = System.nanoTime()
+        job.cancelAndJoin()
+        val returned = (System.nanoTime() - t0) / 1_000_000
+        Log.i(TAG, "cancel during the skip: returned in $returned ms after $reads reads")
+        assertTrue("returned in $returned ms", returned < 1_500)
+        assertEquals(1, opened.get())
+        assertEquals("the decoder is closed", 1, closed.get())
     }
 
     @Test

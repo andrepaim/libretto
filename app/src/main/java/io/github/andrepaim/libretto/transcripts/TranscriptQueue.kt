@@ -146,6 +146,7 @@ class TranscriptQueue(
             loaded.await()
             val listen = state.value.listening
             val f = focus ?: listen?.takeIf { it.first == id }?.second ?: audio.placePart(id) ?: 0
+            if (store.cached(id) != null) store.load(id) // tries again what could not be read
             change(persist = true) { s ->
                 val had = s.queued.firstOrNull { it.id == id }
                 val q = if (had == null) s.queued + QueuedRecording(id, f)
@@ -167,6 +168,8 @@ class TranscriptQueue(
     override fun retry(id: String) {
         scope.launch {
             loaded.await()
+            // A transcript that could not be read is tried again before anything is made.
+            store.load(id)
             change(persist = true) { s -> s.copy(queued = s.queued.map { if (it.id == id) it.copy(failed = emptyMap()) else it }, blocked = null) }
         }
     }
@@ -371,10 +374,25 @@ class TranscriptQueue(
         }
     }
 
+    /**
+     * The queued recordings that have a part to make now, were a model ready: on the phone, not
+     * made, not failed. A recording already made (kept queued for audio that may come later) is
+     * not one of them. What the speech model's download is for.
+     */
+    fun waitingForModel(): List<String> = synchronized(lock) {
+        val s = state.value
+        s.queued.filter { r -> pick(s.copy(queued = listOf(r))) != null }.map { it.id }
+    }
+
+    /** The recording whose part is made next (or now), or null when none can be. */
+    fun next(): String? = synchronized(lock) { state.value.let { s -> s.running?.recording ?: pick(s)?.recording } }
+
     /** The next task in [s], from what is known of the queued recordings. */
     private fun pick(s: State): TranscriptTask? =
         QueueOrder.next(s.queued, s.listening?.first, { id -> s.known[id]?.info?.parts?.size }) { r, p ->
             val onPhone = s.known[r.id]?.onPhone?.getOrNull(p) ?: return@next false
+            // A part whose transcript is on the phone but could not be read is not made again ("Try again" reads it).
+            if (store.isUnreadable(r.id, p)) return@next false
             val t = store.cached(r.id)?.get(p)
             !(t != null && t.complete && t.audio.compare(onPhone.identity) != AudioMatch.DIFFERENT)
         }
@@ -386,16 +404,22 @@ class TranscriptQueue(
     private fun change(persist: Boolean = false, transform: (State) -> State) {
         var wake = false
         var stop: Deferred<*>? = null
-        val next = synchronized(lock) {
+        var write = false
+        synchronized(lock) {
             val before = state.value
             val n = transform(before)
             state.value = n
             val head = pick(n)
             if (!runActive && n.blocked == null && head != null) wake = true
             if (n.running != null && head != n.running) stop = recognition
-            if (persist && n.queued == before.queued) null else n
+            // Handed to the writer under the lock, so in the order of the changes: the writer
+            // always ends with the newest (issue #74).
+            if (persist && n.queued != before.queued && loaded.isCompleted && file != null) {
+                pendingSave.set(n.queued)
+                write = true
+            }
         }
-        if (persist && next != null && loaded.isCompleted) save(next.queued)
+        if (write) save()
         stop?.cancel()
         if (wake) {
             val r = runner
@@ -445,9 +469,9 @@ class TranscriptQueue(
         }
     }
 
-    private fun save(list: List<QueuedRecording>) {
+    /** Writes the newest queue handed over in [pendingSave], if no writer has taken it yet. */
+    private fun save() {
         val f = file ?: return
-        pendingSave.set(list)
         scope.launch(io) {
             saveLock.withLock {
                 val latest = pendingSave.getAndSet(null) ?: return@withLock

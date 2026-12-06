@@ -159,6 +159,35 @@ class TranscriptEndToEndTest {
 
     private fun words(s: String) = s.lowercase().replace(Regex("[^a-z ]"), " ").split(' ').filter { it.isNotEmpty() }
 
+    /**
+     * Starts of the service that come while it stops (the notification's Cancel, sent here from
+     * another thread again and again, with nothing to make) never hold the main thread: each post
+     * to it runs within a second, and the service ends stopped (issue #76). Needs no model.
+     */
+    @Test fun startsThatComeAsTheServiceStopsLeaveTheMainThreadFree() {
+        dir.deleteRecursively()
+        install()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitForTag("home")
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            val cancel = android.content.Intent(app, TranscriptService::class.java).setAction(TranscriptService.ACTION_CANCEL)
+            var slowest = 0L
+            repeat(150) { i ->
+                app.startForegroundService(cancel)
+                Thread.sleep((i % 7).toLong())
+                val ran = java.util.concurrent.CountDownLatch(1)
+                val t0 = System.nanoTime()
+                main.post { ran.countDown() }
+                assertTrue("the main thread was held at start $i", ran.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                slowest = maxOf(slowest, (System.nanoTime() - t0) / 1_000_000)
+            }
+            Log.i(TAG, "150 starts as the service stops: the slowest post to the main thread ran after $slowest ms")
+            assertTrue("slowest $slowest ms", slowest < 1_000)
+            compose.waitUntil(wait) { !transcripts.work.isServing }
+        }
+        dir.deleteRecursively()
+    }
+
     @Test fun aMadeTranscriptFollowsTheVoice() {
         assumeTrue("the tiny model is not at $modelFile (see the class comment)", modelFile.canRead())
         dir.deleteRecursively()

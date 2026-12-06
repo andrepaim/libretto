@@ -86,7 +86,8 @@ interface SpeechModels {
     /**
      * What the phone has of [model]. A file that has not been checked since it last changed is read
      * whole for its SHA-256 (about a second on a phone); a checked one is vouched for by a record of
-     * its size and modification time.
+     * its size and modification time. Throws [SpeechModelFailure] ([SpeechModelFailure.Kind.STORAGE])
+     * when the file is there but cannot be read for its check.
      */
     suspend fun state(model: SpeechModel): SpeechModelState
 

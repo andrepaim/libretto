@@ -16,9 +16,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Ignore
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import libretto.core.transcript.AudioIdentity
+import libretto.core.transcript.PartTranscript
 import libretto.core.transcript.SpeechModel as KeptModel
 
 /** The speech code joined to the queue's seams: windows, tags, lengths, failures, and which model is ready. */
@@ -67,6 +70,26 @@ class SpeechJoinTest {
         val windows = ArrayList<RecognisedWindow>()
         SpeechPartRecogniser(inner).recognise(request(), { windows += it })
         assertEquals(listOf<Long?>(null, null, 300_000), windows.map { it.durationMs })
+    }
+
+    @Test fun aHeaderShorterThanTheAudioLosesNoPhraseOnceSavedAsTheQueueSavesIt() = runBlocking {
+        // A 300-second part whose header says 60 seconds (a VBR MP3 without a Xing header), heard
+        // in 30-second windows: the first windows end before the header's end, the later ones after it.
+        val speech = FakeRecogniser(durationMs = 300_000, phraseMs = 4_000, windowMs = 30_000)
+        val inner = object : io.github.andrepaim.libretto.speech.Recogniser by speech {
+            override suspend fun recognise(
+                request: io.github.andrepaim.libretto.speech.SpeechRequest,
+                onProgress: (io.github.andrepaim.libretto.speech.SpeechProgress) -> Unit,
+                onWindow: suspend (io.github.andrepaim.libretto.speech.SpeechWindow) -> Unit,
+            ) = speech.recognise(request, onProgress) { w -> onWindow(w.copy(durationMs = 60_000)) }
+        }
+        // Each window kept, then the end, exactly as TranscriptQueue.runPart keeps them.
+        var t = PartTranscript.begin("90001", 0, "0.mp3", AudioIdentity(null, null), tiny.model, "en")
+        val length = SpeechPartRecogniser(inner).recognise(request(), { w -> t = t.withWindow(w.phrases, w.throughMs, w.durationMs, w.detectedLanguage) })
+        t = t.finished(length)
+        assertTrue(t.complete)
+        assertEquals(300_000L, t.durationMs)
+        assertEquals(speech.scripted().map { it.text }, t.phrases.map { it.text })
     }
 
     @Test fun theRecognisersTagsAndEmptyPhrasesAreNotKept() = runBlocking {

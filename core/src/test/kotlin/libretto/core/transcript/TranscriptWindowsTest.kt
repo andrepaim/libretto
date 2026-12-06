@@ -59,6 +59,20 @@ class TranscriptWindowsTest {
         assertEquals(1000, done.phrases.last().endMs)
     }
 
+    @Test fun aLengthThatALaterWindowPassesWasAGuessAndCutsNothing() {
+        // The file's header said 3 s; the audio goes on (issue #73).
+        val t = begin()
+            .withWindow(listOf(p(0, 900, "One.")), throughMs = 2000, durationMs = 3000)
+            .withWindow(listOf(p(2100, 2900, "Two."), p(3500, 4000, "Three.")), throughMs = 5000)
+        assertEquals(listOf("One.", "Two.", "Three."), t.phrases.map { it.text })
+        assertEquals(5000, t.throughMs)
+        assertEquals(null, t.durationMs)
+        val done = t.withWindow(listOf(p(5200, 5800, "Four.")), throughMs = 6000, durationMs = 6000).finished(6000)
+        assertTrue(done.complete)
+        assertEquals(listOf("One.", "Two.", "Three.", "Four."), done.phrases.map { it.text })
+        assertEquals(6000L, done.durationMs)
+    }
+
     @Test fun resumingFromTheCheckpointGivesWhatOneRunGives() {
         val all = listOf(p(0, 900, "One."), p(1000, 1900, "Two."), p(2000, 2900, "Three."), p(3000, 3900, "Four."))
         val oneRun = begin().withWindow(all.take(2), 2000, 4000).withWindow(all.drop(2), 4000).finished(4000)

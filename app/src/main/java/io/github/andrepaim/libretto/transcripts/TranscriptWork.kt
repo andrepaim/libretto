@@ -90,6 +90,11 @@ class TranscriptWork(
     private val titleOf: suspend (String) -> String? = { null },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val report: (String) -> Unit = {},
+    /**
+     * Where [serve] does its work, whatever thread calls it: the service calls it on the main
+     * thread, and recognition and the windows it keeps must not run there (issue #84).
+     */
+    private val compute: CoroutineDispatcher = Dispatchers.Default,
 ) : TranscriptRunner, SpeechSetup {
     /** The queue this work runs; set once, right after it is made (it takes this work as its runner). */
     lateinit var queue: TranscriptQueue
@@ -101,7 +106,15 @@ class TranscriptWork(
     private val missed = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** The model gate the queue is given: the chosen model, when it is on the phone. */
-    val gate: ModelGate = ModelGate { chosenGate.ready().also { missed.set(it == null) } }
+    val gate: ModelGate = ModelGate {
+        try {
+            chosenGate.ready().also { missed.set(it == null) }
+        } catch (e: SpeechModelFailure) {
+            // The model's file could not be checked: the model step shows why.
+            missed.set(true)
+            throw e
+        }
+    }
 
     private val lock = Any()
     private var generation = 0L
@@ -186,11 +199,13 @@ class TranscriptWork(
     }
 
     /**
-     * Runs the queue and the model's download until nothing more can be done now. Returns at once
-     * when another call is serving. Cancelling it (Android's time limit) stops recognition at the
-     * last window kept.
+     * Runs the queue and the model's download until nothing more can be done now, on [compute]
+     * (never on the caller's thread). Returns at once when another call is serving. Cancelling it
+     * (Android's time limit) stops recognition at the last window kept.
      */
-    suspend fun serve() {
+    suspend fun serve() = withContext(compute) { serveHere() }
+
+    private suspend fun serveHere() {
         synchronized(lock) {
             starting = false
             if (serving) return
@@ -222,9 +237,18 @@ class TranscriptWork(
         if (::queue.isInitialized) queue.wake()
     }
 
-    /** The notification's Cancel: stops the recording being made, and the model's download with it when nothing else waits. */
+    /**
+     * The notification's Cancel. While the speech model downloads: the download stops, and every
+     * recording that was waiting for it is cancelled (each keeps what it has; a recording already
+     * made, or not waiting for the model, stays). Otherwise: the recording being made is cancelled.
+     */
     fun cancelRunning() {
-        val id = queue.running.value?.recording ?: queue.queued.value.firstOrNull() ?: return
+        if (_download.value is ModelDownload.Running || _download.value is ModelDownload.Waiting) {
+            // The download watches for the last one leaving, and stops.
+            queue.waitingForModel().forEach(queue::cancel)
+            return
+        }
+        val id = queue.running.value?.recording ?: queue.next() ?: return
         queue.cancel(id)
     }
 
@@ -236,35 +260,56 @@ class TranscriptWork(
     /** After a run of the queue: downloads the chosen model when the queue waited for one and it is not on the phone. */
     private suspend fun modelStep() {
         val model = settings.speechModel.value?.let(SpeechModel::byId)
-        if (model == null || !missed.get() || queue.queued.value.isEmpty()) {
+        if (model == null || !missed.get() || queue.waitingForModel().isEmpty()) {
             if (_download.value !is ModelDownload.Failed) _download.value = ModelDownload.None
             return
         }
-        if (withContext(io) { speech.ready(model) } != null) {
-            _download.value = ModelDownload.None
-            return
-        }
-        val failed = _download.value as? ModelDownload.Failed
-        if (failed != null && failed.model == model) return
-        when (decide(network())) {
-            NetworkDecision.GO -> fetch(model)
-            NetworkDecision.WAIT_FOR_WIFI, NetworkDecision.ASK_MOBILE_DATA -> _download.value = ModelDownload.Waiting(model, forWifi = true)
-            NetworkDecision.WAIT_FOR_NETWORK -> _download.value = ModelDownload.Waiting(model, forWifi = false)
+        try {
+            if (withContext(io) { speech.ready(model) } != null) {
+                _download.value = ModelDownload.None
+                return
+            }
+            val failed = _download.value as? ModelDownload.Failed
+            if (failed != null && failed.model == model) return
+            when (decide(network())) {
+                NetworkDecision.GO -> fetch(model)
+                NetworkDecision.WAIT_FOR_WIFI, NetworkDecision.ASK_MOBILE_DATA -> _download.value = ModelDownload.Waiting(model, forWifi = true)
+                NetworkDecision.WAIT_FOR_NETWORK -> _download.value = ModelDownload.Waiting(model, forWifi = false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The model's file could not be checked, or the download failed in a way it does not
+            // name: shown as a storage failure, waiting for Try again. Never out of serve(), where
+            // it would end the app (issue #78).
+            report("Transcripts: the speech model ${model.id} could not be checked or downloaded (${e.javaClass.simpleName}: ${e.message}).")
+            _download.value = ModelDownload.Failed(model, (e as? SpeechModelFailure)?.kind ?: SpeechModelFailure.Kind.STORAGE)
+            refresh()
         }
     }
 
     private suspend fun fetch(model: SpeechModel) {
         val before = (speech.state(model) as? SpeechModelState.Partial)?.bytes ?: 0
         _download.value = ModelDownload.Running(model, before)
+        // The network no longer allows the download (Wi-Fi gone, mobile data not allowed): it stops and waits.
+        val offNetwork = java.util.concurrent.atomic.AtomicBoolean(false)
         try {
             coroutineScope {
                 val job = async(io) { speech.download(model) { b -> _download.value = ModelDownload.Running(model, b) } }
-                // Nothing waits for it any more (every transcript cancelled): stop, keeping the partial file.
-                val watch = launch { queue.queued.first { it.isEmpty() }; job.cancel() }
+                // Nothing waits for it any more (every recording that needed it cancelled): stop, keeping the partial file.
+                val watch = launch { queue.queued.first { queue.waitingForModel().isEmpty() }; job.cancel() }
+                // A transfer would go on over whatever network comes next (a broken connection is
+                // retried): it is stopped as soon as the network does not allow it (issue #79).
+                val network = launch {
+                    networkChanges.first { decide(it) != NetworkDecision.GO }
+                    offNetwork.set(true)
+                    job.cancel()
+                }
                 try {
                     job.await()
                 } finally {
                     watch.cancel()
+                    network.cancel()
                 }
             }
             _download.value = ModelDownload.None
@@ -272,7 +317,11 @@ class TranscriptWork(
             queue.wake()
         } catch (e: CancellationException) {
             if (!currentCoroutineContext().isActive) throw e
-            _download.value = ModelDownload.None
+            _download.value = if (offNetwork.get()) {
+                ModelDownload.Waiting(model, forWifi = decide(network()) != NetworkDecision.WAIT_FOR_NETWORK)
+            } else {
+                ModelDownload.None
+            }
             refresh()
         } catch (e: SpeechModelFailure) {
             report("Transcripts: the speech model ${model.id} could not be downloaded (${e.kind}: ${e.message}).")

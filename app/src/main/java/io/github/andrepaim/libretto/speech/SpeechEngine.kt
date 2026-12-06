@@ -47,7 +47,11 @@ interface SpeechAudio : Closeable {
     /** The file's length as its header gives it, or null. */
     val durationMs: Long?
 
-    /** Reads up to [length] samples into [into] from [offset], blocking; -1 at the end of the audio. */
+    /**
+     * Reads up to [length] samples into [into] from [offset], blocking; -1 at the end of the audio.
+     * May return 0 while it is still reaching the start it was opened at, so that a caller can stop
+     * between reads; it is then called again.
+     */
     fun read(into: FloatArray, offset: Int, length: Int): Int
 }
 

@@ -14,6 +14,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -234,6 +236,55 @@ class TranscriptQueueTest {
         assertEquals("90001:2@0", second.recogniser.asked().last())
         assertEquals(WholeState.Done, status.value.whole)
         watching.cancel()
+    }
+
+    @Test fun aMadePartThatCannotBeReadOnceIsNotOverwritten() = rigTest { rig ->
+        rig.recording("90001", 1)
+        val first = rig.start()
+        first.queue.make("90001")
+        advanceUntilIdle()
+        val file = first.store.file("90001", 0)
+        assertTrue(first.transcript("90001", 0)!!.complete)
+        val before = file.readBytes()
+        // The next process cannot read the part's file when it starts (a passing storage error).
+        file.setReadable(false)
+        val second = try {
+            assumeFalse("the test runs as a user who can read any file", file.canRead())
+            rig.start().also { p ->
+                p.recogniser.gate = { _, _ -> CompletableDeferred<Unit>().await() }
+                advanceUntilIdle()
+            }
+        } finally {
+            file.setReadable(true)
+        }
+        assertTrue("its bytes are unchanged", before.contentEquals(file.readBytes()))
+        assertEquals("the made part is not heard again", emptyList<String>(), second.recogniser.asked())
+        // The storage is well again: "Try again" reads it, and it is made.
+        second.queue.retry("90001")
+        val status = second.queue.status("90001")
+        val watching = second.scope.launch { status.collect {} }
+        advanceUntilIdle()
+        assertEquals(WholeState.Done, status.value.whole)
+        assertEquals(emptyList<String>(), second.recogniser.asked())
+        watching.cancel()
+    }
+
+    // Issue #80, left open: the queue learns which parts are made by reading their files whole. Not
+    // reading them at start needs a small per-recording summary file (a change to formats.md
+    // section 17) or a reader of a file's head that relies on the order of its keys.
+    @Ignore("issue #80, open: every queued recording's whole transcript is read into memory at start")
+    @Test fun aRestartDoesNotReadTheTranscriptsOfMadeRecordingsNobodyLooksAt() = rigTest { rig ->
+        rig.recording("90001", 3)
+        val first = rig.start()
+        first.queue.make("90001")
+        advanceUntilIdle()
+        assertTrue((0 until 3).all { first.transcript("90001", it)!!.complete })
+        // A new process: the recording is made and stays queued; no screen asks for its text.
+        val second = rig.start()
+        advanceUntilIdle()
+        assertEquals(listOf("90001"), second.queue.queued.value)
+        assertEquals(emptyList<String>(), second.recogniser.asked())
+        assertNull("no phrase of it is held in memory", second.store.cached("90001"))
     }
 
     // --- cancel, remove ------------------------------------------------------------------------------

@@ -96,11 +96,12 @@ class TranscriptService : Service() {
             }
         }
         try {
-            while (true) {
-                work.serve()
-                // A start that came meanwhile (more work) overtakes the stop; then serve again.
-                if (stopSelfResult(lastStart)) break
-            }
+            // On TranscriptWork's own threads: this one stays free for Android's calls.
+            work.serve()
+            // A start that came meanwhile overtakes the stop. Its onStartCommand, still to come on
+            // this thread, finds this loop ended and serves again: serving again here would keep
+            // this thread from ever getting to it (issue #76).
+            stopSelfResult(lastStart)
         } finally {
             notifier.cancel()
             if (lock.isHeld) lock.release()

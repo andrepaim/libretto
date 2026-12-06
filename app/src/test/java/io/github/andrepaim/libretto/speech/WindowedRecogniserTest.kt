@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -250,6 +251,85 @@ class WindowedRecogniserTest {
         assertTrue(engine.windows.isEmpty())
         assertTrue(synchronized(files.reads) { files.reads.size } < 10)
         assertTrue(files.reads.all { it <= 16_000 })
+    }
+
+    /** Files that count every decoder opened and closed; [openGate], when set, holds each open until it is counted down. */
+    private inner class CountedFiles(durationMs: Long, val openGate: CountDownLatch? = null) : SpeechAudioOpener {
+        private val inner = Files(durationMs)
+        val opens = AtomicInteger()
+        val closes = AtomicInteger()
+        val opening = CompletableDeferred<Unit>()
+        override fun open(file: File, startMs: Long): SpeechAudio {
+            opening.complete(Unit)
+            openGate?.await(30, TimeUnit.SECONDS)
+            val a = inner.open(file, startMs)
+            opens.incrementAndGet()
+            return object : SpeechAudio by a {
+                override fun close() {
+                    closes.incrementAndGet()
+                    a.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `cancelling while the engine hears a window closes the decoder`() = runBlocking {
+        val stopped = CountDownLatch(1)
+        val entered = CompletableDeferred<Unit>()
+        val engine = object : SpeechEngine {
+            override fun transcribe(model: File, samples: FloatArray, language: String?, stop: SpeechStop, progress: (Int) -> Unit): List<SpeechPhrase> {
+                stop.onStop { stopped.countDown() }
+                entered.complete(Unit)
+                if (!stopped.await(30, TimeUnit.SECONDS)) error("never stopped")
+                throw java.util.concurrent.CancellationException("stopped")
+            }
+        }
+        val files = CountedFiles(600_000)
+        val job = launch(Dispatchers.Default) { recogniser(engine, files).recognise(SpeechRequest(audio, model, "en")) }
+        withTimeout(10_000) { entered.await() }
+        withTimeout(2_000) { job.cancelAndJoin() }
+        assertEquals(1, files.opens.get())
+        assertEquals("every decoder opened is closed", files.opens.get(), files.closes.get())
+    }
+
+    @Test
+    fun `cancelling while the decoder is being opened closes it once it is open`() = runBlocking {
+        val gate = CountDownLatch(1)
+        val files = CountedFiles(600_000, openGate = gate)
+        val job = launch(Dispatchers.Default) { recogniser(TruthEngine(emptyList()), files).recognise(SpeechRequest(audio, model, "en")) }
+        withTimeout(10_000) { files.opening.await() }
+        job.cancel()
+        gate.countDown()
+        withTimeout(2_000) { job.join() }
+        assertEquals(1, files.opens.get())
+        assertEquals("every decoder opened is closed", files.opens.get(), files.closes.get())
+    }
+
+    @Test
+    fun `a source still reaching its start gives nothing for a while, and a cancel stops it`() = runBlocking {
+        // As MediaCodecAudio skipping to a resumed start: 0 from each read, 50 ms each, for a long time.
+        val reads = AtomicInteger()
+        val closes = AtomicInteger()
+        val files = SpeechAudioOpener { _, _ ->
+            object : SpeechAudio {
+                override val durationMs: Long? = 3_600_000
+                override fun read(into: FloatArray, offset: Int, length: Int): Int {
+                    reads.incrementAndGet()
+                    Thread.sleep(50)
+                    return 0
+                }
+                override fun close() {
+                    closes.incrementAndGet()
+                }
+            }
+        }
+        val engine = TruthEngine(emptyList())
+        val job = launch(Dispatchers.Default) { recogniser(engine, files).recognise(SpeechRequest(audio, model, "en", startMs = 3_000_000)) }
+        withTimeout(10_000) { while (reads.get() < 3) kotlinx.coroutines.delay(5) }
+        withTimeout(500) { job.cancelAndJoin() }
+        assertTrue(engine.windows.isEmpty())
+        assertEquals(1, closes.get())
     }
 
     @Test
