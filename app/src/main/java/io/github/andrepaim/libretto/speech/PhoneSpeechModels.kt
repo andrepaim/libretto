@@ -69,7 +69,12 @@ class PhoneSpeechModels(
         if (size != model.bytes) return SpeechModelState.Damaged("the file has $size bytes, the model ${model.bytes}")
         val modified = f.lastModified()
         if (checked(model) == Checked(size, modified, model.sha256)) return SpeechModelState.Present(f)
-        val actual = sha256(f)
+        val actual = try {
+            sha256(f)
+        } catch (e: IOException) {
+            // The file could not be read for its check: a storage failure, not a damaged model (nothing is deleted).
+            throw SpeechModelFailure(SpeechModelFailure.Kind.STORAGE, "the model's file could not be read for its check: ${e.message}", e)
+        }
         if (actual != model.sha256) return SpeechModelState.Damaged("the file's SHA-256 is $actual, the model's ${model.sha256}")
         remember(model, Checked(size, modified, actual))
         return SpeechModelState.Present(f)

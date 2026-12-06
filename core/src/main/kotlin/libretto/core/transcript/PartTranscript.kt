@@ -123,12 +123,14 @@ data class PartTranscript(
      * - a phrase that ends before it starts is given no length;
      * - nothing passes [throughMs] or the end of the audio: a phrase that starts at or after it is
      *   dropped (the next window hears it), one that runs past it is cut there;
-     * - recognition never goes back: a [throughMs] before the one reached is ignored.
+     * - recognition never goes back: a [throughMs] before the one reached is ignored;
+     * - a length given before that this window's [throughMs] passes was wrong (a file header's
+     *   guess): it is forgotten, and cuts nothing.
      *
      * [durationMs], when given, is the audio's measured length; [detected] the language heard.
      */
     fun withWindow(window: List<Phrase>, throughMs: Long, durationMs: Long? = null, detected: String? = null): PartTranscript {
-        val length = durationMs ?: this.durationMs
+        val length = durationMs ?: this.durationMs?.takeIf { it >= throughMs }
         val through = maxOf(this.throughMs, minOf(throughMs, length ?: Long.MAX_VALUE))
         val out = ArrayList<Phrase>(phrases.size + window.size)
         out += phrases

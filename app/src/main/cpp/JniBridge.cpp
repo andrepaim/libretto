@@ -2,7 +2,8 @@
 // 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only). Changes: Libretto's class
 // (io.github.andrepaim.libretto.speech.NativeWhisper); the result is returned as UTF-8 bytes,
 // decoded in Kotlin, because a phrase can end inside a multi-byte character, which NewStringUTF
-// does not accept; the thread count is passed in; defaultThreads() is new.
+// does not accept; the thread count is passed in; defaultThreads() is new; no C++ exception
+// leaves the small entry points (issue #81).
 #include <jni.h>
 #include "WhisperBridge.h"
 #include <memory>
@@ -21,25 +22,46 @@ std::shared_ptr<std::atomic<bool>> lookup(jlong id) {
     if (found == cancellations.end()) throw std::invalid_argument("Invalid transcription operation");
     return found->second;
 }
+// A C++ exception must not cross the JNI boundary (it would end the process): it becomes Java's.
+void throwJava(JNIEnv* env, const char* message) {
+    if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), message);
+}
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_io_github_andrepaim_libretto_speech_NativeWhisper_defaultThreads(JNIEnv*, jobject) {
     return default_threads();
 }
-extern "C" JNIEXPORT jlong JNICALL Java_io_github_andrepaim_libretto_speech_NativeWhisper_createOperation(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lock(registry_mutex);
-    auto id = next_id++;
-    cancellations.emplace(id, std::make_shared<std::atomic<bool>>(false));
-    return id;
+extern "C" JNIEXPORT jlong JNICALL Java_io_github_andrepaim_libretto_speech_NativeWhisper_createOperation(JNIEnv* env, jobject) {
+    try {
+        auto flag = std::make_shared<std::atomic<bool>>(false);
+        std::lock_guard<std::mutex> lock(registry_mutex);
+        const auto id = next_id;
+        cancellations.emplace(id, std::move(flag));
+        ++next_id; // only once the entry is in: a failed insertion publishes nothing
+        return id;
+    } catch (const std::exception& e) {
+        throwJava(env, e.what());
+    } catch (...) {
+        throwJava(env, "The transcription operation could not be created");
+    }
+    return 0;
 }
-extern "C" JNIEXPORT void JNICALL Java_io_github_andrepaim_libretto_speech_NativeWhisper_cancelOperation(JNIEnv*, jobject, jlong id) {
-    std::lock_guard<std::mutex> lock(registry_mutex);
-    auto found = cancellations.find(id);
-    if (found != cancellations.end()) found->second->store(true);
+extern "C" JNIEXPORT void JNICALL Java_io_github_andrepaim_libretto_speech_NativeWhisper_cancelOperation(JNIEnv* env, jobject, jlong id) {
+    try {
+        std::lock_guard<std::mutex> lock(registry_mutex);
+        auto found = cancellations.find(id);
+        if (found != cancellations.end()) found->second->store(true);
+    } catch (const std::exception& e) {
+        throwJava(env, e.what());
+    }
 }
-extern "C" JNIEXPORT void JNICALL Java_io_github_andrepaim_libretto_speech_NativeWhisper_releaseOperation(JNIEnv*, jobject, jlong id) {
-    std::lock_guard<std::mutex> lock(registry_mutex);
-    cancellations.erase(id);
+extern "C" JNIEXPORT void JNICALL Java_io_github_andrepaim_libretto_speech_NativeWhisper_releaseOperation(JNIEnv* env, jobject, jlong id) {
+    try {
+        std::lock_guard<std::mutex> lock(registry_mutex);
+        cancellations.erase(id);
+    } catch (const std::exception& e) {
+        throwJava(env, e.what());
+    }
 }
 extern "C" JNIEXPORT jbyteArray JNICALL Java_io_github_andrepaim_libretto_speech_NativeWhisper_transcribeOperation(JNIEnv* env, jobject instance, jlong id, jstring model, jfloatArray audio, jstring language, jint threads) {
     try {

@@ -25,7 +25,8 @@ import java.nio.ByteOrder
  * Xing table of contents (to 1/256 of the file, seconds in an hour-long file) and reports the
  * time asked for, and after any jump the decoder no longer removes the encoder's delay, so the
  * audio comes 88 ms early in whisper.cpp's sample MP3. The cost is decoding the part skipped, at
- * the decoder's speed (about 100 times real time on the emulator), only when resuming.
+ * the decoder's speed (about 100 times real time on the emulator), only when resuming. A read
+ * skips for at most [SKIP_SLICE_NS] and then returns 0, so a caller can stop between reads.
  */
 class MediaCodecAudio private constructor(private val file: File, startMs: Long) : SpeechAudio {
     private val extractor = MediaExtractor()
@@ -73,10 +74,15 @@ class MediaCodecAudio private constructor(private val file: File, startMs: Long)
         // A stall is measured while decoding only: the time the recogniser spent on a window
         // between two reads (often more than the stall limit on a phone) is not the decoder's.
         lastProgress = System.nanoTime()
+        val began = lastProgress
         try {
             while ((toSkip > 0 || queue.size < length) && !outputDone) {
                 step()
-                if (toSkip > 0) toSkip -= queue.drop(toSkip)
+                if (toSkip > 0) {
+                    toSkip -= queue.drop(toSkip)
+                    // Skipping to a resumed start can take many seconds: give the caller a moment to see a cancel.
+                    if (toSkip > 0 && System.nanoTime() - began > SKIP_SLICE_NS) return 0
+                }
             }
         } catch (e: SpeechFailure) {
             throw e
@@ -163,6 +169,9 @@ class MediaCodecAudio private constructor(private val file: File, startMs: Long)
 
     companion object : SpeechAudioOpener {
         private const val STALL_NS = 30_000_000_000L
+
+        /** The longest a read spends skipping to the start before it returns 0 (nothing yet). */
+        private const val SKIP_SLICE_NS = 200_000_000L
         private const val SAMPLES_PER_MS = 16L
 
         override fun open(file: File, startMs: Long): SpeechAudio {
