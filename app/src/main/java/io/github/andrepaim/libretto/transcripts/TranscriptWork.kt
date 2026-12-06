@@ -90,6 +90,11 @@ class TranscriptWork(
     private val titleOf: suspend (String) -> String? = { null },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val report: (String) -> Unit = {},
+    /**
+     * Where [serve] does its work, whatever thread calls it: the service calls it on the main
+     * thread, and recognition and the windows it keeps must not run there (issue #84).
+     */
+    private val compute: CoroutineDispatcher = Dispatchers.Default,
 ) : TranscriptRunner, SpeechSetup {
     /** The queue this work runs; set once, right after it is made (it takes this work as its runner). */
     lateinit var queue: TranscriptQueue
@@ -194,11 +199,13 @@ class TranscriptWork(
     }
 
     /**
-     * Runs the queue and the model's download until nothing more can be done now. Returns at once
-     * when another call is serving. Cancelling it (Android's time limit) stops recognition at the
-     * last window kept.
+     * Runs the queue and the model's download until nothing more can be done now, on [compute]
+     * (never on the caller's thread). Returns at once when another call is serving. Cancelling it
+     * (Android's time limit) stops recognition at the last window kept.
      */
-    suspend fun serve() {
+    suspend fun serve() = withContext(compute) { serveHere() }
+
+    private suspend fun serveHere() {
         synchronized(lock) {
             starting = false
             if (serving) return

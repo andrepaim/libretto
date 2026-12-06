@@ -62,7 +62,7 @@ class TranscriptWorkTest {
         var allowed = startsAllowed
         val audio = FakeTranscriptAudio()
         val recogniser = FakePartRecogniser(lengthOf = { 4_000 })
-        val work = TranscriptWork(scope, models, settings, { net.value }, net, { starts++; allowed }, File(tmp.root, "transcripts"), io = dispatcher)
+        val work = TranscriptWork(scope, models, settings, { net.value }, net, { starts++; allowed }, File(tmp.root, "transcripts"), io = dispatcher, compute = dispatcher)
         val store = TranscriptStore(File(tmp.root, "transcripts"), dispatcher)
         val queue = TranscriptQueue(File(tmp.root, "transcripts/queue.json"), store, audio, recogniser, work.gate, scope, dispatcher, work)
 
@@ -420,7 +420,7 @@ class TranscriptWorkTest {
         val models = object : SpeechModels by r.models {
             override suspend fun download(model: SpeechModel, progress: (Long) -> Unit): File = throw IOException("I/O error")
         }
-        val work = TranscriptWork(scope, models, r.settings, { r.net.value }, r.net, { true }, File(tmp.root, "transcripts"), io = dispatcher)
+        val work = TranscriptWork(scope, models, r.settings, { r.net.value }, r.net, { true }, File(tmp.root, "transcripts"), io = dispatcher, compute = dispatcher)
         val queue = TranscriptQueue(File(tmp.root, "other/queue.json"), TranscriptStore(File(tmp.root, "other"), dispatcher), r.audio, r.recogniser, work.gate, scope, dispatcher, work)
         work.attach(queue)
         r.recording("90001", 1)
@@ -439,7 +439,6 @@ class TranscriptWorkTest {
         r.scope.cancel()
     }
 
-    @Ignore("issue pending: the transcript service makes transcripts on the main thread")
     @Test fun serveDoesNotRecogniseOrKeepWindowsOnTheThreadThatCallsIt() = runBlocking {
         // TranscriptService calls serve() on Dispatchers.Main.immediate: here a thread named "main".
         val main = Executors.newSingleThreadExecutor { Thread(it, "main") }.asCoroutineDispatcher()
