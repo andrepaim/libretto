@@ -135,7 +135,7 @@ class AccountChangeTest {
         real { account.state.first { it is AccountState.SignedIn } }
         assertEquals(subject, JSONObject(vault.value!!).getString("subject"))
         advanceUntilIdle()
-        val shown = app.companion.conversation.value
+        val shown = shown(app.companion)
 
         app.companion.ask("Who rows the ferry?").toList()
         advanceUntilIdle()

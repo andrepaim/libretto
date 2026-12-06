@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import libretto.core.EditionText
@@ -165,6 +166,16 @@ class SaltRoadRig(
         test.advanceUntilIdle()
         return App(container, player, scope)
     }
+}
+
+/**
+ * The conversation as the Ask page shows it: the companion works it out only while someone shows
+ * it, so this follows it for a moment, as the page would, and reads it.
+ */
+fun TestScope.shown(c: ReadingCompanion): List<Exchange> {
+    val page = launch { c.conversation.collect {} }
+    advanceUntilIdle()
+    return c.conversation.value.also { page.cancel() }
 }
 
 /** Every state of an answer, to its end. */

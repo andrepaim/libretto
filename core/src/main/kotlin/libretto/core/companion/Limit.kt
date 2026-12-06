@@ -71,13 +71,7 @@ object CompanionLimits {
      * limit this is off ([OffReason.NO_TRANSCRIPT_YET]): give the transcript itself to the other [of].
      */
     fun of(position: Position, book: Book, hasTranscript: Boolean = false, useTextPlace: Boolean = false): Availability =
-        when (val l = PositionRules.companionLimit(position, book, hasTranscript)) {
-            CompanionLimit.Off -> Availability.Off(OffReason.NO_PLACE)
-            is CompanionLimit.Text -> cut(l.place, book, l.otherAudio)
-            is CompanionLimit.TranscriptUpTo ->
-                if (useTextPlace && l.otherText != null) cut(l.otherText, book, l.place)
-                else Availability.Off(OffReason.NO_TRANSCRIPT_YET, l.otherText)
-        }
+        cut(decide(position, book, null, hasTranscript, useTextPlace), book, { null })
 
     /**
      * P36 for [position] in [book] with the current recording's [transcript] (null: none is on the
@@ -85,27 +79,79 @@ object CompanionLimits {
      * the audio place ([BookSoFar.cut]); [partTitle] names the parts. A transcript with no part
      * transcribed counts as none. Otherwise as the other [of].
      */
-    fun of(position: Position, book: Book, transcript: RecordingTranscript?, partTitle: (Int) -> String?, useTextPlace: Boolean = false): Availability {
+    fun of(position: Position, book: Book, transcript: RecordingTranscript?, partTitle: (Int) -> String?, useTextPlace: Boolean = false): Availability =
+        cut(decide(position, book, transcript, null, useTextPlace), book, partTitle)
+
+    /** As the first [of], without cutting the book: what the sheets show of the limit. Cheap enough for every saved place. */
+    fun where(position: Position, book: Book, hasTranscript: Boolean = false, useTextPlace: Boolean = false): LimitNow =
+        name(decide(position, book, null, hasTranscript, useTextPlace), book, { null })
+
+    /** As the second [of], without cutting the book or the transcript: what the sheets show of the limit. */
+    fun where(position: Position, book: Book, transcript: RecordingTranscript?, partTitle: (Int) -> String?, useTextPlace: Boolean = false): LimitNow =
+        name(decide(position, book, transcript, null, useTextPlace), book, partTitle)
+
+    /** Where P36 puts the limit, before anything is cut: [of] cuts there, [where] names it. */
+    private sealed class Decision {
+        data class TextAt(val place: TextPlace, val otherAudio: AudioPlace?) : Decision()
+        data class HeardAt(val transcript: RecordingTranscript, val place: TranscriptPlace, val otherText: TextPlace?) : Decision()
+        data class Off(val reason: OffReason, val otherText: TextPlace? = null) : Decision()
+    }
+
+    /** [transcript] given: the second [of]; otherwise the first, with [hasTranscript]. */
+    private fun decide(position: Position, book: Book, transcript: RecordingTranscript?, hasTranscript: Boolean?, useTextPlace: Boolean): Decision {
         val t = transcript?.takeIf { r -> (0 until r.partCount).any { r.part(it) != null } }
-        return when (val l = PositionRules.companionLimit(position, book, hasTranscript = t != null)) {
-            CompanionLimit.Off -> Availability.Off(OffReason.NO_PLACE)
-            is CompanionLimit.Text -> cut(l.place, book, l.otherAudio)
+        return when (val l = PositionRules.companionLimit(position, book, hasTranscript ?: (t != null))) {
+            CompanionLimit.Off -> Decision.Off(OffReason.NO_PLACE)
+            is CompanionLimit.Text -> Decision.TextAt(l.place, l.otherAudio)
             is CompanionLimit.TranscriptUpTo -> {
-                if (useTextPlace && l.otherText != null) return cut(l.otherText, book, l.place)
+                if (useTextPlace && l.otherText != null) return Decision.TextAt(l.otherText, l.place)
+                if (hasTranscript != null) return Decision.Off(OffReason.NO_TRANSCRIPT_YET, l.otherText)
                 val a = l.place
                 // P24: a place saved in audio the part no longer has is not trusted at the millisecond (as Play does).
                 val sha = book.sha1Of(a.file)
                 val ms = if (a.sha1.isNotEmpty() && !sha.isNullOrEmpty() && sha != a.sha1) 0L else a.ms
-                val cut = if (t != null && a.recording == t.recording) BookSoFar.cut(t, TranscriptPlace(a.file, ms), partTitle) else null
-                if (cut == null) Availability.Off(OffReason.NO_TRANSCRIPT_YET, l.otherText) else Availability.On(cut)
+                if (t != null && a.recording == t.recording) Decision.HeardAt(t, TranscriptPlace(a.file, ms), l.otherText)
+                else Decision.Off(OffReason.NO_TRANSCRIPT_YET, l.otherText)
             }
         }
     }
 
-    private fun cut(t: TextPlace, book: Book, other: AudioPlace?): Availability {
-        val e = book.edition ?: return Availability.Off(OffReason.NO_TEXT)
-        if (t.edition != e.version) return Availability.Off(OffReason.OTHER_EDITION)
-        val cut = BookSoFar.cut(e, t) ?: return Availability.Off(OffReason.PLACE_NOT_IN_TEXT)
-        return Availability.On(cut, other)
+    private fun cut(d: Decision, book: Book, partTitle: (Int) -> String?): Availability = when (d) {
+        is Decision.Off -> Availability.Off(d.reason, d.otherText)
+        is Decision.HeardAt -> BookSoFar.cut(d.transcript, d.place, partTitle)?.let { Availability.On(it) }
+            ?: Availability.Off(OffReason.NO_TRANSCRIPT_YET, d.otherText)
+        is Decision.TextAt -> {
+            val e = book.edition
+            when {
+                e == null -> Availability.Off(OffReason.NO_TEXT)
+                d.place.edition != e.version -> Availability.Off(OffReason.OTHER_EDITION)
+                else -> BookSoFar.cut(e, d.place)?.let { Availability.On(it, d.otherAudio) } ?: Availability.Off(OffReason.PLACE_NOT_IN_TEXT)
+            }
+        }
     }
+
+    private fun name(d: Decision, book: Book, partTitle: (Int) -> String?): LimitNow = when (d) {
+        is Decision.Off -> LimitNow.Off(d.reason)
+        is Decision.HeardAt -> BookSoFar.heardLabel(d.transcript, d.place, partTitle)?.let { LimitNow.Heard(d.place, it.first, it.second) }
+            ?: LimitNow.Off(OffReason.NO_TRANSCRIPT_YET)
+        is Decision.TextAt -> {
+            val e = book.edition
+            when {
+                e == null -> LimitNow.Off(OffReason.NO_TEXT)
+                d.place.edition != e.version -> LimitNow.Off(OffReason.OTHER_EDITION)
+                else -> BookSoFar.textLabel(e, d.place)?.let { LimitNow.Text(d.place.sentence, it) } ?: LimitNow.Off(OffReason.PLACE_NOT_IN_TEXT)
+            }
+        }
+    }
+}
+
+/**
+ * The limit as [CompanionLimits.where] names it, with no book cut: the same label (and, for a
+ * transcript, the same place heard and missing parts) as the [BookSoFar] that
+ * [CompanionLimits.of] would cut there, or the same reason it is off.
+ */
+sealed class LimitNow {
+    data class Text(val sentence: Int, val label: LimitLabel) : LimitNow()
+    data class Heard(val place: TranscriptPlace, val label: LimitLabel, val missing: List<MissingPart>) : LimitNow()
+    data class Off(val reason: OffReason) : LimitNow()
 }

@@ -5,6 +5,7 @@ import io.github.andrepaim.libretto.data.RulesBook
 import libretto.core.Position
 import libretto.core.companion.BookSoFar
 import libretto.core.companion.CompanionLimits
+import libretto.core.companion.LimitNow
 import libretto.core.companion.OffReason
 import libretto.core.transcript.Coverage
 import libretto.core.transcript.RecordingTranscript
@@ -44,6 +45,23 @@ internal object SeamMapping {
         return when (a) {
             is CoreAvailability.On -> Place.On(a.book, a.book.heard?.let { partTitle(it.part) })
             is CoreAvailability.Off -> Place.Off(noPlaceOf(a.reason, hasSomething))
+        }
+    }
+
+    /**
+     * What the sheets show of [placeOf], without cutting the book (core's [CompanionLimits.where]):
+     * the same limit, or the same reason there is none. Null limit: off, for [NoPlace].
+     */
+    fun limitOf(position: Position?, book: RulesBook?, transcript: RecordingTranscript? = null, partTitle: (Int) -> String? = { null }): Pair<Limit?, NoPlace> {
+        if (book == null) return null to NoPlace.NO_TEXT
+        val hasText = book.edition != null
+        val t = if (hasText) null else transcript?.takeIf { r -> r.recording == book.recording && (0 until r.partCount).any { r.part(it) != null } }
+        val hasSomething = hasText || t != null
+        if (position == null) return null to if (hasSomething) NoPlace.NOT_STARTED else NoPlace.NO_TEXT
+        return when (val w = if (hasText) CompanionLimits.where(position, book, hasTranscript = false) else CompanionLimits.where(position, book, t, partTitle)) {
+            is LimitNow.Text -> Limit.TextPlace(w.sentence, w.label.chapter, w.label.opening) to NoPlace.NO_TEXT
+            is LimitNow.Heard -> Limit.Heard(w.place.part + 1, w.place.ms, partTitle(w.place.part), w.label.opening, w.missing.map(::missingPartOf)) to NoPlace.NO_TEXT
+            is LimitNow.Off -> null to noPlaceOf(w.reason, hasSomething)
         }
     }
 

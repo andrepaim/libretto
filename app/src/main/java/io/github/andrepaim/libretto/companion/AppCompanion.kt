@@ -129,29 +129,55 @@ class AppCompanion(
         return { i -> files.getOrNull(i)?.title }
     }
 
-    private fun placeNow(p: Position?, b: RulesBook?, t: RecordingTranscript?, book: BookState): Place =
-        SeamMapping.placeOf(p, b, t?.takeIf { b != null && transcribed(b) == it.recording }, titlesOf(book))
+    /**
+     * The book cut at the place: for an answer, or the conversation while it is shown, both on
+     * [compute]. Never while the companion is closed, never on the main thread.
+     */
+    private fun placeNow(p: Position?, b: RulesBook?, t: RecordingTranscript?, book: BookState): Place {
+        cutsMade.incrementAndGet()
+        return SeamMapping.placeOf(p, b, t?.takeIf { b != null && transcribed(b) == it.recording }, titlesOf(book))
+    }
 
-    private val place: StateFlow<Place> = combine(positions.position, books.rulesBook, transcript, books.book) { p, b, t, k -> placeNow(p, b, t, k) }
+    /** How many times the book was cut, for the tests. */
+    internal val cutsMade = java.util.concurrent.atomic.AtomicInteger()
+
+    /** What the sheets show of the limit, worked out without cutting the book: cheap enough for every saved place. */
+    private fun limitNow(p: Position?, b: RulesBook?, t: RecordingTranscript?, book: BookState): Pair<Limit?, NoPlace> =
+        SeamMapping.limitOf(p, b, t?.takeIf { b != null && transcribed(b) == it.recording }, titlesOf(book))
+
+    private class Where(val position: Position?, val rules: RulesBook?, val transcript: RecordingTranscript?, val book: BookState)
+
+    private val where = combine(positions.position, books.rulesBook, transcript, books.book) { p, b, t, k -> Where(p, b, t, k) }
+
+    private val limit: StateFlow<Pair<Limit?, NoPlace>> = where.map { limitNow(it.position, it.rules, it.transcript, it.book) }
+        .distinctUntilChanged()
         .flowOn(compute)
-        .stateIn(scope, SharingStarted.Eagerly, placeNow(positions.position.value, books.rulesBook.value, transcript.value, books.book.value))
+        .stateIn(scope, SharingStarted.Eagerly, limitNow(positions.position.value, books.rulesBook.value, transcript.value, books.book.value))
 
     override val state: StateFlow<CompanionState> =
-        combine(place, account.state, cancelled, declined, books.book) { p, a, c, d, b -> stateOf(p, a, c, d, b) }
-            .stateIn(scope, SharingStarted.Eagerly, stateOf(place.value, account.state.value, cancelled.value, declined.value, books.book.value))
+        combine(limit, account.state, cancelled, declined, books.book) { l, a, c, d, b -> stateOf(l, a, c, d, b) }
+            .stateIn(scope, SharingStarted.Eagerly, stateOf(limit.value, account.state.value, cancelled.value, declined.value, books.book.value))
 
-    private fun stateOf(p: Place, a: AiAccount, cancelled: Boolean, declined: Boolean, b: BookState) = CompanionState(
-        limit = (p as? Place.On)?.limit,
-        noPlace = (p as? Place.Off)?.why ?: NoPlace.NO_TEXT,
+    private fun stateOf(l: Pair<Limit?, NoPlace>, a: AiAccount, cancelled: Boolean, declined: Boolean, b: BookState) = CompanionState(
+        limit = l.first,
+        noPlace = l.second,
         account = SeamMapping.accountOf(a, cancelled),
         declined = declined,
         bookTitle = (b as? BookState.Ready)?.book?.title,
     )
 
-    override val conversation: StateFlow<List<Exchange>> = combine(place, turns, ownersChecked) { p, all, checked ->
-        val book = (p as? Place.On)?.book?.takeIf { checked } ?: return@combine emptyList()
+    /**
+     * The exchanges kept for the limit now. The book is cut for them only while someone shows them
+     * (the Ask page), on [compute], and only when there are turns to sort; with no one showing them
+     * the flow is idle, and it starts again from empty, never from what it showed before.
+     */
+    override val conversation: StateFlow<List<Exchange>> = combine(where, turns, ownersChecked) { w, all, checked ->
+        if (!checked || all.isEmpty()) return@combine emptyList()
+        val book = (placeNow(w.position, w.rules, w.transcript, w.book) as? Place.On)?.book ?: return@combine emptyList()
         all.filter { book.mayUse(it) }.map { Exchange(it.question, it.answer, refOf(it)) }
-    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    }.distinctUntilChanged()
+        .flowOn(compute)
+        .stateIn(scope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), emptyList())
 
     /** The open recording, whose files the companion uses. */
     private val recording: String? get() = books.rulesBook.value?.recording

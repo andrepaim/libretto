@@ -162,6 +162,45 @@ class BookSoFar private constructor(
             return BookSoFar(edition.version, place, text, ids, starts, ends, sectionIndex, sections, label)
         }
 
+        /**
+         * The label of [cut] of [edition] at [place], without cutting: null where that cut is null.
+         * For the sheets, which show it at every saved place.
+         */
+        fun textLabel(edition: EditionText, place: TextPlace): LimitLabel? {
+            if (place.edition != edition.version) return null
+            val inc = edition.included
+            val i = inc.sentences.indexOf(place.sentence)
+            if (i < 0) return null
+            return LimitLabel(inc.chapterOfSentence(place.sentence)?.title, opening(inc.text, inc.sentences.start(i), inc.sentences.end(i)))
+        }
+
+        /**
+         * The label and the missing parts of [cut] of [transcript] at [place], without cutting:
+         * only the last part with a phrase kept up to the place is cleaned, and no text is joined.
+         * Null where that cut is null.
+         */
+        fun heardLabel(transcript: RecordingTranscript, place: TranscriptPlace, partTitle: (Int) -> String?): Pair<LimitLabel, List<MissingPart>>? {
+            if (place.part >= PhraseIds.MAX_PARTS || place.part !in 0 until transcript.partCount) return null
+            var label: LimitLabel? = null
+            for (p in place.part downTo 0) {
+                val t = transcript.part(p) ?: continue
+                val heard = if (p < place.part) t.phrases else t.phrases.takeWhile { it.endMs <= place.ms }
+                val last = TranscriptCleaning.rows(heard).lastOrNull { (i, _) -> i < PhraseIds.MAX_PHRASES } ?: continue
+                label = LimitLabel(partTitle(p)?.takeIf { it.isNotBlank() }?.trim() ?: "Part ${p + 1}", opening(last.second, 0, last.second.length))
+                break
+            }
+            label ?: return null
+            // As TranscriptSoFar.cut names them: earlier parts not wholly transcribed, and the
+            // place's own part when recognition has not reached the place.
+            val missing = (0..place.part).mapNotNull { p ->
+                val c = transcript.coverage(p)
+                val t = transcript.part(p)
+                val lacks = if (p < place.part) c != Coverage.Complete else t == null || !t.covers(place.ms)
+                if (lacks) MissingPart(p, partTitle(p), c) else null
+            }
+            return label to missing
+        }
+
         /** What the requests call a chapter whose title is not yet in the book so far, and whose heading has no sentence in it either. */
         const val CURRENT_CHAPTER = "the current chapter"
 
