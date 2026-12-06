@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import libretto.core.EditionVersion
 import libretto.core.JsonWriter
 import libretto.core.Position
@@ -167,17 +168,47 @@ class AppCompanion(
     )
 
     /**
-     * The exchanges kept for the limit now. The book is cut for them only while someone shows them
-     * (the Ask page), on [compute], and only when there are turns to sort; with no one showing them
-     * the flow is idle, and it starts again from empty, never from what it showed before.
+     * The exchanges kept for the limit now, always worked out on [compute] ([sortTurns]). Its value
+     * is ready before the Ask page opens, so the page never shows an empty conversation that then
+     * fills in, and is never emptied for a moment when the same account signs in again.
      */
-    override val conversation: StateFlow<List<Exchange>> = combine(where, turns, ownersChecked) { w, all, checked ->
-        if (!checked || all.isEmpty()) return@combine emptyList()
-        val book = (placeNow(w.position, w.rules, w.transcript, w.book) as? Place.On)?.book ?: return@combine emptyList()
-        all.filter { book.mayUse(it) }.map { Exchange(it.question, it.answer, refOf(it)) }
-    }.distinctUntilChanged()
-        .flowOn(compute)
-        .stateIn(scope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), emptyList())
+    private val shownTalk = MutableStateFlow<List<Exchange>>(emptyList())
+    override val conversation: StateFlow<List<Exchange>> = shownTalk.asStateFlow()
+
+    /** Someone shows the conversation (the Ask page follows it). */
+    private val talkShown = shownTalk.subscriptionCount.map { it > 0 }.distinctUntilChanged()
+
+    private class TalkInput(val where: Where, val turns: List<Turn>, val checked: Boolean, val shown: Boolean)
+
+    /** The turns [shownTalk] was last sorted from; null when it must be sorted again. */
+    private var sortedFrom: List<Turn>? = null
+
+    /**
+     * Keeps [shownTalk] up to date, cutting the book only when it must:
+     * - while a sign-in's check of whose conversation it is goes on, nothing new is shown: the
+     *   conversation stays as it was before the sign-in (what this phone showed a moment ago),
+     *   then is sorted again, kept whole for the same account or emptied for another;
+     * - with no turns, the conversation is empty, no cut needed;
+     * - while the conversation is shown, every change of the place is followed (a cut each time);
+     * - while it is not shown, the book is cut only when the turns themselves change (read at
+     *   first, an answer kept, a check done), never when the place moves; the place is caught up
+     *   the moment the page shows it again.
+     */
+    private suspend fun sortTurns(i: TalkInput) {
+        if (!i.checked) {
+            sortedFrom = null
+            return
+        }
+        if (i.turns.isEmpty()) { shownTalk.value = emptyList(); sortedFrom = i.turns; return }
+        if (!i.shown && i.turns === sortedFrom) return
+        val sorted = withContext(compute) {
+            val w = i.where
+            val book = (placeNow(w.position, w.rules, w.transcript, w.book) as? Place.On)?.book
+            book?.let { b -> i.turns.filter { b.mayUse(it) }.map { Exchange(it.question, it.answer, refOf(it)) } }.orEmpty()
+        }
+        shownTalk.value = sorted
+        sortedFrom = i.turns
+    }
 
     /** The open recording, whose files the companion uses. */
     private val recording: String? get() = books.rulesBook.value?.recording
@@ -187,6 +218,9 @@ class AppCompanion(
             books.rulesBook.map { it?.recording }.distinctUntilChanged().collectLatest { id ->
                 if (id == null) turns.value = emptyList() else files.of(id).stores().turns.collect { turns.value = it }
             }
+        }
+        scope.launch {
+            combine(where, turns, ownersChecked, talkShown) { w, t, c, s -> TalkInput(w, t, c, s) }.collectLatest { sortTurns(it) }
         }
     }
 
@@ -307,7 +341,11 @@ class AppCompanion(
             f.flush()
         }
         signedInAfresh = false
+        checksDone.incrementAndGet()
     }
+
+    /** How many sign-in checks have finished, for the tests. */
+    internal val checksDone = java.util.concurrent.atomic.AtomicInteger()
 
     /** What [own] found: the conversation is [owner]'s (null: a file from before owners were kept, left until the next sign-in). */
     private class Owned(val owner: ConversationOwner?)
