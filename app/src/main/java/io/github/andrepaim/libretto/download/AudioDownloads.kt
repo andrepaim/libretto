@@ -428,19 +428,27 @@ class AudioDownloads(
      * that this recording may not use: null then. The background runner may be held only to "any
      * network" because another queued recording may use mobile data, so the rule is applied here.
      */
-    private suspend fun fetchWhileAllowed(t: DownloadTarget, index: Int): LocalFile? = coroutineScope {
-        val fetch = async { transfer.fetch(t, index, store) { bytes -> setFile(index, FileState.DOWNLOADING, bytes) } }
-        val guard = launch {
-            networkChanges.collect { access -> if (!mayUse(access, t.recording)) fetch.cancel() }
+    private suspend fun fetchWhileAllowed(t: DownloadTarget, index: Int): LocalFile? = try {
+        coroutineScope {
+            val fetch = async {
+                transfer.fetch(t, index, store, { bytes -> setFile(index, FileState.DOWNLOADING, bytes) }, mayGoOn = { mayUse(network(), t.recording) })
+            }
+            // Whichever runs the download (the background runner, or this process), the network is watched while it runs.
+            val guard = launch {
+                networkChanges.collect { access -> if (!mayUse(access, t.recording)) fetch.cancel() }
+            }
+            try {
+                fetch.await()
+            } catch (e: CancellationException) {
+                if (!fetch.isCancelled || !currentCoroutineContext().isActive) throw e
+                null
+            } finally {
+                guard.cancel()
+            }
         }
-        try {
-            fetch.await()
-        } catch (e: CancellationException) {
-            if (!fetch.isCancelled || !currentCoroutineContext().isActive) throw e
-            null
-        } finally {
-            guard.cancel()
-        }
+    } catch (e: NetworkWithheld) {
+        // A broken connection is not tried again over a network this recording may not use.
+        null
     }
 
     private fun ready(): RecordingSource.Ready? = known as? RecordingSource.Ready

@@ -40,7 +40,7 @@ class AudioDownloadsTest {
     private lateinit var answersFile: File
     private val scopes = mutableListOf<CoroutineScope>()
     private val pack = Fixtures.pack()
-    private var network: NetworkAccess? = NetworkAccess(blocked = false, metered = false)
+    @Volatile private var network: NetworkAccess? = NetworkAccess(blocked = false, metered = false)
 
     private val book = listOf(
         AudioFile(Fixtures.NAMES[0], "Chapter 1", Fixtures.first.size.toLong(), "", 1000),
@@ -289,6 +289,36 @@ class AudioDownloadsTest {
         assertEquals(NetworkDecision.WAIT_FOR_WIFI, d.detail.value.network)
         Thread.sleep(300)
         assertEquals(asked, archive.requests.size)
+    }
+
+    @Test
+    fun `run in this process, a download stops as soon as the phone moves to mobile data it may not use`() {
+        // Issue #47 (the transcripts agent's note): no background runner, so no network constraint either.
+        archive.slow += "/a.mp3"
+        val changes = kotlinx.coroutines.flow.MutableStateFlow<NetworkAccess?>(network)
+        val d = downloads(changes = changes)
+        d.settled()
+        d.start(book)
+        runBlocking { withTimeout(10_000) { d.detail.first { (it.files.firstOrNull()?.bytesOnPhone ?: 0) > 2_000 } } }
+        network = NetworkAccess(blocked = false, metered = true)
+        changes.value = network
+        runBlocking { withTimeout(10_000) { d.detail.first { !it.running } } }
+        Thread.sleep(300)
+        assertEquals("one request, stopped; the second part not asked for", listOf("/a.mp3"), paths())
+        assertTrue("what arrived is kept", AudioStore(root).partial(pack, 0).length() > 2_000)
+        assertFalse(AudioStore(root).file(pack, 0).exists())
+    }
+
+    @Test
+    fun `a broken connection is not tried again over mobile data the recording may not use`() {
+        // Issue #47: the connection breaks as the phone leaves Wi-Fi; the retry would go over mobile
+        // data before any network change is reported.
+        archive.dropOnce += "/a.mp3"
+        archive.onRequest = { n -> if (n == 1) network = NetworkAccess(blocked = false, metered = true) }
+        val d = downloads(background = RecordingBackground())
+        d.settled()
+        assertEquals(RunOutcome.WAITING, runBlocking { withTimeout(10_000) { d.run() } })
+        assertEquals("not tried again", listOf("/a.mp3"), paths())
     }
 
     @Test

@@ -108,8 +108,12 @@ class FileTransfer(
         return fetch(layout.copy(files = files), file.index, store, progress)
     }
 
-    /** Fetches file [index] of [target], or continues it when an earlier attempt left part of it. */
-    suspend fun fetch(target: DownloadTarget, index: Int, store: AudioStore, progress: (Long) -> Unit = {}): LocalFile {
+    /**
+     * Fetches file [index] of [target], or continues it when an earlier attempt left part of it.
+     * Before a broken connection is tried again, [mayGoOn] is asked whether the network the phone
+     * has now may be used (the mobile-data rule); if not, [NetworkWithheld] is thrown, the partial kept.
+     */
+    suspend fun fetch(target: DownloadTarget, index: Int, store: AudioStore, progress: (Long) -> Unit = {}, mayGoOn: () -> Boolean = { true }): LocalFile {
         val expected = target.files.getOrNull(index) ?: throw DownloadFailure.NotTheAudio(index, FileFit.NotInPack)
         try {
             withContext(Dispatchers.IO) { store.prepare(target) }
@@ -136,6 +140,8 @@ class FileTransfer(
                     val wait = politeness.networkBackoffMs.getOrNull(broken) ?: throw DownloadFailure.Network(index, attempt.cause)
                     broken++
                     sleep(wait)
+                    // The connection broke when the phone changed networks, perhaps to one this file may not use.
+                    if (!mayGoOn()) throw NetworkWithheld(index)
                 }
                 Attempt.StartOver -> {
                     store.partial(target, index).delete()
@@ -358,3 +364,6 @@ class FileTransfer(
         val CONTENT_RANGE = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
     }
 }
+
+/** The network the phone has now may not be used for file [index] (mobile data not allowed): the transfer stopped, its partial kept. */
+class NetworkWithheld(val index: Int) : Exception("file $index: the network now may not be used")
