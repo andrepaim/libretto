@@ -44,8 +44,11 @@ data class Quote(val before: String, val opening: String, val after: String)
 /**
  * A chapter as a text place remembers it, so that P27 step 4 can look for it in an edition that
  * replaces this one, and the screens can name it. Not in the rules' table; see the report.
+ * [number] is the chapter's position in its edition's list of chapters (the edition's and the
+ * pack's chapter `id`), which tells apart chapters of one title; null for a place stored before
+ * chapters had numbers.
  */
-data class ChapterRef(val title: String, val level: Int?)
+data class ChapterRef(val title: String, val level: Int?, val number: Int? = null)
 
 data class TextPlace(val edition: EditionVersion, val sentence: Int, val quote: Quote, val chapter: ChapterRef?)
 
@@ -130,6 +133,9 @@ sealed class PlayCommand {
 
     /** Move from the stream to the checked download at the same millisecond, without a gap (P22). */
     data class ToDownloadedFile(val place: AudioPlace) : PlayCommand()
+
+    /** Be paused, with no place to be at (P12: Undo back to a Position with no audio place). */
+    object Pause : PlayCommand() { override fun toString() = "Pause" }
 }
 
 enum class Follow { ON, OFF }

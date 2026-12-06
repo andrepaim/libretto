@@ -132,7 +132,7 @@ object Checks {
         val marks = ArrayList<Int>()
         for ((b, block) in e.blocks.withIndex()) if (block.kind != "other" && hasMarkup(blockText(e, b))) marks.add(b)
         if (marks.isNotEmpty()) {
-            out.add(Check("markup_left", e.blocks[marks[0]].chapter, marks[0], "${marks.size} blocks hold markup or decoration, the first \"${blockText(e, marks[0]).take(60)}\""))
+            out.add(Check("markup_left", e.blocks[marks[0]].chapter, marks[0], "${marks.size} blocks hold markup or decoration, the first \"${excerpt(blockText(e, marks[0]), 60)}\""))
         }
         if (body.isNotEmpty()) {
             var sourceWords = 0
@@ -145,6 +145,12 @@ object Checks {
     }
 
     private fun blockText(e: Edition, b: Int): String = e.text.substring(e.blocks[b].start, e.blocks[b].end)
+
+    /** The first [units] UTF-16 units of [s], one fewer when the last would be half of a pair. */
+    private fun excerpt(s: String, units: Int): String {
+        if (s.length <= units) return s
+        return s.substring(0, if (s[units - 1] in '\uD800'..'\uDBFF') units - 1 else units)
+    }
 
     /**
      * The blank lines before each block of [e], from the book's lines: the blocks of the lines

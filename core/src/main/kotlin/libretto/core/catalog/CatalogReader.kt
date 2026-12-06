@@ -72,7 +72,7 @@ object CatalogReader {
             }
             val format = (seen["format"] as? JsonValue.Num)?.takeIf { it.isInt }?.long
             val shape = shapeOf(seen["kind"])
-            val date = seen["catalog_date"].str()
+            val date = seen["catalog_date"].str()?.takeIf(::isDate)
             val sha = seen["copy_sha256"].str()
             val selection = Selection.entries.firstOrNull { it.value == seen["selection"].str() }
             if (format == null || format > Int.MAX_VALUE || shape == null || date == null || sha == null || selection == null) null
@@ -219,6 +219,7 @@ object CatalogReader {
         val h = s.fields
         val c = Fields(p, "")
         val date = c.string(h["catalog_date"], "catalog_date")
+        if (date != null && !isDate(date)) p.add("field", "catalog_date: ${repr(h["catalog_date"])} is not a date YYYY-MM-DD")
         val readAt = c.string(h["downloads_read_at"], "downloads_read_at")
         val sha = h["copy_sha256"].str()
         if (sha == null || !HEX64.matches(sha)) p.add("field", "copy_sha256")
@@ -405,6 +406,14 @@ object CatalogReader {
     // --- small helpers -------------------------------------------------------------------------
 
     private val HEX64 = Regex("[0-9a-f]{64}")
+
+    /**
+     * A catalog's date: `YYYY-MM-DD` in ASCII digits (docs/formats.md section 15). The phone names
+     * its catalog files by it, so nothing else may pass.
+     */
+    internal fun isDate(s: String): Boolean = DATE.matches(s)
+
+    private val DATE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
     /** [s] is [length] lower-case hexadecimal digits: `[0-9a-f]{length}`, without a pattern match. */
     private fun isHex(s: String?, length: Int): Boolean {

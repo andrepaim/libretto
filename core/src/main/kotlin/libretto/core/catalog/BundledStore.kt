@@ -71,15 +71,35 @@ object BundledStore {
         null
     }
 
-    /** The build's entry: 0 when both files are written, 1 when the catalog is refused or cannot be read, 2 on wrong arguments. */
+    /**
+     * The build's entry: 0 when both files are written, 1 when the catalog is refused or cannot be
+     * read, 2 on wrong arguments. With `--check <catalog.json>` it only reads and checks the
+     * catalog, as the phone will (the small catalog the build carries as JSON), and writes nothing.
+     */
     fun run(args: Array<String>): Int {
+        if (args.size == 2 && args[0] == "--check") return check(File(args[1]))
         if (args.size != 3) {
-            System.err.println("usage: BundledStore <catalog.json> <store.lbcat> <manifest.json>")
+            System.err.println("usage: BundledStore <catalog.json> <store.lbcat> <manifest.json>\n       BundledStore --check <catalog.json>")
             return 2
         }
         val (catalog, store, manifest) = args.map(::File)
         val r = try {
             catalog.inputStream().buffered(1 shl 16).use { make(it, store, manifest) }
+        } catch (e: IOException) {
+            System.err.println("$catalog: ${e.message}")
+            return 1
+        }
+        if (r is CatalogReadResult.Refused) {
+            System.err.println("$catalog is refused:")
+            for (p in r.problems) System.err.println("  ${p.code}: ${p.message}")
+            return 1
+        }
+        return 0
+    }
+
+    private fun check(catalog: File): Int {
+        val r = try {
+            catalog.inputStream().buffered(1 shl 16).use { CatalogReader.read(it, { }) }
         } catch (e: IOException) {
             System.err.println("$catalog: ${e.message}")
             return 1

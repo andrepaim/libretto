@@ -117,6 +117,9 @@ class CatalogReaderTest {
 
     @Test fun aMissingOrWrongHeaderFieldIsRefused() {
         assertRefused("field", one.with("catalog_date", null))
+        // A date is YYYY-MM-DD, in ASCII digits: it names the phone's files.
+        for (date in listOf("2026-12-01\n", "30 November 2026", "2026-1-30", "2026/11/30", "２０２６-11-30", "../2026-11-30", ""))
+            assertRefused("field", one.with("catalog_date", str(date)))
         assertRefused("field", one.with("copy_sha256", str("ABC")))
         assertRefused("field", one.with("selection", str("some")))
         assertRefused("field", one.with("rights", JsonValue.Obj(mapOf("rule" to str("death-year")))))

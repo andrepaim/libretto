@@ -32,8 +32,7 @@ fun main(args: Array<String>) {
         exitProcess(1)
     }
     val target = File(out)
-    target.absoluteFile.parentFile?.mkdirs()
-    target.outputStream().buffered(1 shl 16).use { EditionJson.write(edition, it) }
+    writeEdition(edition, target)
     val levels = edition.chapters.groupingBy { it.level }.eachCount()
     println(
         "importer ${Importer.VERSION}: ${edition.chapters.size} chapters (level 1: ${levels[1] ?: 0}, level 2: ${levels[2] ?: 0}), " +
@@ -47,6 +46,25 @@ fun main(args: Array<String>) {
             val place = listOfNotNull(c.chapter?.let { "chapter $it" }, c.block?.let { "block $it" }).joinToString(", ")
             println("  ${c.sign}${if (place.isEmpty()) "" else " ($place)"}: ${c.detail}")
         }
+    }
+}
+
+/**
+ * Writes [edition] to [target] whole or not at all: into a file beside it first, which then
+ * replaces it. A write that fails half-way leaves an earlier edition at [target] as it was.
+ */
+internal fun writeEdition(edition: Edition, target: File) {
+    val dir = target.absoluteFile.parentFile
+    dir?.mkdirs()
+    val temp = File(dir, ".${target.name}.${System.nanoTime()}.tmp")
+    try {
+        temp.outputStream().use { out ->
+            out.buffered(1 shl 16).let { EditionJson.write(edition, it); it.flush() }
+            out.fd.sync()
+        }
+        java.nio.file.Files.move(temp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+    } finally {
+        temp.delete()
     }
 }
 
