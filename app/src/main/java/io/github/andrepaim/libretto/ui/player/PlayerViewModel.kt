@@ -105,7 +105,8 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
         when (val b = s.book) {
             BookState.Loading -> PlayerUiState.Loading
             BookState.NoBook, is BookState.Unreadable -> PlayerUiState.NoBook
-            is BookState.Ready -> {
+            // A recording with no parts (a damaged shelf) has nothing to play.
+            is BookState.Ready -> if (b.book.files.isEmpty()) PlayerUiState.NoBook else {
                 val p = s.player
                 val index = p.fileIndex.coerceIn(0, b.book.files.lastIndex)
                 PlayerUiState.Ready(

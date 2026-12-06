@@ -211,7 +211,8 @@ class ReaderViewModel(
         when (val b = s.book) {
             BookState.Loading -> ReaderUiState.Loading
             BookState.NoBook, is BookState.Unreadable -> ReaderUiState.NoBook
-            is BookState.Ready -> {
+            // A recording with no parts (a damaged shelf) has nothing to show.
+            is BookState.Ready -> if (b.book.files.isEmpty()) ReaderUiState.NoBook else {
                 val rules = s.rulesBook ?: b.book.withoutTimings()
                 val index = s.player.fileIndex.coerceIn(0, b.book.files.lastIndex)
                 val playing = s.player.isPlaying

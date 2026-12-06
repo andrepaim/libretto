@@ -376,13 +376,14 @@ class ViewModelsTest {
      * A shelf entry with `"parts": []` is accepted by the shelf's reader and opens as a book with
      * no files; the player's and the reader's `coerceIn(0, files.lastIndex)` is then `coerceIn(0, -1)`.
      */
-    @Ignore("issue pending: A recording with no parts crashes the player and reader view models")
     @Test fun aRecordingWithNoPartsBreaksNeitherThePlayerNorTheReader() = runTest {
         books.book.value = BookState.Ready(book.copy(files = emptyList()))
         val playerState = PlayerViewModel(books, player, positions).state.value
         val readerState = ReaderViewModel(books, player, positions).state.value
         assertTrue(playerState.toString(), playerState is PlayerUiState.NoBook || playerState is PlayerUiState.Ready)
         assertTrue(readerState.toString(), readerState is ReaderUiState.NoBook || readerState is ReaderUiState.Ready)
+        val homeState = HomeViewModel(books, player, positions).state.value
+        assertTrue(homeState.toString(), homeState !is HomeUiState.Loading)
     }
 
     /** P21: a streamed part of a prepared recording skips nothing, so the player does not say its notices are skipped. */
