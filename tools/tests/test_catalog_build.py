@@ -442,7 +442,6 @@ def test_write_puts_both_shapes_the_prepared_catalog_and_the_report_under_publis
     assert (folder / "one-file" / "catalog.json").read_bytes() == before
 
 
-@pytest.mark.xfail(reason="issue pending: An interrupted catalog rebuild leaves files of two builds mixed", strict=True)
 def test_a_rebuild_stopped_half_way_leaves_the_published_files_of_one_build(data, monkeypatch):
     folder = cb.write(build(data), data / "published" / DATE)  # recording 1 has read-along
     again = cb.build(catalog.load(data / "catalog" / DATE), cb.Packs(), corrections=NO_CORRECTIONS)  # none has
@@ -458,6 +457,12 @@ def test_a_rebuild_stopped_half_way_leaves_the_published_files_of_one_build(data
         cb.write(again, folder)
     one = json.loads((folder / "one-file" / "catalog.json").read_bytes())
     assert (folder / "prepared" / "catalog.json").read_bytes() == cb.dumps(cb.prepared(one))
+    monkeypatch.setattr(cb, "_write", real)
+    cb.write(again, folder)  # the next run finishes, and leaves nothing beside the folder
+    one = json.loads((folder / "one-file" / "catalog.json").read_bytes())
+    assert not one["recordings"][0]["offers"]["read_along"]
+    assert (folder / "prepared" / "catalog.json").read_bytes() == cb.dumps(cb.prepared(one))
+    assert sorted(p.name for p in folder.parent.iterdir()) == [DATE]
 
 
 def test_the_fetcher_and_the_builder_order_sections_by_one_rule():

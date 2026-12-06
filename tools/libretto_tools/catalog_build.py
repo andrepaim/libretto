@@ -18,8 +18,10 @@ import bz2
 import gzip
 import json
 import lzma
+import os
 import random
 import re
+import shutil
 import statistics
 import sys
 import unicodedata
@@ -1057,8 +1059,28 @@ def _text_reports(result: Build) -> dict[str, str]:
 
 
 def write(result: Build, folder: Path) -> Path:
-    """Write both shapes, the prepared catalog, the report and its text samples under `folder`."""
+    """Write both shapes, the prepared catalog, the report and its text samples under `folder`.
+
+    The whole set is written into `<folder>.building` first and only then put in place of `folder`
+    (the old one is moved aside to `<folder>.previous` and removed), so a run stopped part-way never
+    leaves the files of two builds side by side: `folder` holds either the old build or the new one."""
     folder = Path(folder)
+    staging = folder.with_name(folder.name + ".building")
+    previous = folder.with_name(folder.name + ".previous")
+    if staging.exists():
+        shutil.rmtree(staging)  # left by a run that was stopped
+    _write_set(result, staging)
+    if previous.exists():
+        shutil.rmtree(previous)
+    if folder.exists():
+        os.replace(folder, previous)
+    os.replace(staging, folder)
+    if previous.exists():
+        shutil.rmtree(previous)
+    return folder
+
+
+def _write_set(result: Build, folder: Path) -> None:
     cat = result.catalog
     one_body = dumps(cat)
     index, details = split(cat)
@@ -1080,7 +1102,6 @@ def write(result: Build, folder: Path) -> Path:
     _write(folder / "report.json", (json.dumps(result.report, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
     for name, text in _text_reports(result).items():
         _write(folder / name, text.encode("utf-8"))
-    return folder
 
 
 def published_dir(date: str) -> Path:

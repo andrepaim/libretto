@@ -471,7 +471,7 @@ published/<date>/prepared/catalog.json            the prepared recordings only, 
 published/<date>/report.json                      the builder's report: counts, sizes, ranking, grouping samples, rights
 ```
 
-Compact JSON (no spaces, no indentation), UTF-8 without escapes for non-ASCII characters, one line break at the end. Keys are written in a fixed order and recordings in increasing `id`, so **the same copy, packs, corrections, options and builder version always give the same bytes**; nothing in the files depends on the day or the machine the build ran on. The builder rebuilds everything from the copy every time; nothing is carried over from an earlier build.
+Compact JSON (no spaces, no indentation), UTF-8 without escapes for non-ASCII characters, one line break at the end. Keys are written in a fixed order and recordings in increasing `id`, so **the same copy, packs, corrections, options and builder version always give the same bytes**; nothing in the files depends on the day or the machine the build ran on. The builder rebuilds everything from the copy every time; nothing is carried over from an earlier build. It writes the whole folder as `published/<date>.building/` and only then puts it in place of `published/<date>/`, so the folder always holds the files of one build: a run stopped part-way leaves the previous build as it was.
 
 **The main file** (`catalog.json`, or `index.json` in shape 2):
 
