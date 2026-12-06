@@ -238,7 +238,6 @@ class TranscriptQueueTest {
         watching.cancel()
     }
 
-    @Ignore("issue pending: a part file that cannot be read once is overwritten and made again")
     @Test fun aMadePartThatCannotBeReadOnceIsNotOverwritten() = rigTest { rig ->
         rig.recording("90001", 1)
         val first = rig.start()
@@ -260,6 +259,14 @@ class TranscriptQueueTest {
         }
         assertTrue("its bytes are unchanged", before.contentEquals(file.readBytes()))
         assertEquals("the made part is not heard again", emptyList<String>(), second.recogniser.asked())
+        // The storage is well again: "Try again" reads it, and it is made.
+        second.queue.retry("90001")
+        val status = second.queue.status("90001")
+        val watching = second.scope.launch { status.collect {} }
+        advanceUntilIdle()
+        assertEquals(WholeState.Done, status.value.whole)
+        assertEquals(emptyList<String>(), second.recogniser.asked())
+        watching.cancel()
     }
 
     @Ignore("issue pending: every queued recording's whole transcript is read into memory at start")

@@ -590,7 +590,7 @@ A search puts each word of the query in N1's form, takes the recordings with a w
 
 ## 17. Transcripts on the phone: `files/transcripts/`
 
-Not under `data/`: transcripts the phone makes from a recording's downloaded audio (proposal, section 11, "Transcripts on the phone, brought forward"), kept in the app's private storage and sent nowhere. Written by the app's `TranscriptStore` and `TranscriptQueue` (package `transcripts`) in the forms of core's `TranscriptJson` and `TranscriptQueueJson` (package `libretto.core.transcript`). Compact JSON, UTF-8, without the top-level `format`: as in (14), the version is the value of the first key. Read back all or nothing: a file that is damaged, of another version or of another kind is refused with a reason, never half read.
+Not under `data/`: transcripts the phone makes from a recording's downloaded audio (proposal, section 11, "Transcripts on the phone, brought forward"), kept in the app's private storage and sent nowhere. Written by the app's `TranscriptStore` and `TranscriptQueue` (package `transcripts`) in the forms of core's `TranscriptJson` and `TranscriptQueueJson` (package `libretto.core.transcript`). Compact JSON, UTF-8, without the top-level `format`: as in (14), the version is the value of the first key. Read back all or nothing: a file that is damaged, of another version or of another kind is refused with a reason, never half read. A file that cannot be read at all (an input or output error, tried twice) is kept as it is and never written over: its part is not made again, and it is read again at the next start or "Try again".
 
 ```
 files/transcripts/<librivox id>/part-<NNN>.json   one part's transcript; NNN its index from 0, at least three digits

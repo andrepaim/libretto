@@ -146,6 +146,7 @@ class TranscriptQueue(
             loaded.await()
             val listen = state.value.listening
             val f = focus ?: listen?.takeIf { it.first == id }?.second ?: audio.placePart(id) ?: 0
+            if (store.cached(id) != null) store.load(id) // tries again what could not be read
             change(persist = true) { s ->
                 val had = s.queued.firstOrNull { it.id == id }
                 val q = if (had == null) s.queued + QueuedRecording(id, f)
@@ -167,6 +168,8 @@ class TranscriptQueue(
     override fun retry(id: String) {
         scope.launch {
             loaded.await()
+            // A transcript that could not be read is tried again before anything is made.
+            store.load(id)
             change(persist = true) { s -> s.copy(queued = s.queued.map { if (it.id == id) it.copy(failed = emptyMap()) else it }, blocked = null) }
         }
     }
@@ -375,6 +378,8 @@ class TranscriptQueue(
     private fun pick(s: State): TranscriptTask? =
         QueueOrder.next(s.queued, s.listening?.first, { id -> s.known[id]?.info?.parts?.size }) { r, p ->
             val onPhone = s.known[r.id]?.onPhone?.getOrNull(p) ?: return@next false
+            // A part whose transcript is on the phone but could not be read is not made again ("Try again" reads it).
+            if (store.isUnreadable(r.id, p)) return@next false
             val t = store.cached(r.id)?.get(p)
             !(t != null && t.complete && t.audio.compare(onPhone.identity) != AudioMatch.DIFFERENT)
         }

@@ -31,6 +31,9 @@ import java.util.concurrent.ConcurrentHashMap
  * - A file that cannot be used (not UTF-8, damaged, of another version, or of another recording
  *   or part than its name says) is left out: [report] is told and the file is moved aside to
  *   `<name>.refused`, so the next write starts afresh. Nothing here throws for a bad file.
+ * - A file that cannot be read at all (an I/O error, tried twice) is left where it is and is
+ *   [unreadable]: it is never written over, and the next [load] tries it again. When the folder
+ *   cannot be listed, the whole recording is unreadable in the same way.
  * - Each write goes to `<name>.tmp`, is synced to the disk and renamed over the old file in one
  *   step: a killed app leaves the old file or the new one, never half of one. A write that fails
  *   (no room) throws [IOException] and changes nothing, on the disk or in memory.
@@ -45,7 +48,15 @@ class TranscriptStore(
     private class Slot {
         val lock = Mutex()
         val parts = MutableStateFlow<Map<Int, PartTranscript>?>(null)
+
+        /** Parts whose file is there but could not be read. */
+        @Volatile var unreadable: Set<Int> = emptySet()
+
+        /** The folder could not be listed: every part is taken as unreadable. */
+        @Volatile var unlisted = false
     }
+
+    private class Read(val parts: Map<Int, PartTranscript>, val unreadable: Set<Int>, val unlisted: Boolean = false)
 
     private val slots = ConcurrentHashMap<String, Slot>()
 
@@ -55,22 +66,37 @@ class TranscriptStore(
 
     fun file(recording: String, part: Int): File = File(dir(recording), name(part))
 
-    /** Recording [recording]'s transcripts, by part, read on first use. */
+    /** Recording [recording]'s transcripts, by part, read on first use (and again while some could not be read). */
     suspend fun load(recording: String): Map<Int, PartTranscript> {
         val s = slot(recording)
-        s.parts.value?.let { return it }
+        s.parts.value?.takeIf { s.unreadable.isEmpty() && !s.unlisted }?.let { return it }
         return s.lock.withLock { loadLocked(recording, s) }
     }
 
     private suspend fun loadLocked(recording: String, s: Slot): Map<Int, PartTranscript> {
-        s.parts.value?.let { return it }
+        val known = s.parts.value
+        if (known != null && s.unreadable.isEmpty() && !s.unlisted) return known
         val read = withContext(io) { readAll(recording) }
-        s.parts.value = read
-        return read
+        // Parts written since (none can be, while one is unreadable) are kept over what was read.
+        val parts = read.parts + (known ?: emptyMap())
+        s.unreadable = read.unreadable
+        s.unlisted = read.unlisted
+        s.parts.value = parts
+        return parts
     }
 
     /** Recording [recording]'s transcripts as last read or written, without waiting; null when not read yet. */
     fun cached(recording: String): Map<Int, PartTranscript>? = slots[recording]?.parts?.value
+
+    /**
+     * The parts of [recording] whose file is on the phone but could not be read when last tried;
+     * see [isUnreadable] for a folder that could not be listed. Nothing is written over
+     * them, and the next [load] tries them again.
+     */
+    fun unreadable(recording: String): Set<Int> = slots[recording]?.unreadable ?: emptySet()
+
+    /** Whether part [part] of [recording] could not be read when last tried. */
+    fun isUnreadable(recording: String, part: Int): Boolean = slots[recording]?.let { it.unlisted || part in it.unreadable } ?: false
 
     /** Part [part]'s transcript, or null. */
     suspend fun get(recording: String, part: Int): PartTranscript? = load(recording)[part]
@@ -91,6 +117,7 @@ class TranscriptStore(
         return s.lock.withLock {
             val before = loadLocked(t.recording, s)
             if (!still()) return@withLock false
+            if (s.unlisted || t.part in s.unreadable) return@withLock false
             val text = TranscriptJson.encode(t)
             withContext(io) { writeAtomically(file(t.recording, t.part), text) }
             s.parts.value = before + (t.part to t)
@@ -107,20 +134,35 @@ class TranscriptStore(
                 dir.deleteRecursively()
                 if (dir.exists()) report("Some of the transcript of $recording could not be removed.")
             }
+            s.unreadable = emptySet()
+            s.unlisted = false
             s.parts.value = emptyMap()
         }
     }
 
-    private fun readAll(recording: String): Map<Int, PartTranscript> {
-        val files = dir(recording).listFiles()?.filter { it.isFile && PART.matches(it.name) } ?: return emptyMap()
+    private fun readAll(recording: String): Read {
+        val dir = dir(recording)
+        if (!dir.exists()) return Read(emptyMap(), emptySet())
+        val listed = dir.listFiles()
+        if (listed == null) {
+            report("The transcripts of $recording could not be listed; they are tried again later.")
+            return Read(emptyMap(), emptySet(), unlisted = true)
+        }
+        val files = listed.filter { it.isFile && PART.matches(it.name) }
         val out = HashMap<Int, PartTranscript>()
+        val unreadable = HashSet<Int>()
         for (f in files.sortedBy { it.name }) {
             val part = PART.matchEntire(f.name)!!.groupValues[1].toInt()
             val why: String = try {
+                val bytes = try {
+                    f.readBytes()
+                } catch (e: IOException) {
+                    f.readBytes() // once more: the error may have passed
+                }
                 val text = Charsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(f.readBytes())).toString()
+                    .decode(ByteBuffer.wrap(bytes)).toString()
                 when (val d = TranscriptJson.decode(text)) {
                     is TranscriptJson.Decoded.Refused -> d.message.removeSuffix(".")
                     is TranscriptJson.Decoded.Ok -> {
@@ -135,12 +177,13 @@ class TranscriptStore(
             } catch (e: CharacterCodingException) {
                 "it is not UTF-8 text"
             } catch (e: IOException) {
-                report("The transcript ${f.name} of $recording could not be read (${e.message}); it is left out.")
+                report("The transcript ${f.name} of $recording could not be read (${e.message}); it is kept and tried again later.")
+                unreadable += part
                 continue
             }
             setAside(f, recording, why)
         }
-        return out
+        return Read(out, unreadable)
     }
 
     private fun setAside(f: File, recording: String, why: String) {

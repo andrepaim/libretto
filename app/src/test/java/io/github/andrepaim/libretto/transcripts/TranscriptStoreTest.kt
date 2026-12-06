@@ -78,6 +78,30 @@ class TranscriptStoreTest {
         assertTrue(reports.joinToString(), reports.any { "UTF-8" in it } && reports.any { "belongs to part 4" in it })
     }
 
+    @Test fun aFileThatCannotBeReadIsNeverWrittenOverAndIsReadOnceItCanBe() = runBlocking {
+        val a = t(0, 2_000, Phrase(0, 900, "One."))
+        assertTrue(store().write(a))
+        val file = File(tmp.root, "transcripts/90001/part-000.json")
+        val before = file.readBytes()
+        file.setReadable(false)
+        try {
+            assumeFalse("the test runs as a user who can read any file", file.canRead())
+            val s = store()
+            assertNull(s.get("90001", 0))
+            assertEquals(setOf(0), s.unreadable("90001"))
+            // A new transcript of that part is not written over the file it could not read (issue #75).
+            assertFalse(s.write(t(0, 1_000, Phrase(0, 500, "Other."))))
+            file.setReadable(true)
+            assertTrue(before.contentEquals(file.readBytes()))
+            // Once it can be read, the next load reads it.
+            assertEquals(a, s.load("90001")[0])
+            assertEquals(emptySet<Int>(), s.unreadable("90001"))
+        } finally {
+            file.setReadable(true)
+        }
+        assertTrue(before.contentEquals(file.readBytes()))
+    }
+
     @Test fun aWriteThatFailsChangesNothing() = runBlocking {
         val root = File(tmp.root, "transcripts")
         val s = store(root)
