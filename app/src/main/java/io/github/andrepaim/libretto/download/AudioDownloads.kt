@@ -356,7 +356,8 @@ class AudioDownloads(
                     forWifi = true
                     break
                 }
-                if (on is OnPhone.Present) withContext(Dispatchers.IO) { store.discard(s.target, i) }
+                // A changed part (it still plays, as audio only: P23) stays until its replacement has
+                // been verified: the new bytes go to the partial file, which then takes its place in one step.
                 setFile(i, FileState.DOWNLOADING, (on as? OnPhone.Partial)?.bytes ?: 0)
                 try {
                     val local = fetchWhileAllowed(s.target, i)

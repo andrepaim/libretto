@@ -245,7 +245,6 @@ class AudioDownloadsTest {
         assertArrayEquals(Fixtures.first, f.readBytes())
     }
 
-    @org.junit.Ignore("issue pending: downloading a changed part again deletes the playable copy before the new one arrives")
     @Test
     fun `a changed part that plays stays on the phone when fetching its replacement fails`() {
         // Review round 1, area A, finding 2. A part whose bytes differ from the target's plays as
