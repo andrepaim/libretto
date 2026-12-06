@@ -17,7 +17,7 @@ The version is `librettoVersionName` and `librettoVersionCode` in `gradle.proper
 `.github/workflows/release.yml` runs on a pushed tag `v*`. GitHub reads the workflow from the tagged commit, so a tag on a commit older than this file starts nothing at all; that is why the four historical tags are safe whenever they are pushed. It also means every check below is only as good as the tagged commit's copy of the file: see "Who can reach the signing key".
 
 1. **Verify tagged source.** The tagged commit is on `main`; the tag equals the version in `gradle.properties`; the version code is not below the floor and is higher than the code at every other `v*` tag (read from the tagged commits, so a failed tag's code counts as used and the same tag can run again); `docs/releases/current.md` names the version (`python -m libretto_tools.release_metadata --tag`).
-2. **Validation.** The whole of `.github/workflows/ci.yml`, called with `build_release: true`: the Python tools' tests, the importer, core, build-logic and app unit tests, `lintDebug`, the debug build without data, and the **unsigned release build**. That job downloads the build-data bundle (below), checks its size and SHA-256 against `release/build-data.json`, unpacks it outside the checkout and points `LIBRETTO_PACK` and `LIBRETTO_CATALOG` at it, runs `:app:lintRelease :app:assembleRelease`, checks the APK's package, version, that it is not debuggable and that it carries exactly the bundle's pack, `recording.json` and prepared catalog and a catalog store that matches its manifest, and keeps the APK as an artifact for one day. A missing bundle, a bundle that does not verify, or an APK without its data fails the run: it never ships an empty app.
+2. **Validation.** The whole of `.github/workflows/ci.yml`, called with `build_release: true`: the Python tools' tests, the importer, core, build-logic and app unit tests, `lintDebug`, the debug build without data, and the **unsigned release build**. That job downloads the build-data bundle (below), checks its size and SHA-256 against `release/build-data.json`, unpacks it outside the checkout and points `LIBRETTO_PACK` and `LIBRETTO_CATALOG` at it, runs `:app:lintRelease :app:assembleRelease`, checks the APK's package, version, that it is not debuggable and that it carries exactly the bundle's pack, `recording.json` and prepared catalog, and a catalog store that matches its manifest and whose SHA-256 and number of recordings are the ones `release/build-data.json` records for the bundle (`catalogStoreSha256`, `catalogRecordings`), and keeps the APK as an artifact for one day. A missing bundle, a bundle that does not verify, or an APK without its data fails the run: it never ships an empty app.
 3. **Sign and publish** (GitHub environment `alpha-release`). The keystore is decoded from the environment's secrets into a private temporary file, deleted when the step ends. The APK is aligned for 16 KB pages (`zipalign -P 16 -f 4`), signed with `apksigner`, and checked again: alignment, identity, data, and that it has exactly one signer whose certificate SHA-256 is the one pinned in `release/release.json`. A different key fails here, before anything is published. Then the corresponding source is packed (`python -m libretto_tools.source_archive`: every tracked file of the tagged commit and the pinned whisper.cpp source), `SHA256SUMS` is written, and a prerelease named `Libretto v<version>` is published with the notes from `docs/releases/current.md` and five assets:
    - `libretto-<version>.apk`, the app;
    - `libretto-<version>-source.tar.gz`, the corresponding source (GPL-3.0);
@@ -156,6 +156,7 @@ Today only the owner can push (the one collaborator, no deploy keys), and the ow
 - **The release is published**: a rerun stops at once and changes nothing. A fault in it is fixed by the next version.
 - **The certificate check failed**: the secrets hold another key than the one pinned. Fix the secrets, never the pin, unless the owner decided to change keys.
 - **The build data did not verify**: the uploaded bundle is not the one `release/build-data.json` names. Upload the right one under the tag the manifest names (below), or commit the manifest of the bundle that is there, and rerun.
+- **The catalog store is not the recorded one** (`catalogStoreSha256`): either the build step made another store from the same bundle, which is a fault to find, or core's store format changed on purpose. Only in the second case record the new value (below, "The catalog store's reference") in a new commit and tag.
 
 ## The build data
 
@@ -184,7 +185,18 @@ gh release create build-data-<date> --repo "$repo" --target main --prerelease --
   <that folder>/libretto-build-data-<date>.tar.gz
 ```
 
+Then record the catalog store's reference (below) before committing the manifest: `make` writes a manifest without it, and a release build refuses such a manifest.
+
 `make` refuses a pack that does not pass the publication check (an unreviewed or damaged pack) or that the folder's prepared catalog does not offer with read-along and the same files, so rebuild the catalog after changing the prepared set, and bundle the pack together with that catalog. Commit the new `release/build-data.json` in the release commit; the next tag builds with it. The same inputs always give the same bytes, so making it again from the same `data/` gives the same manifest. A new tag per bundle keeps older release commits buildable: never replace the asset of a tag a manifest on `main` names. Today the bundle carries one pack; more prepared books need `bundlePack` to take more than one first.
+
+**The catalog store's reference.** The phone's catalog store (`assets/catalog/all.lbcat`) is made during the build by core's `BundledStore` from the bundle's `one-file/catalog.json`. It depends only on that catalog and on core's store format (docs/formats.md section 16, "Made beforehand"), so its SHA-256 is fixed for a bundle, and `release/build-data.json` records it as `catalogStoreSha256`, with `catalogRecordings`. Every release APK's store is checked against it, an outside reference the APK cannot supply for itself. Record it after `make`, and again whenever core's store format changes (`CompactCatalog.VERSION` or the way `CompactCatalog` and `BundledStore` write the file): build a release APK from the unpacked bundle as in "Building and checking locally" below, then
+
+```sh
+PYTHONPATH=tools python3 -m libretto_tools.build_data store --manifest release/build-data.json \
+  --apk app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+which checks the store against its own manifest and the bundle's date and writes both values into the manifest. Today's value, `2513aeb5…`, is the store alpha 5 was published with (its `build-info.json`, built at 97eb3a3 from bundle `4ad59985…`) and the one the local check above found.
 
 ## Building and checking locally
 

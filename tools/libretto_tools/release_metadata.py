@@ -13,7 +13,8 @@ repository, failed releases' tags included; the same tag may run again.
 
 Given an APK, it checks the package name, version name and code and that the APK is not debuggable
 (`aapt dump badging`); with `--build-data`, that it carries the prepared edition and the catalog of
-the build-data bundle the manifest names; with `--verify-signature`, that `apksigner` verifies it and
+the build-data bundle the manifest names, and a catalog store whose SHA-256 is the one the manifest
+records for that bundle; with `--verify-signature`, that `apksigner` verifies it and
 that it has exactly one signer, whose certificate is the one pinned. It prints the checked facts as
 JSON, which the release workflow publishes as `build-info.json`.
 
@@ -168,6 +169,17 @@ def validate_data(apk_path: Path, manifest: dict) -> dict:
     catalog = store_manifest.get("catalog") or {}
     if catalog.get("catalog_date") != manifest["catalogDate"]:
         raise ReleaseError(f"the APK's catalog has the date {catalog.get('catalog_date')}, the bundle {manifest['catalogDate']}")
+    # The reference from outside the APK: the store a release build made from this bundle (build_data store).
+    expected = manifest.get("catalogStoreSha256")
+    if not isinstance(expected, str) or len(expected) != 64:
+        raise ReleaseError("the build-data manifest records no catalogStoreSha256; "
+                           "record it with `python -m libretto_tools.build_data store` (docs/releases.md)")
+    if digest != expected:
+        raise ReleaseError(f"the APK's catalog store {digest} is not the one recorded for the bundle, "
+                           f"catalogStoreSha256 {expected}")
+    if catalog.get("recordings") != manifest.get("catalogRecordings"):
+        raise ReleaseError(f"the APK's catalog store has {catalog.get('recordings')} recordings, "
+                           f"the manifest records {manifest.get('catalogRecordings')}")
     return {"pack": pack_name, "packSha256": files[pack]["sha256"], "catalogDate": manifest["catalogDate"],
             "catalogStoreSha256": digest, "catalogRecordings": catalog.get("recordings")}
 

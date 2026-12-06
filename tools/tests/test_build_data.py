@@ -218,3 +218,41 @@ def test_the_committed_manifest_is_well_formed():
     assert manifest["pack"] in manifest["files"] and len(manifest["sha256"]) == 64
     assert manifest["catalog"] + "/one-file/catalog.json" in manifest["files"]
     assert manifest["catalog"] + "/prepared/catalog.json" in manifest["files"]
+    assert len(manifest["catalogStoreSha256"]) == 64 and manifest["catalogRecordings"] > 0
+
+
+# --- the catalog store's reference: recorded from a release build ---
+
+def built_apk(path, store=b"LBCAT\0\0\x01" + bytes(range(100)), date="2026-11-30", recordings=21, sha=None, size=None):
+    import zipfile
+    store_manifest = {"kind": "libretto-catalog-store", "store_version": 1, "bytes": size or len(store),
+                      "sha256": sha or hashlib.sha256(store).hexdigest(),
+                      "catalog": {"catalog_date": date, "selection": "all", "recordings": recordings}}
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("assets/catalog/all.lbcat", store)
+        z.writestr("assets/catalog/all.lbcat.json", json.dumps(store_manifest))
+    return path, store
+
+
+def test_store_records_the_built_stores_sha256_and_count_in_the_manifest(tmp_path):
+    manifest = make(tmp_path)
+    (tmp_path / "build-data.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    apk, store = built_apk(tmp_path / "app.apk")
+    assert build_data.main(["store", "--manifest", str(tmp_path / "build-data.json"), "--apk", str(apk)]) == 0
+    written = json.loads((tmp_path / "build-data.json").read_text())
+    assert written == dict(manifest, catalogStoreSha256=hashlib.sha256(store).hexdigest(), catalogRecordings=21)
+    assert list(written)[-1] == "files"  # the reference sits with the catalog's other facts, before the files
+
+
+@pytest.mark.parametrize("change,message", [
+    ({"date": "2026-12-01"}, "date"),
+    ({"sha": "0" * 64}, "does not match its manifest"),
+    ({"size": 3}, "does not match its manifest"),
+])
+def test_store_refuses_a_build_whose_store_does_not_hold_together(tmp_path, change, message):
+    manifest = make(tmp_path)
+    (tmp_path / "build-data.json").write_text(json.dumps(manifest))
+    apk, _ = built_apk(tmp_path / "app.apk", **change)
+    with pytest.raises(BuildDataError, match=message):
+        build_data.record_store(tmp_path / "build-data.json", apk)
+    assert json.loads((tmp_path / "build-data.json").read_text()) == manifest

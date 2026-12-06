@@ -3,6 +3,7 @@
     python -m libretto_tools.build_data make --pack <pack> --catalog <published folder> --output-dir <dir> --tag <tag>
     python -m libretto_tools.build_data unpack --manifest release/build-data.json --archive <file> --dest <new dir>
         [--github-env <file>]
+    python -m libretto_tools.build_data store --manifest release/build-data.json --apk <release APK built from it>
 
 A useful build needs one prepared edition (`LIBRETTO_PACK`) and a published catalog
 (`LIBRETTO_CATALOG`, docs/formats.md sections 5 and 15), and both live under data/, which is never
@@ -23,6 +24,11 @@ The same inputs give the same bytes (sorted members, no times, owners or modes f
 without a name or time). It prints the manifest that is committed as `release/build-data.json`:
 the release tag and asset name the bundle is uploaded under, its size and SHA-256, the two paths,
 and each file's size and SHA-256. Nothing is written to data/ or the repository.
+
+`store` records in the manifest the SHA-256 and recording count of the catalog store
+(`assets/catalog/all.lbcat`) that a release build made from the bundle carries: the reference every
+release APK's store is checked against (`release_metadata --build-data`). Run it after `make`, on a
+release APK built from the bundle, and again whenever core's store format changes.
 
 `unpack` checks the archive's size and SHA-256 against the committed manifest, refuses any member
 that is not one of the listed regular files, writes them into a new folder, checks each file and
@@ -175,6 +181,40 @@ def unpack(manifest: dict, archive: Path, dest: Path) -> tuple[Path, Path]:
     return (dest / manifest["pack"]).resolve(), (dest / manifest["catalog"]).resolve()
 
 
+STORE, STORE_MANIFEST = "assets/catalog/all.lbcat", "assets/catalog/all.lbcat.json"
+
+
+def record_store(manifest_path: Path, apk: Path) -> dict:
+    """Record in the manifest the SHA-256 and recording count of the catalog store a release build made
+    from this bundle (core's BundledStore, run by bundleCatalog), the reference `release_metadata`
+    checks every release APK's store against. The store depends only on the catalog it is made from and
+    on core's store format, so the value changes only with the bundle or that format."""
+    import zipfile
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("kind") != KIND:
+        raise BuildDataError(f"{manifest_path} is not a build-data manifest")
+    try:
+        with zipfile.ZipFile(apk) as z:
+            store = z.read(STORE)
+            store_manifest = json.loads(z.read(STORE_MANIFEST))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+        raise BuildDataError(f"{apk} does not carry a catalog store and its manifest: {error}") from None
+    digest = hashlib.sha256(store).hexdigest()
+    if store_manifest.get("bytes") != len(store) or store_manifest.get("sha256") != digest:
+        raise BuildDataError(f"{apk}'s catalog store does not match its manifest")
+    header = store_manifest.get("catalog") or {}
+    if header.get("catalog_date") != manifest["catalogDate"]:
+        raise BuildDataError(f"{apk}'s catalog has the date {header.get('catalog_date')}, the bundle {manifest['catalogDate']}")
+    recordings = header.get("recordings")
+    if not isinstance(recordings, int) or isinstance(recordings, bool) or recordings <= 0:
+        raise BuildDataError(f"{apk}'s catalog store names no number of recordings")
+    files = manifest.pop("files")
+    manifest.update(catalogStoreSha256=digest, catalogRecordings=recordings, files=files)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -188,10 +228,17 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--archive", type=Path, required=True)
     u.add_argument("--dest", type=Path, required=True)
     u.add_argument("--github-env", type=Path, help="append the two variables to this file ($GITHUB_ENV)")
+    s = commands.add_parser("store", help="record the catalog store a release build made from this bundle")
+    s.add_argument("--manifest", type=Path, required=True, help="release/build-data.json, rewritten in place")
+    s.add_argument("--apk", type=Path, required=True, help="a release APK built from the unpacked bundle")
     args = parser.parse_args(argv)
     try:
         if args.command == "make":
             print(json.dumps(make(args.pack, args.catalog, args.output_dir, args.tag), indent=2))
+            return 0
+        if args.command == "store":
+            written = record_store(args.manifest, args.apk)
+            print(f"catalogStoreSha256 {written['catalogStoreSha256']}, {written['catalogRecordings']} recordings")
             return 0
         manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
         if manifest.get("kind") != KIND:

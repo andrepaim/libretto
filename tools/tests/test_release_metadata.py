@@ -182,7 +182,7 @@ def manifest():
         "published/2026-11-30/one-file/catalog.json": b"{}",
     }
     return {"pack": "recordings/11117/pack/11117.edition-pack.json", "catalog": "published/2026-11-30",
-            "catalogDate": "2026-11-30",
+            "catalogDate": "2026-11-30", "catalogStoreSha256": sha(STORE), "catalogRecordings": 3,
             "files": {p: {"size": len(d), "sha256": sha(d)} for p, d in files.items()}}
 
 
@@ -231,6 +231,27 @@ def test_an_apk_with_other_data_fails(tmp_path):
              "catalog": {"catalog_date": "2026-12-01", "recordings": 3}}
     with pytest.raises(ReleaseError, match="date"):
         rm.validate_data(apk(tmp_path / "d.apk", store_manifest=dated), manifest())
+
+
+def test_a_store_other_than_the_recorded_one_fails_even_with_a_matching_manifest(tmp_path):
+    # Another catalog of the same date (a corrections change, an older build), consistent with its manifest.
+    other = b"LBCAT" + bytes(reversed(range(200)))
+    store_manifest = {"kind": "libretto-catalog-store", "store_version": 1, "bytes": len(other), "sha256": sha(other),
+                      "catalog": {"catalog_date": "2026-11-30", "selection": "all", "recordings": 3}}
+    with pytest.raises(ReleaseError, match="catalogStoreSha256"):
+        rm.validate_data(apk(tmp_path / "a.apk", store=other, store_manifest=store_manifest), manifest())
+
+
+def test_a_store_with_another_number_of_recordings_fails(tmp_path):
+    with pytest.raises(ReleaseError, match="recordings"):
+        rm.validate_data(apk(tmp_path / "a.apk"), dict(manifest(), catalogRecordings=4))
+
+
+def test_a_manifest_without_the_store_reference_fails(tmp_path):
+    bare = manifest()
+    del bare["catalogStoreSha256"]
+    with pytest.raises(ReleaseError, match="catalogStoreSha256"):
+        rm.validate_data(apk(tmp_path / "a.apk"), bare)
 
 
 def test_an_empty_apk_fails(tmp_path):
