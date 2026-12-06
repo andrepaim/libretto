@@ -360,7 +360,6 @@ class TranscriptWorkTest {
         r.scope.cancel()
     }
 
-    @Ignore("issue pending: the notification's Cancel during a model download removes the wrong recording")
     @Test fun theNotificationsCancelDuringAModelDownloadKeepsAMadeRecordingQueued() = runTest {
         val r = rig(this)
         r.recording("90001", 1)
@@ -388,7 +387,6 @@ class TranscriptWorkTest {
         r.scope.cancel()
     }
 
-    @Ignore("issue pending: the notification's Cancel during a model download removes the wrong recording")
     @Test fun cancellingTheOnlyRecordingThatNeedsTheModelStopsItsDownload() = runTest {
         val r = rig(this)
         r.recording("90001", 1)

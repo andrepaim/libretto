@@ -222,9 +222,18 @@ class TranscriptWork(
         if (::queue.isInitialized) queue.wake()
     }
 
-    /** The notification's Cancel: stops the recording being made, and the model's download with it when nothing else waits. */
+    /**
+     * The notification's Cancel. While the speech model downloads: the download stops, and every
+     * recording that was waiting for it is cancelled (each keeps what it has; a recording already
+     * made, or not waiting for the model, stays). Otherwise: the recording being made is cancelled.
+     */
     fun cancelRunning() {
-        val id = queue.running.value?.recording ?: queue.queued.value.firstOrNull() ?: return
+        if (_download.value is ModelDownload.Running || _download.value is ModelDownload.Waiting) {
+            // The download watches for the last one leaving, and stops.
+            queue.waitingForModel().forEach(queue::cancel)
+            return
+        }
+        val id = queue.running.value?.recording ?: queue.next() ?: return
         queue.cancel(id)
     }
 
@@ -236,7 +245,7 @@ class TranscriptWork(
     /** After a run of the queue: downloads the chosen model when the queue waited for one and it is not on the phone. */
     private suspend fun modelStep() {
         val model = settings.speechModel.value?.let(SpeechModel::byId)
-        if (model == null || !missed.get() || queue.queued.value.isEmpty()) {
+        if (model == null || !missed.get() || queue.waitingForModel().isEmpty()) {
             if (_download.value !is ModelDownload.Failed) _download.value = ModelDownload.None
             return
         }
@@ -261,8 +270,8 @@ class TranscriptWork(
         try {
             coroutineScope {
                 val job = async(io) { speech.download(model) { b -> _download.value = ModelDownload.Running(model, b) } }
-                // Nothing waits for it any more (every transcript cancelled): stop, keeping the partial file.
-                val watch = launch { queue.queued.first { it.isEmpty() }; job.cancel() }
+                // Nothing waits for it any more (every recording that needed it cancelled): stop, keeping the partial file.
+                val watch = launch { queue.queued.first { queue.waitingForModel().isEmpty() }; job.cancel() }
                 // A transfer would go on over whatever network comes next (a broken connection is
                 // retried): it is stopped as soon as the network does not allow it (issue #79).
                 val network = launch {

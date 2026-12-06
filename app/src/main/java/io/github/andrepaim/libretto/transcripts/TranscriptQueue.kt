@@ -374,6 +374,19 @@ class TranscriptQueue(
         }
     }
 
+    /**
+     * The queued recordings that have a part to make now, were a model ready: on the phone, not
+     * made, not failed. A recording already made (kept queued for audio that may come later) is
+     * not one of them. What the speech model's download is for.
+     */
+    fun waitingForModel(): List<String> = synchronized(lock) {
+        val s = state.value
+        s.queued.filter { r -> pick(s.copy(queued = listOf(r))) != null }.map { it.id }
+    }
+
+    /** The recording whose part is made next (or now), or null when none can be. */
+    fun next(): String? = synchronized(lock) { state.value.let { s -> s.running?.recording ?: pick(s)?.recording } }
+
     /** The next task in [s], from what is known of the queued recordings. */
     private fun pick(s: State): TranscriptTask? =
         QueueOrder.next(s.queued, s.listening?.first, { id -> s.known[id]?.info?.parts?.size }) { r, p ->
