@@ -217,8 +217,15 @@ class FileTransfer(
             val start = range.groupValues[1].toLong()
             val end = range.groupValues[2].toLong()
             val total = range.groupValues[3].toLong()
-            val same = (meta.etag == null || etag == null || meta.etag == etag) &&
-                (meta.etag != null || meta.lastModified == null || lastModified == null || meta.lastModified == lastModified)
+            // The version is the one If-Range named: its strong ETag, else its Last-Modified (with a
+            // weak ETag, that too must not have changed).
+            val strong = meta.etag?.takeUnless { it.startsWith("W/") }
+            val same = if (strong != null) {
+                etag == null || etag == strong
+            } else {
+                (meta.lastModified == null || lastModified == null || meta.lastModified == lastModified) &&
+                    (meta.etag == null || etag == null || meta.etag == etag)
+            }
             val length = body.contentLength()
             if (start != offset || (size != null && total != size) || end != total - 1 || !same || (length >= 0 && length != end - start + 1)) return Attempt.StartOver
             size = total
@@ -232,6 +239,10 @@ class FileTransfer(
                 }
             }
             try {
+                // The bytes of an earlier version go before the new version's validators are written:
+                // killed in between, the next start finds no partial to continue, never old bytes
+                // labelled as the new version.
+                if (part.exists() && !part.delete()) throw IOException("the earlier partial file could not be deleted")
                 Meta(expected.url, expected.sha1 ?: "", etag, lastModified, size).write(metaFile)
             } catch (e: IOException) {
                 throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = size ?: 0, cause = e)

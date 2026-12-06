@@ -379,7 +379,6 @@ class FileTransferTest {
     private val v2 = Fixtures.bytes(42, Fixtures.first.size)
     private fun noChecksum() = DownloadTarget("70009", listOf(TargetFile(0, "a.mp3", archive.url("/a.mp3"), Fixtures.first.size.toLong(), null)))
 
-    @org.junit.Ignore("issue pending: a resumed download can join two versions of a file into one")
     @Test
     fun `killed after a new version's validators are written, the old partial is never continued with the new version`() {
         val target = noChecksum()
@@ -398,7 +397,6 @@ class FileTransferTest {
         assertTrue("never a file made of two versions", !f.exists() || f.readBytes().contentEquals(v2) || f.readBytes().contentEquals(Fixtures.first))
     }
 
-    @org.junit.Ignore("issue pending: a resumed download can join two versions of a file into one")
     @Test
     fun `with a weak ETag, a range answered from a file whose date changed is not stitched`() {
         val target = noChecksum()
