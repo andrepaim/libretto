@@ -141,13 +141,17 @@ class SavingPlayer(
      * Another recording is about to be opened (the library asks): the place of the one open now is
      * taken from where the player is and stored, as at a pause, and the player pauses. A save point
      * of this recording that arrives after the switch is not stored over another recording's place
-     * ([keep] drops it). Nothing is stored when nothing was played or moved since it was loaded (P3).
+     * ([keep] drops it). Nothing is stored when nothing was played or moved since it was loaded (P3),
+     * nor when the player is still where its last save point put it: a place the reader set since
+     * (P13) is not put back, as [keep] does for a passive save.
      */
     fun beforeSwitch() {
         val book = books.rulesBook.value
         val s = inner.state.value
         val stored = positions.position.value ?: Position()
-        if (book != null && s.loaded && lastFromPlayer != null) {
+        val last = lastFromPlayer
+        val moved = last == null || last.recording != book?.recording || last.file != s.fileIndex || last.ms != s.positionMs
+        if (book != null && s.loaded && last != null && moved) {
             val next = PositionRules.listen(
                 stored, book, s.fileIndex, s.positionMs, clock(), Playback(false, skipsOn = false), PositionRules.ListenEvent.PAUSE,
             ).position

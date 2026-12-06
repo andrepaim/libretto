@@ -284,7 +284,6 @@ class AppContainerTest {
         assertEquals(marked, store.position.value)
     }
 
-    @org.junit.Ignore("issue pending: opening another recording puts back the text place over a newer reading mark")
     @Test fun aPlaceMarkedInTheReaderIsNotPutBackWhenAnotherRecordingIsOpened() = scope.run {
         // Review round 1, area A, finding 3. Paused in a linked part, the person marks a place in
         // the reader whose sentence is not in a linked part (P13: the audio place stays, the text
