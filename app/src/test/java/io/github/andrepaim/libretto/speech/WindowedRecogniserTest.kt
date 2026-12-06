@@ -307,6 +307,32 @@ class WindowedRecogniserTest {
     }
 
     @Test
+    fun `a source still reaching its start gives nothing for a while, and a cancel stops it`() = runBlocking {
+        // As MediaCodecAudio skipping to a resumed start: 0 from each read, 50 ms each, for a long time.
+        val reads = AtomicInteger()
+        val closes = AtomicInteger()
+        val files = SpeechAudioOpener { _, _ ->
+            object : SpeechAudio {
+                override val durationMs: Long? = 3_600_000
+                override fun read(into: FloatArray, offset: Int, length: Int): Int {
+                    reads.incrementAndGet()
+                    Thread.sleep(50)
+                    return 0
+                }
+                override fun close() {
+                    closes.incrementAndGet()
+                }
+            }
+        }
+        val engine = TruthEngine(emptyList())
+        val job = launch(Dispatchers.Default) { recogniser(engine, files).recognise(SpeechRequest(audio, model, "en", startMs = 3_000_000)) }
+        withTimeout(10_000) { while (reads.get() < 3) kotlinx.coroutines.delay(5) }
+        withTimeout(500) { job.cancelAndJoin() }
+        assertTrue(engine.windows.isEmpty())
+        assertEquals(1, closes.get())
+    }
+
+    @Test
     fun `two recognitions never run at the same time`() = runBlocking {
         val running = AtomicInteger()
         val most = AtomicInteger()
