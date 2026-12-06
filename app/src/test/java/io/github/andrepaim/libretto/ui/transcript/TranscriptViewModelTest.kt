@@ -37,7 +37,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 
 /** The transcript page as its view model sees it: parts, paragraphs, gaps, the phrase spoken, following, a tap, the menu. */
@@ -236,7 +235,6 @@ class TranscriptViewModelTest {
     }
 
     /** P6: the lit phrase is the one whose time span holds the place; in a silence none is. */
-    @Ignore("issue pending: The transcript keeps a phrase lit through the silence after it")
     @Test fun inASilenceBetweenPhrasesNothingIsLit() {
         transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
         val vm = vm()
@@ -248,5 +246,28 @@ class TranscriptViewModelTest {
         assertEquals(PhraseRef(0, 3), vm.lit.value)
         player.seekTo(0, 40_000) // after the last phrase of the part
         assertNull(vm.lit.value)
+    }
+
+    /**
+     * P6's tolerance: a phrase stays lit through a gap shorter than [TranscriptViewModel.LIT_GAP_MS]
+     * to the next phrase, so the highlight does not blink between phrases; a gap that long or
+     * longer is a silence, and nothing is lit in it.
+     */
+    @Test fun aPhraseStaysLitThroughAShortGapOnly() {
+        val gap = TranscriptViewModel.LIT_GAP_MS
+        val phrases = listOf(
+            Phrase(0, 3_000, "It was a wonderful night."),
+            Phrase(3_000 + gap - 1, 6_000, "The sky was so starry."), // just under the tolerance: bridged
+            Phrase(6_000 + gap, 9_000, "Nastenka laughed."), // exactly the tolerance: a silence
+        )
+        val part = PartTranscript("2", 0, "file_01_64kb.mp3", AudioIdentity(10, null), 60_000, SpeechModel("tiny", null), "en", null, 60_000, true, phrases)
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part)) { null })
+        val vm = vm()
+        player.seekTo(0, 3_000 + gap - 2)
+        assertEquals("in the short gap, the phrase before stays lit", PhraseRef(0, 0), vm.lit.value)
+        player.seekTo(0, 6_000 + gap / 2)
+        assertNull("in a gap of the tolerance, nothing is lit", vm.lit.value)
+        player.seekTo(0, 6_000 + gap)
+        assertEquals(PhraseRef(0, 2), vm.lit.value)
     }
 }

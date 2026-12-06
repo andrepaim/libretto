@@ -140,10 +140,16 @@ class TranscriptViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val progress = recording.flatMapLatest { b -> if (b == null) flowOf(null) else transcripts.status(b.librivoxId) }
 
-    /** The phrase being spoken: the last one started at the player's place, where recognition has heard it. */
+    /**
+     * The phrase being spoken (P6), where recognition has heard the player's place: the one whose
+     * span holds the place, or the one just before it in a gap shorter than [LIT_GAP_MS] to the
+     * next phrase. In a longer silence, and after a part's last phrase, nothing is lit.
+     */
     val lit: StateFlow<PhraseRef?> = combine(text, player.state) { t, p ->
         if (t == null || !p.loaded) null
-        else t.at(p.fileIndex, p.positionMs).takeIf { it.covered }?.phrase?.takeIf { RecogniserTags.shown(t.phrase(it)) }
+        else t.at(p.fileIndex, p.positionMs).takeIf { it.covered }
+            ?.let { at -> at.phrase?.takeIf { at.speaking || bridged(t, it) } }
+            ?.takeIf { RecogniserTags.shown(t.phrase(it)) }
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val items = combine(recording, text, progress) { b, t, p ->
@@ -279,6 +285,19 @@ class TranscriptViewModel(
     fun playhead(): Pair<Int, Long> = player.state.value.let { it.fileIndex to it.positionMs }
 
     companion object {
+        /**
+         * P6's tolerance: a phrase stays lit through a gap to the next phrase shorter than this, so
+         * the highlight does not blink between phrases; a longer gap is a silence and lights nothing.
+         */
+        const val LIT_GAP_MS = 1_000L
+
+        /** After [ref] ended, the next phrase of its part starts less than [LIT_GAP_MS] later. */
+        private fun bridged(t: RecordingTranscript, ref: PhraseRef): Boolean {
+            val phrases = t.part(ref.part)?.phrases ?: return false
+            val next = phrases.getOrNull(ref.index + 1) ?: return false
+            return next.startMs - phrases[ref.index].endMs < LIT_GAP_MS
+        }
+
         /** The page's rows: per part its heading, its paragraphs, and what is missing of it. */
         fun items(titles: List<String?>, t: RecordingTranscript?, p: TranscriptProgress?): List<TranscriptItem> {
             val out = ArrayList<TranscriptItem>()

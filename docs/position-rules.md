@@ -76,7 +76,7 @@ The transcript place is never stored on its own. A transcript is made from the a
 
 **Given** a transcript of the playing file, made from bytes with the checksum of the audio place.
 **When** playback runs.
-**Then** the lit phrase is the one whose time span holds *a*. Nothing is stored besides the audio place.
+**Then** the lit phrase is the one whose time span holds *a*. In a gap between two phrases shorter than one second, the phrase before it stays lit, so that the highlight does not blink; in a longer silence, and after the file's last phrase, no phrase is lit. Nothing is stored besides the audio place.
 **Screen**: the Transcript view lights that phrase and follows it as P15 says for sentences. If the file's checksum differs from the transcript's, the view says "This part has no transcript yet" and lights nothing.
 
 ### P7. A tap on a transcript phrase plays from it
