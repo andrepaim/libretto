@@ -206,7 +206,6 @@ def test_the_two_parts_can_be_copied_at_the_same_time_without_losing_each_other(
     assert catalog.load(data / "catalog" / "2026-11-30").downloads["item1_librivox"] == 999
 
 
-@pytest.mark.xfail(reason="issue pending: The two catalog copies can lose each other's part of the manifest", strict=True)
 def test_two_parts_saved_at_the_same_moment_are_both_kept(data, monkeypatch):
     """Two processes saving their part at once: both read the manifest before either writes it."""
     import threading
