@@ -321,7 +321,12 @@ class BookSoFar private constructor(
         val s = t.transcript ?: return false
         val here = stop!!
         if (s.recording != here.recording) return false
-        return s.part < here.part || (s.part == here.part && s.ms <= here.ms && s.audioSha1 == here.audioSha1)
+        if (!(s.part < here.part || (s.part == here.part && s.ms <= here.ms && s.audioSha1 == here.audioSha1))) return false
+        // And what was sent with it is still here, phrase for phrase: a part recognised again can
+        // put the same words later. A turn kept without this record is not sent again.
+        val sent = s.sent ?: return false
+        if (sent.from > t.limit || !contains(sent.from) || !contains(t.limit)) return false
+        return fingerprint(sent.from, t.limit) == sent.sha256
     }
 
     /** The recaps [store] keeps for what this book was cut from; each must still pass [mayUse]. */
@@ -338,7 +343,8 @@ class BookSoFar private constructor(
 
     /** A turn of the conversation made at this book's limit. */
     internal fun newTurn(question: String, answer: String, at: Long): Turn =
-        if (heardFrom == null) Turn(edition, limit, question, answer, at) else Turn(null, limit, question, answer, at, stop)
+        if (heardFrom == null) Turn(edition, limit, question, answer, at)
+        else Turn(null, limit, question, answer, at, stop!!.copy(sent = SentKey(firstSentence, fingerprint(firstSentence, limit))))
 
     private val fingerprints = ConcurrentHashMap<Long, String>()
 

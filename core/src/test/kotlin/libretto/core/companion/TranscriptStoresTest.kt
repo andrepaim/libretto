@@ -5,7 +5,6 @@ import libretto.core.transcript.RecordingTranscript
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -81,7 +80,7 @@ class TranscriptStoresTest {
         }
         ask(1, LanternFerry.end(10), "Who wrote down the names?")
         val turn = talk.transcriptTurns(LanternFerry.RECORDING).single()
-        assertEquals(TranscriptStop(LanternFerry.RECORDING, 1, LanternFerry.end(10), LanternFerry.audio(1).sha1), turn.transcript)
+        assertEquals(TranscriptStop(LanternFerry.RECORDING, 1, LanternFerry.end(10), LanternFerry.audio(1).sha1), turn.transcript!!.copy(sent = null))
         assertEquals(null, turn.edition)
         // Going back, the turn is not sent; at the same place and further on it is.
         assertFalse(ask(1, LanternFerry.end(9), "Earlier?").calls.last().input.contains("Who wrote down the names?"))
@@ -104,7 +103,6 @@ class TranscriptStoresTest {
      * first transcript did. A turn made from the first transcript must not bring it back before
      * the place where the new transcript has it.
      */
-    @Ignore("issue pending: an old turn can carry a phrase a remade transcript puts after the place")
     @Test fun aTurnMadeFromAnEarlierTranscriptOfTheSameAudioDoesNotCarryAPhraseNowAfterThePlace() {
         val talk = InMemoryConversationStore()
         val first = LanternFerry.transcript()
@@ -128,6 +126,30 @@ class TranscriptStoresTest {
         val question = "And now?"
         runSync { CompanionDriver(rec, InMemoryRecapStore(), talk, Budget(8000)).ask(book, question) }
         for (c in rec.calls) assertFalse("a fact after the place was sent:\n${c.input}", c.input.replace(question, "").lowercase().contains("zandrethil"))
+    }
+
+    @Test fun aTranscriptTurnKeptWithoutWhatWasSentIsNotSentAgainAndOneWithItRoundTrips() {
+        val talk = InMemoryConversationStore()
+        val t = LanternFerry.transcript()
+        runSync { CompanionDriver(Recorder(words), InMemoryRecapStore(), talk, Budget(8000)).ask(LanternFerry.cut(t, 1, LanternFerry.end(10)), "Who wrote down the names?") }
+        val made = talk.all().single()
+        val sent = made.transcript!!.sent!!
+        assertEquals(PhraseIds.of(0, 0), sent.from)
+        // Written and read back, it is used as before.
+        val text = ConversationJson.encode(talk.all())
+        assertTrue(text, text.contains("\"sent\":{\"from\":{\"part\":0,\"phrase\":0},\"sha256\":\"${sent.sha256}\"}"))
+        val back = (ConversationJson.decode(text) as ConversationJson.Decoded.Ok).turns
+        assertEquals(talk.all(), back)
+        val later = LanternFerry.cut(t, 2, 5_000)
+        assertTrue(later.mayUse(back.single()))
+        // The same turn as a file of version 2 kept it, with no record of what was sent: not used.
+        assertFalse(later.mayUse(made.copy(transcript = made.transcript!!.copy(sent = null))))
+        val v2 = text.replace("\"libretto_conversation\":3", "\"libretto_conversation\":2").replace(Regex(",\"sent\":\\{[^}]*\\}[^}]*\\}"), "")
+        val old = (ConversationJson.decode(v2) as ConversationJson.Decoded.Ok).turns.single()
+        assertEquals(null, old.transcript!!.sent)
+        assertFalse(later.mayUse(old))
+        // A `sent` in a file of version 2 is damage.
+        assertEquals(StoreReason.DAMAGED, (ConversationJson.decode(text.replace("\"libretto_conversation\":3", "\"libretto_conversation\":2")) as ConversationJson.Decoded.Refused).reason)
     }
 
     // --- the files ------------------------------------------------------------------------------

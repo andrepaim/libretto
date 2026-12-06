@@ -105,9 +105,17 @@ data class Turn(
 
 /**
  * Where the transcript sent with a turn ended: at [ms] into part [part] (from 0) of [recording],
- * the end of the last phrase sent, in that part's audio [audioSha1] (null: not known).
+ * the end of the last phrase sent, in that part's audio [audioSha1] (null: not known). [sent] is
+ * what was sent, to check it is still there; null in a turn kept before it was recorded, which is
+ * never sent again.
  */
-data class TranscriptStop(val recording: String, val part: Int, val ms: Long, val audioSha1: String?)
+data class TranscriptStop(val recording: String, val part: Int, val ms: Long, val audioSha1: String?, val sent: SentKey? = null)
+
+/**
+ * The transcript sent with a turn: phrases [from] to the turn's limit, whose checksum is
+ * [sha256], made as a recap's is ([TranscriptKey], formats.md section 14).
+ */
+data class SentKey(val from: Int, val sha256: String)
 
 /** Where the conversation is kept. The app keeps it in a file, with [ConversationJson]. */
 interface ConversationStore {

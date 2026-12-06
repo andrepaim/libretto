@@ -115,7 +115,12 @@ object ConversationJson {
             } else {
                 val s = t.transcript!!
                 w.name("transcript").beginObject().name("recording").value(s.recording).name("part").value(s.part).name("ms").value(s.ms)
-                    .name("audio_sha1").value(s.audioSha1).endObject()
+                    .name("audio_sha1").value(s.audioSha1)
+                if (s.sent != null) {
+                    w.name("sent").beginObject().name("from"); StoreJson.phrase(w, s.sent.from)
+                    w.name("sha256").value(s.sent.sha256).endObject()
+                }
+                w.endObject()
                 w.name("limit"); StoreJson.phrase(w, t.limit)
             }
             w.name("question").value(t.question).name("answer").value(t.answer).name("at").value(t.at)
@@ -145,9 +150,15 @@ object ConversationJson {
                             val t = o.obj("transcript")
                             val sha1 = if (t.field("audio_sha1") == JsonValue.Null) null else t.str("audio_sha1")
                             if (sha1 != null && !HEX40.matches(sha1)) damaged("an `audio_sha1` is not 40 lower-case hex digits")
-                            val stop = TranscriptStop(t.str("recording").ifEmpty { damaged("a turn's `recording` is empty") }, t.int("part"), t.long("ms"), sha1)
+                            val sent = t.fields["sent"]?.let { v ->
+                                if (d.version < 3) damaged("a turn's `sent` in a file of version ${d.version}")
+                                val s = v as? JsonValue.Obj ?: damaged("a turn's `sent` is not an object")
+                                SentKey(s.phrase("from"), s.sha256("sha256"))
+                            }
+                            val stop = TranscriptStop(t.str("recording").ifEmpty { damaged("a turn's `recording` is empty") }, t.int("part"), t.long("ms"), sha1, sent)
                             val limit = o.phrase("limit")
                             if (PhraseIds.part(limit) != stop.part) damaged("a turn's `limit` is not in the part it stopped in")
+                            if (sent != null && sent.from > limit) damaged("a turn's `sent` starts after its `limit`")
                             Turn(null, limit, o.str("question"), o.str("answer"), o.long("at"), stop)
                         }
                     }
