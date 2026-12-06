@@ -218,7 +218,8 @@ class SavingPlayer(
     private fun atEnd(s: PlayerState): Boolean {
         if (inner.issue.value == PlaybackIssue.RecordingEnded) return true
         val last = s.fileDurationsMs.lastIndex
-        return last >= 0 && s.fileIndex == last && s.positionMs >= s.fileDurationMs - END_SLACK_MS
+        // A length of 0 is not known (the catalog's, for a section LibriVox gives no playtime): only the player's end says so then.
+        return last >= 0 && s.fileIndex == last && s.fileDurationMs > 0 && s.positionMs >= s.fileDurationMs - END_SLACK_MS
     }
 
     /** P18: "Play the last part read aloud", as P10 on the last timed sentence before the text place. */

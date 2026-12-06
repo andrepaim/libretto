@@ -278,7 +278,6 @@ class LibraryContainerTest {
         }
     }
 
-    @org.junit.Ignore("issue pending: a part whose catalog length is 0 s or too short loses the place")
     @Test fun playInAPartTheCatalogGivesNoLengthGoesOnFromWhereThePlayerIs() = test.run {
         // Review round 1, area A, finding 10. LibriVox gives no playtime for some sections; the
         // catalog then says 0 seconds (tools/catalog_build.py). Paused two minutes into such a part

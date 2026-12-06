@@ -77,7 +77,6 @@ class RecordingClockTest {
         assertEquals(FilePoint(0, 0), empty.seekBy(FilePoint(0, 0), 30_000))
     }
 
-    @org.junit.Ignore("issue pending: a part whose catalog length is 0 s or too short loses the place")
     @Test fun aPartTheCatalogGivesNoLengthKeepsItsPlaceAndCanBeSeekedIn() {
         // Review round 1, area A, finding 10. The catalog says 0 s for a section LibriVox gives no
         // playtime for. The playback service clamps the place it loads at (PlaybackDirector.load)
@@ -85,5 +84,16 @@ class RecordingClockTest {
         val clock = Recording.of("70002", "T", null, listOf(io.github.andrepaim.libretto.data.AudioFile("one.mp3", "One", 0, "", 0, "https://example.invalid/one.mp3")), null, locate = { _, _ -> null }).clock
         assertEquals("a place saved two minutes in is loaded there", FilePoint(0, 120_000), clock.clamp(FilePoint(0, 120_000)))
         assertEquals("30 s forward from 1:00 is 1:30", FilePoint(0, 90_000), clock.seekBy(FilePoint(0, 60_000), 30_000))
+        assertEquals("back past its start stops there", FilePoint(0, 0), clock.seekBy(FilePoint(0, 10_000), -30_000))
+    }
+
+    @Test fun aPartOfUnknownLengthBetweenKnownOnesIsEnteredForwardsAndNeverCrossedByAnAmount() {
+        // Issue #52: 60 s, unknown, 30 s.
+        val mixed = RecordingClock(listOf(60_000L, 0L, 30_000L))
+        assertEquals(FilePoint(1, 10_000), mixed.seekBy(FilePoint(0, 50_000), 20_000))
+        assertEquals("not crossed into the next part", FilePoint(1, 400_000), mixed.seekBy(FilePoint(1, 370_000), 30_000))
+        assertEquals("not entered backwards: its length is not known", FilePoint(2, 0), mixed.seekBy(FilePoint(2, 10_000), -30_000))
+        assertEquals("back from it into a known part", FilePoint(0, 50_000), mixed.seekBy(FilePoint(1, 5_000), -15_000))
+        assertEquals(false, mixed.known(1))
     }
 }

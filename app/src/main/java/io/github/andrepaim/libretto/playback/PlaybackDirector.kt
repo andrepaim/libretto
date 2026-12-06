@@ -76,6 +76,13 @@ internal class PlaybackDirector(
     /** The last pause was the player's own ([pauseToWait]), not the person's: it keeps [playWhenAvailable]. */
     private var ownPause = false
 
+    /**
+     * The lengths the player found for parts whose given length is 0, which is not known (the
+     * catalog's, for a section LibriVox gives no playtime), by part, for recording [measuredFor].
+     */
+    private val measured = HashMap<Int, Long>()
+    private var measuredFor: String? = null
+
     init {
         exo.addListener(this)
     }
@@ -84,7 +91,12 @@ internal class PlaybackDirector(
 
     // Commands
 
-    fun load(rec: Recording, start: FilePoint) {
+    fun load(given: Recording, start: FilePoint) {
+        if (measuredFor != given.id) {
+            measured.clear()
+            measuredFor = given.id
+        }
+        val rec = withMeasured(given)
         exo.pause()
         sleep.cancel()
         scheduleSleepStop()
@@ -123,7 +135,8 @@ internal class PlaybackDirector(
      * the network is back. A part streaming when the phone moves to mobile data that the person has
      * not allowed stops at once: no byte is fetched over it.
      */
-    fun update(rec: Recording) {
+    fun update(given: Recording) {
+        val rec = withMeasured(given)
         val old = recording
         if (old == null || old.id != rec.id || old.files.size != rec.files.size || exo.mediaItemCount != rec.files.size) {
             load(rec, if (old == null) FilePoint(0, 0) else place)
@@ -193,7 +206,7 @@ internal class PlaybackDirector(
         val rec = recording ?: return false
         if (exo.playbackState == Player.STATE_ENDED || hub.issue.value == PlaybackIssue.RecordingEnded) return true
         val last = rec.files.lastIndex
-        return exo.currentMediaItemIndex == last && exo.currentPosition >= rec.clock.durationOf(last) - END_SLACK_MS
+        return exo.currentMediaItemIndex == last && rec.clock.known(last) && exo.currentPosition >= rec.clock.durationOf(last) - END_SLACK_MS
     }
 
     /** A seek by the person: a checked skip it lands in is not jumped (P20). */
@@ -393,7 +406,32 @@ internal class PlaybackDirector(
         publish()
     }
 
+    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = learnDuration()
+
+    /**
+     * A part whose length was not given (0) takes the player's length once the player knows it, so
+     * that seeking, the end of the book and the screens use the real one. A part that is not on the
+     * phone and not streamed is a placeholder of no length, and teaches nothing.
+     */
+    private fun learnDuration() {
+        val rec = recording ?: return
+        val i = exo.currentMediaItemIndex
+        val file = rec.files.getOrNull(i) ?: return
+        val d = exo.duration
+        if (file.durationMs > 0 || file.source is PartSource.Waiting || d == androidx.media3.common.C.TIME_UNSET || d <= 0) return
+        measured[i] = d
+        recording = withMeasured(rec)
+        latest = latest?.let(::withMeasured)
+        durations = recording!!.files.map { it.durationMs }
+        publish()
+    }
+
+    private fun withMeasured(rec: Recording): Recording =
+        if (measured.isEmpty() || rec.id != measuredFor) rec
+        else rec.copy(files = rec.files.mapIndexed { i, f -> if (f.durationMs <= 0) measured[i]?.let { f.copy(durationMs = it) } ?: f else f })
+
     override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_READY) learnDuration()
         if (playbackState == Player.STATE_BUFFERING && exo.playWhenReady) waitIfTheStreamCannotGoOn()
         if (playbackState == Player.STATE_ENDED) {
             hub.issue.value = PlaybackIssue.RecordingEnded
