@@ -405,6 +405,7 @@ class DefaultAppContainer(
                 prepared = { setOfNotNull(c.recordings.bundledInfo()?.id) },
                 archive = archive,
                 bytes = { keeper.dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } },
+                damaged = kept::damaged,
             )
         }
 

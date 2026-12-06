@@ -34,6 +34,8 @@ import libretto.core.catalog.AudioFile
 import libretto.core.catalog.AuthorName
 import libretto.core.catalog.CatalogFilter
 import libretto.core.catalog.CatalogRecording
+import libretto.core.catalog.CompactCatalog
+import java.io.IOException
 import libretto.core.catalog.Facet
 import libretto.core.catalog.LengthBand
 import libretto.core.catalog.Offer
@@ -87,6 +89,12 @@ class PhoneCatalog(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** What the catalog folder takes on the phone, for My books' storage; null when not known. */
     private val bytes: () -> Long? = { null },
+    /**
+     * Told when the catalog in use turns out damaged as it is read (core's
+     * `CompactCatalog.DamagedException`): `AppCatalog.damaged` in the app, which puts another in
+     * its place. Meanwhile the answer is the one for no catalog.
+     */
+    private val damaged: (CoreCatalog, IOException) -> Unit = { _, _ -> },
 ) : Catalog {
     private val onPhone = CompletableDeferred<Set<String>>()
 
@@ -109,7 +117,7 @@ class PhoneCatalog(
                 if (c !== counted) {
                     counted = c
                     generation++
-                    counts = c?.let { it.search("", CatalogFilter.NONE, 0).let { r -> r.totalWorks to r.totalRecordings } } ?: (0 to 0)
+                    counts = c?.let { guarded(it, 0 to 0) { it.search("", CatalogFilter.NONE, 0).let { r -> r.totalWorks to r.totalRecordings } } } ?: (0 to 0)
                 }
                 _state.value = CatalogState(
                     source = when {
@@ -134,10 +142,12 @@ class PhoneCatalog(
                     _shelves.value = emptyList()
                     return@collect
                 }
-                val languages = c.languages().sortedByDescending { it.works }
-                val genres = c.genres().sortedByDescending { it.works }
-                _choices.value = choicesOf(c, mine, languages, genres)
-                _shelves.value = shelvesOf(c, mine, languages, genres)
+                guarded(c, Unit) {
+                    val languages = c.languages().sortedByDescending { it.works }
+                    val genres = c.genres().sortedByDescending { it.works }
+                    _choices.value = choicesOf(c, mine, languages, genres)
+                    _shelves.value = shelvesOf(c, mine, languages, genres)
+                }
             }
         }
     }
@@ -145,16 +155,26 @@ class PhoneCatalog(
     /** The catalog in use: once AppCatalog has opened the kept one (at once on a later launch); null when there is none. */
     private suspend fun current(): CoreCatalog? = catalogs.value
 
+    /** [block] over [c]; [otherwise] when [c] turns out damaged, which [damaged] is told. */
+    private inline fun <T> guarded(c: CoreCatalog, otherwise: T, block: () -> T): T = try {
+        block()
+    } catch (e: CompactCatalog.DamagedException) {
+        damaged(c, e)
+        otherwise
+    }
+
     override suspend fun search(query: SearchQuery): List<WorkSummary> = withContext(io) {
         val c = current() ?: return@withContext emptyList()
-        found(c, query, onPhone.await(), SEARCH_LIMIT).first
+        val mine = onPhone.await()
+        guarded(c, emptyList()) { found(c, query, mine, SEARCH_LIMIT).first }
     }
 
     override val searchLimit: Int get() = SEARCH_LIMIT
 
     override suspend fun count(query: SearchQuery): Int = withContext(io) {
         val c = current() ?: return@withContext 0
-        found(c, query, onPhone.await(), SEARCH_LIMIT).second
+        val mine = onPhone.await()
+        guarded(c, 0) { found(c, query, mine, SEARCH_LIMIT).second }
     }
 
     override suspend fun work(id: String): WorkDetail? {
@@ -166,12 +186,14 @@ class PhoneCatalog(
 
     private suspend fun detail(recordingId: Int): WorkDetail? = withContext(io) {
         val c = current() ?: return@withContext null
-        c.work(recordingId)?.let { detailOf(it, onPhone.await()) }
+        val mine = onPhone.await()
+        guarded(c, null) { c.work(recordingId)?.let { detailOf(it, mine) } }
     }
 
     override suspend fun recording(recordingId: String): RecordingInfo? = withContext(io) {
         val id = recordingId.toIntOrNull() ?: return@withContext null
-        val r = current()?.recording(id) ?: return@withContext null
+        val c = current() ?: return@withContext null
+        val r = guarded(c, null) { c.recording(id) } ?: return@withContext null
         val files = r.files ?: return@withContext null
         RecordingInfo(
             id = recordingId,
@@ -198,7 +220,8 @@ class PhoneCatalog(
         status.first { it != CatalogStatus.Starting }
         val c = current() ?: return@withContext true
         val id = recordingId.toIntOrNull() ?: return@withContext true
-        c.header.selection != Selection.ALL || id in c
+        // A damaged catalog cannot tell: listed, as with none.
+        c.header.selection != Selection.ALL || guarded(c, true) { id in c }
     }
 
     override suspend fun bytesOnPhone(): Long? = withContext(io) { bytes() }

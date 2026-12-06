@@ -216,4 +216,29 @@ class PhoneCatalogTest {
         assertEquals(0, c.state.value.works)
         assertEquals(emptyList<Any>(), c.shelves.value)
     }
+
+    @Test fun aCatalogDamagedOnThePhoneAnswersAsNoCatalogAndSaysSoInsteadOfFailing() = runBlocking {
+        // Issue #2 (core): a damaged store throws CompactCatalog.DamagedException as it is read.
+        val real = CatalogFiles.open(CatalogFiles.full, tmp.root)
+        fun damaged(): Nothing = throw libretto.core.catalog.CompactCatalog.DamagedException("a section points outside the file")
+        val broken = object : CoreCatalog by real {
+            override fun search(query: String, filter: libretto.core.catalog.CatalogFilter, limit: Int) = damaged()
+            override fun work(recordingId: Int) = damaged()
+            override fun recording(id: Int) = damaged()
+            override fun contains(id: Int) = damaged()
+            override fun languages() = damaged()
+            override fun genres() = damaged()
+            override fun authors(limit: Int) = damaged()
+        }
+        val told = java.util.Collections.synchronizedList(mutableListOf<CoreCatalog>())
+        catalogs.value = broken
+        val c = PhoneCatalog(catalogs, status, scope, prepared = { setOf("1") }, io = Dispatchers.IO, damaged = { cat, _ -> told += cat })
+        assertEquals(emptyList<Any>(), c.search(SearchQuery("ivan")))
+        assertEquals(0, c.count(SearchQuery("ivan")))
+        assertNull(c.work("work:2"))
+        assertNull(c.recording("2"))
+        assertTrue(c.listed("2"))
+        withTimeout(5_000) { while (told.size < 6) delay(10) }
+        assertTrue(told.all { it === broken })
+    }
 }
