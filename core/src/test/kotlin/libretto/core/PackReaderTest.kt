@@ -195,13 +195,36 @@ class PackReaderTest {
 
     // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
 
-    @Ignore("issue pending: Pack validation keeps one problem per skip and sentence pair, without a bound")
     @Test
     fun aPackWithManyOverlappingSkipsIsRefusedWithABoundedListOfProblems() {
         // 500 sentences and 500 skips that each overlap every one of them.
         val r = PackReader.read(bigPack(500, skips = 500))
         assertTrue(r is PackResult.Refused)
         val problems = (r as PackResult.Refused).problems
-        assertTrue("${problems.size} problems kept for one file", problems.size <= 1000)
+        assertEquals("${problems.size} problems kept for one file", PackReader.MAX_PROBLEMS, problems.size)
+        assertTrue(problems.all { it.code == "skip_overlap" })
+        // A long book with many such skips is refused at once too.
+        val started = System.nanoTime()
+        assertEquals(PackReader.MAX_PROBLEMS, (PackReader.read(bigPack(60_000, skips = 5_000)) as PackResult.Refused).problems.size)
+        assertTrue("slow", System.nanoTime() - started < 30_000_000_000L)
+    }
+
+    @Test
+    fun theSentencesASkipOverlapsAreFoundAsByComparingEveryPair() {
+        val random = java.util.Random(5)
+        repeat(300) {
+            val n = random.nextInt(40)
+            val starts = LongList()
+            val ends = LongList()
+            // Any order and any lengths, as a malformed pack may hold.
+            repeat(n) { val a = random.nextInt(1000).toLong(); starts.add(a); ends.add(a + random.nextInt(200)) }
+            val o = Overlaps(starts, ends)
+            repeat(20) {
+                val from = random.nextInt(1100).toLong()
+                val to = from + random.nextInt(300)
+                val expected = (0 until n).filter { from < ends[it] && starts[it] < to }
+                assertEquals("[$from, $to)", expected, o.of(from, to).toList())
+            }
+        }
     }
 }

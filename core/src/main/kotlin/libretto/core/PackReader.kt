@@ -18,6 +18,13 @@ import java.io.InputStream
 object PackReader {
     const val FORMAT = 1
 
+    /**
+     * A pack with this many problems is refused without checking the rest: the list a malformed
+     * pack makes (one problem per pair of a skip and a sentence it overlaps, say) stays bounded.
+     * The Python validator stops at the same count; no shared vector comes near it.
+     */
+    const val MAX_PROBLEMS = 100
+
     fun read(stream: InputStream, allowUnreviewed: Boolean = false): PackResult =
         read(JsonReader.fromStream(stream), allowUnreviewed)
 
@@ -30,7 +37,11 @@ object PackReader {
             return PackResult.Refused(listOf(Problem("not_json", "The file is not valid JSON (${e.message}): it is damaged or not a prepared edition.")))
         } ?: return PackResult.Refused(listOf(Problem("not_object", "The file is not a JSON object, so it is not a prepared edition.")))
         val v = Validator(doc, allowUnreviewed)
-        v.run()
+        try {
+            v.run()
+        } catch (e: Validator.Enough) {
+            // MAX_PROBLEMS reached: refused with those
+        }
         if (v.problems.isNotEmpty()) return PackResult.Refused(v.problems)
         return Builder(doc).build()
     }
@@ -338,8 +349,12 @@ private class IdSet(values: LongArray, n: Int) {
 internal class Validator(private val d: Document, private val allowUnreviewed: Boolean) {
     val problems = ArrayList<Problem>()
 
+    /** Thrown once [PackReader.MAX_PROBLEMS] problems are kept: enough to refuse the pack. */
+    class Enough : RuntimeException(null, null, false, false)
+
     private fun p(code: String, message: String) {
         problems += Problem(code, message)
+        if (problems.size >= PackReader.MAX_PROBLEMS) throw Enough()
     }
 
     // The text's identifiers as the checks see them: a dict keyed by id, so a repeated id keeps
@@ -676,6 +691,7 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
                 prevId = sid; prevStart = start; prevEnd = end; hasPrevious = true
                 placedId.add(sid); placedStart.add(start); placedEnd.add(end)
             }
+            val overlaps = Overlaps(placedStart, placedEnd)
             if (placedId.size > 0) {
                 var min = placedId[0]
                 for (k in 1 until placedId.size) if (placedId[k] < min) min = placedId[k]
@@ -693,11 +709,10 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
                 }
                 val start = skips.start[number]
                 val end = skips.end[number]
-                // Sentences are few per file next to a skip's check; the Python checks every pair too.
-                for (k in 0 until placedId.size) {
-                    if (start < placedEnd[k] && placedStart[k] < end) {
-                        p("skip_overlap", "$where ($start ms to $end ms) overlaps sentence ${placedId[k]} (${placedStart[k]} ms to ${placedEnd[k]} ms): a listener would miss book text. Do not confirm this skip, or fix the timing.")
-                    }
+                // Every sentence the skip overlaps, in file order, as the Python reports them, found
+                // without looking at every sentence (Overlaps).
+                for (k in overlaps.of(start, end)) {
+                    p("skip_overlap", "$where ($start ms to $end ms) overlaps sentence ${placedId[k]} (${placedStart[k]} ms to ${placedEnd[k]} ms): a listener would miss book text. Do not confirm this skip, or fix the timing.")
                 }
             }
         }
@@ -888,4 +903,35 @@ internal class Builder(private val d: Document) {
         verdict = r["verdict"].str(),
         recordSha256 = r["record_sha256"].str(),
     )
+}
+
+/**
+ * The placed sentences of one file ([starts], [ends], in file order), to find those a skip
+ * `[start, end)` overlaps without comparing it with every one. They are sorted by start once,
+ * with the greatest end so far: a search walks back from the last sentence starting before the
+ * skip's end while that greatest end is past the skip's start. Every sentence it passes on the
+ * way to the one that holds that greatest end lies under the skip or before that one, which does
+ * overlap it, so a skip costs O(log n) plus the overlaps it reports, or one walk that reports at
+ * least one problem; with [PackReader.MAX_PROBLEMS] the whole check stays near linear.
+ */
+internal class Overlaps(starts: LongList, ends: LongList) {
+    private val size = starts.size
+    private val order: IntArray = (0 until size).sortedWith(compareBy({ starts[it] }, { it })).toIntArray()
+    private val start = LongArray(size) { starts[order[it]] }
+    private val end = LongArray(size) { ends[order[it]] }
+    private val maxEnd = LongArray(size).also { m -> for (i in 0 until size) m[i] = if (i == 0) end[0] else maxOf(m[i - 1], end[i]) }
+
+    /** The file-order indexes of the sentences that overlap `[from, to)`, ascending. */
+    fun of(from: Long, to: Long): IntArray {
+        var lo = 0
+        var hi = size
+        while (lo < hi) { val mid = (lo + hi) ushr 1; if (start[mid] < to) lo = mid + 1 else hi = mid }
+        val found = ArrayList<Int>()
+        var k = lo - 1
+        while (k >= 0 && maxEnd[k] > from) {
+            if (end[k] > from) found += order[k]
+            k--
+        }
+        return found.toIntArray().also { it.sort() }
+    }
 }
