@@ -356,4 +356,31 @@ class AppCatalogTest {
         advanceUntilIdle()
         assertTrue(fallback === app.catalog.value)
     }
+
+    @Test fun afterACatalogFoundDamagedTheNextStartHasTheFullCatalogAgain() = runTest {
+        val assets = Assets(mapOf(BundledCatalogs.PREPARED to prepared, BundledCatalogs.ALL to full))
+        val keeper = keeper()
+        val app = app(assets, keeper)
+        app.start()
+        advanceUntilIdle()
+        val inUse = app.catalog.value!!
+        // The kept file is damaged on the phone where only a search reads it: the first word's
+        // list of recordings names one the catalog does not hold. It still opens.
+        val kept = keeper.dir.listFiles()!!.single { it.name.endsWith(".lbcat") }
+        val buf = java.nio.ByteBuffer.wrap(kept.readBytes())
+        val postings = buf.getLong(buf.capacity() - 72 + 5 * 8).toInt()
+        buf.put(postings, 1.toByte()).put(postings + 1, 127.toByte())
+        kept.writeBytes(buf.array())
+        app.damaged(inUse, libretto.core.catalog.CompactCatalog.DamagedException("a word's list names a recording it does not hold"))
+        advanceUntilIdle()
+        // Set aside, not deleted: the next start takes the build's catalogs in again, as a first launch does.
+        assertTrue(File(keeper.dir, CatalogKeeper.REFUSED).isFile)
+        val next = app(assets, CatalogKeeper(keeper.dir))
+        next.start()
+        advanceUntilIdle()
+        val again = next.catalog.value!!
+        assertEquals(Selection.ALL, again.header.selection)
+        for (q in listOf("a", "the", "crocodile", "e", "s")) again.search(q) // the damaged file is not the one in use
+        assertEquals(CatalogStatus.Ready, next.status.value)
+    }
 }

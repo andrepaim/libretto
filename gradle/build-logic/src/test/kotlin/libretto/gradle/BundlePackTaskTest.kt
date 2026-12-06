@@ -104,4 +104,48 @@ class BundlePackTaskTest {
         runner(env = mapOf("LIBRETTO_PACK" to "")).build()
         assertEquals(emptyList<String>(), out.list()!!.toList())
     }
+
+    /**
+     * A stand-in for core's PackCheck, compiled here: it refuses, with exit code 1 and a reason, a
+     * pack that says "refuse", and says which pack it was given.
+     */
+    private fun withTool() {
+        val src = tmp.newFolder("tool-src", "libretto", "core")
+        File(src, "PackCheck.java").writeText(
+            """
+            package libretto.core;
+            import java.nio.file.*;
+            public class PackCheck {
+                public static void main(String[] args) throws Exception {
+                    String pack = new String(Files.readAllBytes(Paths.get(args[0])), "UTF-8");
+                    if (pack.contains("refuse")) { System.err.println("sentence_unknown: the timing was made for another edition"); System.exit(1); }
+                    System.out.println("checked " + args[0]);
+                }
+            }
+            """.trimIndent(),
+        )
+        val classes = tmp.newFolder("tool-classes")
+        val javac = javax.tools.ToolProvider.getSystemJavaCompiler()
+        assertEquals(0, javac.run(null, null, null, "-d", classes.absolutePath, File(src, "PackCheck.java").absolutePath))
+        val path = classes.absolutePath.replace('\\', '/')
+        File(project, "build.gradle").writeText("plugins { id 'libretto.bundled-pack' }\ndependencies { librettoPackTool files('$path') }\n")
+    }
+
+    @Test fun withTheToolAPackItRefusesFailsTheBuildAndSaysWhy() {
+        withTool()
+        val source = pack(body = "{\"format\": 1, \"refuse\": true}")
+        File(data, "recording.json").writeText("{}")
+        val result = runner("-PlibrettoPack=${source.absolutePath}").buildAndFail()
+        assertTrue(result.output, result.output.contains("sentence_unknown: the timing was made for another edition"))
+        assertEquals(emptyList<String>(), out.list().orEmpty().toList())
+    }
+
+    @Test fun withTheToolAPackItAcceptsIsCopied() {
+        withTool()
+        val source = pack(body = "{\"format\": 1}")
+        val result = runner("-PlibrettoPack=${source.absolutePath}").build()
+        assertEquals(TaskOutcome.SUCCESS, result.task(":bundlePack")?.outcome)
+        assertEquals(listOf("42.edition-pack.json"), out.list()!!.toList())
+        assertTrue(result.output, result.output.contains("Checked and bundled"))
+    }
 }

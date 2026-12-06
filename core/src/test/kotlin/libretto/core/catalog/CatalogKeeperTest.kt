@@ -290,4 +290,27 @@ class CatalogKeeperTest {
         assertEquals(listOf("field"), (r as TakeInResult.Refused).problems.map { it.code })
         assertEquals("2026-11-30", again!!.header.catalogDate)
     }
+
+    @Test fun aCatalogFoundDamagedInUseIsSetAsideAndTheNextTakeInStartsAfresh() {
+        val k = keeper()
+        val inUse = (k.takeIn(source(full)) as TakeInResult.Taken).catalog
+        val kept = files(k).single { it.endsWith(".lbcat") }
+        assertTrue(k.setAside(inUse))
+        // Renamed, not deleted; no catalog is in use any more.
+        assertEquals(listOf(CatalogKeeper.REFUSED), files(k))
+        assertNull(keeper().open())
+        // The next take-in is a first one, and the file set aside stays through its clean-up.
+        assertTrue(k.takeIn(source(prepared)) is TakeInResult.Taken)
+        assertEquals(Selection.PREPARED, keeper().open()!!.header.selection)
+        assertTrue(CatalogKeeper.REFUSED in files(k))
+        assertEquals(3, files(k).size) // current, the new catalog, the one set aside
+        assertFalse(kept in files(k))
+        // A catalog that is not the one in use (one replaced since, or another file) is not set aside.
+        assertFalse(k.setAside(inUse))
+        assertEquals(Selection.PREPARED, keeper().open()!!.header.selection)
+        // A second one set aside replaces the first: at most one is kept.
+        assertTrue(k.setAside(keeper().open()!!))
+        assertEquals(listOf(CatalogKeeper.REFUSED), files(k))
+        assertEquals(Selection.PREPARED, CompactCatalog.open(java.io.File(k.dir, CatalogKeeper.REFUSED)).header.selection)
+    }
 }

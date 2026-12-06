@@ -547,6 +547,7 @@ Written by `libretto.core.catalog.CatalogKeeper` (in `core/`) when the phone tak
 ```
 files/catalog/current                                   which catalog file is in use, and what it holds (below)
 files/catalog/catalog-<date>-<sha12>-<selection>-<store12>-<ms>.lbcat   the catalog in use
+files/catalog/refused.lbcat                             the last catalog found damaged in use, set aside
 ```
 
 `current` is UTF-8 text, one item per line: the name of the catalog file in use; `store <sha256>`, the SHA-256 (lower-case hex) of that file; and, for a catalog taken in from JSON, `source <sha256>`, the SHA-256 of the published JSON it was read from (uncompressed). Earlier versions of the app wrote the name alone; such a catalog is read as one whose content is not known.
@@ -560,7 +561,9 @@ files/catalog/catalog-<date>-<sha12>-<selection>-<store12>-<ms>.lbcat   the cata
 
 So a corrected catalog of the same copy replaces the one in use; the same catalog is never taken in twice; an older one, or the small one over the full one, never is.
 
-**Taking in.** The published file is read and checked (15, "Validation") into `incoming-<n>.lbcat` beside the one in use; when it is accepted, the file is renamed, opened once to be sure it reads, and `current` is replaced by renaming `current.tmp` over it. That rename is the switch. Anything else in the folder is left over from a take-in that was refused or cut short and is removed by the next one. The rules above that need the header alone are read from the fields before its `recordings`, so an older or smaller catalog is not read further. When they pass and the one in use came from JSON, the rest of the file is hashed in the same pass, without being parsed, and a JSON with the `source` in use stops there: the same bundled or downloaded catalog is not read whole again. Otherwise it is read whole, and a store that comes out with the `store` in use is dropped ("already in use").
+**Taking in.** The published file is read and checked (15, "Validation") into `incoming-<n>.lbcat` beside the one in use; when it is accepted, the file is renamed, opened once to be sure it reads, and `current` is replaced by renaming `current.tmp` over it. That rename is the switch. Anything else in the folder but `refused.lbcat` is left over from a take-in that was refused or cut short and is removed by the next one.
+
+**A catalog found damaged in use** (its file changed on the phone after it was checked, so that reading it throws `CompactCatalog.DamagedException`) is set aside (`CatalogKeeper.setAside`): its file is renamed `refused.lbcat`, replacing one set aside before, so at most one is kept, and `current` is removed. No catalog is then in use, and the next launch takes in the build's catalogs as a first launch does. The app does this as soon as a read of the catalog in use finds it damaged (`AppCatalog.damaged`), and meanwhile uses the build's small catalog from a file of its own. The rules above that need the header alone are read from the fields before its `recordings`, so an older or smaller catalog is not read further. When they pass and the one in use came from JSON, the rest of the file is hashed in the same pass, without being parsed, and a JSON with the `source` in use stops there: the same bundled or downloaded catalog is not read whole again. Otherwise it is read whole, and a store that comes out with the `store` in use is dropped ("already in use").
 
 **The file** (`.lbcat`, version 1): big-endian whole numbers, UTF-8 text. Recording numbers `0..n-1` are positions in increasing `id`.
 

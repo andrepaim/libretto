@@ -209,6 +209,16 @@ class PackReaderTest {
     }
 
     @Test
+    fun theBuildChecksAPackAsTheAppReadsIt() {
+        assertEquals(0, PackCheck.run(arrayOf(Fixtures.packFile("valid").path)))
+        // Refused as the app refuses it: unreviewed is not allowed, nor a damaged file.
+        assertEquals(1, PackCheck.run(arrayOf(Fixtures.packFile("valid-unreviewed-allowed").path)))
+        assertEquals(1, PackCheck.run(arrayOf(Fixtures.packFile("skip-overlaps-a-sentence").path)))
+        assertEquals(1, PackCheck.run(arrayOf(java.io.File(Fixtures.packDir, "missing.json").path)))
+        assertEquals(2, PackCheck.run(arrayOf()))
+    }
+
+    @Test
     fun theSentencesASkipOverlapsAreFoundAsByComparingEveryPair() {
         val random = java.util.Random(5)
         repeat(300) {

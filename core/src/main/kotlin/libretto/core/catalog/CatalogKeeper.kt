@@ -76,6 +76,8 @@ class CatalogKeeper(val dir: File) {
     private val pointer get() = File(dir, CURRENT)
 
     companion object {
+        /** The catalog last found damaged in use, set aside by [setAside]; at most one is kept. */
+        const val REFUSED = "refused.lbcat"
         private const val CURRENT = "current"
         private const val SUFFIX = ".lbcat"
         private val HEX64 = Regex("[0-9a-f]{64}")
@@ -288,11 +290,30 @@ class CatalogKeeper(val dir: File) {
         return TakeInResult.Taken(catalog)
     }
 
-    /** Removes everything in the folder but `current` and the file it names. */
+    /**
+     * The catalog in use, [damaged], was found damaged when it was read (its file changed on the
+     * phone after it was checked): it is set aside, renamed [REFUSED] (replacing one set aside
+     * before), and `current` is removed, so that no catalog is in use and the next take-in is a
+     * first one. False, changing nothing, when [damaged] is not the catalog in use (another was
+     * switched to since, or it is not a file of this folder).
+     */
+    fun setAside(damaged: Catalog): Boolean = synchronized(lock) {
+        val file = currentFile() ?: return false
+        if ((damaged as? CompactCatalog)?.file?.absoluteFile != file.absoluteFile) return false
+        val aside = File(dir, REFUSED)
+        if (!file.renameTo(aside)) {
+            aside.delete()
+            if (!file.renameTo(aside)) return false
+        }
+        pointer.delete()
+        true
+    }
+
+    /** Removes everything in the folder but `current`, the file it names and the one set aside ([REFUSED]). */
     fun clean() = synchronized(lock) {
         val keep = currentFile()?.name
         for (f in dir.listFiles().orEmpty()) {
-            if (f.name == CURRENT || f.name == keep) continue
+            if (f.name == CURRENT || f.name == keep || f.name == REFUSED) continue
             f.deleteRecursively()
         }
     }

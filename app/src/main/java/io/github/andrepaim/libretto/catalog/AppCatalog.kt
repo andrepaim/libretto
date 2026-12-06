@@ -151,14 +151,16 @@ class AppCatalog(
      * The catalog in use, [c], turned out to be damaged on the phone when it was read ([e], core's
      * `CompactCatalog.DamagedException`). It is not used again: the build's small catalog is opened
      * in its place, from its own file beside the kept one (or none, when the build has none), the
-     * status says the kept one was refused, and [report] is told. The kept file is left to the
-     * keeper; a later launch that finds it damaged again does the same.
+     * status says the kept one was refused, and [report] is told. The keeper sets the kept file
+     * aside (`CatalogKeeper.setAside`), so the next launch takes the build's catalogs in again.
      */
     fun damaged(c: Catalog, e: IOException) {
         if (current.value !== c) return
         scope.launch(io) {
             synchronized(this@AppCatalog) {
                 if (current.value !== c) return@launch
+                // Set aside by the keeper, so that the next launch takes the build's catalogs in again.
+                keeper.setAside(c)
                 val fallback = runCatching { fallback() }.getOrNull()
                 current.value = fallback
                 state.value = CatalogStatus.Failed("The catalog on the phone was refused: it is damaged (${e.message})")
