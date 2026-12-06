@@ -85,7 +85,6 @@ class ScreensReviewRound1Test {
      * (WorkViewModel.kt, actionsFor). Its confirmation says the audio can be downloaded again,
      * which it cannot: the recording can neither stream nor download.
      */
-    @Ignore("issue pending: Delete audio promises a download again for audio that cannot be downloaded")
     @Test fun deletingTheAudioOfAnUnlistedRecordingDoesNotPromiseItBack() {
         val alice = FakeCatalog.WORKS.first { it.id == "w-alice" }
         val entry = ShelfEntry(alice.recordings[0], alice.summary, AudioOnPhone.Downloaded, 41_000_000, null, listed = false, canStream = false)

@@ -115,6 +115,7 @@
     <string name="wait_for_wifi">Wait for Wi-Fi</string>
     <string name="delete_audio_title">Delete the audio?</string>
     <string name="delete_audio_body">The book\'s audio (%1$s) is deleted from this phone. Your place is kept; to listen again, download the audio again.</string>
+    <string name="delete_audio_body_gone">The book\'s audio (%1$s) is deleted from this phone, and it cannot be downloaded again: Libretto no longer knows where this recording\'s files are. Your place is kept.</string>
     <string name="cancel_download_title">Cancel the download?</string>
     <string name="cancel_download_body">The download stops and what it has downloaded so far is deleted. Your place is kept.</string>
     <string name="keep">Keep</string>

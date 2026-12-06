@@ -289,12 +289,24 @@ fun actionLabel(action: RecordingAction): String = stringResource(
     },
 )
 
+/** Delete audio's confirmation: a download again is promised only for audio that can be downloaded again. */
+fun deleteAudioBody(canDownloadAgain: Boolean): Int = if (canDownloadAgain) R.string.delete_audio_body else R.string.delete_audio_body_gone
+
 /** The recording's actions as text buttons; Delete audio, Cancel and Remove ask first. */
 @Composable
-fun RecordingActions(row: RecordingRow, onAction: (RecordingAction) -> Unit) = RecordingActions(row.actions, LibraryWords.readersName(row.recording), row.entry?.bytesOnPhone ?: 0, onAction)
+fun RecordingActions(row: RecordingRow, onAction: (RecordingAction) -> Unit) =
+    RecordingActions(row.actions, LibraryWords.readersName(row.recording), row.entry?.bytesOnPhone ?: 0, onAction, canDownloadAgain = row.entry?.canStream != false)
 
 @Composable
-fun RecordingActions(actions: List<RecordingAction>, name: String, bytesOnPhone: Long, onAction: (RecordingAction) -> Unit, modifier: Modifier = Modifier) {
+fun RecordingActions(
+    actions: List<RecordingAction>,
+    name: String,
+    bytesOnPhone: Long,
+    onAction: (RecordingAction) -> Unit,
+    modifier: Modifier = Modifier,
+    /** Its audio can be downloaded again once deleted (it can stream); Delete audio says so only then. */
+    canDownloadAgain: Boolean = true,
+) {
     if (actions.isEmpty()) return
     var confirm by remember { mutableStateOf<RecordingAction?>(null) }
     FlowRow(modifier.padding(start = 44.dp, end = 4.dp, bottom = 4.dp).testTag("recording-actions"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -313,7 +325,7 @@ fun RecordingActions(actions: List<RecordingAction>, name: String, bytesOnPhone:
             },
         ),
         body = when (asked) {
-            RecordingAction.DELETE_AUDIO -> stringResource(R.string.delete_audio_body, Format.megabytes(bytesOnPhone))
+            RecordingAction.DELETE_AUDIO -> stringResource(deleteAudioBody(canDownloadAgain), Format.megabytes(bytesOnPhone))
             RecordingAction.CANCEL -> stringResource(R.string.cancel_download_body)
             else -> stringResource(R.string.remove_body, name)
         },

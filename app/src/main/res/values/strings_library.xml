@@ -112,6 +112,7 @@
     <string name="storage_total">Downloaded audio: %1$s on this phone</string>
     <string name="storage_catalog">The catalog: %1$s more</string>
     <string name="storage_free">%1$s free on the phone. Audio you delete can be downloaded again, and your place stays.</string>
+    <string name="storage_free_some_gone">%1$s free on the phone. Audio you delete can be downloaded again, except the audio of a book no longer in the catalog; your place stays.</string>
     <string name="progress_percent">%1$d%% of the book</string>
 
     <!-- The player of a library recording -->
