@@ -448,8 +448,8 @@ private fun PhraseSheet(menu: PhraseMenu, name: String?, vm: TranscriptViewModel
         Column(Modifier.padding(bottom = 16.dp).navigationBarsPadding()) {
             SheetRow(R.drawable.ic_play, stringResource(R.string.play_from_here), null, Modifier.testTag("menu-play")) { vm.playFrom(menu.phrase) }
             if (companion != null) {
-                // A phrase not heard yet: "Move my place here" moves the audio to it (and plays it if the book plays now).
-                val move = { if (vm.playing()) vm.playFrom(menu.phrase) else vm.tap(menu.phrase) }
+                // A phrase not heard yet: "Move my place here" moves the place to its end, without playing.
+                val move = { vm.moveHereToAsk(menu.phrase) }
                 if (name != null) {
                     SheetRow(R.drawable.ic_person, stringResource(R.string.feature_who), name, Modifier.testTag("menu-who")) {
                         vm.dismissMenu()

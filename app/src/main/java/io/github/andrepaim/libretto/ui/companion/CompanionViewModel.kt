@@ -405,7 +405,7 @@ class CompanionViewModel(
     }
 
     /**
-     * Who is this? from the transcript page: [name] in phrase [phrase]; [move] moves the audio to
+     * Who is this? from the transcript page: [name] in phrase [phrase]; [move] moves the place to the end of
      * that phrase, for a phrase not heard yet.
      */
     fun whoIsInPhrase(phrase: libretto.core.transcript.PhraseRef, name: String, move: () -> Unit) {

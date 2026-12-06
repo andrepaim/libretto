@@ -181,24 +181,24 @@ class TranscriptViewModelTest {
     }
 
     /**
-     * "Move my place here" on the companion's sheet for a phrase not heard yet does what
-     * TranscriptScreen gives it (TranscriptScreen.kt, `val move = ...`): Play from here while
-     * playing, a tap while paused. Both go to the phrase's start, and the companion's cut
-     * (TranscriptSoFar) keeps only phrases that ended at or before the place, so the phrase asked
-     * about is still past it.
+     * The companion's "Move my place here" for a phrase not heard yet (#35): the place goes to the
+     * end of the phrase, so the companion's cut (phrases that ended at or before the place) holds
+     * it and not the one after; playback does not start (P13).
      */
-    @Ignore("issue pending: Move my place here on a transcript phrase stops short of that phrase")
     @Test fun moveMyPlaceHereLetsTheCompanionHaveThePhrase() {
         val t = RecordingTranscript.of("2", 2, listOf(part0())) { null }
         transcripts.set("2", t)
         val vm = vm()
         player.seekTo(0, 2_000)
-        val asked = PhraseRef(0, 3) // "Nobody waved.", 12 to 15 s, not heard yet
-        val move = { if (vm.playing()) vm.playFrom(asked) else vm.tap(asked) }
-        move()
+        val asked = PhraseRef(0, 2) // "The ferry left at dawn.", 4 to 8 s, not heard yet
+        vm.moveHereToAsk(asked)
         val p = player.state.value
+        assertEquals(0 to 8_000L, p.fileIndex to p.positionMs)
+        assertFalse("the move does not play", p.isPlaying)
+        assertEquals(8_000L, positions.position.value?.audio?.ms)
         val cut = libretto.core.transcript.TranscriptSoFar.cut(t, libretto.core.transcript.TranscriptPlace(p.fileIndex, p.positionMs))!!
-        assertEquals("the phrase asked about is now within the place", asked, cut.last)
+        assertEquals("the phrase asked about is now within the place, the next one is not", asked, cut.last)
+        assertNull("no Undo chip: the companion's sheet is the way back", ready(vm).chip)
     }
 
     /** P7: a tap on a phrase plays from it, with an Undo for 5 seconds (P12) that puts the place and the pause back. */

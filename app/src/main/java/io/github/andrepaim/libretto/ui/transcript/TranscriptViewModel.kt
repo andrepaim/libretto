@@ -210,6 +210,21 @@ class TranscriptViewModel(
         }
     }
 
+    /**
+     * The companion's "Move my place here" for phrase [ref], not heard yet: the audio place moves
+     * to the phrase's end, so that the companion, which uses the phrases that ended at or before
+     * the place, has it; playback does not start (as P13's mark). Last set is audio, by reading.
+     */
+    fun moveHereToAsk(ref: PhraseRef) {
+        val phrase = text.value?.part(ref.part)?.phrases?.getOrNull(ref.index) ?: return
+        val book = rules() ?: return
+        val p = current(book)
+        // P7's rule, at the phrase's end rather than its start, and without playing.
+        val end = Transcript(book.recording, ref.part, book.sha1Of(ref.part) ?: "", longArrayOf(phrase.endMs), longArrayOf(phrase.endMs + 1))
+        val o = PositionRules.tapPhrase(p, book, end, 0, wallClock(), player.state.value.isPlaying)
+        apply(o.copy(play = (o.play as? PlayCommand.PlayFrom)?.let { PlayCommand.Load(it.place) }), p)
+    }
+
     /** P12: the chip's Undo puts the place, and playing or paused, back as they were before the tap. */
     fun undo() {
         val u = ui.value.undo ?: return
@@ -255,8 +270,6 @@ class TranscriptViewModel(
         dismissMenu()
         tap(ref)
     }
-
-    fun playing(): Boolean = player.state.value.isPlaying
 
     fun togglePlay() = if (player.state.value.isPlaying) player.pause() else player.play()
     fun back15() = player.seekBy(-15_000)
