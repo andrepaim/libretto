@@ -32,4 +32,13 @@ class NoticeWordsTest {
             noticeWords(Notice.EditionUpdatedPlaceLost(was.copy(chapter = null))),
         )
     }
+
+    /** #7: a recording switch's notices, kept until the first Play: each worded, or said elsewhere on purpose. */
+    @Test fun aSwitchsNoticesAreWordedOrSaidElsewhere() {
+        assertEquals(NoticeWords(R.string.notice_part_changed), noticeWords(Notice.PartChanged(0)))
+        assertEquals(NoticeWords(R.string.notice_not_in_recording), noticeWords(Notice.NotInRecording(3)))
+        // P21: the player says it already, on its status line ("Read-along starts when this part has
+        // downloaded", with the bytes) or as the missing part's issue, so not twice.
+        assertNull(noticeWords(Notice.WaitingForDownload(1, 40)))
+    }
 }
