@@ -7,14 +7,28 @@ import pytest
 
 from libretto_tools import build_data
 from libretto_tools.build_data import BuildDataError
+from support_catalog_build import pack_for
+
+IA = "item11117_librivox"
+NAMES = ["part_01_64kb.mp3", "part_02_64kb.mp3", "part_03_64kb.mp3"]
+
+
+def prepared_catalog(recordings):
+    return json.dumps({"kind": "libretto-catalog", "selection": "prepared", "recordings": recordings})
+
+
+def prepared_entry(id=11117, ia=IA, names=NAMES, read_along=True):
+    return {"id": id, "ia_identifier": ia, "files": [{"name": n} for n in names],
+            "offers": {"read_along": read_along, "transcript": False, "text": False}}
 
 
 def data_dir(root):
-    """A made-up data/ layout: one pack with its recording.json, one published catalog folder."""
+    """A made-up data/ layout: one valid pack with its recording.json, one published catalog folder whose
+    prepared catalog lists that recording."""
     rec = root / "recordings" / "11117"
     (rec / "pack").mkdir(parents=True)
     (rec / "recording.json").write_text('{"id": 11117}')
-    (rec / "pack" / "11117.edition-pack.json").write_text('{"format": "libretto-edition-pack"}')
+    (rec / "pack" / "11117.edition-pack.json").write_text(json.dumps(pack_for(11117, IA, NAMES)))
     (rec / "audio").mkdir()
     (rec / "audio" / "part1.mp3").write_bytes(b"not taken")
     pub = root / "published" / "2026-11-30"
@@ -22,7 +36,7 @@ def data_dir(root):
     (pub / "prepared").mkdir()
     (pub / "split").mkdir()
     (pub / "one-file" / "catalog.json").write_text('{"kind": "libretto-catalog", "selection": "all"}' + " " * 5000)
-    (pub / "prepared" / "catalog.json").write_text('{"kind": "libretto-catalog", "selection": "prepared"}')
+    (pub / "prepared" / "catalog.json").write_text(prepared_catalog([prepared_entry()]))
     (pub / "split" / "index.json").write_text("{}")
     (pub / "report.json").write_text("{}")
     return rec / "pack" / "11117.edition-pack.json", pub
@@ -155,22 +169,45 @@ def test_the_command_line_makes_then_unpacks_into_the_github_env_file(tmp_path, 
                             str(tmp_path / "out" / manifest["asset"]), "--dest", str(tmp_path / "u2")]) == 1
 
 
-@pytest.mark.xfail(reason="issue pending: The build-data bundle takes a pack without checking it", strict=True)
-def test_a_pack_that_does_not_pass_the_publication_check_is_refused(tmp_path):
-    pack, catalog = data_dir(tmp_path / "data")  # the pack is '{"format": "libretto-edition-pack"}'
-    (catalog / "prepared" / "catalog.json").write_text(
-        '{"kind": "libretto-catalog", "selection": "prepared", "recordings": [{"id": 11117}]}')
-    with pytest.raises(BuildDataError):
+@pytest.mark.parametrize("body,message", [
+    ('{"format": "libretto-edition-pack"}', "not a valid prepared edition"),
+    ("{not json", "not a valid prepared edition"),
+])
+def test_a_pack_that_does_not_pass_the_publication_check_is_refused(tmp_path, body, message):
+    pack, catalog = data_dir(tmp_path / "data")
+    pack.write_text(body)
+    with pytest.raises(BuildDataError, match=message):
+        build_data.make(pack, catalog, tmp_path / "out", tag="t")
+    assert not (tmp_path / "out").exists()
+
+
+def test_an_unreviewed_pack_is_refused(tmp_path):
+    pack, catalog = data_dir(tmp_path / "data")
+    value = json.loads(pack.read_text())
+    value["review"].update(reviewed=False, checklist=None, reviewed_at=None, minutes=None, verdict=None)
+    pack.write_text(json.dumps(value))
+    with pytest.raises(BuildDataError, match="not a valid prepared edition"):
         build_data.make(pack, catalog, tmp_path / "out", tag="t")
 
 
-@pytest.mark.xfail(reason="issue pending: The build-data bundle takes a pack without checking it", strict=True)
-def test_a_valid_pack_of_a_recording_the_prepared_catalog_does_not_list_is_refused(tmp_path):
-    from support_catalog_build import pack_for
+@pytest.mark.parametrize("recordings,message", [
+    ([], "does not list recording 11117"),
+    ([prepared_entry(id=16158)], "does not list recording 11117"),
+    ([prepared_entry(read_along=False)], "does not offer read-along"),
+    ([prepared_entry(ia="another_item")], "files are not the prepared catalog's"),
+    ([prepared_entry(names=list(reversed(NAMES)))], "files are not the prepared catalog's"),
+])
+def test_a_valid_pack_the_prepared_catalog_does_not_offer_is_refused(tmp_path, recordings, message):
+    pack, catalog = data_dir(tmp_path / "data")
+    (catalog / "prepared" / "catalog.json").write_text(prepared_catalog(recordings))
+    with pytest.raises(BuildDataError, match=message):
+        build_data.make(pack, catalog, tmp_path / "out", tag="t")
 
-    pack, catalog = data_dir(tmp_path / "data")  # the prepared catalog lists no recording
-    pack.write_text(json.dumps(pack_for(11117, "item11117_librivox", ["a_01.mp3", "a_02.mp3", "a_03.mp3"])))
-    with pytest.raises(BuildDataError):
+
+def test_a_pack_in_the_folder_of_another_recording_is_refused(tmp_path):
+    pack, catalog = data_dir(tmp_path / "data")
+    pack.write_text(json.dumps(pack_for(16158, IA, NAMES)))
+    with pytest.raises(BuildDataError, match="16158"):
         build_data.make(pack, catalog, tmp_path / "out", tag="t")
 
 

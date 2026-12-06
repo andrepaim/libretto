@@ -14,6 +14,11 @@ it expects, into one `.tar.gz`:
     published/<date>/one-file/catalog.json            LIBRETTO_CATALOG: made into the phone's store
     published/<date>/prepared/catalog.json            LIBRETTO_CATALOG: copied as prepared.json
 
+Before packing, `make` refuses a pack that fails the publication check (`pack_validate`, the same
+check the catalog builder and the app make, so an unreviewed pack is refused) or that the prepared
+catalog does not offer: its recording must be listed there with read-along, the same Archive item and
+the same files in order. So a bundle never carries a book its catalog left out.
+
 The same inputs give the same bytes (sorted members, no times, owners or modes from the disk, gzip
 without a name or time). It prints the manifest that is committed as `release/build-data.json`:
 the release tag and asset name the bundle is uploaded under, its size and SHA-256, the two paths,
@@ -33,6 +38,8 @@ import json
 import sys
 import tarfile
 from pathlib import Path, PurePosixPath
+
+from . import pack_validate
 
 ROOT = Path(__file__).resolve().parents[2]
 KIND = "libretto-build-data"
@@ -66,6 +73,7 @@ def _sources(pack: Path, catalog: Path) -> tuple[dict[str, Path], str, str, str]
         raise BuildDataError(f"the catalog folder lacks one-file/catalog.json: {catalog}")
     if not prepared.is_file():
         raise BuildDataError(f"the catalog folder lacks prepared/catalog.json: {catalog}")
+    _check_pack(pack, prepared)
     rec = f"recordings/{recording_dir.name}"
     date = catalog.name
     files = {
@@ -75,6 +83,38 @@ def _sources(pack: Path, catalog: Path) -> tuple[dict[str, Path], str, str, str]
         f"published/{date}/prepared/catalog.json": prepared,
     }
     return files, f"{rec}/pack/{pack.name}", f"published/{date}", date
+
+
+def _check_pack(pack: Path, prepared: Path) -> None:
+    """The pack passes the publication check (pack_validate, as the app's validator) and the prepared
+    catalog offers it: its recording with read-along, the same Archive item and the same files in order,
+    as catalog_build requires before it offers read-along."""
+    try:
+        value = pack_validate.loads_pack(pack.read_bytes())
+    except pack_validate.PackJsonError as error:
+        raise BuildDataError(f"{pack.name} is not a valid prepared edition: not JSON ({error})") from None
+    problems = pack_validate.validate_pack(value)
+    if problems:
+        raise BuildDataError(f"{pack.name} is not a valid prepared edition: {'; '.join(problems)}")
+    recording = value["recording"]
+    rid = recording["librivox_id"]
+    if str(rid) != pack.parent.parent.name:
+        raise BuildDataError(f"{pack.name} names recording {rid}, but sits in the folder of {pack.parent.parent.name}")
+    try:
+        listed = json.loads(prepared.read_text(encoding="utf-8"))
+        entries = [r for r in listed.get("recordings", []) if isinstance(r, dict) and r.get("id") == rid]
+    except (ValueError, AttributeError) as error:
+        raise BuildDataError(f"the prepared catalog {prepared} cannot be read: {error}") from None
+    if listed.get("selection") != "prepared":
+        raise BuildDataError(f"{prepared} is not a catalog of the prepared recordings")
+    if len(entries) != 1:
+        raise BuildDataError(f"the prepared catalog does not list recording {rid}, the pack's")
+    entry = entries[0]
+    if (entry.get("offers") or {}).get("read_along") is not True:
+        raise BuildDataError(f"the prepared catalog does not offer read-along for recording {rid}")
+    names = [f.get("name") for f in entry.get("files") or [] if isinstance(f, dict)]
+    if entry.get("ia_identifier") != recording["ia_identifier"] or names != [f["name"] for f in recording["files"]]:
+        raise BuildDataError(f"the pack's files are not the prepared catalog's files for recording {rid}")
 
 
 def make(pack: Path, catalog: Path, output_dir: Path, tag: str) -> dict:

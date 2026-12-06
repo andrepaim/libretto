@@ -184,7 +184,7 @@ gh release create build-data-<date> --repo "$repo" --target main --prerelease --
   <that folder>/libretto-build-data-<date>.tar.gz
 ```
 
-Commit the new `release/build-data.json` in the release commit; the next tag builds with it. The same inputs always give the same bytes, so making it again from the same `data/` gives the same manifest. A new tag per bundle keeps older release commits buildable: never replace the asset of a tag a manifest on `main` names. Today the bundle carries one pack; more prepared books need `bundlePack` to take more than one first.
+`make` refuses a pack that does not pass the publication check (an unreviewed or damaged pack) or that the folder's prepared catalog does not offer with read-along and the same files, so rebuild the catalog after changing the prepared set, and bundle the pack together with that catalog. Commit the new `release/build-data.json` in the release commit; the next tag builds with it. The same inputs always give the same bytes, so making it again from the same `data/` gives the same manifest. A new tag per bundle keeps older release commits buildable: never replace the asset of a tag a manifest on `main` names. Today the bundle carries one pack; more prepared books need `bundlePack` to take more than one first.
 
 ## Building and checking locally
 
