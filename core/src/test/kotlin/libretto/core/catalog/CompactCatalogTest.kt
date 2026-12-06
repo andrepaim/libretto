@@ -274,7 +274,6 @@ class CompactCatalogTest {
         }
     }
 
-    @Ignore("issue pending: Search orders works matched in the title by the wrong recording's rank")
     @Test fun aWorkMatchedInItsTitleIsOrderedByItsBestRankedMatchingRecording() {
         // Work 9 (Sea Songs): recording 6 (rank 1) matches "zebra" only in its description,
         // recording 9 (rank 7) in its title. Work 2: recording 2 (rank 2) matches in its title.

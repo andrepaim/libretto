@@ -226,8 +226,11 @@ class CompactCatalog private constructor(private val file: File, private val buf
         }
         val pass = Pass(filter)
         val matched = LongArray((n + 63) / 64)
-        val workTier = ByteArray(workStart.size - 1)
-        val order = IntList(64)
+        val works = workStart.size - 1
+        val seen = BooleanArray(works)
+        val named = BooleanArray(works)
+        // In rank order, so a work is met first at its best-ranked matching recording.
+        val byBest = IntList(64)
         var recordings = 0
         for (s in byRank) {
             if (inAny != null && !bit(inAny, s)) continue
@@ -235,13 +238,14 @@ class CompactCatalog private constructor(private val file: File, private val buf
             matched[s ushr 6] = matched[s ushr 6] or (1L shl s)
             recordings++
             val w = workOf[s]
-            if (workTier[w].toInt() == 0 && (inNames == null || bit(inNames, s))) { workTier[w] = 1; order.add(w) }
+            if (!seen[w]) { seen[w] = true; byBest.add(w) }
+            if (inNames == null || bit(inNames, s)) named[w] = true
         }
-        for (s in byRank) {
-            if (!bit(matched, s)) continue
-            val w = workOf[s]
-            if (workTier[w].toInt() == 0) { workTier[w] = 2; order.add(w) }
-        }
+        // Works matched in a title or name by any of their matching recordings, then the others;
+        // within each, by the rank of the work's best-ranked matching recording.
+        val order = IntList(maxOf(byBest.size, 1))
+        for (i in 0 until byBest.size) if (named[byBest[i]]) order.add(byBest[i])
+        for (i in 0 until byBest.size) if (!named[byBest[i]]) order.add(byBest[i])
         val shown = minOf(limit, order.size)
         val results = ArrayList<WorkResult>(shown)
         for (i in 0 until shown) results += summary(order[i], matched)
