@@ -61,25 +61,32 @@ class StoresTest {
      * Two changes on two threads: the first one's snapshot is held back before it is handed on.
      * What the store hands on last (what the app saves and shows) must be the latest state.
      */
-    @Ignore("issue pending: concurrent store changes can save an older snapshot last")
     @Test fun theLastSnapshotHandedOnIsTheLatestEvenWhenChangesOverlap() {
-        val firstTaken = CountDownLatch(1)
-        val secondDone = CountDownLatch(1)
-        val handed = java.util.Collections.synchronizedList(ArrayList<List<String>>())
-        val store = InMemoryConversationStore(onChange = { all ->
-            if (Thread.currentThread().name == "first") {
-                firstTaken.countDown()
-                check(secondDone.await(10, TimeUnit.SECONDS))
+        fun <S> overlap(make: ((List<String>) -> Unit) -> S, change: S.(Int) -> Unit, all: S.() -> List<String>) {
+            val firstTaken = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val handed = java.util.Collections.synchronizedList(ArrayList<List<String>>())
+            val store = make { snapshot ->
+                if (Thread.currentThread().name == "first") {
+                    firstTaken.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+                handed += snapshot
             }
-            handed += all.map { it.question }
-        })
-        val first = thread(name = "first") { store.add(Turn(e, 1, "A", "a", 1)) }
-        check(firstTaken.await(10, TimeUnit.SECONDS))
-        thread(name = "second") { store.add(Turn(e, 2, "B", "b", 2)) }.join()
-        secondDone.countDown()
-        first.join()
-        assertEquals(listOf("A", "B"), store.all().map { it.question })
-        assertEquals("the last state handed on to be saved", listOf("A", "B"), handed.last())
+            val first = thread(name = "first") { store.change(1) }
+            check(firstTaken.await(10, TimeUnit.SECONDS))
+            // The second change runs while the first one's snapshot is held back: it either
+            // finishes (and hands on its newer snapshot first) or waits for the first.
+            val second = thread(name = "second") { store.change(2) }
+            val until = System.nanoTime() + 5_000_000_000L
+            while (second.state != Thread.State.TERMINATED && second.state != Thread.State.BLOCKED && System.nanoTime() < until) Thread.sleep(5)
+            release.countDown()
+            first.join(); second.join()
+            assertEquals(listOf("1", "2"), store.all())
+            assertEquals("the last state handed on to be saved", listOf("1", "2"), handed.last())
+        }
+        overlap({ hand -> InMemoryConversationStore(onChange = { all -> hand(all.map { it.question }) }) }, { add(Turn(e, it, "$it", "a", it.toLong())) }, { all().map { it.question } })
+        overlap({ hand -> InMemoryRecapStore(onChange = { all -> hand(all.map { it.text }) }) }, { put(Recap(e, Recap.Kind.PART, it, it, "$it")) }, { all().map { it.text } })
     }
 
     /** An answer that came back empty (a refusal, or nothing written) is not kept as the recap of a piece. */
