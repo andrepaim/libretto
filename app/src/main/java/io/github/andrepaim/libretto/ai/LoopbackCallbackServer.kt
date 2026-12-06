@@ -1,5 +1,7 @@
 // Copied from DistillPod's core/src/main/kotlin/dev/distillpod/core/LoopbackCallbackServer.kt at commit
-// 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only). Changes: the package; Libretto in the pages the browser shows.
+// 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only). Changes: the package; Libretto in the pages the browser shows;
+// a callback address that is not a valid URI is answered as a bad callback and the attempt goes on
+// (review round 1, issue 69).
 package io.github.andrepaim.libretto.ai
 
 import java.io.Closeable
@@ -109,6 +111,10 @@ class LoopbackCallbackServer(
             respond(socket, 200, "Authorization declined. Return to Libretto.")
             throw denied
         } catch (_: IllegalArgumentException) {
+            respond(socket, 400, INVALID_CALLBACK)
+            return null
+        } catch (_: java.net.URISyntaxException) {
+            // An address that is not a URI is a bad callback too, not the end of the attempt.
             respond(socket, 400, INVALID_CALLBACK)
             return null
         }

@@ -9,7 +9,6 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
-import org.junit.Ignore
 import org.junit.Test
 
 class LoopbackCallbackServerTest {
@@ -199,7 +198,6 @@ class LoopbackCallbackServerTest {
     }
 
     // Libretto's (review round 1).
-    @Ignore("issue pending: a malformed callback address ends a valid sign-in")
     @Test fun `a callback address that is not a valid URI cannot terminate the pending attempt`() {
         LoopbackCallbackServer(timeoutMs = 3000).use { server ->
             val executor = Executors.newSingleThreadExecutor()
