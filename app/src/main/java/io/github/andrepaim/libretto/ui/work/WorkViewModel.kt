@@ -112,7 +112,7 @@ sealed interface WorkUiState {
         val primary: WorkPrimary,
         val chooser: StartChooser? = null,
     ) : WorkUiState {
-        val selected: RecordingRow get() = rows.first { it.selected }
+        val selected: RecordingRow get() = rows.firstOrNull { it.selected } ?: rows.first()
 
         /** Read beside Play: the recording chosen has its text on the phone (read-along ready). */
         val canRead: Boolean get() = (selected.entry?.recording ?: selected.recording).offers.readAlong
@@ -158,14 +158,15 @@ class WorkViewModel(private val catalog: Catalog, private val library: Library) 
         val mine = shelf.filter { it.recording.workId == work.id || it.work.id == work.id }
         // The recording open in the player is the one played last, even before it has saved a place
         // of its own by listening (just switched to: P5, the audio place is now its own).
-        val started = mine.filter { it.started }
+        // Only the work's own recordings: the shelf may still put one in this work that a new catalog has moved out of it.
+        val started = mine.filter { e -> e.started && work.recordings.any { it.id == e.recording.id } }
         val last = started.firstOrNull { it.recording.id == open } ?: started.maxByOrNull { it.lastOpenedAt }
         val selectedId = chosenId?.takeIf { id -> work.recordings.any { it.id == id } } ?: last?.recording?.id ?: work.recordings.first().id
         val rows = work.recordings.map { r ->
             val entry = mine.firstOrNull { it.recording.id == r.id }
             RecordingRow(r, entry, r.id == selectedId, r.offers.labels, LibraryWords.offerNote(r.offers), actionsFor(entry))
         }
-        val selected = rows.first { it.selected }
+        val selected = rows.firstOrNull { it.selected } ?: rows.first()
         return WorkUiState.Ready(
             work = work,
             rows = rows,

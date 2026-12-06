@@ -20,7 +20,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /** The work page as its view model sees it: the recordings with their labels and actions, the place, Play and P32's chooser. */
@@ -160,7 +159,6 @@ class WorkViewModelTest {
      * last in a work whose new details no longer list it; `ready()` takes it as the one chosen
      * without checking, no row is selected, and `rows.first { it.selected }` throws.
      */
-    @Ignore("issue pending: The work page crashes when its last-played recording leaves the work")
     @Test fun theRecordingPlayedLastLeavingTheWorkLeavesARowChosen() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val fake = FakeCatalog(backgroundScope, searchDelayMs = 0)
