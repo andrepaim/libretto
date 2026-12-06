@@ -11,6 +11,8 @@ import io.github.andrepaim.libretto.transcripts.PartState
 import io.github.andrepaim.libretto.transcripts.TranscriptProgress
 import io.github.andrepaim.libretto.transcripts.Transcripts
 import io.github.andrepaim.libretto.transcripts.Wait
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -32,6 +35,7 @@ import libretto.core.Position
 import libretto.core.PositionRules
 import libretto.core.Transcript
 import libretto.core.Undo
+import libretto.core.transcript.PartTranscript
 import libretto.core.transcript.PhraseRef
 import libretto.core.transcript.RecogniserTags
 import libretto.core.transcript.RecordingTranscript
@@ -128,6 +132,8 @@ class TranscriptViewModel(
     /** The open recording's Position, which a tap on a phrase sets by the rules (P7) and Undo puts back (P12). */
     private val positions: PositionStore,
     private val wallClock: () -> Long = System::currentTimeMillis,
+    /** Where the page's rows are made: off the main thread. */
+    private val work: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private data class Ui(val following: Boolean, val serial: Int, val menu: PhraseMenu?, val chip: TranscriptChip? = null, val undo: Undo? = null)
 
@@ -136,8 +142,9 @@ class TranscriptViewModel(
 
     private val recording = books.book.map { (it as? BookState.Ready)?.book }.distinctUntilChanged()
 
+    // The page watches the transcript only while it is on the screen (and a few seconds after, through a rotation).
     private val text: StateFlow<RecordingTranscript?> = recording.flatMapLatest { b -> if (b == null) flowOf(null) else transcripts.transcript(b.librivoxId) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SHOWN_FOR_MS), null)
     private val progress = recording.flatMapLatest { b -> if (b == null) flowOf(null) else transcripts.status(b.librivoxId) }
 
     /**
@@ -150,11 +157,14 @@ class TranscriptViewModel(
         else t.at(p.fileIndex, p.positionMs).takeIf { it.covered }
             ?.let { at -> at.phrase?.takeIf { at.speaking || bridged(t, it) } }
             ?.takeIf { RecogniserTags.shown(t.phrase(it)) }
-    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(SHOWN_FOR_MS), null)
+
+    /** Each part's paragraphs as last made, used again while its transcript is the same. Only [items] touches it, one change at a time. */
+    private val made = HashMap<Int, Pair<PartTranscript, List<TranscriptItem.Para>>>()
 
     private val items = combine(recording, text, progress) { b, t, p ->
-        if (b == null) null else items(b.files.map { it.title }, t, p)
-    }
+        if (b == null) null else items(b.files.map { it.title }, t, p, made)
+    }.flowOn(work)
 
     val state: StateFlow<TranscriptUiState> = combine(recording, items, player.state, ui, lit) { b, list, p, u, l ->
         if (b == null || list == null) {
@@ -177,7 +187,7 @@ class TranscriptViewModel(
                 chip = u.chip,
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, TranscriptUiState.Loading)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SHOWN_FOR_MS), TranscriptUiState.Loading)
 
     init {
         // "Follow the voice" changed in the text sheet.
@@ -291,6 +301,9 @@ class TranscriptViewModel(
          */
         const val LIT_GAP_MS = 1_000L
 
+        /** How long the page's work goes on once it is no longer watched: a rotation does not start it again. */
+        const val SHOWN_FOR_MS = 5_000L
+
         /** After [ref] ended, the next phrase of its part starts less than [LIT_GAP_MS] later. */
         private fun bridged(t: RecordingTranscript, ref: PhraseRef): Boolean {
             val phrases = t.part(ref.part)?.phrases ?: return false
@@ -298,17 +311,31 @@ class TranscriptViewModel(
             return next.startMs - phrases[ref.index].endMs < LIT_GAP_MS
         }
 
-        /** The page's rows: per part its heading, its paragraphs, and what is missing of it. */
-        fun items(titles: List<String?>, t: RecordingTranscript?, p: TranscriptProgress?): List<TranscriptItem> {
+        /**
+         * The page's rows: per part its heading, its paragraphs, and what is missing of it. With
+         * [made], a part's paragraphs made before from the same part transcript are taken again
+         * rather than made anew: progress alone changes only the gaps.
+         */
+        fun items(
+            titles: List<String?>,
+            t: RecordingTranscript?,
+            p: TranscriptProgress?,
+            made: MutableMap<Int, Pair<PartTranscript, List<TranscriptItem.Para>>>? = null,
+        ): List<TranscriptItem> {
             val out = ArrayList<TranscriptItem>()
             for (part in titles.indices) {
                 out += TranscriptItem.Heading(part, titles[part])
                 val part0 = t?.part(part)
                 if (t != null && part0 != null) {
-                    for (para in t.paragraphs(part)) {
+                    val before = made?.get(part)?.takeIf { it.first === part0 }?.second
+                    val paras = before ?: t.paragraphs(part).mapNotNull { para ->
                         val shown = (para.first..para.last).mapNotNull { i -> RecogniserTags.clean(part0.phrases[i].text)?.let { ShownPhrase(i, it) } }
-                        if (shown.isNotEmpty()) out += TranscriptItem.Para(part, shown)
+                        if (shown.isNotEmpty()) TranscriptItem.Para(part, shown) else null
                     }
+                    if (made != null && before == null) made[part] = part0 to paras
+                    out += paras
+                } else {
+                    made?.remove(part)
                 }
                 val state = p?.parts?.getOrNull(part)
                 val gap = when {

@@ -14,7 +14,12 @@ import io.github.andrepaim.libretto.transcripts.PartState
 import io.github.andrepaim.libretto.transcripts.TranscriptProgress
 import io.github.andrepaim.libretto.transcripts.Wait
 import io.github.andrepaim.libretto.transcripts.WholeState
+import io.github.andrepaim.libretto.transcripts.Transcripts
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -62,13 +67,21 @@ class TranscriptViewModelTest {
     private val wall = 1_000_000L
     private lateinit var books: Books
 
+    private val main = UnconfinedTestDispatcher()
+
+    /** Where the tests watch the page, as the screen does while it is shown. */
+    private val screen = CoroutineScope(main)
+
     @Before fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(main)
         books = Books(BookState.Ready(book))
         player.load(book.files, null)
     }
 
-    @After fun tearDown() = Dispatchers.resetMain()
+    @After fun tearDown() {
+        screen.cancel()
+        Dispatchers.resetMain()
+    }
 
     private fun part0(throughMs: Long = 60_000, complete: Boolean = true) = PartTranscript(
         "2", 0, "file_01_64kb.mp3", AudioIdentity(10, null), if (complete) 60_000 else null, SpeechModel("tiny", null), "en", null, throughMs, complete,
@@ -81,7 +94,47 @@ class TranscriptViewModelTest {
         ).filter { it.endMs <= throughMs },
     )
 
-    private fun vm() = TranscriptViewModel(transcripts, books, player, follow, positions, wallClock = { wall })
+    /** The page's view model, watched as the open page watches it. */
+    private fun vm(over: Transcripts = transcripts) = TranscriptViewModel(over, books, player, follow, positions, wallClock = { wall }, work = main).also { vm ->
+        screen.launch { vm.state.collect {} }
+        screen.launch { vm.lit.collect {} }
+    }
+
+    /** [transcripts], with the flows the page watches counted. */
+    private class Watched(private val inner: FakeTranscripts) : Transcripts by inner {
+        val texts = MutableStateFlow<RecordingTranscript?>(null)
+        val progress = MutableStateFlow(TranscriptProgress("2", known = true))
+        override fun transcript(id: String): StateFlow<RecordingTranscript?> = texts
+        override fun status(id: String): StateFlow<TranscriptProgress> = progress
+    }
+
+    /** #39: a page not on the screen watches nothing and makes no rows; once shown, it does. */
+    @Test fun aClosedPageWatchesNothing() {
+        val watched = Watched(transcripts)
+        watched.texts.value = RecordingTranscript.of("2", 2, listOf(part0())) { null }
+        val vm = TranscriptViewModel(watched, books, player, follow, positions, work = main)
+        assertEquals(0, watched.texts.subscriptionCount.value)
+        assertEquals(0, watched.progress.subscriptionCount.value)
+        assertEquals(TranscriptUiState.Loading, vm.state.value)
+        val shown = screen.launch { vm.state.collect {} }
+        assertTrue(watched.texts.subscriptionCount.value > 0)
+        assertTrue(vm.state.value is TranscriptUiState.Ready)
+        shown.cancel()
+    }
+
+    /** #39: progress alone (a part's percent, a gap's words) keeps the paragraphs already made. */
+    @Test fun progressAloneKeepsTheParagraphs() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        transcripts.set(TranscriptProgress("2", listOf(PartState.Done, PartState.Running(40)), true, 70, WholeState.Running(1, 70), known = true))
+        val vm = vm()
+        val before = ready(vm).items
+        transcripts.set(TranscriptProgress("2", listOf(PartState.Done, PartState.Running(45)), true, 72, WholeState.Running(1, 72), known = true))
+        val after = ready(vm).items
+        assertEquals(PartGap.Making(45), (after.last() as TranscriptItem.Gap).gap)
+        val paras = before.filterIsInstance<TranscriptItem.Para>()
+        assertEquals(2, paras.size)
+        assertTrue("the same paragraphs, not made again", paras.zip(after.filterIsInstance<TranscriptItem.Para>()).all { (a, b) -> a === b })
+    }
 
     private fun ready(vm: TranscriptViewModel) = vm.state.value as TranscriptUiState.Ready
 
