@@ -279,7 +279,6 @@ class CatalogKeeperTest {
 
     // --- Codex review, round 1 (area D): faults shown, not yet fixed -------------------------
 
-    @Ignore("issue pending: A catalog date with a line break deletes the kept catalog")
     @Test fun aCatalogDateWithALineBreakDoesNotLoseTheKeptCatalog() {
         val k = keeper()
         assertTrue(k.takeIn(source(full)) is TakeInResult.Taken)
@@ -288,5 +287,8 @@ class CatalogKeeperTest {
         val r = k.takeIn(source(withDate(full, "2026-12-01\\n")))
         val again = keeper().open()
         assertNotNull("after $r the folder holds ${files(k)}: no catalog opens", again)
+        // It is refused: a catalog date is YYYY-MM-DD.
+        assertEquals(listOf("field"), (r as TakeInResult.Refused).problems.map { it.code })
+        assertEquals("2026-11-30", again!!.header.catalogDate)
     }
 }

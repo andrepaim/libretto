@@ -92,6 +92,7 @@ object CatalogJson {
     internal fun readHeader(json: String): CatalogHeader = readHeader(JsonReader.fromString(json).readValue() as JsonValue.Obj)
 
     internal fun readHeader(o: JsonValue.Obj): CatalogHeader {
+        require(CatalogReader.isDate((o["catalog_date"] as JsonValue.Str).value)) { "catalog_date is not a date" }
         fun s(name: String, from: JsonValue.Obj = o) = (from[name] as JsonValue.Str).value
         fun i(name: String, from: JsonValue.Obj = o) = (from[name] as JsonValue.Num).long.toInt()
         val tool = o["tool"] as JsonValue.Obj
