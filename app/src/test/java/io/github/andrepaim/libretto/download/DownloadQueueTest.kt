@@ -123,7 +123,7 @@ class DownloadQueueTest {
         // 1 was never asked about mobile data: it asks; told no, it waits for Wi-Fi. 2 may use mobile data.
         engines.getValue("70001").start(emptyList())
         engines.getValue("70001").await { it is DownloadState.AskMobileData }
-        engines.getValue("70001").answerMobileData(false)
+        runBlocking { engines.getValue("70001").answer(false) }
         engines.getValue("70002").start(emptyList())
         runBlocking { withTimeout(5_000) { queue.queued.first { it == listOf("70001", "70002") } } }
         assertEquals(RunOutcome.DONE, runBlocking { queue.runAll(retry = true) })

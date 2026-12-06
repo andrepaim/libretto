@@ -10,6 +10,7 @@ import io.github.andrepaim.libretto.data.WaitReason
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -30,6 +31,7 @@ import kotlinx.coroutines.withContext
 import libretto.core.LocalFile
 import libretto.core.PackFit
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /** What runs a download when the app is not in front: WorkManager in the app, nothing in the JVM tests. */
@@ -199,6 +201,7 @@ class AudioDownloads(
     private val recording = CompletableDeferred<RecordingSource>()
     @Volatile private var known: RecordingSource? = null
     private val runLock = Mutex()
+    private val answering = Mutex()
     private val failures = ConcurrentHashMap<Int, DownloadFailure>()
     @Volatile private var inProcess: Job? = null
 
@@ -252,8 +255,26 @@ class AudioDownloads(
      * download was asked for or is waiting, it is only kept, and starts none.
      */
     override fun answerMobileData(allow: Boolean) {
-        val s = ready() ?: return
-        answers[s.target.recording] = if (allow) MobileDataAnswer.ALLOWED else MobileDataAnswer.DECLINED
+        // Stored off the caller's thread (the screens call it on the main thread), in the order given.
+        scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { answer(allow) }
+    }
+
+    /**
+     * [answerMobileData], done: false when the answer could not be stored. It is then not used
+     * either, so that downloads and streaming keep to the answer on the phone.
+     */
+    suspend fun answer(allow: Boolean): Boolean = answering.withLock {
+        val s = ready() ?: return@withLock false
+        try {
+            withContext(Dispatchers.IO) { answers[s.target.recording] = if (allow) MobileDataAnswer.ALLOWED else MobileDataAnswer.DECLINED }
+        } catch (e: IOException) {
+            return@withLock false
+        }
+        decided(allow)
+        true
+    }
+
+    private fun decided(allow: Boolean) {
         val d = _detail.value
         publish { it.copy(mobileAllowed = allow) }
         val asked = d.network == NetworkDecision.ASK_MOBILE_DATA || d.network == NetworkDecision.WAIT_FOR_WIFI || d.queued || d.running

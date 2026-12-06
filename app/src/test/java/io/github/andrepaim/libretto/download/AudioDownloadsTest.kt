@@ -312,7 +312,7 @@ class AudioDownloadsTest {
         assertEquals(NetworkDecision.ASK_MOBILE_DATA, d.detail.value.network)
         assertTrue(archive.requests.isEmpty())
 
-        d.answerMobileData(allow = true)
+        runBlocking { d.answer(true) }
         d.await { it == DownloadState.Downloaded }
         assertEquals(MobileDataAnswer.ALLOWED, MobileDataAnswers(answersFile)["90001"])
 
@@ -330,18 +330,18 @@ class AudioDownloadsTest {
         val runner = RecordingBackground()
         val d = downloads(background = runner)
         d.settled()
-        d.answerMobileData(allow = true)
+        runBlocking { d.answer(true) }
         assertTrue(d.detail.value.mobileAllowed)
         assertEquals(MobileDataAnswer.ALLOWED, MobileDataAnswers(answersFile)["90001"])
         assertEquals(DownloadState.NotDownloaded, d.state.value)
         assertEquals(emptyList<Boolean>(), runner.scheduled)
         // Declining, too, only records the answer.
-        d.answerMobileData(allow = false)
+        runBlocking { d.answer(false) }
         assertEquals(DownloadState.NotDownloaded, d.state.value)
         assertEquals(emptyList<Boolean>(), runner.scheduled)
         assertTrue(archive.requests.isEmpty())
         // The person then downloads it: the kept answer is used, without asking again.
-        d.answerMobileData(allow = true)
+        runBlocking { d.answer(true) }
         d.start(book)
         assertEquals(listOf(false), runner.scheduled)
     }
@@ -353,7 +353,7 @@ class AudioDownloadsTest {
         val d = downloads(background = runner)
         d.settled()
         d.start(book)
-        d.answerMobileData(allow = false)
+        runBlocking { d.answer(false) }
         assertEquals(NetworkDecision.WAIT_FOR_WIFI, d.detail.value.network)
         assertEquals(listOf(true), runner.scheduled)
         assertEquals(MobileDataAnswer.DECLINED, MobileDataAnswers(answersFile)["90001"])
@@ -424,7 +424,7 @@ class AudioDownloadsTest {
         d.start(book)
         val total = (Fixtures.first.size + Fixtures.second.size).toLong()
         assertEquals(DownloadState.AskMobileData(total, 0, 2), d.state.value)
-        d.answerMobileData(allow = false)
+        runBlocking { d.answer(false) }
         assertEquals(DownloadState.Waiting(WaitReason.WIFI, 0, 2, 0, total), d.state.value)
         d.pause()
         assertEquals(DownloadState.NotDownloaded, d.state.value)
@@ -475,12 +475,11 @@ class AudioDownloadsTest {
         assertEquals(NetworkDecision.WAIT_FOR_NETWORK, NetworkRule.decide(NetworkAccess(blocked = true, metered = false), MobileDataAnswer.ALLOWED))
     }
 
-    @org.junit.Ignore("issue pending: a mobile-data answer that cannot be saved throws to the caller")
     @Test
     fun `an answer that cannot be saved does not throw, and what is in memory says what is stored`() {
-        // Review round 1, area A, finding 6. The player's "Use mobile data for this book" calls this
-        // on the main thread; a storage error must not escape it, and the answer kept in memory
-        // must not differ from the one on disk.
+        // Issue #49. The player's "Use mobile data for this book" calls this on the main thread; a
+        // storage error must not escape it, and the answer used must be the one on disk.
+        network = NetworkAccess(blocked = false, metered = true)
         val blocker = File(tmp.root, "not-a-folder").apply { writeText("x") }
         answersFile = File(blocker, "download-answers.properties") // its folder cannot be made: every write fails
         val d = downloads()
@@ -490,7 +489,13 @@ class AudioDownloadsTest {
         } catch (e: Exception) {
             throw AssertionError("the answer threw to its caller: $e", e)
         }
-        assertEquals("not stored, so not used", MobileDataAnswer.UNASKED, MobileDataAnswers(answersFile)["90001"])
+        assertFalse("told that it was not stored", runBlocking { d.answer(true) })
+        assertFalse("not used for streaming", d.detail.value.mobileAllowed)
+        assertEquals("not stored", MobileDataAnswer.UNASKED, MobileDataAnswers(answersFile)["90001"])
+        // Nor for downloading: on mobile data the question is asked again.
+        d.start(book)
+        assertEquals(NetworkDecision.ASK_MOBILE_DATA, d.detail.value.network)
+        assertTrue(archive.requests.isEmpty())
     }
 
     @Test
