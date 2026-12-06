@@ -268,6 +268,8 @@ class TranscriptViewModel(
         when (val c = o.play) {
             is PlayCommand.PlayFrom -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (!player.state.value.isPlaying) player.play() }
             is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (player.state.value.isPlaying) player.pause() }
+            // P12: undone back to no audio place, as it was paused.
+            PlayCommand.Pause -> if (player.state.value.isPlaying) player.pause()
             else -> Unit
         }
         if (o.position != before) viewModelScope.launch { positions.save(o.position) }

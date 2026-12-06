@@ -406,16 +406,7 @@ private fun IssueLine(state: PlayerUiState.Ready, actions: PlayerActions) {
         }
     }
     val notice = state.notice
-    val noticeText = when (notice) {
-        is Notice.FileChanged -> stringResource(if (notice.fromText) R.string.notice_file_changed_text else R.string.notice_file_changed)
-        is Notice.RecordingChanged -> stringResource(if (notice.fromText) R.string.notice_recording_changed_text else R.string.notice_recording_changed)
-        is Notice.NotInRecording -> stringResource(R.string.notice_not_in_recording)
-        is Notice.RecordingEndsBefore -> stringResource(R.string.notice_ends_before)
-        Notice.ReadAlongOn -> stringResource(R.string.notice_read_along_on)
-        is Notice.PartChanged -> stringResource(R.string.notice_part_changed)
-        // The rest are the reader's (P10, P28), or said by the issue above (P21: no streaming here).
-        else -> null
-    } ?: return
+    val noticeText = notice?.let(::noticeWords)?.let { stringResource(it) } ?: return
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).testTag("notice"), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(noticeText, style = MaterialTheme.typography.bodySmall, color = c.text)
         FlowRow(horizontalArrangement = Arrangement.Center) {
@@ -547,4 +538,19 @@ private fun PlaybackSheet(state: PlayerUiState.Ready, actions: PlayerActions, on
             }
         }
     }
+}
+
+/**
+ * The words of a notice from Play or a recording switch (P17, P22 to P25), or null for those the
+ * player does not show: the reader's (P10, P28), and P21's, which the issue line says.
+ */
+internal fun noticeWords(notice: Notice): Int? = when (notice) {
+    is Notice.FileChanged -> if (notice.fromText) R.string.notice_file_changed_text else R.string.notice_file_changed
+    is Notice.RecordingChanged -> if (notice.fromText) R.string.notice_recording_changed_text else R.string.notice_recording_changed
+    is Notice.NotInRecording -> R.string.notice_not_in_recording
+    is Notice.RecordingEndsBefore -> R.string.notice_ends_before
+    Notice.ReadAlongOn -> R.string.notice_read_along_on
+    // P23: a part changed since its read-along was made, downloaded or known so from its listed checksum.
+    is Notice.PartChanged -> R.string.notice_part_changed
+    else -> null
 }

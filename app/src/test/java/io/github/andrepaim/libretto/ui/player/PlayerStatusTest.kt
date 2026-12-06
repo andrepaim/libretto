@@ -6,11 +6,15 @@ import io.github.andrepaim.libretto.data.PartStatus
 import io.github.andrepaim.libretto.data.ReadAlong
 import io.github.andrepaim.libretto.library.Offers
 import io.github.andrepaim.libretto.ui.home.BookCard
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The player's status line says only what is true of the part playing and of the recording. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PlayerStatusTest {
     private fun ready(part: PartDownload?, download: DownloadState = DownloadState.NotDownloaded, offers: Offers? = null) = PlayerUiState.Ready(
         book = BookCard("16158", "The Crocodile", "Fyodor Dostoyevsky", readAlongReady = offers == null), readBy = "Read by Reader B",
@@ -33,5 +37,41 @@ class PlayerStatusTest {
         assertFalse(ready(PartDownload(0, 1, 1, PartStatus.VERIFIED), offers = Offers.AUDIO_ONLY).noticesSkipped)
         // P23: a changed file plays as audio only.
         assertFalse(ready(PartDownload(0, 1, 1, PartStatus.CHANGED)).noticesSkipped)
+    }
+
+    /**
+     * P23 from Play (or a switch): a part whose listed checksum differs from the timing map's
+     * starts at 0 without read-along; the player carries the rules' notice and says P23's words,
+     * the same as for a downloaded part that changed.
+     */
+    @Test fun aPartKnownToHaveChangedSaysSoWhenPlayed() {
+        val books = object : io.github.andrepaim.libretto.data.BookRepository {
+            override val book = kotlinx.coroutines.flow.MutableStateFlow<io.github.andrepaim.libretto.data.BookState>(
+                io.github.andrepaim.libretto.data.BookState.Ready(
+                    io.github.andrepaim.libretto.data.BookInfo(
+                        "16158", "The Crocodile", "Fyodor Dostoyevsky", listOf("Reader B"),
+                        listOf(io.github.andrepaim.libretto.data.AudioFile("one.mp3", "Part 1", 1, "a".repeat(40), 600_000)), ReadAlong.READY, emptyList(),
+                    ),
+                ),
+            )
+            override val download = kotlinx.coroutines.flow.MutableStateFlow<DownloadState>(DownloadState.NotDownloaded)
+            override val rulesBook = kotlinx.coroutines.flow.MutableStateFlow<io.github.andrepaim.libretto.data.RulesBook?>(null)
+            override fun startDownload() {}
+        }
+        val fake = io.github.andrepaim.libretto.fake.FakePlayer()
+        val notices = kotlinx.coroutines.flow.MutableStateFlow<libretto.core.Notice?>(null)
+        val player = object : io.github.andrepaim.libretto.data.Player by fake {
+            override val notice = notices
+        }
+        kotlinx.coroutines.Dispatchers.setMain(kotlinx.coroutines.test.UnconfinedTestDispatcher())
+        try {
+            fake.load((books.book.value as io.github.andrepaim.libretto.data.BookState.Ready).book.files, null)
+            val vm = PlayerViewModel(books, player, io.github.andrepaim.libretto.fake.InMemoryPositionStore())
+            notices.value = libretto.core.Notice.PartChanged(0)
+            assertEquals(libretto.core.Notice.PartChanged(0), (vm.state.value as PlayerUiState.Ready).notice)
+            assertEquals(io.github.andrepaim.libretto.R.string.notice_part_changed, noticeWords(libretto.core.Notice.PartChanged(0)))
+        } finally {
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
     }
 }
