@@ -274,6 +274,16 @@ class TranscriptViewModelTest {
     }
 
     /** P7 while playing: it plays on from the phrase, and Undo plays on from where it was. */
+    /** P12 after the first tap, with no place stored before it: Undo pauses again, as it was. */
+    @Test fun undoAfterTheFirstTapPausesAgain() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val vm = vm()
+        vm.tap(PhraseRef(0, 2))
+        assertTrue(player.state.value.isPlaying)
+        vm.undo()
+        assertFalse(player.state.value.isPlaying)
+    }
+
     @Test fun aTapWhilePlayingAndUndoPlayOn() {
         transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
         val vm = vm()
