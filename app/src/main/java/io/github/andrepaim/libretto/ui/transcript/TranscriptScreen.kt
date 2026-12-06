@@ -47,8 +47,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -97,10 +95,9 @@ class TranscriptCompanion(
     val explain: (phrase: PhraseRef, passage: String, move: () -> Unit) -> Unit,
 )
 
-/** Where each paragraph's text is laid out, for following the phrase spoken. */
+/** Where each paragraph composed now is laid out, for following the phrase spoken; a paragraph scrolled away is forgotten. */
 private class ParaGeometry {
     val layouts = HashMap<String, TextLayoutResult>()
-    val coordinates = HashMap<String, LayoutCoordinates>()
 }
 
 /** A paragraph's text and where each of its phrases is in it. */
@@ -278,13 +275,14 @@ private fun Paragraph(item: TranscriptItem.Para, lit: State<PhraseRef?>, geometr
         val offset = l.getOffsetForPosition(o)
         return text.phraseAt(offset)?.let { it to offset }
     }
+    // Its layout is kept while it is composed, and dropped when it scrolls away.
+    DisposableEffect(item.key) { onDispose { geometry.layouts.remove(item.key) } }
     val first = item.phrases.first().index
     Text(
         shown,
         style = ReadingType.book.copy(color = c.readText),
         onTextLayout = { layout = it; geometry.layouts[item.key] = it },
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-            .onPlaced { geometry.coordinates[item.key] = it }
             .semantics {
                 mine?.let { litPhrase = it }
                 onClick { vm.tap(PhraseRef(item.part, first)); true }
