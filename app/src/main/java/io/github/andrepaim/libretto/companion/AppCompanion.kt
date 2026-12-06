@@ -26,7 +26,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -41,6 +43,7 @@ import libretto.core.companion.BookSoFar
 import libretto.core.companion.Budget
 import libretto.core.companion.CompanionDriver
 import libretto.core.companion.Completer
+import libretto.core.companion.ConversationStore
 import libretto.core.companion.PhraseIds
 import libretto.core.companion.Progress
 import libretto.core.companion.Reply
@@ -176,17 +179,48 @@ class AppCompanion(
         settings.setCompanionNotNow(true)
     }
 
-    /** Signs out of ChatGPT on this phone and forgets every recording's conversation; the recaps stay (they hold only the book). */
+    /**
+     * Signs out of ChatGPT on this phone and forgets every recording's conversation; the recaps
+     * stay (they hold only the book). The answers under way end at once and keep nothing
+     * ([session]); the account is signed out once the forgotten conversation is on the disk, so a
+     * kill in between leaves the account signed in, never a conversation kept after sign-out.
+     */
     override fun signOut() {
-        account.signOut()
+        synchronized(sessionLock) { session.value++ }
         scope.launch {
-            for (id in files.recordings()) {
-                val talk = files.of(id).stores().conversation
-                for (e in talk.all().mapNotNull { it.edition }.distinct()) talk.clear(e)
-                for (r in talk.all().mapNotNull { it.transcript?.recording }.distinct()) talk.clearTranscript(r)
+            try {
+                forgetConversations()
+            } finally {
+                account.signOut()
             }
         }
     }
+
+    /** Forgets every recording's conversation, and waits until that is written. */
+    private suspend fun forgetConversations() {
+        for (id in files.recordings()) {
+            val f = files.of(id)
+            val talk = f.stores().conversation
+            for (e in talk.all().mapNotNull { it.edition }.distinct()) talk.clear(e)
+            for (r in talk.all().mapNotNull { it.transcript?.recording }.distinct()) talk.clearTranscript(r)
+            f.flush()
+        }
+    }
+
+    /**
+     * The sign-in session the companion is in: sign-out moves it on. An answer belongs to the
+     * session it started in; once that is over it is stopped, and its turn is never kept.
+     */
+    private val session = MutableStateFlow(0L)
+    private val sessionLock = Any()
+
+    /** [inner], keeping a turn only while [session] is still [at]: a turn is never added after sign-out has begun. */
+    private inner class SessionConversation(private val inner: ConversationStore, private val at: Long) : ConversationStore by inner {
+        override fun add(turn: Turn) = synchronized(sessionLock) { if (session.value == at) inner.add(turn) }
+    }
+
+    /** The session ended while an answer was under way. */
+    private class SessionOver : Exception()
 
     override fun manageUsage(browser: (url: String) -> Unit) {
         runCatching { browser(ChatGptWording.MANAGE_USAGE_URL) }
@@ -243,20 +277,27 @@ class AppCompanion(
         val id = rules?.recording
         return channelFlow {
             send(Answer.Waiting)
+            val at = session.value
             if (account.state.value !is AiAccount.SignedIn) return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
             val book = (placeNow(position, rules, heardSoFar, bookNow) as? Place.On)?.book ?: return@channelFlow send(Answer.Failed(Problem.Failed))
             val stores = files.of(id ?: return@channelFlow send(Answer.Failed(Problem.Failed))).stores()
-            val driver = CompanionDriver(completer, stores.recaps, stores.conversation, budget, clock)
+            val driver = CompanionDriver(completer, stores.recaps, SessionConversation(stores.conversation, at), budget, clock)
             val sofar = StringBuilder()
             val reply = try {
-                request(
-                    driver,
-                    book,
-                    { piece -> trySend(Answer.Arriving(synchronized(sofar) { sofar.append(piece).toString() })) },
-                    { p -> trySend(Answer.Preparing(p.done, p.total)) },
-                )
+                coroutineScope {
+                    // Sign-out stops the answer: its request is cancelled, and nothing of it is kept.
+                    val watch = launch { session.first { it != at }; throw SessionOver() }
+                    request(
+                        driver,
+                        book,
+                        { piece -> trySend(Answer.Arriving(synchronized(sofar) { sofar.append(piece).toString() })) },
+                        { p -> trySend(Answer.Preparing(p.done, p.total)) },
+                    ).also { watch.cancel() }
+                }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SessionOver) {
+                return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
             } catch (e: AiFailure) {
                 return@channelFlow send(Answer.Failed(SeamMapping.problemOf(e.problem)))
             } catch (e: Exception) {

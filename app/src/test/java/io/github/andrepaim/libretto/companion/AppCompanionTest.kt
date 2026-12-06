@@ -38,7 +38,6 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -323,7 +322,6 @@ class AppCompanionTest {
         }
     }
 
-    @Ignore("issue pending: an answer finishing after sign-out puts its turn back")
     @Test fun anAnswerThatFinishesAfterSigningOutIsNotKept() = runTest(dispatcher) {
         val held = HeldAsk()
         val rig = rig(gateway = held)

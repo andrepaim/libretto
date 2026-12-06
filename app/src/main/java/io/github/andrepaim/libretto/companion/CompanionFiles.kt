@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -152,13 +154,27 @@ class CompanionFiles(
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
+    /** Waits until every change made so far is written (or could not be). */
+    suspend fun flush() {
+        recapsSlot.flush()
+        conversationSlot.flush()
+    }
+
     /** One file written from the latest of its changes: each change asks for a write, and a write takes the latest. */
     private inner class Slot(private val file: File) {
         private val latest = AtomicReference<(() -> String)?>(null)
         private val lock = Mutex()
 
+        /** Writes asked for and not yet done. */
+        private val pending = MutableStateFlow(0)
+
+        suspend fun flush() {
+            pending.first { it == 0 }
+        }
+
         fun offer(encode: () -> String) {
             latest.set(encode)
+            pending.update { it + 1 }
             scope.launch(io) {
                 lock.withLock {
                     val next = latest.getAndSet(null) ?: return@withLock
@@ -169,7 +185,7 @@ class CompanionFiles(
                         report("The companion's ${file.name} could not be saved (${e.message}); it is kept until the app closes.")
                     }
                 }
-            }
+            }.invokeOnCompletion { pending.update { it - 1 } }
         }
     }
 
