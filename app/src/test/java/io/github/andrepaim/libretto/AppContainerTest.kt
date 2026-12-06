@@ -446,6 +446,27 @@ class AppContainerTest {
         assertEquals(SetBy.UPDATE, store.position.value?.lastSet?.by)
     }
 
+    @Test fun playOnAPartWhoseBytesAreNotTheTimingMapsSaysSoOnThePlayer() = scope.run {
+        // P23 through Play (core issue #7): the place in the text is in part 2, whose file on the
+        // phone has other bytes than the timing map's; it starts at 0 and the notice reaches the player.
+        val changed = object : Downloads {
+            override val state: StateFlow<DownloadState> = MutableStateFlow(DownloadState.Downloaded)
+            override val onPhone: StateFlow<List<LocalFile?>> = MutableStateFlow(listOf(bothOnPhone[0], LocalFile("0".repeat(40), 800_000)))
+            override fun start(files: List<AudioFile>) = Unit
+            override fun pathOf(index: Int) = "/audio/$index.mp3"
+        }
+        val probe = app(process(), FakePlayer(), changed, InMemoryPositionStore())
+        val book = probe.books.rulesBook.value!!
+        val sentence = book.map!!.firstSentenceOf(1)!!
+        val store = InMemoryPositionStore(Position(recording = "90001", text = book.edition!!.place(sentence), lastSet = LastSet(Which.TEXT, SetBy.READING, 1), changedAt = 1))
+        val fake = FakePlayer()
+        val app = app(process(), fake, changed, store)
+        app.player.play()
+        advanceUntilIdle()
+        assertEquals(Notice.PartChanged(1), app.player.notice.value)
+        assertEquals(1 to 0L, fake.state.value.fileIndex to fake.state.value.positionMs)
+    }
+
     @Test fun playWithNoPlaceStartsAtTheBeginning() = scope.run {
         val fake = FakePlayer()
         val app = app(process(), fake, linked(), InMemoryPositionStore())

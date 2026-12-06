@@ -223,6 +223,20 @@ class LibraryContainerTest {
         assertTrue(File(tmp.root, "places/70001.json").isFile)
     }
 
+    @Test fun whatTheRulesSayAsARecordingIsSwitchedToReachesThePlayerAndOutlivesTheFirstPlay() = test.run {
+        // A switch's notice (P21, P23: core issue #7's PartChanged, P17) used to be dropped with the outcome.
+        val a = app(process())
+        a.recordings.add(audioOnly)
+        advanceUntilIdle()
+        a.recordings.open("70001", Arrival { _, stored, _, _ -> libretto.core.Outcome(stored ?: Position(recording = "70001"), notice = libretto.core.Notice.PartChanged(1)) })
+        advanceUntilIdle()
+        assertEquals(libretto.core.Notice.PartChanged(1), a.container.player.notice.value)
+        a.container.player.play() // Play has nothing to say of its own: the switch's notice stays
+        assertEquals(libretto.core.Notice.PartChanged(1), a.container.player.notice.value)
+        a.container.player.dismissNotice()
+        assertNull(a.container.player.notice.value)
+    }
+
     @Test fun aCorrectedCatalogOfTheSameDateAndCountsIsAskedAgainWhichRecordingsItLists() = test.run {
         // Issue #50: another catalog in use, with the same date and counts, that no longer lists 70001.
         val listed = kotlinx.coroutines.flow.MutableStateFlow(setOf("70001"))

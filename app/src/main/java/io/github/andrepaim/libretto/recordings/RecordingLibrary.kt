@@ -50,10 +50,11 @@ fun interface PackSource {
  * How the place of a recording being opened is set, from the place of the recording open before
  * ([from], null when none was) and its own stored place ([stored]), with [to] the recording as the
  * position rules see it: switching to another recording of the same work (position-rules.md
- * P31 to P35), or the start of a part the person chose (P32). The result is stored under it.
+ * P31 to P35), or the start of a part the person chose (P32). The result's position is stored under
+ * it, and its notice (P21, P23, P17 at the switch) is given to [RecordingLibrary.onArrived].
  */
 fun interface Arrival {
-    fun place(from: Position?, stored: Position?, to: RulesBook, now: Long): Position
+    fun place(from: Position?, stored: Position?, to: RulesBook, now: Long): libretto.core.Outcome
 }
 
 /**
@@ -303,8 +304,13 @@ class RecordingLibrary(
         val source = from?.let { places.of(it) }?.also { s -> s.loaded.first { it } }?.position?.value
         o.positions.loaded.first { it }
         val rules = rulesOf(o) ?: return
-        o.positions.save(arrival.place(source, o.positions.position.value, rules, clock()))
+        val out = arrival.place(source, o.positions.position.value, rules, clock())
+        o.positions.save(out.position)
+        out.notice?.let { onArrived(o.id, it) }
     }
+
+    /** Told the notice the rules gave when a recording was opened with an [Arrival]; the container shows it on the player. */
+    var onArrived: (String, libretto.core.Notice) -> Unit = { _, _ -> }
 
     /** [o] as the position rules see it now: its timing map when prepared, its parts on the phone. */
     private suspend fun rulesOf(o: OpenRecording): RulesBook? {

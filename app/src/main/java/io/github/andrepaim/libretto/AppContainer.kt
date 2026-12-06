@@ -240,6 +240,8 @@ class DefaultAppContainer(
         recordings.beforeSwitch = { saving.beforeSwitch() }
         recordings.stopPlayback = { saving.pause() }
         recordings.onRetitled = { id, book -> openBook.retitled(id, book) }
+        // What the rules said as a recording was switched to (P21, P23, P17): the player shows it.
+        recordings.onArrived = { _, notice -> saving.announce(notice) }
 
         scope.launch {
             recordings.loaded.first { it }

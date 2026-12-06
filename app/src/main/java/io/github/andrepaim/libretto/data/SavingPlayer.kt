@@ -160,6 +160,7 @@ class SavingPlayer(
         inner.pause()
         lastFromPlayer = null
         ruled = null
+        announced = null
         _notice.value = null
     }
 
@@ -184,6 +185,7 @@ class SavingPlayer(
         if (atEnd(s)) {
             // The rules say nothing about a finished book; Media3 would restart the last part.
             _notice.value = null
+            announced = null
             inner.skipToFile(0)
             inner.play()
             return
@@ -191,12 +193,15 @@ class SavingPlayer(
         // A move the caller has just decided with the rules (a tap on a sentence, Undo): play from there.
         if (ruled != null) {
             _notice.value = null
+            announced = null
             return inner.play()
         }
         val stored = positions.position.value ?: Position()
         // P20 is applied by the player when it starts inside a checked skip, so not here.
         val out = PositionRules.play(stored, book, clock(), Playback(playing = false, skipsOn = false))
-        _notice.value = out.notice
+        // What the opening of the recording said (a switch's P23, P27) stays when Play has nothing to say.
+        _notice.value = out.notice ?: announced
+        announced = null
         val target = (out.play as? PlayCommand.PlayFrom)?.place
         if (target == null) {
             // P18: nothing is read aloud after the place; nothing plays and no place changes.
@@ -250,14 +255,20 @@ class SavingPlayer(
     }
 
     /**
-     * A notice decided by the rules outside the player (P27, the edition updated, when the open
-     * recording is wired), for the screens to show until dismissed or replaced.
+     * A notice decided by the rules outside the player, as a recording is opened (P27, the edition
+     * updated; a switch's P21, P23 and P17), for the screens to show until dismissed or replaced.
+     * The first Play after it keeps it unless the rules then say something else.
      */
     fun announce(notice: Notice) {
+        announced = notice
         _notice.value = notice
     }
 
+    /** The notice of [announce], until Play or a dismissal. */
+    private var announced: Notice? = null
+
     override fun dismissNotice() {
+        announced = null
         _notice.value = null
     }
 
