@@ -256,15 +256,25 @@ class TranscriptWork(
     private suspend fun fetch(model: SpeechModel) {
         val before = (speech.state(model) as? SpeechModelState.Partial)?.bytes ?: 0
         _download.value = ModelDownload.Running(model, before)
+        // The network no longer allows the download (Wi-Fi gone, mobile data not allowed): it stops and waits.
+        val offNetwork = java.util.concurrent.atomic.AtomicBoolean(false)
         try {
             coroutineScope {
                 val job = async(io) { speech.download(model) { b -> _download.value = ModelDownload.Running(model, b) } }
                 // Nothing waits for it any more (every transcript cancelled): stop, keeping the partial file.
                 val watch = launch { queue.queued.first { it.isEmpty() }; job.cancel() }
+                // A transfer would go on over whatever network comes next (a broken connection is
+                // retried): it is stopped as soon as the network does not allow it (issue #79).
+                val network = launch {
+                    networkChanges.first { decide(it) != NetworkDecision.GO }
+                    offNetwork.set(true)
+                    job.cancel()
+                }
                 try {
                     job.await()
                 } finally {
                     watch.cancel()
+                    network.cancel()
                 }
             }
             _download.value = ModelDownload.None
@@ -272,7 +282,11 @@ class TranscriptWork(
             queue.wake()
         } catch (e: CancellationException) {
             if (!currentCoroutineContext().isActive) throw e
-            _download.value = ModelDownload.None
+            _download.value = if (offNetwork.get()) {
+                ModelDownload.Waiting(model, forWifi = decide(network()) != NetworkDecision.WAIT_FOR_NETWORK)
+            } else {
+                ModelDownload.None
+            }
             refresh()
         } catch (e: SpeechModelFailure) {
             report("Transcripts: the speech model ${model.id} could not be downloaded (${e.kind}: ${e.message}).")

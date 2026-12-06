@@ -330,7 +330,6 @@ class TranscriptWorkTest {
         r.scope.cancel()
     }
 
-    @Ignore("issue pending: a Wi-Fi-only model download goes on over mobile data")
     @Test fun aModelDownloadStartedOnWifiStopsWhenOnlyMobileDataIsLeft() = runTest {
         // The fake's download goes on whatever the network, as FileTransfer's does: a connection
         // broken by the loss of Wi-Fi is retried after two seconds over the default network.
@@ -348,6 +347,14 @@ class TranscriptWorkTest {
         advanceUntilIdle()
         assertFalse("the model is not fetched over mobile data", "tiny" in r.models.present)
         assertEquals(ModelDownload.Waiting(SpeechModel.TINY, forWifi = true), r.work.download.value)
+        assertTrue("the partial file is kept", (r.models.partial["tiny"] ?: 0) > 0)
+        // Wi-Fi comes back: the download goes on from its partial file, and the transcript is made.
+        r.net.value = wifi
+        advanceUntilIdle()
+        r.work.serve()
+        advanceUntilIdle()
+        assertTrue("tiny" in r.models.present)
+        assertEquals(WholeState.Done, r.made("90001").value.whole)
         serving.cancel()
         w.cancel()
         r.scope.cancel()
