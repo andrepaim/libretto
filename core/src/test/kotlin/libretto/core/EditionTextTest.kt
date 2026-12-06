@@ -37,7 +37,7 @@ class EditionTextTest {
 
     @Test
     fun chaptersAndTheFirstHeading() {
-        assertEquals(ChapterRef("Chapter II", 1), e.chapterOf(6))
+        assertEquals(ChapterRef("Chapter II", 1, 1), e.chapterOf(6))
         assertEquals(5, e.chapterStart(ChapterRef("Chapter II", 1)))
         assertNull(e.chapterStart(ChapterRef("Chapter II", 2)))
         assertNull(e.chapterStart(ChapterRef("Chapter IV", 1)))
@@ -50,7 +50,7 @@ class EditionTextTest {
         val p = Fixtures.validPack()
         val ed = EditionText.of(p)!!
         assertEquals(p.text.edition, ed.version)
-        assertEquals(ChapterRef("CHAPTER II. The Pool of Tears", 1), ed.chapterOf(12))
+        assertEquals(ChapterRef("CHAPTER II. The Pool of Tears", 1, 1), ed.chapterOf(12))
         assertEquals("The letter 𝔄 was painted on the little door", ed.quoteOf(12).opening)
         assertNull(EditionText.of(Fixtures.validPack("valid-without-text")))
     }

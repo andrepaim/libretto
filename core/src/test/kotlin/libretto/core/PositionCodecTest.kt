@@ -38,6 +38,19 @@ class PositionCodecTest {
     }
 
     @Test
+    fun aChaptersNumberIsStoredAndAPlaceStoredWithoutOneIsStillRead() {
+        val numbered = full.copy(text = full.text!!.copy(chapter = ChapterRef("Chapter II", 1, 1)))
+        val s = PositionCodec.encode(numbered)
+        assertTrue(s, s.contains("\"chapter\":{\"title\":\"Chapter II\",\"level\":1,\"number\":1}"))
+        assertEquals(PositionCodec.Decoded.Ok(numbered), PositionCodec.decode(s))
+        // Stored before chapters had numbers: read, with no number.
+        val old = s.replace(",\"number\":1", "")
+        assertEquals(PositionCodec.Decoded.Ok(full), PositionCodec.decode(old))
+        refused(s.replace("\"number\":1", "\"number\":-1"), PositionCodec.Reason.DAMAGED)
+        refused(s.replace("\"number\":1", "\"number\":\"1\""), PositionCodec.Reason.DAMAGED)
+    }
+
+    @Test
     fun theStoredFormIsStableAndSaysItsVersion() {
         val s = PositionCodec.encode(Position(recording = "100", audio = AudioPlace("100", 0, "a".repeat(40), 5)))
         assertEquals(

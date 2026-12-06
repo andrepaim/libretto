@@ -88,8 +88,11 @@ class BundledCatalogPlugin : Plugin<Project> {
         const val TOOL_CONFIGURATION = "librettoCatalogTool"
         const val TOOL_MAIN = "libretto.core.catalog.BundledStore"
 
+        /** The two catalogs of a published folder. */
+        val SELECTIONS = listOf("one-file/catalog.json", "prepared/catalog.json")
+
         fun sourcesOf(path: File): List<File> =
-            if (path.isDirectory) listOf(File(path, "one-file/catalog.json"), File(path, "prepared/catalog.json")).filter(File::isFile)
+            if (path.isDirectory) SELECTIONS.map { File(path, it) }.filter(File::isFile)
             else listOf(path).filter(File::isFile)
     }
 }
@@ -126,7 +129,12 @@ abstract class BundleCatalogTask : DefaultTask() {
         val source = File(path)
         if (!source.exists()) throw GradleException("The catalog $path does not exist.")
         val files = BundledCatalogPlugin.sourcesOf(source)
-        if (source.isDirectory && files.isEmpty()) throw GradleException("$path holds neither one-file/catalog.json nor prepared/catalog.json.")
+        if (source.isDirectory) {
+            // A published folder brings both catalogs: a build without one of them would have no
+            // full search, or no catalog at its first launch, and nothing would say why.
+            val missing = BundledCatalogPlugin.SELECTIONS.filter { !File(source, it).isFile }
+            if (missing.isNotEmpty()) throw GradleException("$path is a published folder without ${missing.joinToString(" and ")}: it must hold both catalogs. Name one catalog file to bundle that one alone.")
+        }
         for (file in files) {
             val target = when (selectionOf(file)) {
                 "all" -> "all.json"
@@ -137,9 +145,25 @@ abstract class BundleCatalogTask : DefaultTask() {
                 makeStore(file, File(folder, "all.lbcat"), File(folder, "all.lbcat.json"))
                 if (!alsoJson.get()) continue
             }
+            // The store above is made by core's reader, which refuses what the app would refuse;
+            // the small catalog is copied as JSON, so the same reader checks it first.
+            if (target == "prepared.json" && !toolClasspath.isEmpty) check(file)
             file.copyTo(File(folder, target))
             logger.lifecycle("Bundled the catalog $file as catalog/$target")
         }
+    }
+
+    /** Fails the build when core's CatalogReader refuses [catalog] (`BundledStore --check`). */
+    private fun check(catalog: File) {
+        val errors = java.io.ByteArrayOutputStream()
+        val result = exec.javaexec { spec ->
+            spec.classpath = toolClasspath
+            spec.mainClass.set(BundledCatalogPlugin.TOOL_MAIN)
+            spec.args("--check", catalog.absolutePath)
+            spec.errorOutput = errors
+            spec.isIgnoreExitValue = true
+        }
+        if (result.exitValue != 0) throw GradleException("The catalog $catalog is refused:\n${errors.toString(Charsets.UTF_8)}")
     }
 
     private fun makeStore(catalog: File, store: File, manifest: File) {

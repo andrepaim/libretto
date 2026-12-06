@@ -24,7 +24,23 @@ object PositionRules {
 
     // --- conversions inside linked files ---------------------------------------------------
 
-    private fun Book.place(file: Int, ms: Long) = AudioPlace(recording, file, sha1Of(file) ?: map?.sha1Of(file) ?: "", ms)
+    /**
+     * An audio place in [file], with the checksum of the file available now; empty when it is not
+     * known ([AudioPlace]). Never the timing map's: that one is of the prepared bytes, which a
+     * stream of unknown checksum has not been shown to be, and the map may not know the file.
+     */
+    private fun Book.place(file: Int, ms: Long) = AudioPlace(recording, file, sha1Of(file) ?: "", ms)
+
+    /**
+     * The checksum the phone has for [file] (the download's, or the one the recording lists for the
+     * stream) is known and is not the timing map's: the map's times are for other bytes (P23, P24).
+     * An unknown checksum, or the map's own on a stream not yet checked, is not this (P21).
+     */
+    private fun Book.listedOtherThanMap(file: Int): Boolean {
+        val m = map ?: return false
+        val sha = sha1Of(file)
+        return !sha.isNullOrEmpty() && file < m.fileCount && sha != m.sha1Of(file)
+    }
 
     /** The audio place is in a linked file of this book, of the bytes it was saved from. */
     private fun Book.linkedAudio(a: AudioPlace?): Boolean = a != null && a.recording == recording && linked(a.file) && a.sha1 == sha1Of(a.file)
@@ -147,11 +163,15 @@ object PositionRules {
         return Outcome(q, PlayCommand.PlayFrom(place), Follow.ON, Notice.Moved(p.audio, p.text), undoOf(p, playing, now))
     }
 
-    /** P12: Undo, while its chip shows. */
+    /**
+     * P12: Undo, while its chip shows. Playback returns to its state then: playing at the old
+     * place, or paused there; with no old audio place (the first tap in a book), paused.
+     */
     fun undo(p: Position, undo: Undo, now: Long): Outcome {
         if (undo.expired(now)) return Outcome(p)
         val q = p.copy(audio = undo.audio, text = undo.text, lastSet = undo.lastSet, changedAt = undo.changedAt)
         val play = undo.audio?.let { if (undo.wasPlaying) PlayCommand.PlayFrom(it) else PlayCommand.Load(it) }
+            ?: PlayCommand.Pause.takeIf { !undo.wasPlaying }
         return Outcome(q, play)
     }
 
@@ -246,7 +266,10 @@ object PositionRules {
                     q = q.changed(book.place(target.file, target.ms), t, q.lastSet, now)
                     if (target.sentence != t.sentence) notice = Notice.NotInRecording(target.sentence) // P17
                 }
-                is AudioOf.NotLinked -> {
+                is AudioOf.NotLinked -> if (book.listedOtherThanMap(target.file)) { // P23, P24
+                    q = q.changed(book.place(target.file, 0), t, q.lastSet, now)
+                    notice = Notice.PartChanged(target.file)
+                } else {
                     q = q.changed(book.place(target.file, target.ms), t, q.lastSet, now)
                     notice = if (target.sentence != t.sentence) Notice.NotInRecording(target.sentence) else null
                 }
@@ -357,6 +380,9 @@ object PositionRules {
             }
             Which.TEXT -> {
                 if (!book.mapsText(t)) return Outcome(p)
+                // P28 is for t ≠ text(a): an audio place inside t itself already agrees with it.
+                // P26 (announce = false) moves the audio place to audio(t) under the new map anyway.
+                if (announce && book.linkedAudio(a) && book.map.textAt(a!!.file, a.ms) == t!!.sentence) return Outcome(p)
                 val newA = book.audioOf(t!!) ?: return Outcome(p)
                 if (newA == a) return Outcome(p)
                 Outcome(p.changed(newA, t, p.lastSet, now), notice = if (announce && a != null) Notice.AlsoHad(readUpTo = null, listenedUpTo = a) else null)
@@ -437,7 +463,10 @@ object PositionRules {
                     q = q.changed(to.place(target.file, target.ms), carried, q.lastSet, now)
                     notice = if (target.sentence != carried.sentence) Notice.NotInRecording(target.sentence) else null // P17
                 }
-                is AudioOf.NotLinked -> { // P21
+                is AudioOf.NotLinked -> if (to.listedOtherThanMap(target.file)) { // P23, P24
+                    q = q.changed(to.place(target.file, 0), carried, q.lastSet, now)
+                    notice = Notice.PartChanged(target.file)
+                } else { // P21
                     q = q.changed(to.place(target.file, target.ms), carried, q.lastSet, now)
                     notice = Notice.WaitingForDownload(target.file, m.firstSentenceOf(target.file))
                 }
@@ -470,7 +499,8 @@ object PositionRules {
         if (t != null && book.mapsText(t)) return CompanionLimit.Text(t, null)
         val leader = p.lastSet?.which ?: if (t != null) Which.TEXT else Which.AUDIO
         if (leader == Which.TEXT && t != null) return CompanionLimit.Text(t, a)
-        if (a != null && hasTranscript) return CompanionLimit.TranscriptUpTo(a, t)
+        // "A recording with a prepared edition is always followed from its text, never from a transcript."
+        if (a != null && hasTranscript && book.map == null) return CompanionLimit.TranscriptUpTo(a, t)
         if (t != null) return CompanionLimit.Text(t, a)
         return CompanionLimit.Off
     }
