@@ -202,6 +202,23 @@ def test_death_years_are_read_as_the_latest_year_the_text_allows(text, year):
     assert cb.death_year(text) == year
 
 
+@pytest.mark.parametrize("text,year", [
+    ("after 1940", None), ("After 1940", None), ("post 1940", None), ("1940 or later", None), ("living", None),
+    ("1940+", None), (">1940", None), ("1940s", 1949), ("c. 1940s", 1949), ("1800s", 1899), ("1940's", 1949),
+    ("before 1940", 1940),
+])
+def test_a_death_date_with_no_latest_year_or_a_decade_is_not_read_as_its_first_year(text, year):
+    assert cb.death_year(text) == year
+
+
+def test_an_open_ended_death_date_leaves_the_recording_out_under_the_death_year_rule(data):
+    records = books()
+    records[0]["authors"][0]["dod"] = "after 1940"  # recording 1, otherwise kept by the rule
+    write_copy(data, records, items())
+    cat = build(data, rights="death-year").catalog
+    assert 1 not in by_id(cat)
+
+
 @pytest.mark.parametrize("html,text", [
     ("Plain.", "Plain."),
     ("<p>One</p><p>Two  words</p>", "One\nTwo words"),
@@ -400,6 +417,25 @@ def test_validate_refuses_what_the_format_forbids(data):
     assert cb.validate_bytes(b"\xff")
 
 
+@pytest.mark.parametrize("date", ["2026-12-01\n", "2026-12-1", "2026/12/01", "26-12-01", "2026-12-01 ", "",
+                                  "２０２６-12-01", "2026-12-01T00:00Z"])
+def test_a_catalog_date_that_is_not_yyyy_mm_dd_in_ascii_digits_is_refused(data, date):
+    # The phone names its catalog files by the date and refuses such a date too (core's CatalogReader.isDate).
+    cat = json.loads(cb.dumps(build(data).catalog))
+    cat["catalog_date"] = date
+    assert any("catalog_date" in p for p in cb.validate(cat))
+    index, details = cb.split(json.loads(cb.dumps(build(data).catalog)))
+    details[1]["catalog_date"] = date
+    assert any("catalog_date" in p for p in cb.validate(index, details))
+
+
+def test_the_builder_refuses_a_copy_whose_date_is_not_a_date(data):
+    copy = catalog.load(data / "catalog" / DATE)
+    copy.date = "2026-11-30\n"
+    with pytest.raises(cb.BuildError, match="catalog_date"):
+        cb.build(copy, cb.load_packs(data), corrections=NO_CORRECTIONS)
+
+
 # --- writing, sizes, previous catalogs --------------------------------------------------------------
 
 def test_write_puts_both_shapes_the_prepared_catalog_and_the_report_under_published(data):
@@ -423,6 +459,47 @@ def test_write_puts_both_shapes_the_prepared_catalog_and_the_report_under_publis
     before = (folder / "one-file" / "catalog.json").read_bytes()
     cb.write(build(data), data / "published" / DATE)
     assert (folder / "one-file" / "catalog.json").read_bytes() == before
+
+
+def test_a_rebuild_stopped_half_way_leaves_the_published_files_of_one_build(data, monkeypatch):
+    folder = cb.write(build(data), data / "published" / DATE)  # recording 1 has read-along
+    again = cb.build(catalog.load(data / "catalog" / DATE), cb.Packs(), corrections=NO_CORRECTIONS)  # none has
+    real = cb._write
+
+    def stopped_at_the_prepared_catalog(path, body):
+        if path.parts[-2:] == ("prepared", "catalog.json"):
+            raise KeyboardInterrupt
+        real(path, body)
+
+    monkeypatch.setattr(cb, "_write", stopped_at_the_prepared_catalog)
+    with pytest.raises(KeyboardInterrupt):
+        cb.write(again, folder)
+    one = json.loads((folder / "one-file" / "catalog.json").read_bytes())
+    assert (folder / "prepared" / "catalog.json").read_bytes() == cb.dumps(cb.prepared(one))
+    monkeypatch.setattr(cb, "_write", real)
+    cb.write(again, folder)  # the next run finishes, and leaves nothing beside the folder
+    one = json.loads((folder / "one-file" / "catalog.json").read_bytes())
+    assert not one["recordings"][0]["offers"]["read_along"]
+    assert (folder / "prepared" / "catalog.json").read_bytes() == cb.dumps(cb.prepared(one))
+    assert sorted(p.name for p in folder.parent.iterdir()) == [DATE]
+
+
+def test_the_fetcher_and_the_builder_order_sections_by_one_rule():
+    from libretto_tools import fetch
+
+    sections = [{"section_number": n, "title": t} for n, t in
+                [("10", "a"), ("2", "b"), (None, "c"), ("2", "d"), ("x", "e"), (" 1 ", "f")]]
+    # by number; a repeated number keeps LibriVox's order; no readable number goes last, in LibriVox's order
+    assert [s["title"] for s in fetch.section_order(sections)] == ["f", "b", "d", "a", "c", "e"]
+
+
+def test_sections_listed_out_of_order_are_published_in_section_order_and_keep_the_pack(data):
+    records = books()
+    records[0]["sections"] = list(reversed(records[0]["sections"]))  # recording 1: sections 3, 2, 1
+    write_copy(data, records, items())
+    one = by_id(build(data).catalog)[1]
+    assert [f["name"] for f in one["files"]] == ["file_01_64kb.mp3", "file_02_64kb.mp3", "file_03_64kb.mp3"]
+    assert one["offers"]["read_along"] is True
 
 
 def test_a_rebuild_removes_detail_files_of_recordings_that_went(data):

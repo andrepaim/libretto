@@ -7,11 +7,14 @@
 The version is `librettoVersionName` and `librettoVersionCode` in `gradle.properties`; the tag must be
 exactly `v` followed by the version name. `release/release.json` pins the application ID, the SHA-256
 of the signing certificate every published alpha carries, and the lowest version code the pipeline
-may publish (alphas 1 to 4 were made by hand and are never published by it).
+may publish (alphas 1 to 4 were made by hand and are never published by it). With `--tag`, the version
+code must also be higher than the code in `gradle.properties` at every other `v*` tag of the
+repository, failed releases' tags included; the same tag may run again.
 
 Given an APK, it checks the package name, version name and code and that the APK is not debuggable
 (`aapt dump badging`); with `--build-data`, that it carries the prepared edition and the catalog of
-the build-data bundle the manifest names; with `--verify-signature`, that `apksigner` verifies it and
+the build-data bundle the manifest names, and a catalog store whose SHA-256 is the one the manifest
+records for that bundle; with `--verify-signature`, that `apksigner` verifies it and
 that it has exactly one signer, whose certificate is the one pinned. It prints the checked facts as
 JSON, which the release workflow publishes as `build-info.json`.
 
@@ -82,6 +85,40 @@ def check_tag(tag: str, expected: dict) -> None:
         raise ReleaseError(f"the tag {tag!r} does not match gradle.properties, which gives {expected['tag']}")
 
 
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+
+
+def earlier_codes(root: Path, tag: str) -> dict[str, int]:
+    """The version code in `gradle.properties` at every `v*` tag but `tag`, for the tags that have one.
+    Every tag counts, a failed release's too: its code is used up (docs/releases.md, "The policy")."""
+    listed = _git(root, "tag", "--list", "v*")
+    if listed.returncode != 0:
+        raise ReleaseError(f"cannot list the repository's tags to compare version codes: {listed.stderr.strip()}")
+    codes = {}
+    for other in listed.stdout.split():
+        if other == tag:
+            continue
+        shown = _git(root, "show", f"refs/tags/{other}:gradle.properties")
+        if shown.returncode != 0:
+            continue
+        for line in shown.stdout.splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "librettoVersionCode" and value.strip().isdigit():
+                codes[other] = int(value.strip())
+    return codes
+
+
+def check_history(root: Path, tag: str, code: int) -> None:
+    """`code` must be higher than the code of every other `v*` tag. The same tag may run again."""
+    codes = earlier_codes(root, tag)
+    if codes:
+        highest = max(codes, key=lambda t: (codes[t], t))
+        if code <= codes[highest]:
+            raise ReleaseError(f"version code {code} is not above {highest}'s {codes[highest]}: every release, "
+                               "even after a failed tag, needs a new, higher librettoVersionCode")
+
+
 def validate_badging(text: str, expected: dict) -> None:
     match = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", text, re.M)
     if not match or match.groups() != (expected["applicationId"], str(expected["versionCode"]), expected["versionName"]):
@@ -132,6 +169,17 @@ def validate_data(apk_path: Path, manifest: dict) -> dict:
     catalog = store_manifest.get("catalog") or {}
     if catalog.get("catalog_date") != manifest["catalogDate"]:
         raise ReleaseError(f"the APK's catalog has the date {catalog.get('catalog_date')}, the bundle {manifest['catalogDate']}")
+    # The reference from outside the APK: the store a release build made from this bundle (build_data store).
+    expected = manifest.get("catalogStoreSha256")
+    if not isinstance(expected, str) or len(expected) != 64:
+        raise ReleaseError("the build-data manifest records no catalogStoreSha256; "
+                           "record it with `python -m libretto_tools.build_data store` (docs/releases.md)")
+    if digest != expected:
+        raise ReleaseError(f"the APK's catalog store {digest} is not the one recorded for the bundle, "
+                           f"catalogStoreSha256 {expected}")
+    if catalog.get("recordings") != manifest.get("catalogRecordings"):
+        raise ReleaseError(f"the APK's catalog store has {catalog.get('recordings')} recordings, "
+                           f"the manifest records {manifest.get('catalogRecordings')}")
     return {"pack": pack_name, "packSha256": files[pack]["sha256"], "catalogDate": manifest["catalogDate"],
             "catalogStoreSha256": digest, "catalogRecordings": catalog.get("recordings")}
 
@@ -149,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
         expected = metadata(args.root)
         if args.tag is not None:
             check_tag(args.tag, expected)
+            check_history(args.root, args.tag, expected["versionCode"])
         result = dict(expected)
         if args.apk:
             if not args.build_tools:

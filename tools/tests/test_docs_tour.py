@@ -81,6 +81,50 @@ def test_only_an_emulator_is_accepted():
     docs_tour.check_serial("emulator-5584")
 
 
+def stand_in(tmp_path, avd):
+    """A stand-in adb for an emulator (ro.kernel.qemu is 1) running the AVD `avd`; it logs every call."""
+    import argparse
+
+    log = tmp_path / "adb-calls.txt"
+    adb = tmp_path / "adb"
+    adb.write_text("#!/bin/bash\n"
+                   f'echo "$*" >> "{log}"\n'
+                   'case "$*" in\n'
+                   '  *"getprop ro.kernel.qemu"*) echo 1 ;;\n'
+                   f'  *"emu avd name"*) printf "{avd}\\r\\nOK\\r\\n" ;;\n'
+                   'esac\n')
+    adb.chmod(0o755)
+    for folder in ("book", "other"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "part_01.mp3").write_bytes(b"x")
+    for name in ("app.apk", "test.apk", "model.bin"):
+        (tmp_path / name).write_bytes(b"x")
+    args = argparse.Namespace(adb=str(adb), serial="emulator-5560", apk=tmp_path / "app.apk",
+                              test_apk=tmp_path / "test.apk", book_audio=tmp_path / "book",
+                              other_audio=tmp_path / "other", model=tmp_path / "model.bin", out=tmp_path / "raw")
+    return args, log
+
+
+@pytest.mark.parametrize("avd", ["DistillPod_api35", "Pixel_9", ""])
+def test_the_capture_touches_nothing_on_an_emulator_that_is_not_a_libretto_avd(tmp_path, avd):
+    args, log = stand_in(tmp_path, avd)
+    with pytest.raises(docs_tour.TourError, match="Libretto_api29 or Libretto_api35"):
+        docs_tour.capture(args)
+    calls = log.read_text().splitlines()
+    assert not [c for c in calls if " install " in f" {c} " or " clear " in f" {c} " or "airplane" in c], calls
+
+
+def test_the_capture_goes_on_on_a_libretto_avd_and_gives_back_the_settings_it_changed(tmp_path):
+    args, log = stand_in(tmp_path, "Libretto_api35")
+    with pytest.raises(docs_tour.TourError, match="walkthrough failed"):  # the stand-in runs no walkthrough
+        docs_tour.capture(args)
+    calls = log.read_text().splitlines()
+    assert any(" install -r " in f" {c} " for c in calls)
+    assert calls.index("-s emulator-5560 shell cmd connectivity airplane-mode enable") < \
+        calls.index("-s emulator-5560 shell cmd connectivity airplane-mode disable")
+    assert "-s emulator-5560 shell svc power stayon false" in calls
+
+
 def test_the_audio_goes_where_the_app_keeps_each_part(tmp_path):
     for name in ["crocodile_02_dostoyevsky_64kb.mp3", "crocodile_01_dostoyevsky_64kb.mp3", "crocodile_01_dostoyevsky_64kb.mp3.headers.json"]:
         (tmp_path / name).write_bytes(b"x")

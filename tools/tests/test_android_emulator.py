@@ -1,0 +1,102 @@
+"""The emulator steps of importer/scripts/android_compare.sh, with a stand-in adb and emulator: which
+emulator it may use, that it never wipes an AVD, and that it shuts down only what it started. No real
+emulator, adb or device is involved."""
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "importer" / "scripts" / "android_emulator.sh"
+
+ADB = """#!/bin/bash
+# stand-in adb: emulators are files state/running-<serial> holding their AVD name
+echo "adb $*" >> "$STATE/calls"
+serial=$2; shift 2
+running="$STATE/running-$serial"
+case "$*" in
+  get-state) [ -f "$running" ] && echo device ;;
+  "emu avd name") [ -f "$running" ] && printf '%s\\r\\nOK\\r\\n' "$(cat "$running")" ;;
+  "emu kill") rm -f "$running" ;;
+esac
+[ "$1" = get-state ] && [ ! -f "$running" ] && exit 1
+exit 0
+"""
+
+EMULATOR = """#!/bin/bash
+echo "emulator $*" >> "$STATE/calls"
+while [ $# -gt 0 ]; do
+  case "$1" in -avd) name=$2; shift ;; -port) port=$2; shift ;; esac; shift
+done
+echo "$name" > "$STATE/running-emulator-$port"
+"""
+
+
+@pytest.fixture
+def sdk(tmp_path):
+    for folder, body, name in (("platform-tools", ADB, "adb"), ("emulator", EMULATOR, "emulator")):
+        (tmp_path / "sdk" / folder).mkdir(parents=True)
+        (tmp_path / "sdk" / folder / name).write_text(body)
+        (tmp_path / "sdk" / folder / name).chmod(0o755)
+    (tmp_path / "state").mkdir()
+    (tmp_path / "out" / "logs").mkdir(parents=True)
+    (tmp_path / "avd").mkdir()
+    return tmp_path
+
+
+def run(sdk, steps):
+    script = ("set -euo pipefail\n"
+              f'SDK="{sdk / "sdk"}"; ADB="$SDK/platform-tools/adb"; ACCEL=off; OUT="{sdk / "out"}"\n'
+              'say() { echo "$*"; }\n'
+              f'source "{SCRIPT}"\n' + steps)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(sdk), "STATE": str(sdk / "state"), "ANDROID_AVD_HOME": str(sdk / "avd"),
+           "BOOT_WAIT": "0", "POLL_WAIT": "0", "ROOT_WAIT": "0"}
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+    calls_file = sdk / "state" / "calls"
+    return result, calls_file.read_text().splitlines() if calls_file.exists() else []
+
+
+def running(sdk, port, avd):
+    (sdk / "state" / f"running-emulator-{port}").write_text(avd + "\n")
+
+
+@pytest.mark.parametrize("avd", ["DistillPod_api35", "Libretto_api29", ""])
+def test_another_avd_on_the_port_is_refused_untouched(sdk, avd):
+    running(sdk, 5670, avd)
+    result, calls = run(sdk, "avd 35; boot 35 5670")
+    assert result.returncode != 0 and "refusing emulator-5670" in result.stdout
+    assert [c for c in calls if " get-state" not in c and " emu avd name" not in c] == []
+    assert (sdk / "state" / "running-emulator-5670").read_text().strip() == avd  # still running
+
+
+def test_the_right_avd_already_running_is_used_and_left_running(sdk):
+    running(sdk, 5670, "Libretto_api35")
+    result, calls = run(sdk, "avd 35; boot 35 5670; shut_down 35 5670")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not [c for c in calls if c.startswith("emulator ")]
+    assert "adb -s emulator-5670 shell stop" in calls and "adb -s emulator-5670 shell start" in calls
+    assert "adb -s emulator-5670 emu kill" not in calls
+    assert (sdk / "state" / "running-emulator-5670").exists()
+
+
+def test_a_stopped_avd_is_booted_without_wiping_it_and_shut_down_after(sdk):
+    run(sdk, "avd 35")  # the AVD exists, with its data
+    result, calls = run(sdk, "avd 35; boot 35 5670; shut_down 35 5670")
+    assert result.returncode == 0, result.stdout + result.stderr
+    [started] = [c for c in calls if c.startswith("emulator ")]
+    assert "-avd Libretto_api35" in started and "-port 5670" in started
+    assert "-wipe-data" not in started
+    assert "adb -s emulator-5670 emu kill" in calls
+    assert not (sdk / "state" / "running-emulator-5670").exists()
+
+
+def test_a_missing_avd_is_created(sdk):
+    result, _ = run(sdk, "avd 29")
+    assert result.returncode == 0
+    assert "target=android-29" in (sdk / "avd" / "Libretto_api29.ini").read_text()
+    assert "avd.name=Libretto_api29" in (sdk / "avd" / "Libretto_api29.avd" / "config.ini").read_text()
+
+
+def test_the_comparison_script_uses_these_steps_and_never_wipes():
+    compare = (SCRIPT.parent / "android_compare.sh").read_text()
+    assert "android_emulator.sh" in compare and "-wipe-data" not in compare
+    assert "emu kill" not in compare  # only shut_down stops an emulator

@@ -67,6 +67,77 @@ def test_colons_and_upper_case_in_the_pinned_certificate_are_accepted(tmp_path):
     assert rm.metadata(repo(tmp_path, cert=spaced))["certificateSha256"] == CERT
 
 
+# Version codes against the codes of the earlier v* tags (the tagged commits' gradle.properties).
+
+def git(root, *args):
+    import subprocess
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True,
+                   env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+                        "GIT_COMMITTER_EMAIL": "t@example.invalid", "HOME": str(root), "PATH": "/usr/bin:/bin"})
+
+
+def history(tmp_path, *releases):
+    """A Git repository with one commit and tag per (name, code), in order; the last one is checked out."""
+    git(tmp_path, "init", "-q")
+    for name, code in releases:
+        repo(tmp_path, name=name, code=code)
+        git(tmp_path, "add", "-A")
+        git(tmp_path, "commit", "-q", "-m", name)
+        git(tmp_path, "tag", "-a", "v" + name, "-m", name)
+    return tmp_path
+
+
+def candidate(root, name, code):
+    """The candidate release: a new commit with this version, not tagged yet unless tagged by the caller."""
+    repo(root, name=name, code=code)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", name)
+    return root
+
+
+def test_a_code_not_above_every_earlier_tags_is_refused(tmp_path):
+    root = history(tmp_path, ("0.1.0-alpha.5", 5), ("0.1.0-alpha.6", 7))
+    for name, code in (("0.1.0-alpha.7", 7), ("0.1.0-alpha.7", 6)):
+        candidate(root, name, code)
+        with pytest.raises(ReleaseError, match=r"v0\.1\.0-alpha\.6.*7"):
+            rm.check_history(root, "v" + name, code)
+    candidate(root, "0.1.0-alpha.7", 8)
+    rm.check_history(root, "v0.1.0-alpha.7", 8)
+
+
+def test_a_failed_tags_code_is_used_up_but_that_tag_can_run_again(tmp_path):
+    # alpha.6 failed and published nothing; its tag stays, and so does its code.
+    root = history(tmp_path, ("0.1.0-alpha.5", 5), ("0.1.0-alpha.6", 6))
+    rm.check_history(root, "v0.1.0-alpha.6", 6)  # the rerun of the same tag
+    candidate(root, "0.1.0-alpha.7", 6)
+    with pytest.raises(ReleaseError, match="alpha.6"):
+        rm.check_history(root, "v0.1.0-alpha.7", 6)
+
+
+def test_tags_without_a_version_code_and_other_tags_are_ignored(tmp_path):
+    root = history(tmp_path, ("0.1.0-alpha.5", 5))
+    git(root, "tag", "build-data-2026-11-30")
+    (root / "gradle.properties").write_text("org.gradle.jvmargs=-Xmx3g\n")
+    git(root, "commit", "-q", "-am", "no version")
+    git(root, "tag", "v0.0.1")
+    candidate(root, "0.1.0-alpha.6", 6)
+    rm.check_history(root, "v0.1.0-alpha.6", 6)
+
+
+def test_the_command_line_checks_the_history_with_the_tag(tmp_path, capsys):
+    root = history(tmp_path, ("0.1.0-alpha.5", 5), ("0.1.0-alpha.6", 6))
+    candidate(root, "0.1.0-alpha.7", 6)
+    assert rm.main(["--root", str(root), "--tag", "v0.1.0-alpha.7"]) == 1
+    assert "alpha.6" in capsys.readouterr().err
+    candidate(root, "0.1.0-alpha.7", 7)
+    assert rm.main(["--root", str(root), "--tag", "v0.1.0-alpha.7"]) == 0
+
+
+def test_without_git_history_the_check_fails_rather_than_passing(tmp_path):
+    with pytest.raises(ReleaseError, match="tags"):
+        rm.check_history(repo(tmp_path), "v0.1.0-alpha.5", 5)
+
+
 def test_badging_must_match_and_not_be_debuggable(tmp_path):
     meta = rm.metadata(repo(tmp_path))
     rm.validate_badging(badging(), meta)
@@ -111,7 +182,7 @@ def manifest():
         "published/2026-11-30/one-file/catalog.json": b"{}",
     }
     return {"pack": "recordings/11117/pack/11117.edition-pack.json", "catalog": "published/2026-11-30",
-            "catalogDate": "2026-11-30",
+            "catalogDate": "2026-11-30", "catalogStoreSha256": sha(STORE), "catalogRecordings": 3,
             "files": {p: {"size": len(d), "sha256": sha(d)} for p, d in files.items()}}
 
 
@@ -160,6 +231,27 @@ def test_an_apk_with_other_data_fails(tmp_path):
              "catalog": {"catalog_date": "2026-12-01", "recordings": 3}}
     with pytest.raises(ReleaseError, match="date"):
         rm.validate_data(apk(tmp_path / "d.apk", store_manifest=dated), manifest())
+
+
+def test_a_store_other_than_the_recorded_one_fails_even_with_a_matching_manifest(tmp_path):
+    # Another catalog of the same date (a corrections change, an older build), consistent with its manifest.
+    other = b"LBCAT" + bytes(reversed(range(200)))
+    store_manifest = {"kind": "libretto-catalog-store", "store_version": 1, "bytes": len(other), "sha256": sha(other),
+                      "catalog": {"catalog_date": "2026-11-30", "selection": "all", "recordings": 3}}
+    with pytest.raises(ReleaseError, match="catalogStoreSha256"):
+        rm.validate_data(apk(tmp_path / "a.apk", store=other, store_manifest=store_manifest), manifest())
+
+
+def test_a_store_with_another_number_of_recordings_fails(tmp_path):
+    with pytest.raises(ReleaseError, match="recordings"):
+        rm.validate_data(apk(tmp_path / "a.apk"), dict(manifest(), catalogRecordings=4))
+
+
+def test_a_manifest_without_the_store_reference_fails(tmp_path):
+    bare = manifest()
+    del bare["catalogStoreSha256"]
+    with pytest.raises(ReleaseError, match="catalogStoreSha256"):
+        rm.validate_data(apk(tmp_path / "a.apk"), bare)
 
 
 def test_an_empty_apk_fails(tmp_path):

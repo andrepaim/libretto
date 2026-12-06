@@ -18,8 +18,10 @@ import bz2
 import gzip
 import json
 import lzma
+import os
 import random
 import re
+import shutil
 import statistics
 import sys
 import unicodedata
@@ -28,7 +30,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import catalog, norm, pack_validate, paths
+from . import catalog, fetch, norm, pack_validate, paths
 
 VERSION = "1"
 TOOL = {"name": "libretto_tools.catalog_build", "version": VERSION}
@@ -120,16 +122,28 @@ def display_title(sort_title: str, address: str, archive_title: str | None = Non
     return title
 
 
+# A death date that gives no latest year: a lower bound or a person still living.
+_OPEN_ENDED = re.compile(r"\b(?:after|post|aft|since|living|alive|present|or later|and later)\b|\d\s*\+|>")
+
+
 def death_year(text) -> int | None:
-    """The latest year a LibriVox death year allows, BCE negative; None for none or `fl.`."""
+    """The latest year a LibriVox death year allows, BCE negative; None for none, `fl.`, or a date with
+    no latest year (`after 1940`, `1940 or later`, `1940+`, `living`). A decade or a century written
+    with an `s` gives its last year (`1940s` 1949, `1800s` 1899)."""
     t = _clean(text).lower()
     if not t or t.startswith("fl"):
+        return None
+    if _OPEN_ENDED.search(t):
         return None
     bce = bool(re.search(r"\bb\.?\s*c", t))
     century = re.search(r"(\d+)\s*(?:st|nd|rd|th)\s*cen", t)
     if century:
         n = int(century.group(1))
         return -((n - 1) * 100 + 1) if bce else n * 100
+    if not bce:
+        plural = re.search(r"\b(\d+?)(0{1,2})'?s\b", t)
+        if plural:  # 1940s -> 1949, 1800s -> 1899
+            return int(plural.group(1) + plural.group(2)) + 10 ** len(plural.group(2)) - 1
     numbers = [int(x) for x in re.findall(r"\d+", t)]
     if not numbers:
         return None
@@ -206,7 +220,7 @@ def _recording(raw: dict, rec: dict, copy: catalog.CatalogCopy) -> dict | None:
     """One recording in the published form, or None when LibriVox lists no audio for it."""
     ia = rec["ia_identifier"] or ""
     files, readers, missing = [], {}, 0
-    for s in raw.get("sections") or []:
+    for s in fetch.section_order(raw.get("sections") or []):  # listening order, as the fetcher has it
         url = str(s.get("listen_url") or "").strip()
         if not url:
             missing += 1
@@ -612,6 +626,8 @@ def build(copy: catalog.CatalogCopy, packs: dict | None = None, corrections: dic
     for n, r in enumerate(sorted(kept, key=_rank_key), 1):
         r["rank"] = n
     rule = {"rule": "death-year", "term_years": term_years, "year": year}
+    if not is_date(copy.date):
+        raise BuildError(f"the copy's date {copy.date!r} is not a catalog_date YYYY-MM-DD")
     cat = {"format": 1, "kind": KIND_ONE, "catalog_date": copy.date, "copy_sha256": copy.manifest_sha256,
            "downloads_read_at": copy.downloads_read_at, "tool": dict(TOOL), "selection": "all",
            "rights": rule if rights == "death-year" else {"rule": "none"},
@@ -851,6 +867,8 @@ def _check_recording(r, kind: str, details, problems: list[str]) -> None:
                     problems.append(f"{where}: the detail file is not a detail file of format 1")
                 elif d.get("id") != r.get("id"):
                     problems.append(f"{where}: the detail file names recording {d.get('id')}")
+                elif not is_date(d.get("catalog_date")):
+                    problems.append(f"{where}: the detail file's catalog_date {d.get('catalog_date')!r} is not a date YYYY-MM-DD")
                 else:
                     files = d.get("files")
                     _check_files(files, reader_ids, f"{where} detail", problems)
@@ -865,6 +883,15 @@ def _check_recording(r, kind: str, details, problems: list[str]) -> None:
                 problems.append(f"{where}.one_reader is true but the files do not all name one reader")
 
 
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def is_date(value) -> bool:
+    """A catalog date: YYYY-MM-DD in ASCII digits, nothing else (docs/formats.md section 15). The same
+    rule as core's CatalogReader.isDate: the phone names its catalog files by it."""
+    return isinstance(value, str) and _DATE.fullmatch(value) is not None
+
+
 def validate(cat, details: dict | None = None) -> list[str]:
     """What is wrong with a published catalog file (and, for an index, its detail files)."""
     problems: list[str] = []
@@ -875,9 +902,10 @@ def validate(cat, details: dict | None = None) -> list[str]:
     kind = cat.get("kind")
     if kind not in (KIND_ONE, KIND_INDEX):
         return [f"kind {kind!r} is not a catalog"]
-    for k in ("catalog_date", "downloads_read_at"):
-        if not _is_str(cat.get(k)):
-            problems.append(k)
+    if not is_date(cat.get("catalog_date")):
+        problems.append(f"catalog_date: {cat.get('catalog_date')!r} is not a date YYYY-MM-DD")
+    if not _is_str(cat.get("downloads_read_at")):
+        problems.append("downloads_read_at")
     if not (_is_str(cat.get("copy_sha256")) and _HEX64.match(cat["copy_sha256"])):
         problems.append("copy_sha256")
     tool = cat.get("tool")
@@ -1045,8 +1073,28 @@ def _text_reports(result: Build) -> dict[str, str]:
 
 
 def write(result: Build, folder: Path) -> Path:
-    """Write both shapes, the prepared catalog, the report and its text samples under `folder`."""
+    """Write both shapes, the prepared catalog, the report and its text samples under `folder`.
+
+    The whole set is written into `<folder>.building` first and only then put in place of `folder`
+    (the old one is moved aside to `<folder>.previous` and removed), so a run stopped part-way never
+    leaves the files of two builds side by side: `folder` holds either the old build or the new one."""
     folder = Path(folder)
+    staging = folder.with_name(folder.name + ".building")
+    previous = folder.with_name(folder.name + ".previous")
+    if staging.exists():
+        shutil.rmtree(staging)  # left by a run that was stopped
+    _write_set(result, staging)
+    if previous.exists():
+        shutil.rmtree(previous)
+    if folder.exists():
+        os.replace(folder, previous)
+    os.replace(staging, folder)
+    if previous.exists():
+        shutil.rmtree(previous)
+    return folder
+
+
+def _write_set(result: Build, folder: Path) -> None:
     cat = result.catalog
     one_body = dumps(cat)
     index, details = split(cat)
@@ -1068,7 +1116,6 @@ def write(result: Build, folder: Path) -> Path:
     _write(folder / "report.json", (json.dumps(result.report, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
     for name, text in _text_reports(result).items():
         _write(folder / name, text.encode("utf-8"))
-    return folder
 
 
 def published_dir(date: str) -> Path:

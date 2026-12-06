@@ -74,15 +74,41 @@ def _length16(text: str) -> int:
     return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
+MAX_PROBLEMS = 100  # as core's PackReader.MAX_PROBLEMS
+
+
+class _Enough(Exception):
+    """MAX_PROBLEMS problems are kept: enough to refuse the pack."""
+
+
+class _Problems(list):
+    """The problems found so far; the check stops at the MAX_PROBLEMS-th."""
+
+    def append(self, problem) -> None:
+        super().append(problem)
+        if len(self) >= MAX_PROBLEMS:
+            raise _Enough
+
+
 def validate_pack(pack, *, allow_unreviewed: bool = False) -> list[str]:
-    """Every reason to refuse ``pack`` (a parsed JSON value). Empty when it is valid.
+    """Every reason to refuse ``pack`` (a parsed JSON value), up to MAX_PROBLEMS of them, in the order
+    the checks find them. Empty when it is valid.
 
     ``allow_unreviewed`` accepts a pack built anyway for inspection (``review.reviewed`` false),
     for the desktop preview. A phone must never pass it.
     """
-    problems: list[str] = []
+    problems = _Problems()
+    try:
+        _validate(pack, allow_unreviewed, problems)
+    except _Enough:
+        pass  # a malformed pack costs no more work or memory than this
+    return list(problems)
+
+
+def _validate(pack, allow_unreviewed: bool, problems: list[str]) -> None:
     if not isinstance(pack, dict):
-        return ["The file is not a JSON object, so it is not a prepared edition."]
+        problems.append("The file is not a JSON object, so it is not a prepared edition.")
+        return
     if not (_is_int(pack.get("format")) and pack.get("format") == FORMAT):
         problems.append(
             f"Unknown format {pack.get('format')!r}: this validator understands format {FORMAT}. "
@@ -109,7 +135,6 @@ def validate_pack(pack, *, allow_unreviewed: bool = False) -> list[str]:
     sentence_count, included = _check_text(pack.get("text"), problems)
     _check_timing(pack.get("timing"), durations, sentence_count, included, problems)
     _check_review(pack.get("review"), allow_unreviewed, problems)
-    return problems
 
 
 def _check_recording(recording, problems: list[str]) -> dict[str, int | None]:

@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 from libretto_tools import catalog, fetch
-from support_catalog import CatalogHttp, book, person_id, section
+from support_catalog import CatalogHttp, FakeResponse, book, person_id, section
 
 
 @pytest.fixture
@@ -204,3 +204,79 @@ def test_the_two_parts_can_be_copied_at_the_same_time_without_losing_each_other(
     manifest = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())
     assert manifest["librivox"]["complete"] and manifest["archive"]["complete"]
     assert catalog.load(data / "catalog" / "2026-11-30").downloads["item1_librivox"] == 999
+
+
+def test_two_parts_saved_at_the_same_moment_are_both_kept(data, monkeypatch):
+    """Two processes saving their part at once: both read the manifest before either writes it."""
+    import threading
+
+    folder = data / "catalog" / "2026-11-30"
+    folder.mkdir(parents=True)
+    together = threading.Barrier(2)
+    read = catalog._read_manifest
+
+    def read_then_wait(*args):
+        manifest = read(*args)
+        try:
+            together.wait(timeout=2)  # a lock around the whole update makes the other side time out here
+        except threading.BrokenBarrierError:
+            pass
+        return manifest
+
+    monkeypatch.setattr(catalog, "_read_manifest", read_then_wait)
+    errors = []
+
+    def save(name, part):
+        try:
+            catalog._save_part(folder, "2026-11-30", name, part)
+        except Exception as error:  # noqa: BLE001 - the test reports any failure of either side
+            errors.append(error)
+
+    sides = [threading.Thread(target=save, args=("librivox", {"complete": True, "pages": []})),
+             threading.Thread(target=save, args=("archive", {"complete": True, "pages": []}))]
+    for side in sides:
+        side.start()
+    for side in sides:
+        side.join()
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert errors == []
+    assert "librivox" in manifest and "archive" in manifest
+
+
+class _ProxyNotFound(CatalogHttp):
+    """Answers one page with a proxy's HTML 404 the first time it is asked for, then as the service does."""
+
+    def __init__(self, books, offset):
+        super().__init__(books)
+        self.broken = f"offset={offset}"
+
+    def open(self, url, headers=None):
+        if self.broken and self.broken in url:
+            self.broken = None
+            self.requests.append((url, dict(headers or {})))
+            return FakeResponse(404, b"<html><body><h1>404 Not Found</h1>nginx</body></html>")
+        return super().open(url, headers)
+
+
+def test_a_404_that_is_not_the_services_end_of_list_leaves_the_copy_to_be_resumed(data):
+    books = [book(i) for i in range(1, 8)]
+    http = _ProxyNotFound(books, offset=3)
+    try:
+        catalog.copy_librivox("2026-11-30", http=http, page_size=3, retries=0, sleep=lambda s: None)
+    except catalog.CatalogError:
+        pass  # stopping is fine; marking the copy complete is not
+    manifest = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())
+    assert manifest["librivox"]["complete"] is False
+    catalog.copy_librivox("2026-11-30", http=http, page_size=3)  # the retry
+    manifest = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())
+    assert manifest["librivox"]["complete"] is True and manifest["librivox"]["records"] == 7
+
+
+def test_a_foreign_404_is_retried_like_any_other_error(data):
+    books = [book(i) for i in range(1, 8)]
+    http = _ProxyNotFound(books, offset=3)
+    catalog.copy_librivox("2026-11-30", http=http, page_size=3, retries=2, sleep=lambda s: None)
+    part = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())["librivox"]
+    assert part["complete"] is True and part["records"] == 7
+    assert [e["status"] for e in part["errors"]] == [404]
+    assert [p["status"] for p in part["pages"]] == [200, 200, 200]

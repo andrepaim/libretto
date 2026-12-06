@@ -25,8 +25,13 @@ python=${LIBRETTO_PYTHON:-.venv/bin/python}
 data=${LIBRETTO_DATA:-../data}
 out="$data/recordings/$id/timing/tuning"
 mkdir -p "$out"
-methods_of() {  # fails for an unknown configuration
-  "$python" -c "from libretto_tools import recognise; print('A B C' if recognise.CONFIGS['$1'].tokens else 'A C')"
+methods_of() {  # fails for an unknown configuration; the name is an argument, never part of the code
+  "$python" -c 'import sys
+from libretto_tools import recognise
+config = recognise.CONFIGS.get(sys.argv[1])
+if config is None:
+    sys.exit(f"unknown configuration {sys.argv[1]!r}; known: {sorted(recognise.CONFIGS)}")
+print("A B C" if config.tokens else "A C")' "$1"
 }
 timings=()
 for config in "${with[@]}"; do

@@ -8,6 +8,8 @@
   "pack": "recordings/11117/pack/11117.edition-pack.json",
   "catalog": "published/2026-11-30",
   "catalogDate": "2026-11-30",
+  "catalogStoreSha256": "2513aeb541e2e7894571885503478b81e0345f863f879dbf0f80d76ed6e74385",
+  "catalogRecordings": 21941,
   "files": {
     "published/2026-11-30/one-file/catalog.json": {
       "size": 105493615,
