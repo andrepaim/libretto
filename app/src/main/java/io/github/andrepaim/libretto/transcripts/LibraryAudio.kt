@@ -23,9 +23,10 @@ import java.io.File
 
 /**
  * The library's audio as the transcript queue sees it: a recording's description from the
- * shelf, and its parts that are downloaded and checked ([PartStatus.VERIFIED]), with the checksum
- * and size the download recorded. A part still downloading, changed on the phone since it was
- * checked, or not the expected audio is not offered for recognition.
+ * shelf, and its parts whose finished file is on the phone, as the player plays them: checked
+ * ([PartStatus.VERIFIED]) or changed since ([PartStatus.CHANGED]), with the checksum and size of
+ * the bytes there. A transcript of other bytes is then not used for the part, which is made again
+ * from these when the recording is asked for. A part still downloading has no file here.
  */
 class LibraryAudio(
     private val shelf: StateFlow<List<ShelfItem>>,
@@ -52,7 +53,7 @@ class LibraryAudio(
         emitAll(
             combine(d.onPhone, d.parts) { local, parts ->
                 local.mapIndexed { i, l ->
-                    if (l == null || parts.getOrNull(i)?.status != PartStatus.VERIFIED) null
+                    if (l == null || parts.getOrNull(i)?.status !in PLAYED) null
                     else d.pathOf(i)?.let { AudioOnPhone(File(it), AudioIdentity(l.size, l.sha1)) }
                 }
             }.distinctUntilChanged(),
@@ -61,6 +62,12 @@ class LibraryAudio(
 
     companion object {
         const val SHELF_WAIT_MS = 5_000L
+
+        /**
+         * The finished files the player plays: checked, or changed on the phone since (played as
+         * audio only). A transcript is judged against these bytes, and made from them (issue #72).
+         */
+        private val PLAYED = setOf(PartStatus.VERIFIED, PartStatus.CHANGED)
 
         fun of(library: RecordingLibrary) = LibraryAudio(library.shelf, library.loaded, library::downloadsOf)
     }

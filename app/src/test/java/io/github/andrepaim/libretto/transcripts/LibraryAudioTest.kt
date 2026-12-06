@@ -60,7 +60,7 @@ class LibraryAudioTest {
     private fun item(place: Position? = null) =
         ShelfItem(info, 0, null, false, DownloadState.NotDownloaded, 0, Progress(0, 0), open = false, place = place)
 
-    @Test fun onlyCheckedPartsAreOffered() = runTest {
+    @Test fun theFinishedFilesThePlayerPlaysAreOfferedWithTheirOwnBytes() = runTest {
         val d = StubDownloads()
         val audio = LibraryAudio(MutableStateFlow(listOf(item())), MutableStateFlow(true)) { id -> if (id == "90001") d else null }
         val a = LocalFile("a".repeat(40), 100)
@@ -72,14 +72,18 @@ class LibraryAudioTest {
             PartDownload(2, 300, 10, PartStatus.DOWNLOADING),
         )
         assertEquals(
-            listOf(AudioOnPhone(File("/audio/90001/0.mp3"), AudioIdentity(100, "a".repeat(40))), null, null),
+            listOf(
+                AudioOnPhone(File("/audio/90001/0.mp3"), AudioIdentity(100, "a".repeat(40))),
+                // Changed on the phone since it was checked: the player plays these bytes (#72).
+                AudioOnPhone(File("/audio/90001/1.mp3"), AudioIdentity(200, "b".repeat(40))),
+                null,
+            ),
             audio.onPhone("90001").first(),
         )
         assertEquals(emptyList<AudioOnPhone?>(), audio.onPhone("not on the shelf").first())
         assertEquals(info, audio.recording("90001"))
     }
 
-    @Ignore("issue pending: the transcript of a part whose file changed on the phone is still used")
     @Test fun aPartChangedOnThePhoneDoesNotUseTheTranscriptOfItsOldBytes() = runTest {
         // The catalog knows the part's checksum; the transcript was made from those bytes; then
         // the file on the phone changed. The player plays the changed file (as audio only).
@@ -97,11 +101,18 @@ class LibraryAudioTest {
         val old = PartTranscript.begin("90001", 0, "0.mp3", AudioIdentity(100, catalog), SpeechModel("tiny", null), "en")
             .withWindow(listOf(Phrase(0, 1_000, "Words of the old bytes.")), 10_000, 10_000).finished(10_000)
         store.write(old)
-        val queue = TranscriptQueue(null, store, audio, FakePartRecogniser({ 10_000 }), FakeModelGate(), scope, dispatcher)
+        val recogniser = FakePartRecogniser({ 10_000 })
+        val queue = TranscriptQueue(null, store, audio, recogniser, FakeModelGate(), scope, dispatcher)
         val t = queue.transcript("90001")
         val watching = scope.launch { t.collect {} }
         advanceUntilIdle()
         assertNull("no transcript of other bytes is used for the part", t.value!!.part(0))
+        assertEquals(libretto.core.transcript.Coverage.OtherAudio, t.value!!.coverage(0))
+        // The part counts as not made: asked for, the recording has it made again, from the bytes on the phone.
+        queue.make("90001")
+        advanceUntilIdle()
+        assertEquals(listOf(0), recogniser.requests.map { it.audio.nameWithoutExtension.toInt() })
+        assertEquals(AudioIdentity(100, changed), store.get("90001", 0)!!.audio)
         watching.cancel()
         scope.cancel()
     }
