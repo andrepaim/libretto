@@ -341,6 +341,60 @@ class AppCompanionTest {
         assertFalse("the turn is kept on the phone after signing out", file.exists() && file.readText().contains(question))
     }
 
+    /**
+     * A conversation kept before owners were recorded (version 2, no owner) goes on while the app
+     * opens signed in as before, and is forgotten at the next sign-in, whoever signs in.
+     */
+    @Test fun aConversationFromBeforeOwnersIsKeptUntilTheNextSignIn() = runTest(dispatcher) {
+        val rig = rig()
+        val one = lastOf("CHAPTER I.")
+        val e = SaltRoadApp.edition.version
+        rig.recordingDir.mkdirs()
+        File(rig.recordingDir, CompanionFiles.CONVERSATION).writeText(
+            """{"libretto_conversation":2,"turns":[{"edition":{"text_sha256":"${e.textSha256}","importer":"${e.importer}"},"limit":$one,"question":"An old question?","answer":"An old answer.","at":1}]}""",
+        )
+        val app = rig.process()
+        app.markPlace(one)
+        app.companion.ask("Still there?").toList()
+        advanceUntilIdle()
+        assertTrue("opening the app signed in keeps it", rig.requests.last().input.contains("An old question?"))
+        assertFalse(File(rig.recordingDir, CompanionFiles.CONVERSATION).readText().contains("\"owner\""))
+
+        rig.account.loseConnection()
+        advanceUntilIdle()
+        app.companion.signIn { }
+        advanceUntilIdle()
+        assertTrue("a sign-in forgets it", app.companion.conversation.value.isEmpty())
+        app.companion.ask("And now?").toList()
+        advanceUntilIdle()
+        assertFalse(rig.requests.last().input.contains("An old question?"))
+        val file = File(rig.recordingDir, CompanionFiles.CONVERSATION).readText()
+        assertTrue(file, file.contains("\"owner\":{\"salt\":") && file.contains("And now?") && !file.contains("Still there?"))
+    }
+
+    @Test fun anotherAccountSigningInAfterALostConnectionForgetsTheConversationAndTheSameOneKeepsIt() = runTest(dispatcher) {
+        val rig = rig()
+        val app = rig.process()
+        app.markPlace(lastOf("CHAPTER I."))
+        app.companion.ask("Mine?").toList()
+        advanceUntilIdle()
+        // The same account again: kept.
+        rig.account.loseConnection()
+        advanceUntilIdle()
+        app.companion.signIn { }
+        advanceUntilIdle()
+        assertEquals(listOf("Mine?"), app.companion.conversation.value.map { it.question })
+        // Another account: forgotten before anything is sent.
+        rig.account.loseConnection()
+        rig.account.subject = "someone-else"
+        advanceUntilIdle()
+        app.companion.signIn { }
+        app.companion.ask("Theirs?").toList()
+        advanceUntilIdle()
+        assertFalse(rig.requests.last().input.contains("Mine?"))
+        assertEquals(listOf("Theirs?"), app.companion.conversation.value.map { it.question })
+    }
+
     @Test fun manageUsageOpensOpenAIsPage() = runTest(dispatcher) {
         val app = rig().process()
         val opened = mutableListOf<String>()

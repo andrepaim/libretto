@@ -152,7 +152,7 @@ class TranscriptStoresTest {
         talk.add(Turn(null, PhraseIds.of(1, 10), "Transcript?", "Yes.", 2_000, TranscriptStop("70001", 1, 43_000, "a".repeat(40))))
         talk.add(Turn(null, PhraseIds.of(0, 3), "No checksum?", "Yes.", 3_000, TranscriptStop("70001", 0, 15_000, null)))
         val c = ConversationJson.encode(talk.all())
-        assertTrue(c, c.startsWith("{\"libretto_conversation\":2,"))
+        assertTrue(c, c.startsWith("{\"libretto_conversation\":3,"))
         assertTrue(c, c.contains("\"transcript\":{\"recording\":\"70001\",\"part\":1,\"ms\":43000,\"audio_sha1\":\"${"a".repeat(40)}\"},\"limit\":{\"part\":1,\"phrase\":10}"))
         assertEquals(talk.all(), (ConversationJson.decode(c) as ConversationJson.Decoded.Ok).turns)
     }
@@ -184,6 +184,6 @@ class TranscriptStoresTest {
             """{$tr,"kind":"part","from":{"part":99999,"phrase":0},"to":{"part":99999,"phrase":1},"text":"x"}""",
         )) assertEquals(bad, StoreReason.DAMAGED, (recaps(bad) as RecapsJson.Decoded.Refused).reason)
         assertEquals(StoreReason.UNKNOWN_VERSION, (RecapsJson.decode("""{"libretto_recaps":3,"recaps":[]}""") as RecapsJson.Decoded.Refused).reason)
-        assertEquals(StoreReason.UNKNOWN_VERSION, (ConversationJson.decode("""{"libretto_conversation":3,"turns":[]}""") as ConversationJson.Decoded.Refused).reason)
+        assertEquals(StoreReason.UNKNOWN_VERSION, (ConversationJson.decode("""{"libretto_conversation":4,"turns":[]}""") as ConversationJson.Decoded.Refused).reason)
     }
 }

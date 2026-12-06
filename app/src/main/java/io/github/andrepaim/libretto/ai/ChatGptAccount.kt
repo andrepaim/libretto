@@ -6,7 +6,8 @@
 // installation id comes from AiSettingsFile, being in front from the process lifecycle, the
 // browser from the caller of signIn); Libretto's AccountState instead of DistillPod's messages; the
 // stored connection read off the main thread after construction instead of in it; the models
-// fetched only when a screen asks.
+// fetched only when a screen asks; owner(), the salted record of the verified subject for the
+// companion's conversation (review round 1, issue 59).
 package io.github.andrepaim.libretto.ai
 
 import android.content.Context
@@ -21,6 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import libretto.core.companion.ConversationOwner
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
@@ -189,6 +191,11 @@ class ChatGptAccount internal constructor(
             else mutable.update { if (it is AccountState.SignedIn) it.copy(problem = aiProblemOf(error)) else it }
         }
     } }
+
+    override suspend fun owner(salt: String): ConversationOwner? = withContext(Dispatchers.IO) {
+        val subject = runCatching { vault.read()?.let(::JSONObject)?.optString("subject") }.getOrNull()
+        subject?.takeIf { it.isNotBlank() }?.let { ConversationOwner.of(salt, it) }
+    }
 
     private suspend fun finish(attempt: OAuthAttempt, callback: String) {
         step(AccountState.SigningIn.Step.RETURN_TO_APP)

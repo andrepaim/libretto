@@ -64,33 +64,34 @@ class CompanionFiles(
 
     private fun load(): Stores {
         beforeIo()
-        val recaps = read(File(dir, RECAPS), "recaps") { text ->
+        val recaps = read(File(dir, RECAPS), "recaps", emptyList()) { text ->
             when (val d = RecapsJson.decode(text)) {
                 is RecapsJson.Decoded.Ok -> d.recaps
                 is RecapsJson.Decoded.Refused -> throw Refused(d.message)
             }
         }
-        val turns = read(File(dir, CONVERSATION), "conversation") { text ->
+        val talk = read(File(dir, CONVERSATION), "conversation", ConversationJson.Decoded.Ok(emptyList())) { text ->
             when (val d = ConversationJson.decode(text)) {
-                is ConversationJson.Decoded.Ok -> d.turns
+                is ConversationJson.Decoded.Ok -> d
                 is ConversationJson.Decoded.Refused -> throw Refused(d.message)
             }
         }
-        val flow = MutableStateFlow(turns)
-        return Stores(
-            InMemoryRecapStore(recaps) { all -> recapsSlot.offer { RecapsJson.encode(all) } },
-            InMemoryConversationStore(turns) { all ->
-                flow.value = all
-                conversationSlot.offer { ConversationJson.encode(all) }
-            },
-            flow.asStateFlow(),
-        )
+        val flow = MutableStateFlow(talk.turns)
+        lateinit var conversation: InMemoryConversationStore
+        // Called under the store's lock: the owner read here goes with these turns.
+        conversation = InMemoryConversationStore(talk.turns, talk.owner) { all ->
+            flow.value = all
+            val owner = conversation.owner
+            conversationSlot.offer { ConversationJson.encode(all, owner) }
+        }
+        return Stores(InMemoryRecapStore(recaps) { all -> recapsSlot.offer { RecapsJson.encode(all) } }, conversation, flow.asStateFlow())
     }
 
     private class Refused(message: String) : Exception(message)
 
-    private fun <T> read(file: File, what: String, decode: (String) -> List<T>): List<T> {
-        if (!file.exists()) return emptyList()
+    /** [file] decoded, or [empty] when there is none or it cannot be used. */
+    private fun <T> read(file: File, what: String, empty: T, decode: (String) -> T): T {
+        if (!file.exists()) return empty
         return try {
             val text = Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -98,18 +99,18 @@ class CompanionFiles(
                 .decode(ByteBuffer.wrap(file.readBytes())).toString()
             decode(text)
         } catch (e: CharacterCodingException) {
-            setAside(file, what, "it is not UTF-8 text")
+            setAside(file, what, "it is not UTF-8 text"); empty
         } catch (e: IOException) {
             report("The stored $what could not be read (${e.message}); the companion starts without it.")
-            emptyList()
+            empty
         } catch (e: Refused) {
-            setAside(file, what, e.message.orEmpty().removeSuffix("."))
+            setAside(file, what, e.message.orEmpty().removeSuffix(".")); empty
         } catch (e: RuntimeException) {
-            setAside(file, what, "it could not be decoded (${e.javaClass.simpleName})")
+            setAside(file, what, "it could not be decoded (${e.javaClass.simpleName})"); empty
         }
     }
 
-    private fun <T> setAside(file: File, what: String, why: String): List<T> {
+    private fun setAside(file: File, what: String, why: String) {
         val aside = File(file.parentFile, file.name + ".refused")
         val kept = try {
             Files.move(file.toPath(), aside.toPath(), StandardCopyOption.REPLACE_EXISTING)
@@ -118,7 +119,6 @@ class CompanionFiles(
             ""
         }
         report("The stored $what could not be used: $why. The companion starts without it.$kept")
-        return emptyList()
     }
 
     /**

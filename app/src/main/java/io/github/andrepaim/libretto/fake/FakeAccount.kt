@@ -5,6 +5,7 @@ import io.github.andrepaim.libretto.ai.AccountState
 import io.github.andrepaim.libretto.ai.AiProblem
 import io.github.andrepaim.libretto.ai.Browser
 import kotlinx.coroutines.flow.MutableStateFlow
+import libretto.core.companion.ConversationOwner
 
 /**
  * An account that holds no tokens and never opens the browser. Everything happens at once, on the
@@ -68,6 +69,12 @@ class FakeAccount(initial: AccountState = AccountState.SignedOut()) : Account {
     fun loseConnection() {
         state.value = AccountState.NeedsReconnecting()
     }
+
+    /** The verified subject of the account connected, as the real one keeps it; a test may sign in as another. */
+    @Volatile var subject: String = "fake-subject"
+
+    override suspend fun owner(salt: String): ConversationOwner? =
+        if (state.value is AccountState.SignedIn) ConversationOwner.of(salt, subject) else null
 
     companion object {
         val MODELS = listOf("fake-model", "fake-model-mini")

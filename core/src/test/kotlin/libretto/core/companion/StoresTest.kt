@@ -45,6 +45,32 @@ class StoresTest {
         assertEquals(1, store.all().size)
     }
 
+    @Test fun theConversationKeepsASaltedOwnerAndAClaimForgetsTheTurnsBefore() {
+        val salt = ConversationOwner.newSalt()
+        val a = ConversationOwner.of(salt, "subject-a")
+        assertEquals(a, ConversationOwner.of(salt, "subject-a"))
+        assertTrue("the subject itself is not kept", !a.toString().contains("subject-a"))
+        assertTrue(a != ConversationOwner.of(salt, "subject-b"))
+        assertTrue("another salt, another record", a != ConversationOwner.of(ConversationOwner.newSalt(), "subject-a"))
+
+        val saved = ArrayList<String>()
+        lateinit var store: InMemoryConversationStore
+        store = InMemoryConversationStore(owner = a) { all -> saved += ConversationJson.encode(all, store.owner) }
+        store.add(Turn(e, 4, "Mine?", "Yes.", 1))
+        val text = saved.last()
+        assertTrue(text, text.startsWith("{\"libretto_conversation\":3,\"owner\":{\"salt\":\"$salt\",\"sha256\":\"${a.sha256}\"},\"turns\":["))
+        assertEquals(ConversationJson.Decoded.Ok(store.all(), a), ConversationJson.decode(text))
+        val b = ConversationOwner.of(ConversationOwner.newSalt(), "subject-b")
+        store.claim(b)
+        assertTrue(store.isEmpty())
+        assertEquals(ConversationJson.Decoded.Ok(emptyList(), b), ConversationJson.decode(saved.last()))
+        // Files of versions 1 and 2 have no owner; an owner in them is damage, as is a bad one in version 3.
+        assertEquals(null, (ConversationJson.decode("""{"libretto_conversation":2,"turns":[]}""") as ConversationJson.Decoded.Ok).owner)
+        assertEquals(StoreReason.DAMAGED, (ConversationJson.decode("""{"libretto_conversation":2,"owner":{"salt":"$salt","sha256":"${a.sha256}"},"turns":[]}""") as ConversationJson.Decoded.Refused).reason)
+        assertEquals(StoreReason.DAMAGED, (ConversationJson.decode("""{"libretto_conversation":3,"owner":{"salt":"xyz","sha256":"${a.sha256}"},"turns":[]}""") as ConversationJson.Decoded.Refused).reason)
+        assertEquals(StoreReason.DAMAGED, (ConversationJson.decode("""{"libretto_conversation":3,"owner":"subject-a","turns":[]}""") as ConversationJson.Decoded.Refused).reason)
+    }
+
     @Test fun damagedOrUnknownFilesAreRefusedWithAReason() {
         assertEquals(StoreReason.NOT_JSON, (RecapsJson.decode("{") as RecapsJson.Decoded.Refused).reason)
         assertEquals(StoreReason.WRONG_KIND, (RecapsJson.decode("""{"libretto_conversation":1,"turns":[]}""") as RecapsJson.Decoded.Refused).reason)
