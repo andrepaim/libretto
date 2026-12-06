@@ -103,8 +103,10 @@ class CatalogKeeper(val dir: File) {
 
     private class Pointer(val file: File, val store: String?, val source: String?)
 
-    private fun readPointer(): Pointer? {
-        val lines = try { pointer.readLines(Charsets.UTF_8) } catch (e: IOException) { return null }
+    private fun readPointer(): Pointer? = readPointer(pointer)
+
+    private fun readPointer(from: File): Pointer? {
+        val lines = try { from.readLines(Charsets.UTF_8) } catch (e: IOException) { return null }
         val name = lines.firstOrNull()?.trim().orEmpty()
         if (name.isEmpty() || name.contains('/') || !name.endsWith(SUFFIX)) return null
         val file = File(dir, name).takeIf { it.isFile } ?: return null
@@ -246,7 +248,9 @@ class CatalogKeeper(val dir: File) {
      * with the SHA-256 of the file ([store]) and of the JSON it was read from ([source]) in `current`.
      */
     private fun keep(incoming: File, header: CatalogHeader, store: String, source: String?): TakeInResult {
-        val name = "catalog-${header.catalogDate}-${header.copySha256.take(12)}-${header.selection.value}-${store.take(12)}-${System.currentTimeMillis()}$SUFFIX"
+        // Only letters, digits and '-' from the header, whatever it holds: the name is a line of `current`.
+        val safe = { s: String -> s.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' } }
+        val name = "catalog-${safe(header.catalogDate)}-${safe(header.copySha256.take(12))}-${safe(header.selection.value)}-${store.take(12)}-${System.currentTimeMillis()}$SUFFIX"
         val kept = File(dir, name)
         if (!incoming.renameTo(kept)) { incoming.delete(); return TakeInResult.Failed("Cannot name the new catalog $kept") }
         val catalog = try {
@@ -265,6 +269,12 @@ class CatalogKeeper(val dir: File) {
             FileOutputStream(next).use { out ->
                 out.write(text.toByteArray(Charsets.UTF_8))
                 out.fd.sync()
+            }
+            // The pointer must name the new file when read back, or the clean-up below would
+            // remove every catalog: switch only then.
+            if (readPointer(next)?.file?.name != name) {
+                catalog.close(); next.delete(); kept.delete()
+                return TakeInResult.Failed("The new catalog's pointer does not read back")
             }
             if (!next.renameTo(pointer)) {
                 catalog.close(); next.delete(); kept.delete()

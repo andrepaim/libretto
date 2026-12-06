@@ -275,4 +275,19 @@ class CatalogKeeperTest {
         assertNull(CatalogReader.peek("[1,2]".byteInputStream()))
         assertNull(CatalogReader.peek("{\"format\":1,".byteInputStream()))
     }
+
+    // --- Codex review, round 1 (area D) ------------------------------------------------------
+
+    @Test fun aCatalogDateWithALineBreakDoesNotLoseTheKeptCatalog() {
+        val k = keeper()
+        assertTrue(k.takeIn(source(full)) is TakeInResult.Taken)
+        // A newer catalog whose date ends in an escaped line break: valid JSON, a string the
+        // reader accepts as a date, and a file name the pointer `current` cannot hold on one line.
+        val r = k.takeIn(source(withDate(full, "2026-12-01\\n")))
+        val again = keeper().open()
+        assertNotNull("after $r the folder holds ${files(k)}: no catalog opens", again)
+        // It is refused: a catalog date is YYYY-MM-DD.
+        assertEquals(listOf("field"), (r as TakeInResult.Refused).problems.map { it.code })
+        assertEquals("2026-11-30", again!!.header.catalogDate)
+    }
 }

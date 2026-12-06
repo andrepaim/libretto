@@ -48,7 +48,7 @@ class EditionText(val version: EditionVersion, val included: IncludedText) {
         return lo
     }
 
-    fun chapterOf(sentence: Int): ChapterRef? = included.chapterOfSentence(sentence)?.let { c -> ChapterRef(c.title, c.level) }
+    fun chapterOf(sentence: Int): ChapterRef? = included.chapterOfSentence(sentence)?.let { c -> ChapterRef(c.title, c.level, c.id) }
 
     /**
      * The quote of sentence [sentence]: its first twelve words, with the twelve words before them
@@ -93,11 +93,15 @@ class EditionText(val version: EditionVersion, val included: IncludedText) {
         return sentenceAtOffset(words[found + before.size].start)
     }
 
-    /** The first sentence of the one chapter titled [chapter], if exactly one chapter is (P27 step 4). */
+    /**
+     * The first sentence of [chapter] (P9, P27 step 4): the chapter of its number, when that one has
+     * its title (and level); else the one chapter of its title, if exactly one chapter has it.
+     */
     fun chapterStart(chapter: ChapterRef): Int? {
-        val matches = included.chapters.filter { it.title == chapter.title && (chapter.level == null || it.level == chapter.level) }
-        if (matches.size != 1) return null
-        val c = matches[0]
+        fun fits(c: Chapter) = c.title == chapter.title && (chapter.level == null || c.level == chapter.level)
+        val c = chapter.number?.let { included.chapter(it) }?.takeIf(::fits)
+            ?: included.chapters.filter(::fits).singleOrNull()
+            ?: return null
         return (0 until sentences.size).firstOrNull { sentences.start(it) >= c.start && sentences.start(it) < c.end }?.let { sentences.id(it) }
     }
 
