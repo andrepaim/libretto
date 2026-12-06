@@ -24,11 +24,12 @@
 #     then the whole JUnit suite (RealBooksTest over the staged texts only, never the rest of
 #     data/) and a measurement of the largest text;
 #  3. for each API level: creates the AVD Libretto_api<level> if it does not exist, boots it
-#     headless on its own port, stops the framework once the runtime answers (see boot()), pushes
+#     headless on its own port (as it is: never wiped; an emulator already on that port is used only
+#     if it runs that AVD, see android_emulator.sh), stops the framework once the runtime answers, pushes
 #     the dex and the inputs, runs the same commands with dalvikvm64, runs the JUnit suite there
 #     (all but RealBooksTest), measures the largest text (default heap, the device's
 #     dalvik.vm.heapgrowthlimit, and the smallest -Xmx that is enough), pulls the results and
-#     shuts the emulator down (the AVDs stay);
+#     shuts the emulator down if it started it (the AVDs stay);
 #  4. compares every edition.json, the importer's printed summary, its stderr and exit status,
 #     and the two dumps, and writes out-dir/summary.txt.
 #
@@ -176,44 +177,9 @@ say "desktop: measuring $LARGEST"
 rm -rf "$OUT/desktop/repo"
 
 # 3. Android ---------------------------------------------------------------------------------
-avd() {  # create the AVD Libretto_api$1 if it does not exist
-    local api=$1 name=Libretto_api$1 home=${ANDROID_AVD_HOME:-$HOME/.android/avd}
-    [ -f "$home/$name.ini" ] && return 0
-    mkdir -p "$home/$name.avd"
-    printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/%s.avd\ntarget=android-%s\n' "$home/$name.avd" "$name" "$api" > "$home/$name.ini"
-    printf '%s\n' "avd.ini.encoding=UTF-8" "avd.name=$name" "PlayStore.enabled=no" "abi.type=x86_64" "hw.cpu.arch=x86_64" \
-        "hw.cpu.ncore=4" "hw.ramSize=4096" "vm.heapSize=512" "disk.dataPartition.size=6G" "hw.lcd.width=1080" \
-        "hw.lcd.height=2400" "hw.lcd.density=420" "hw.gpu.enabled=no" "hw.audioInput=no" "hw.audioOutput=no" \
-        "hw.camera.back=none" "hw.camera.front=none" "hw.keyboard=yes" "fastboot.forceColdBoot=yes" \
-        "image.sysdir.1=system-images/android-$api/google_apis/x86_64/" "tag.id=google_apis" "tag.display=Google APIs" \
-        > "$home/$name.avd/config.ini"
-}
-
-# Without acceleration the framework never finishes booting (on android-29 system_server keeps
-# dying: "Error granting/upgrading runtime permissions" times out), and it is not needed: the
-# importer runs in a bare dalvikvm64 with the release's ART and core libraries. So boot() waits
-# until /data is writable and dalvikvm64 answers, then stops the framework (adb root; stop) so
-# that the runs get the emulator's CPU.
-boot() {  # boot() <api> <port>: start the emulator unless it already runs, wait for the runtime
-    local api=$1 port=$2 serial=emulator-$2
-    if ! "$ADB" -s "$serial" get-state > /dev/null 2>&1; then
-        say "booting Libretto_api$api on port $port"
-        nohup "$SDK/emulator/emulator" -avd "Libretto_api$api" -port "$port" -no-window -no-audio -no-snapshot \
-            -no-boot-anim -accel "$ACCEL" -gpu swiftshader_indirect -wipe-data > "$OUT/logs/emulator-$api.log" 2>&1 &
-        sleep 30
-    fi
-    local waited=0
-    until "$ADB" -s "$serial" shell 'touch /data/local/tmp/.libretto && dalvikvm64 -showversion > /dev/null 2>&1' > /dev/null 2>&1; do
-        sleep 10; waited=$((waited + 10))
-        [ $waited -lt 3600 ] || { say "Libretto_api$api: no runtime after an hour"; return 1; }
-    done
-    say "Libretto_api$api: runtime ready (boot_completed=$("$ADB" -s "$serial" shell getprop sys.boot_completed | tr -d '\r'))"
-    "$ADB" -s "$serial" root > /dev/null
-    sleep 5
-    "$ADB" -s "$serial" wait-for-device
-    "$ADB" -s "$serial" shell stop
-    say "Libretto_api$api: framework stopped"
-}
+# avd(), boot() and shut_down(): the emulator steps, with their checks (which AVD, no wipe, stop only
+# what was started here).
+source "$REPO/importer/scripts/android_emulator.sh"
 
 run_on() {  # run_on <api> <port>
     local api=$1 serial=emulator-$2 res=$OUT/android-$1
@@ -256,8 +222,7 @@ one_level() {  # one_level <api> <port>: the whole Android side for one API leve
     avd "$1"
     boot "$1" "$2"
     run_on "$1" "$2"
-    say "API $1: shutting down emulator-$2"
-    "$ADB" -s "emulator-$2" emu kill > /dev/null 2>&1 || true
+    shut_down "$1" "$2"
 }
 
 # The levels run side by side, each on its own emulator.

@@ -4,7 +4,8 @@
         --book-audio DIR --other-audio DIR --model ggml-tiny.bin --out RAW
     python -m libretto_tools.docs_tour render --raw RAW --out docs/demos [--ffmpeg PATH]
 
-``capture`` refuses anything but an emulator. It clears the app's data, installs the two APKs
+``capture`` refuses anything but the emulators ``Libretto_api29`` and ``Libretto_api35``: it asks the
+emulator for its AVD name before it touches it. At the end it turns airplane mode and stay-awake off. It clears the app's data, installs the two APKs
 (a debug build with the prepared book and the catalog, and its test APK), turns on airplane mode
 and Android's demo status bar (a fixed clock, a full battery, no notifications),
 copies the prepared recording's audio, the other reader's audio and the tiny speech model into the
@@ -309,10 +310,23 @@ def place(device: Device, source: Path, target: str) -> None:
     device.shell("rm", "-f", temporary)
 
 
-def capture(args) -> None:
-    device = Device(args.adb, args.serial)
+AVDS = ("Libretto_api29", "Libretto_api35")  # the only emulators this project may use (CLAUDE.md)
+
+
+def check_avd(device: Device) -> str:
+    """The emulator's AVD name, if it is one of AVDS; anything else is refused before it is touched."""
     if device.shell("getprop", "ro.kernel.qemu").strip() != "1":
         raise TourError("refusing: this device is not an emulator")
+    answer = device("emu", "avd", "name", check=False).replace("\r", "").splitlines()
+    name = answer[0].strip() if answer else ""
+    if name not in AVDS:
+        raise TourError(f"refusing: this emulator runs the AVD {name or '(unknown)'!r}, not {' or '.join(AVDS)}")
+    return name
+
+
+def capture(args) -> None:
+    device = Device(args.adb, args.serial)
+    check_avd(device)
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
     device("install", "-r", str(args.apk), timeout=600)
@@ -341,6 +355,8 @@ def capture(args) -> None:
             if pid.isdigit():
                 device.shell("kill", "-INT", pid, check=False)
         demo_mode(device, False)
+        device.shell("cmd", "connectivity", "airplane-mode", "disable", check=False)
+        device.shell("svc", "power", "stayon", "false", check=False)
     for remote in (DEVICE_RAW, DEVICE_MARKS):
         for name in device.shell("ls", remote, check=False).split():
             device("pull", f"{remote}/{name}", str(out / name), timeout=300)
