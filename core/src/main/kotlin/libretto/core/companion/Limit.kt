@@ -93,7 +93,10 @@ object CompanionLimits {
             is CompanionLimit.TranscriptUpTo -> {
                 if (useTextPlace && l.otherText != null) return cut(l.otherText, book, l.place)
                 val a = l.place
-                val cut = if (t != null && a.recording == t.recording) BookSoFar.cut(t, TranscriptPlace(a.file, a.ms), partTitle) else null
+                // P24: a place saved in audio the part no longer has is not trusted at the millisecond (as Play does).
+                val sha = book.sha1Of(a.file)
+                val ms = if (a.sha1.isNotEmpty() && !sha.isNullOrEmpty() && sha != a.sha1) 0L else a.ms
+                val cut = if (t != null && a.recording == t.recording) BookSoFar.cut(t, TranscriptPlace(a.file, ms), partTitle) else null
                 if (cut == null) Availability.Off(OffReason.NO_TRANSCRIPT_YET, l.otherText) else Availability.On(cut)
             }
         }

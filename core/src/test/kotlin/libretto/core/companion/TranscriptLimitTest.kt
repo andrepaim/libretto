@@ -10,7 +10,6 @@ import libretto.core.Which
 import libretto.core.transcript.TranscriptPlace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /** P36 for a recording with no text: the transcript up to the audio place. */
@@ -51,7 +50,6 @@ class TranscriptLimitTest {
      * other audio. The transcript of the new audio may not be cut at the old millisecond: the
      * listener has heard none of the new file yet.
      */
-    @Ignore("issue pending: a saved time from replaced audio can open unheard transcript text")
     @Test fun aPlaceInAPartsOldAudioDoesNotOpenTheTranscriptOfItsNewAudio() {
         val newAudio = LanternFerry.audio(2, variant = 1)
         val now = Book(LanternFerry.RECORDING, (0..3).map { AudioFileState(if (it == 2) newAudio.sha1 else LanternFerry.audio(it).sha1, downloaded = true) })
@@ -60,8 +58,17 @@ class TranscriptLimitTest {
         // Twenty-five phrases into part 2's old audio (its checksum is the old one).
         val place = at(2, LanternFerry.end(25))
         assertEquals(LanternFerry.audio(2).sha1, place.audio!!.sha1)
-        val on = CompanionLimits.of(place, now, t, LanternFerry.titles::getOrNull) as? Availability.On ?: return
+        val on = CompanionLimits.of(place, now, t, LanternFerry.titles::getOrNull) as Availability.On
         val sent = (0 until 40).filter { on.book.contains(PhraseIds.of(2, it)) }
         assertEquals("phrases of the new audio sent at the old audio's millisecond", emptyList<Int>(), sent)
+        // As Play would start it: the part again from its beginning; the parts before it stay.
+        assertEquals(TranscriptPlace(2, 0), on.book.heard)
+        assertTrue(on.book.contains(PhraseIds.of(1, 29)))
+        // A place saved while the checksum was not known cannot be shown to have changed: kept (P24).
+        val unknown = place.copy(audio = place.audio!!.copy(sha1 = ""))
+        assertEquals(TranscriptPlace(2, LanternFerry.end(25)), (CompanionLimits.of(unknown, now, t, LanternFerry.titles::getOrNull) as Availability.On).book.heard)
+        // The same audio as saved: the millisecond holds.
+        val same = place.copy(audio = place.audio!!.copy(sha1 = newAudio.sha1!!))
+        assertTrue((CompanionLimits.of(same, now, t, LanternFerry.titles::getOrNull) as Availability.On).book.contains(PhraseIds.of(2, 25)))
     }
 }
