@@ -5,10 +5,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -67,6 +69,38 @@ class ShelfStoreTest {
         file.writeText(ShelfCodec.encode(shelf).replace("\"duration_ms\":60000", "\"duration_ms\":\"long\""))
         assertEquals(Shelf(), store(file).read())
         assertTrue(File(file.parentFile, "shelf.json.refused").isFile)
+    }
+
+    @Test fun aShelfThatCannotBeReadOnceIsNotWrittenOver() {
+        // Issue #44. A read that fails (here: the file cannot be opened) must not let the next
+        // change replace the stored shelf with one that has lost its entries: the shelf stays not
+        // loaded, the change waits, and the file is read again until it can be.
+        val file = File(tmp.root, "library/shelf.json")
+        file.parentFile!!.mkdirs()
+        file.writeText(ShelfCodec.encode(shelf))
+        val stored = file.readText()
+        val told = java.util.Collections.synchronizedList(mutableListOf<String>())
+        assertTrue(file.setReadable(false))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+        val first = FileShelfStore(file, Dispatchers.IO, scope, report = { told += it }, retryMs = 50)
+        // What the library does at every start: the build's recording is put on the shelf.
+        val change = scope.launch { first.update { it.with(StoredRecording(prepared.copy(id = "90002"), addedAt = 99)) } }
+        try {
+            Thread.sleep(400)
+            assertEquals("not loaded while it cannot be read", false, first.loaded.value)
+            assertTrue("the change waits", change.isActive)
+            assertEquals("the file is as it was", stored.toByteArray().size.toLong(), file.length())
+            assertFalse("nothing was written beside it", File(file.parentFile, "shelf.json.tmp").exists())
+            assertEquals("told once, not at every try", 1, told.count { "could not be read" in it })
+        } finally {
+            file.setReadable(true)
+        }
+        val after = first.read()
+        runBlocking { withTimeout(5_000) { change.join() } }
+        assertTrue("every entry survives: $after", after.entries.map { it.id }.containsAll(listOf("70001", "90001")))
+        assertEquals("and the change is made on it", setOf("70001", "90001", "90002"), first.shelf.value.entries.map { it.id }.toSet())
+        scopes.forEach { it.cancel() }
+        assertEquals(setOf("70001", "90001", "90002"), store(file).read().entries.map { it.id }.toSet())
     }
 
     @Test fun anotherVersionIsRefused() {

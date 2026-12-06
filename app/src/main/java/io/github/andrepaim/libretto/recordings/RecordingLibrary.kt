@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import io.github.andrepaim.libretto.data.ReadAlong
 import io.github.andrepaim.libretto.data.RulesBook
 import libretto.core.Position
@@ -49,10 +50,11 @@ fun interface PackSource {
  * How the place of a recording being opened is set, from the place of the recording open before
  * ([from], null when none was) and its own stored place ([stored]), with [to] the recording as the
  * position rules see it: switching to another recording of the same work (position-rules.md
- * P31 to P35), or the start of a part the person chose (P32). The result is stored under it.
+ * P31 to P35), or the start of a part the person chose (P32). The result's position is stored under
+ * it, and its notice (P21, P23, P17 at the switch) is given to [RecordingLibrary.onArrived].
  */
 fun interface Arrival {
-    fun place(from: Position?, stored: Position?, to: RulesBook, now: Long): Position
+    fun place(from: Position?, stored: Position?, to: RulesBook, now: Long): libretto.core.Outcome
 }
 
 /**
@@ -112,7 +114,24 @@ class RecordingLibrary(
      */
     val listing = MutableStateFlow(Listing())
 
+    /**
+     * Set by the container, which works out [listing] from the catalog. A download about to run
+     * ([downloadsOf]) then waits for the catalog to have said whether its recording is still listed
+     * (at most [JUDGE_WAIT_MS]). A process the download worker started on its own has no catalog
+     * and no container: its downloads run as queued.
+     */
+    @Volatile var judging: Boolean = false
+
     init {
+        // A recording that leaves the catalog stops downloading at once; its queued download is dropped.
+        scope.launch {
+            listing.collect { l ->
+                for (id in l.unlisted) {
+                    val d = engines[id] ?: continue
+                    if (d.state.value.let { it is DownloadState.Downloading || it is DownloadState.Waiting }) d.pause()
+                }
+            }
+        }
         scope.launch {
             val build = bundled()
             shelfStore.loaded.first { it }
@@ -205,8 +224,10 @@ class RecordingLibrary(
                 RecordingSource.Unavailable(io.github.andrepaim.libretto.data.DownloadProblem.NoBook)
             } else {
                 val installed = (bookOf(entry) as? BookState.Ready)?.installed
+                // With its addresses even when the catalog no longer lists it: they also say where its
+                // files are on the phone, and what is downloaded still plays. Nothing is fetched for
+                // it: [startDownload] and [downloadsOf] refuse it, and [listing] stops a running download.
                 when {
-                    id in listing.value.unlisted -> RecordingSource.of(entry.recording.copy(prepared = installed != null).withoutAddresses(), installed?.pack)
                     installed != null && installed.list != null -> RecordingSource.of(installed)
                     else -> RecordingSource.of(entry.recording.copy(prepared = installed != null), installed?.pack)
                 }
@@ -214,10 +235,16 @@ class RecordingLibrary(
         }
     }
 
-    /** The download of recording [id], for the background runner of a fresh process; null when it is not on the shelf. */
+    /**
+     * The download of recording [id], for the background runner (also of a fresh process); null
+     * when it is not on the shelf, or the catalog no longer lists it (docs/formats.md section 15):
+     * the queue then drops it. While the container is [judging], it waits for the catalog's word first.
+     */
     suspend fun downloadsOf(id: String): Downloads? {
         shelfStore.loaded.first { it }
-        return if (shelfStore.shelf.value[id] != null) engine(id) else null
+        if (shelfStore.shelf.value[id] == null) return null
+        if (judging) withTimeoutOrNull(JUDGE_WAIT_MS) { listing.first { id in it.judged } }
+        return if (id in listing.value.unlisted) null else engine(id)
     }
 
     // ------------------------------------------------------------------ the shelf
@@ -277,8 +304,13 @@ class RecordingLibrary(
         val source = from?.let { places.of(it) }?.also { s -> s.loaded.first { it } }?.position?.value
         o.positions.loaded.first { it }
         val rules = rulesOf(o) ?: return
-        o.positions.save(arrival.place(source, o.positions.position.value, rules, clock()))
+        val out = arrival.place(source, o.positions.position.value, rules, clock())
+        o.positions.save(out.position)
+        out.notice?.let { onArrived(o.id, it) }
     }
+
+    /** Told the notice the rules gave when a recording was opened with an [Arrival]; the container shows it on the player. */
+    var onArrived: (String, libretto.core.Notice) -> Unit = { _, _ -> }
 
     /** [o] as the position rules see it now: its timing map when prepared, its parts on the phone. */
     private suspend fun rulesOf(o: OpenRecording): RulesBook? {
@@ -323,8 +355,9 @@ class RecordingLibrary(
 
     private fun onShelf(id: String) = shelfStore.shelf.value[id] != null
 
+    /** Nothing is fetched for a recording the catalog no longer lists (docs/formats.md section 15). */
     override fun startDownload(id: String) {
-        if (onShelf(id)) engine(id).start(emptyList())
+        if (onShelf(id) && id !in listing.value.unlisted) engine(id).start(emptyList())
     }
 
     override fun pauseDownload(id: String) {
@@ -349,15 +382,19 @@ class RecordingLibrary(
 
     override fun parts(id: String): StateFlow<List<PartDownload>> = if (onShelf(id)) engine(id).parts else NO_PARTS
 
-    private companion object {
-        val NOT_DOWNLOADED: StateFlow<DownloadState> = MutableStateFlow<DownloadState>(DownloadState.NotDownloaded).asStateFlow()
-        val NO_PARTS: StateFlow<List<PartDownload>> = MutableStateFlow<List<PartDownload>>(emptyList()).asStateFlow()
+    companion object {
+        /** How long a download about to run waits for the catalog to say whether its recording is listed. */
+        const val JUDGE_WAIT_MS = 30_000L
+
+        private val NOT_DOWNLOADED: StateFlow<DownloadState> = MutableStateFlow<DownloadState>(DownloadState.NotDownloaded).asStateFlow()
+        private val NO_PARTS: StateFlow<List<PartDownload>> = MutableStateFlow<List<PartDownload>>(emptyList()).asStateFlow()
     }
 }
 
 /**
  * What the catalog in use has said of the shelf's recordings: [judged] are the ones it was asked
- * about, and [unlisted] those of them it no longer lists.
+ * about (the build's own recording among them, never unlisted), and [unlisted] those of
+ * them it no longer lists.
  */
 data class Listing(val judged: Set<String> = emptySet(), val unlisted: Set<String> = emptySet()) {
     /** Whether [id]'s parts may not stream: it is no longer listed, or the catalog has not said yet. */

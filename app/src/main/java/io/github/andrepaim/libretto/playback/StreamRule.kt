@@ -95,9 +95,23 @@ object StreamAddress {
      */
     fun of(url: String?): String? {
         val u = url?.trim().takeUnless { it.isNullOrEmpty() } ?: return null
+        // Only a web address streams: anything else (file:, content:, a bare path) would be handed to
+        // the player's source for files on the phone (PartSources). The part then cannot stream.
+        if (!isWeb(u)) return null
         if (!u.lowercase(Locale.ROOT).startsWith("http://")) return u
         val rest = u.substring("http://".length)
         val host = rest.substringBefore('/').substringBefore(':').lowercase(Locale.ROOT)
         return if (host == "archive.org" || host.endsWith(".archive.org")) "https://$rest" else u
+    }
+
+    /** Whether [url] is an `http` or `https` address with a host. */
+    fun isWeb(url: String): Boolean {
+        val u = url.trim().lowercase(Locale.ROOT)
+        val rest = when {
+            u.startsWith("https://") -> u.removePrefix("https://")
+            u.startsWith("http://") -> u.removePrefix("http://")
+            else -> return false
+        }
+        return rest.substringBefore('/').substringBefore('?').isNotEmpty()
     }
 }

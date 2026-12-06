@@ -18,6 +18,8 @@ internal object PlaybackCommands {
     val LOAD = command("LOAD")
     /** The recording in [PlaybackHub.recording] has changed on the phone (a part checked or deleted): keep playing. */
     val UPDATE = command("UPDATE")
+    /** No recording is open: let go of the playlist and the recording, so that nothing plays it. */
+    val UNLOAD = command("UNLOAD")
     /** Seek by [DELTA_MS] across file boundaries. */
     val SEEK_BY = command("SEEK_BY")
     /** "Play it": play the checked skip last jumped over. */
@@ -41,7 +43,7 @@ internal object PlaybackCommands {
     val SET_SPEED = command("SET_SPEED")
 
     val all = listOf(
-        LOAD, UPDATE, SEEK_BY, PLAY_SKIPPED, SLEEP_FOR, SLEEP_END_OF_CHAPTER, SLEEP_EXTEND, SLEEP_CANCEL, APP_BACKGROUND,
+        LOAD, UPDATE, UNLOAD, SEEK_BY, PLAY_SKIPPED, SLEEP_FOR, SLEEP_END_OF_CHAPTER, SLEEP_EXTEND, SLEEP_CANCEL, APP_BACKGROUND,
         PLAY, PAUSE, SEEK_TO, SKIP_TO_FILE, SET_SPEED,
     )
 

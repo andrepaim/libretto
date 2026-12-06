@@ -160,14 +160,14 @@ class ShelfLibrary(
             val source = from ?: Position()
             val own = stored?.audio?.takeIf { it.recording == to.recording }
             val memory = source.memory - to.recording + listOfNotNull(own?.let { to.recording to it })
-            var q = PositionRules.switchRecording(source.copy(memory = memory), to, now).position
-            if (start is StartAt.Part) q = PositionRules.chooseSection(q, to, start.part - 1, now).position
-            q
+            val switched = PositionRules.switchRecording(source.copy(memory = memory), to, now)
+            // A part chosen: where the switch would have started no longer matters, nor what it says of it.
+            if (start is StartAt.Part) PositionRules.chooseSection(switched.position, to, start.part - 1, now) else switched
         }
 
         /** P32 without a switch: the recording starts at the start of part [file] (counted from 0). */
         fun section(file: Int) = Arrival { _, stored, to, now ->
-            PositionRules.chooseSection(stored ?: Position(recording = to.recording), to, file, now).position
+            PositionRules.chooseSection(stored ?: Position(recording = to.recording), to, file, now)
         }
 
         /** The shelf's entry for [item], of [work] (the catalog's, or null when it does not have it); [listed]: the catalog still lists it. */

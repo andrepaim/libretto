@@ -53,9 +53,10 @@ class MobileDataAnswers(private val file: File) {
     @Synchronized
     operator fun get(librivoxId: String): MobileDataAnswer = loaded()[librivoxId] ?: MobileDataAnswer.UNASKED
 
+    /** Stores [answer]; throws [java.io.IOException] when it cannot, and then nothing changes, in memory either. */
     @Synchronized
     operator fun set(librivoxId: String, answer: MobileDataAnswer) {
-        val all = loaded()
+        val all = HashMap(loaded())
         all[librivoxId] = answer
         val p = Properties()
         all.forEach { (k, v) -> p[k] = v.name }
@@ -63,6 +64,7 @@ class MobileDataAnswers(private val file: File) {
         val tmp = File(file.path + ".tmp")
         tmp.outputStream().use { p.store(it, null) }
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        answers = all
     }
 
     private fun loaded(): MutableMap<String, MobileDataAnswer> = answers ?: HashMap<String, MobileDataAnswer>().also { out ->

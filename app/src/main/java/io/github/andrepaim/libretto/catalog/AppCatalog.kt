@@ -12,8 +12,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import libretto.core.catalog.Catalog
 import libretto.core.catalog.CatalogKeeper
+import libretto.core.catalog.CatalogReadResult
+import libretto.core.catalog.CompactCatalog
 import libretto.core.catalog.TakeInResult
+import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStream
 
 /** The catalogs that come inside the app (gradle/build-logic, `bundleCatalog`). */
@@ -143,6 +147,33 @@ class AppCatalog(
         report("Catalog: $what $how in $ms ms; in use: $use")
     }
 
+    /**
+     * The catalog in use, [c], turned out to be damaged on the phone when it was read ([e], core's
+     * `CompactCatalog.DamagedException`). It is not used again: the build's small catalog is opened
+     * in its place, from its own file beside the kept one (or none, when the build has none), the
+     * status says the kept one was refused, and [report] is told. The kept file is left to the
+     * keeper; a later launch that finds it damaged again does the same.
+     */
+    fun damaged(c: Catalog, e: IOException) {
+        if (current.value !== c) return
+        scope.launch(io) {
+            synchronized(this@AppCatalog) {
+                if (current.value !== c) return@launch
+                val fallback = runCatching { fallback() }.getOrNull()
+                current.value = fallback
+                state.value = CatalogStatus.Failed("The catalog on the phone was refused: it is damaged (${e.message})")
+                report("Catalog: the catalog in use is damaged (${e.message}); in use now: ${fallback?.header?.let { "${it.selection.value} of ${it.catalogDate}" } ?: "none"}")
+            }
+        }
+    }
+
+    /** The build's small catalog, opened from a file of its own beside the keeper's folder; null when the build has none. */
+    private fun fallback(): Catalog? {
+        val file = File(keeper.dir.parentFile ?: keeper.dir, FALLBACK)
+        val built = bundled.open(BundledCatalogs.PREPARED)?.use { CompactCatalog.build(it, file) } ?: return null
+        return if (built is CatalogReadResult.Read) CompactCatalog.open(file) else null
+    }
+
     /** Downloads, verifies and switches to the catalog at [url]; a failed refresh changes nothing. Nothing calls it yet. */
     suspend fun refresh(refresher: CatalogRefresher, url: String): RefreshResult {
         state.value = CatalogStatus.TakingIn
@@ -156,6 +187,11 @@ class AppCatalog(
         is TakeInResult.Unchanged -> CatalogStatus.Ready
         is TakeInResult.Refused -> CatalogStatus.Failed("The catalog was refused: ${r.problems.take(3).joinToString { it.message }}")
         is TakeInResult.Failed -> CatalogStatus.Failed(r.message)
+    }
+
+    private companion object {
+        /** The small catalog opened in place of a damaged one, beside the keeper's folder. */
+        const val FALLBACK = "catalog-fallback.lbcat"
     }
 
     private inline fun <T> lowPriority(block: () -> T): T {

@@ -79,4 +79,32 @@ class StreamRuleTest {
         assertNull(StreamAddress.of("   "))
         assertNull(StreamAddress.of(null))
     }
+
+    @Test fun anAddressThatIsNotAWebAddressIsNeverStreamed() {
+        // Review round 1, area A, finding 14. PartSources gives every scheme but http and https to
+        // the player's local-file source; only web addresses may come from the catalog.
+        for (u in listOf("file:///data/data/io.github.andrepaim.libretto/files/x.mp3", "content://some.provider/x", "asset:///x.mp3", "/sdcard/x.mp3")) {
+            assertNull(u, StreamAddress.of(u))
+        }
+        assertEquals("https://archive.org/download/a/b.mp3", StreamAddress.of("http://archive.org/download/a/b.mp3"))
+        assertEquals("https://example.org/b.mp3", StreamAddress.of("https://example.org/b.mp3"))
+        // Nor downloaded: the download refuses the recording before any request (issue #56).
+        val info = io.github.andrepaim.libretto.recordings.RecordingInfo(
+            "70009", "T", emptyList(), emptyList(),
+            listOf(io.github.andrepaim.libretto.recordings.PartInfo("x.mp3", null, "file:///data/x.mp3", 1_000)),
+        )
+        assertEquals(
+            io.github.andrepaim.libretto.data.DownloadProblem.NoList("the address of a part is not a web address"),
+            io.github.andrepaim.libretto.download.DownloadTarget.of(info).refusal,
+        )
+        // And the transfer itself never hands one to the HTTP client.
+        val target = io.github.andrepaim.libretto.download.DownloadTarget("70009", listOf(io.github.andrepaim.libretto.download.TargetFile(0, "x.mp3", "content://p/x", null, null)))
+        val e = runCatching {
+            kotlinx.coroutines.runBlocking {
+                io.github.andrepaim.libretto.download.FileTransfer(io.github.andrepaim.libretto.download.LibrettoHttp.client("test"))
+                    .fetch(target, 0, io.github.andrepaim.libretto.download.AudioStore(java.io.File("never-written")))
+            }
+        }.exceptionOrNull()
+        assertTrue("refused as a download failure: $e", e is io.github.andrepaim.libretto.download.DownloadFailure.Unavailable)
+    }
 }

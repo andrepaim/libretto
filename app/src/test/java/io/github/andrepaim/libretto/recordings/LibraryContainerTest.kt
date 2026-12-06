@@ -63,7 +63,12 @@ class LibraryContainerTest {
     private class App(val container: DefaultAppContainer, val player: FakePlayer, val recordings: RecordingLibrary, val downloads: Map<String, Downloads>)
 
     /** One process of the app over the files in [dir]; ended by cancelling [process]. */
-    private fun TestScope.app(process: CoroutineScope, dir: File = tmp.root): App {
+    private fun TestScope.app(
+        process: CoroutineScope,
+        dir: File = tmp.root,
+        wrap: (FakePlayer) -> io.github.andrepaim.libretto.playback.AudiobookPlayer = { it },
+        catalog: io.github.andrepaim.libretto.library.Catalog? = null,
+    ): App {
         val source = BookSource.once(files, dispatcher)
         val made = HashMap<String, Downloads>()
         val library = RecordingLibrary(
@@ -78,7 +83,8 @@ class LibraryContainerTest {
             clock = { testScheduler.currentTime },
         )
         val player = FakePlayer()
-        val c = DefaultAppContainer(library, process, player, clock = { testScheduler.currentTime })
+        val c = if (catalog == null) DefaultAppContainer(library, process, wrap(player), clock = { testScheduler.currentTime })
+        else DefaultAppContainer(library, process, wrap(player), clock = { testScheduler.currentTime }, catalog = { _, _ -> catalog })
         advanceUntilIdle()
         return App(c, player, library, made)
     }
@@ -215,5 +221,90 @@ class LibraryContainerTest {
         assertEquals(listOf("90001"), a.recordings.shelf.value.map { it.recording.id })
         assertEquals(1, (a.downloads.getValue("70001") as SimulatedDownloads).deleted)
         assertTrue(File(tmp.root, "places/70001.json").isFile)
+    }
+
+    @Test fun whatTheRulesSayAsARecordingIsSwitchedToReachesThePlayerAndOutlivesTheFirstPlay() = test.run {
+        // A switch's notice (P21, P23: core issue #7's PartChanged, P17) used to be dropped with the outcome.
+        val a = app(process())
+        a.recordings.add(audioOnly)
+        advanceUntilIdle()
+        a.recordings.open("70001", Arrival { _, stored, _, _ -> libretto.core.Outcome(stored ?: Position(recording = "70001"), notice = libretto.core.Notice.PartChanged(1)) })
+        advanceUntilIdle()
+        assertEquals(libretto.core.Notice.PartChanged(1), a.container.player.notice.value)
+        a.container.player.play() // Play has nothing to say of its own: the switch's notice stays
+        assertEquals(libretto.core.Notice.PartChanged(1), a.container.player.notice.value)
+        a.container.player.dismissNotice()
+        assertNull(a.container.player.notice.value)
+    }
+
+    @Test fun aCorrectedCatalogOfTheSameDateAndCountsIsAskedAgainWhichRecordingsItLists() = test.run {
+        // Issue #50: another catalog in use, with the same date and counts, that no longer lists 70001.
+        val listed = kotlinx.coroutines.flow.MutableStateFlow(setOf("70001"))
+        val state = kotlinx.coroutines.flow.MutableStateFlow(
+            io.github.andrepaim.libretto.library.CatalogState(io.github.andrepaim.libretto.library.CatalogSource.Full("2026-11-30"), 1, 1, generation = 1),
+        )
+        val catalog = object : io.github.andrepaim.libretto.library.Catalog by io.github.andrepaim.libretto.fake.FakeCatalog(this) {
+            override val state = state
+            override suspend fun listed(recordingId: String) = recordingId in listed.value
+            override suspend fun recording(recordingId: String): RecordingInfo? = null
+        }
+        val a = app(process(), catalog = catalog)
+        a.recordings.add(audioOnly)
+        advanceUntilIdle()
+        assertEquals(emptySet<String>(), a.recordings.listing.value.unlisted)
+        assertTrue("70001" in a.recordings.listing.value.judged)
+        listed.value = emptySet()
+        state.value = state.value.copy(generation = 2)
+        advanceUntilIdle()
+        assertEquals(setOf("70001"), a.recordings.listing.value.unlisted)
+    }
+
+    @Test fun removingTheOpenRecordingLeavesNothingToPlayFromTheLockScreen() = test.run {
+        // Review round 1, area A, finding 12. After the open recording is removed, a headset's or
+        // the lock screen's Play (the player's own play, not the app's) must not play it.
+        val a = app(process())
+        a.recordings.add(audioOnly)
+        advanceUntilIdle()
+        a.recordings.open("70001")
+        advanceUntilIdle()
+        a.container.player.play()
+        a.player.advance(3_000)
+        a.container.player.pause()
+        advanceUntilIdle()
+        a.recordings.remove("70001")
+        advanceUntilIdle()
+        assertNull("nothing is open", a.recordings.open.value)
+        a.player.play() // the media session's Play
+        assertFalse("the removed recording does not play", a.player.state.value.isPlaying)
+        assertTrue("the player no longer holds it", a.player.recording?.id != "70001" || !a.player.state.value.loaded)
+    }
+
+    /** A player paused where Media3 has it: [forced] is the state the service reports; Play's restarts are counted. */
+    private class Reported(val fake: FakePlayer) : io.github.andrepaim.libretto.playback.AudiobookPlayer by fake {
+        var forced: io.github.andrepaim.libretto.data.PlayerState? = null
+        var restarts = 0
+        override val state: kotlinx.coroutines.flow.StateFlow<io.github.andrepaim.libretto.data.PlayerState>
+            get() = forced?.let { kotlinx.coroutines.flow.MutableStateFlow(it) } ?: fake.state
+        override fun skipToFile(fileIndex: Int) {
+            restarts++
+            fake.skipToFile(fileIndex)
+        }
+    }
+
+    @Test fun playInAPartTheCatalogGivesNoLengthGoesOnFromWhereThePlayerIs() = test.run {
+        // Review round 1, area A, finding 10. LibriVox gives no playtime for some sections; the
+        // catalog then says 0 seconds (tools/catalog_build.py). Paused two minutes into such a part
+        // (Media3 plays the file whatever its stated length), Play must go on from there.
+        val unknownLength = audioOnly.copy(id = "70002", parts = listOf(PartInfo("one.mp3", "Part One", "https://example.invalid/one.mp3", 0, null, null)))
+        var reported: Reported? = null
+        val a = app(process(), wrap = { Reported(it).also { r -> reported = r } })
+        a.recordings.add(unknownLength)
+        advanceUntilIdle()
+        a.recordings.open("70002")
+        advanceUntilIdle()
+        val p = reported!!
+        p.forced = io.github.andrepaim.libretto.data.PlayerState(loaded = true, fileIndex = 0, positionMs = 120_000, fileDurationsMs = listOf(0L))
+        a.container.player.play()
+        assertEquals("Play did not start the recording again from its beginning", 0, p.restarts)
     }
 }

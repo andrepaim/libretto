@@ -108,9 +108,15 @@ class FileTransfer(
         return fetch(layout.copy(files = files), file.index, store, progress)
     }
 
-    /** Fetches file [index] of [target], or continues it when an earlier attempt left part of it. */
-    suspend fun fetch(target: DownloadTarget, index: Int, store: AudioStore, progress: (Long) -> Unit = {}): LocalFile {
+    /**
+     * Fetches file [index] of [target], or continues it when an earlier attempt left part of it.
+     * Before a broken connection is tried again, [mayGoOn] is asked whether the network the phone
+     * has now may be used (the mobile-data rule); if not, [NetworkWithheld] is thrown, the partial kept.
+     */
+    suspend fun fetch(target: DownloadTarget, index: Int, store: AudioStore, progress: (Long) -> Unit = {}, mayGoOn: () -> Boolean = { true }): LocalFile {
         val expected = target.files.getOrNull(index) ?: throw DownloadFailure.NotTheAudio(index, FileFit.NotInPack)
+        // Targets refuse such an address before (DownloadTarget); the HTTP client is never given one.
+        if (!io.github.andrepaim.libretto.playback.StreamAddress.isWeb(expected.url)) throw DownloadFailure.Unavailable(index, 0)
         try {
             withContext(Dispatchers.IO) { store.prepare(target) }
         } catch (e: IOException) {
@@ -136,6 +142,8 @@ class FileTransfer(
                     val wait = politeness.networkBackoffMs.getOrNull(broken) ?: throw DownloadFailure.Network(index, attempt.cause)
                     broken++
                     sleep(wait)
+                    // The connection broke when the phone changed networks, perhaps to one this file may not use.
+                    if (!mayGoOn()) throw NetworkWithheld(index)
                 }
                 Attempt.StartOver -> {
                     store.partial(target, index).delete()
@@ -217,8 +225,15 @@ class FileTransfer(
             val start = range.groupValues[1].toLong()
             val end = range.groupValues[2].toLong()
             val total = range.groupValues[3].toLong()
-            val same = (meta.etag == null || etag == null || meta.etag == etag) &&
-                (meta.etag != null || meta.lastModified == null || lastModified == null || meta.lastModified == lastModified)
+            // The version is the one If-Range named: its strong ETag, else its Last-Modified (with a
+            // weak ETag, that too must not have changed).
+            val strong = meta.etag?.takeUnless { it.startsWith("W/") }
+            val same = if (strong != null) {
+                etag == null || etag == strong
+            } else {
+                (meta.lastModified == null || lastModified == null || meta.lastModified == lastModified) &&
+                    (meta.etag == null || etag == null || meta.etag == etag)
+            }
             val length = body.contentLength()
             if (start != offset || (size != null && total != size) || end != total - 1 || !same || (length >= 0 && length != end - start + 1)) return Attempt.StartOver
             size = total
@@ -232,6 +247,10 @@ class FileTransfer(
                 }
             }
             try {
+                // The bytes of an earlier version go before the new version's validators are written:
+                // killed in between, the next start finds no partial to continue, never old bytes
+                // labelled as the new version.
+                if (part.exists() && !part.delete()) throw IOException("the earlier partial file could not be deleted")
                 Meta(expected.url, expected.sha1 ?: "", etag, lastModified, size).write(metaFile)
             } catch (e: IOException) {
                 throw DownloadFailure.Storage(index, noSpace = isNoSpace(e), neededBytes = size ?: 0, cause = e)
@@ -347,3 +366,6 @@ class FileTransfer(
         val CONTENT_RANGE = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
     }
 }
+
+/** The network the phone has now may not be used for file [index] (mobile data not allowed): the transfer stopped, its partial kept. */
+class NetworkWithheld(val index: Int) : Exception("file $index: the network now may not be used")

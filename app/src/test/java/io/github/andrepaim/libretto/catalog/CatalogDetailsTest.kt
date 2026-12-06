@@ -50,6 +50,23 @@ class CatalogDetailsTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun aCatalogDateThatIsAPathDoesNotPutADetailFileOutsideItsFolder() {
+        // Issue #57. Core's reader now refuses such a date (issue #1); the detail cache checks it too,
+        // for a catalog that reached it some other way.
+        val text = File(fixtures, "split/index.json").readText()
+        val bad = libretto.core.catalog.CompactCatalog.build(text.replace("\"catalog_date\":\"2026-11-30\"", "\"catalog_date\":\"../escaped\"").byteInputStream(), File(tmp.root, "bad.lbcat"))
+        assertTrue("refused by the reader: $bad", bad is libretto.core.catalog.CatalogReadResult.Refused)
+        val real = CatalogFiles.open(text.toByteArray(), tmp.newFolder("open"))
+        val index = object : libretto.core.catalog.Catalog by real {
+            override val header = real.header.copy(catalogDate = "../escaped")
+        }
+        server.enqueue(MockResponse().setBody(File(fixtures, "split/recordings/1.json").readText()))
+        val dir = File(tmp.root, "details").apply { mkdirs() } // as after an earlier detail was kept
+        val r = CatalogDetails(OkHttpClient(), dir).files(index, 1, base)
+        val outside = tmp.root.walkTopDown().filter { it.isFile && it.name == "1.json" && !it.canonicalPath.startsWith(dir.canonicalPath + File.separator) }.toList()
+        assertTrue("written outside its folder: $outside (result $r)", outside.isEmpty())
+    }
+
     @Test fun aWrongOrFailedDetailIsNotKept() {
         val index = catalog("split/index.json")
         val d = details()

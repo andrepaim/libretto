@@ -121,7 +121,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }
         return when (outcome) {
-            RunOutcome.DONE -> Result.success()
+            RunOutcome.DONE, RunOutcome.WAITING -> Result.success()
             RunOutcome.RETRY -> Result.retry()
             RunOutcome.FAILED -> Result.failure()
         }
@@ -159,7 +159,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, context.getString(R.string.download_pause), WorkManager.getInstance(context).createCancelPendingIntent(id))
-        if (state is DownloadState.Downloading && state.bytesTotal > 0) {
+        // Sizes not all known (a catalog recording before its parts are on the phone): no figures that do not add up.
+        if (state is DownloadState.Downloading && state.bytesTotal > 0 && state.bytesDone <= state.bytesTotal) {
             val part = (state.filesDone + 1).coerceAtMost(state.fileCount)
             builder.setContentText(
                 context.getString(

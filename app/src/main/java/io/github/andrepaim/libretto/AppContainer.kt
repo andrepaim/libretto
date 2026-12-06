@@ -143,7 +143,7 @@ class DefaultAppContainer(
     override val recordings: RecordingLibrary,
     scope: CoroutineScope,
     player: AudiobookPlayer = FakePlayer(),
-    clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = System::currentTimeMillis,
     override val settings: Settings = InMemorySettings(),
     account: () -> Account = { FakeAccount() },
     ai: () -> AiGateway = { FakeGateway() },
@@ -212,6 +212,12 @@ class DefaultAppContainer(
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
     val started = CompletableDeferred<AudioPlace?>()
 
+    /**
+     * Where a headset's Play after the process died starts ([SavingPlayer.resumePlace]): through the
+     * same rules as the app's Play. Null when nothing is to play. Main thread.
+     */
+    fun resumePlace(): io.github.andrepaim.libretto.playback.FilePoint? = saving.resumePlace()
+
     /** The id of the recording the player was last given, once it has it. */
     private val inPlayer = MutableStateFlow<String?>(null)
     private val containerScope = scope
@@ -240,6 +246,8 @@ class DefaultAppContainer(
         recordings.beforeSwitch = { saving.beforeSwitch() }
         recordings.stopPlayback = { saving.pause() }
         recordings.onRetitled = { id, book -> openBook.retitled(id, book) }
+        // What the rules said as a recording was switched to (P21, P23, P17): the player shows it.
+        recordings.onArrived = { _, notice -> saving.announce(notice) }
 
         scope.launch {
             recordings.loaded.first { it }
@@ -256,16 +264,18 @@ class DefaultAppContainer(
         }
         // The recordings on the shelf the catalog no longer lists: their addresses are withheld
         // (docs/formats.md section 15). The build's own recording is described by the build, not
-        // the catalog, and is never withheld.
+        // the catalog, and is never withheld. Downloads wait for this word ([RecordingLibrary.downloadsOf]);
+        // it is asked again whenever another catalog is put in use, even one of the same date and counts.
+        recordings.judging = true
         scope.launch {
             val own = recordings.bundledInfo()?.id
             combine(
                 recordings.shelf.map { s -> s.map { it.recording.id } }.distinctUntilChanged(),
-                this@DefaultAppContainer.catalog.state.map { it.source to it.recordings }.distinctUntilChanged(),
+                this@DefaultAppContainer.catalog.state.map { it.source to it.generation }.distinctUntilChanged(),
                 ::Pair,
             ).collectLatest { (ids, _) ->
-                val judged = ids.filter { it != own }
-                recordings.listing.value = Listing(judged.toSet(), judged.filter { !this@DefaultAppContainer.catalog.listed(it) }.toSet())
+                val asked = ids.filter { it != own }
+                recordings.listing.value = Listing(ids.toSet(), asked.filter { !this@DefaultAppContainer.catalog.listed(it) }.toSet())
                 // One name for a recording on every screen: the catalog's title once it knows the recording.
                 for (id in ids) this@DefaultAppContainer.catalog.recording(id)?.title?.let { recordings.retitle(id, it) }
             }
@@ -285,7 +295,8 @@ class DefaultAppContainer(
         openBook.attach(o, o?.book ?: recordings.openBook.value)
         openPlace.attach(o?.positions)
         if (o == null) {
-            started.complete(null)
+            // None open (the open one was removed): nothing is left for the lock screen or a headset to play.
+            if (!started.complete(null)) player.unload()
             return
         }
         val info = (o.book as? BookState.Ready)?.book
@@ -305,8 +316,10 @@ class DefaultAppContainer(
         val rules = openBook.rulesBook.value ?: installed?.rules(first) ?: info.withoutTimings()
         var place = o.positions.position.value
         if (place != null) {
-            val reopened = PositionRules.reopen(place, rules).position
+            val (updated, notice) = updatedFor(place, rules)
+            val reopened = PositionRules.reopen(updated, rules).position
             if (reopened != place) openPlace.save(reopened)
+            notice?.let(saving::announce)
             place = reopened
         }
         val start = place?.audio?.takeIf { it.recording == info.librivoxId && it.file in info.files.indices }
@@ -338,6 +351,23 @@ class DefaultAppContainer(
             }
             linked = now
         }
+    }
+
+    /**
+     * [p] carried into the edition and timing map this build has ([rules]), with the notice to show:
+     * P27 when its text place is of another edition; P26 when its text place was set last (a place
+     * set by listening follows the audio anyway, by [PositionRules.reopen]). Nothing changes when
+     * both are the ones the place was set under.
+     */
+    private fun updatedFor(p: libretto.core.Position, rules: io.github.andrepaim.libretto.data.RulesBook): Pair<libretto.core.Position, libretto.core.Notice?> {
+        val edition = rules.edition ?: return p to null
+        val text = p.text ?: return p to null
+        if (text.edition != edition.version) {
+            val out = PositionRules.editionUpdated(p, rules, clock())
+            return out.position to out.notice
+        }
+        if (p.lastSet?.which == libretto.core.Which.TEXT) return PositionRules.timingMapUpdated(p, rules, clock()).position to null
+        return p to null
     }
 
     companion object {
@@ -384,6 +414,7 @@ class DefaultAppContainer(
                 prepared = { setOfNotNull(c.recordings.bundledInfo()?.id) },
                 archive = archive,
                 bytes = { keeper.dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } },
+                damaged = kept::damaged,
             )
         }
 

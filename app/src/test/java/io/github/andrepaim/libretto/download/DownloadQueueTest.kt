@@ -26,7 +26,7 @@ class DownloadQueueTest {
 
     private lateinit var archive: TestArchive
     private val scopes = mutableListOf<CoroutineScope>()
-    private var network: NetworkAccess? = NetworkAccess(blocked = false, metered = false)
+    @Volatile private var network: NetworkAccess? = NetworkAccess(blocked = false, metered = false)
 
     @Before fun setUp() {
         archive = TestArchive()
@@ -123,7 +123,7 @@ class DownloadQueueTest {
         // 1 was never asked about mobile data: it asks; told no, it waits for Wi-Fi. 2 may use mobile data.
         engines.getValue("70001").start(emptyList())
         engines.getValue("70001").await { it is DownloadState.AskMobileData }
-        engines.getValue("70001").answerMobileData(false)
+        runBlocking { engines.getValue("70001").answer(false) }
         engines.getValue("70002").start(emptyList())
         runBlocking { withTimeout(5_000) { queue.queued.first { it == listOf("70001", "70002") } } }
         assertEquals(RunOutcome.DONE, runBlocking { queue.runAll(retry = true) })
@@ -131,6 +131,70 @@ class DownloadQueueTest {
         assertEquals(listOf("70001"), runBlocking { withTimeout(5_000) { queue.queued.first { it == listOf("70001") } } })
         assertEquals("asked again for Wi-Fi only, from inside the run", false to true, scheduled.last())
         assertTrue(archive.requests.none { it.path!!.startsWith("/1-") })
+    }
+
+    @Test fun aRecordingThatKeepsToWifiStopsWhenThePhoneMovesToMobileDataInAMixedQueue() {
+        // Review round 1, area A, finding 4. 70001 was never allowed mobile data, 70002 was: the
+        // runner is then held only to "connected" (any network). When Wi-Fi goes during 70001's
+        // first part, its next part must not be fetched over mobile data.
+        val scheduled = java.util.Collections.synchronizedList(mutableListOf<Pair<Boolean, Boolean>>())
+        val runner = object : QueueRunner {
+            override fun schedule(anyNetwork: Boolean, running: Boolean) { scheduled += anyNetwork to running }
+            override fun cancel() = Unit
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+        val engines = ConcurrentHashMap<String, AudioDownloads>()
+        val queue = DownloadQueue(null, scope, { network }, runner) { engines[it] }
+        val answers = MobileDataAnswers(File(tmp.root, "answers.properties")).apply { set("70002", MobileDataAnswer.ALLOWED) }
+        for (id in listOf("1", "2")) {
+            engines["7000$id"] = AudioDownloads(
+                { RecordingSource.of(info(id)) }, AudioStore(File(tmp.root, "audio")), FileTransfer(LibrettoHttp.client("test"), sleep = {}),
+                { network }, answers, scope, queue.backgroundFor("7000$id"),
+            )
+        }
+        engines.values.forEach { it.await { s -> s != DownloadState.Checking } }
+        engines.getValue("70001").start(emptyList())
+        engines.getValue("70002").start(emptyList())
+        runBlocking { withTimeout(5_000) { queue.queued.first { it == listOf("70001", "70002") } } }
+        assertEquals("the runner may use any network", true, scheduled.last().first)
+        // Wi-Fi goes while 70001's first part is being fetched: the phone is on mobile data.
+        archive.onRequest = { n -> if (n == 1) network = NetworkAccess(blocked = false, metered = true) }
+        runBlocking { queue.runAll(retry = true) }
+        val paths = archive.requests.map { it.path }
+        assertTrue("nothing more of 70001 over mobile data: $paths", "/1-b.mp3" !in paths)
+        // 70002 went on; 70001 stays queued for Wi-Fi, and the runner is asked again for it.
+        assertEquals(DownloadState.Downloaded, engines.getValue("70002").await { it == DownloadState.Downloaded })
+        assertEquals(listOf("70001"), runBlocking { withTimeout(5_000) { queue.queued.first { it == listOf("70001") } } })
+        assertEquals(false to true, scheduled.last())
+    }
+
+    @Test fun changingTheMobileDataAnswerWhileARecordingDownloadsKeepsItQueued() {
+        // Review round 1, area A, finding 13. The answer cancels the queue item and enqueues it
+        // again with its new network rule; the cancelled run must not take the new item with it.
+        archive.slow += "/1-a.mp3"
+        val r = Rig()
+        val one = r.add("1")
+        one.await { it != DownloadState.Checking }
+        one.start(emptyList())
+        runBlocking { withTimeout(10_000) { one.detail.first { (it.files.firstOrNull()?.bytesOnPhone ?: 0) > 2_000 } } }
+        one.answerMobileData(true)
+        archive.slow.clear()
+        val done = runBlocking { kotlinx.coroutines.withTimeoutOrNull(10_000) { one.state.first { it == DownloadState.Downloaded } } }
+        assertEquals("the download went on: ${one.state.value}, queue ${r.queue.queued.value}", DownloadState.Downloaded, done)
+    }
+
+    @Test fun aRecordingWhosePartSizesAreNotKnownStoppedPartWayIsPartlyDownloaded() {
+        // Issue #58: the catalog gives no part sizes; what is on the phone still counts.
+        archive.slow += "/1-a.mp3"
+        val r = Rig()
+        val one = r.add("1")
+        one.await { it != DownloadState.Checking }
+        one.start(emptyList())
+        runBlocking { withTimeout(10_000) { one.detail.first { (it.files.firstOrNull()?.bytesOnPhone ?: 0) > 2_000 } } }
+        one.pause()
+        val stopped = one.await { it !is DownloadState.Downloading && it !is DownloadState.Waiting }
+        assertTrue("stopped part-way: $stopped", stopped is DownloadState.Partly)
+        assertTrue((stopped as DownloadState.Partly).bytesDone > 2_000)
     }
 
     @Test fun theQueueSurvivesARestart() {

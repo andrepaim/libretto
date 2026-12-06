@@ -336,4 +336,24 @@ class AppCatalogTest {
         assertEquals(1, keeper.dir.list()!!.count { it.endsWith(".lbcat") })
         assertFalse(File(tmp.root, "downloads").listFiles().orEmpty().any())
     }
+
+    @Test fun aCatalogInUseFoundDamagedIsReplacedByTheBuildsSmallCatalogAndReported() = runTest {
+        // Issue #2 (core): the screens' catalog tells AppCatalog, which stops using it.
+        val app = app(Assets(mapOf(BundledCatalogs.PREPARED to prepared, BundledCatalogs.ALL to full)))
+        app.start()
+        advanceUntilIdle()
+        val inUse = app.catalog.value!!
+        assertEquals(Selection.ALL, inUse.header.selection)
+        app.damaged(inUse, libretto.core.catalog.CompactCatalog.DamagedException("a section points outside the file"))
+        advanceUntilIdle()
+        assertEquals(Selection.PREPARED, app.catalog.value!!.header.selection)
+        assertTrue(app.status.value is CatalogStatus.Failed)
+        assertTrue((app.status.value as CatalogStatus.Failed).message.contains("refused"))
+        assertTrue(reported.last(), reported.last().contains("damaged"))
+        // Told again about the same catalog: nothing more happens.
+        val fallback = app.catalog.value
+        app.damaged(inUse, libretto.core.catalog.CompactCatalog.DamagedException("again"))
+        advanceUntilIdle()
+        assertTrue(fallback === app.catalog.value)
+    }
 }

@@ -243,6 +243,27 @@ class CatalogEndToEndTest {
         four.close()
     }
 
+    @Test fun aRecordingTheCatalogNoLongerListsIsNotDownloadedFromThePlayer() {
+        // Review round 1, area A, finding 8. Its parts' addresses are withheld (formats.md section
+        // 15): the player's "Download" on a part that waits must fetch nothing.
+        val one = Launch(first, wifi)
+        until("the catalog of every recording is in use") { one.catalog.state.value.source == CatalogSource.Full("2026-11-30") }
+        val work = onMain { one.catalog.work("work:2")!! }
+        onMain { one.library.open(work.recordings.single(), work.summary) }
+        until("open") { onMain { one.player.recording?.id == "2" } }
+        one.close()
+
+        val newer = CatalogFiles.dated(CatalogFiles.without(CatalogFiles.full, 2), "2026-12-15")
+        val two = Launch(mapOf(BundledCatalogs.PREPARED to CatalogFiles.prepared, BundledCatalogs.ALL to newer), wifi)
+        until("shown as no longer listed") { two.entry("2")?.listed == false }
+        until("reopened, its parts waiting") { two.plays() == listOf(PartPlay.WAITS_FOR_DOWNLOAD, PartPlay.WAITS_FOR_DOWNLOAD) }
+        val before = archive.requests.size
+        onMain { two.container.books.startDownload() } // the player's "Download" on a part that waits
+        Thread.sleep(1_000)
+        assertEquals("nothing downloaded: ${archive.requests.drop(before).map { it.path }}", before, archive.requests.size)
+        two.close()
+    }
+
     @Test fun untilTheCatalogHasSaidARecordingIsListedNothingOfItStreams() {
         // First launch: recording 2, audio only, put on the shelf and opened; nothing of it downloaded.
         val one = Launch(first, wifi)

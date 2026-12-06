@@ -7,8 +7,14 @@ import io.github.andrepaim.libretto.data.Downloads
 import io.github.andrepaim.libretto.data.PartDownload
 import io.github.andrepaim.libretto.data.PartStatus
 import io.github.andrepaim.libretto.data.WaitReason
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -25,6 +31,7 @@ import kotlinx.coroutines.withContext
 import libretto.core.LocalFile
 import libretto.core.PackFit
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /** What runs a download when the app is not in front: WorkManager in the app, nothing in the JVM tests. */
@@ -76,12 +83,15 @@ data class BookDownload(
     /** Per part, in listening order: the checksum and size of the finished file on the phone, or null. */
     val onPhone: List<LocalFile?> = emptyList(),
 ) {
+    /** The sizes known: a part whose size the catalog does not give counts once it is on the phone (0 until then). */
     val bytesTotal: Long get() = files.sumOf { it.sizeBytes }
     val filesDone: Int get() = files.count { it.state == FileState.VERIFIED }
+
+    /** What is on the phone of the parts: a partial part counts up to its size, or all of it when its size is not known. */
     val bytesDone: Long get() = files.sumOf {
         when (it.state) {
             FileState.VERIFIED -> it.sizeBytes
-            FileState.DOWNLOADING, FileState.PARTLY, FileState.FAILED -> it.bytesOnPhone.coerceAtMost(it.sizeBytes)
+            FileState.DOWNLOADING, FileState.PARTLY, FileState.FAILED -> if (it.sizeBytes > 0) it.bytesOnPhone.coerceAtMost(it.sizeBytes) else it.bytesOnPhone
             else -> 0
         }
     }
@@ -153,8 +163,12 @@ fun DownloadFailure.toProblem(parts: List<Int>): DownloadProblem = when (this) {
     is DownloadFailure.Storage -> if (noSpace) DownloadProblem.NoSpace(parts, neededBytes) else DownloadProblem.CannotSave(parts, cause?.message)
 }
 
-/** How a run ended, for the background runner: [RETRY] when only the network stood in the way. */
-enum class RunOutcome { DONE, RETRY, FAILED }
+/**
+ * How a run ended, for the background runner: [RETRY] when only the network stood in the way;
+ * [WAITING] when the phone moved to mobile data, which this recording may not use: it stays queued
+ * for Wi-Fi, and the recordings that may go on.
+ */
+enum class RunOutcome { DONE, RETRY, FAILED, WAITING }
 
 /**
  * The real [Downloads] of one recording: its files, one at a time and in order, each verified
@@ -190,6 +204,7 @@ class AudioDownloads(
     private val recording = CompletableDeferred<RecordingSource>()
     @Volatile private var known: RecordingSource? = null
     private val runLock = Mutex()
+    private val answering = Mutex()
     private val failures = ConcurrentHashMap<Int, DownloadFailure>()
     @Volatile private var inProcess: Job? = null
 
@@ -243,8 +258,26 @@ class AudioDownloads(
      * download was asked for or is waiting, it is only kept, and starts none.
      */
     override fun answerMobileData(allow: Boolean) {
-        val s = ready() ?: return
-        answers[s.target.recording] = if (allow) MobileDataAnswer.ALLOWED else MobileDataAnswer.DECLINED
+        // Stored off the caller's thread (the screens call it on the main thread), in the order given.
+        scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { answer(allow) }
+    }
+
+    /**
+     * [answerMobileData], done: false when the answer could not be stored. It is then not used
+     * either, so that downloads and streaming keep to the answer on the phone.
+     */
+    suspend fun answer(allow: Boolean): Boolean = answering.withLock {
+        val s = ready() ?: return@withLock false
+        try {
+            withContext(Dispatchers.IO) { answers[s.target.recording] = if (allow) MobileDataAnswer.ALLOWED else MobileDataAnswer.DECLINED }
+        } catch (e: IOException) {
+            return@withLock false
+        }
+        decided(allow)
+        true
+    }
+
+    private fun decided(allow: Boolean) {
         val d = _detail.value
         publish { it.copy(mobileAllowed = allow) }
         val asked = d.network == NetworkDecision.ASK_MOBILE_DATA || d.network == NetworkDecision.WAIT_FOR_WIFI || d.queued || d.running
@@ -335,16 +368,27 @@ class AudioDownloads(
         failures.clear()
         publish { it.copy(running = true, queued = false, failure = null, network = null) }
         var stop: DownloadFailure? = null
+        var forWifi = false
         try {
             val inventory = withContext(Dispatchers.IO) { store.inventory(s.target) }
             for (remote in s.target.files) {
                 val i = remote.index
                 val on = inventory.getOrNull(i) ?: continue
                 if (on is OnPhone.Present && on.fit.linked) continue
-                if (on is OnPhone.Present) withContext(Dispatchers.IO) { store.discard(s.target, i) }
+                // On mobile data this recording may not use (confirm 13), no part is fetched.
+                if (!mayUse(network(), s.target.recording)) {
+                    forWifi = true
+                    break
+                }
+                // A changed part (it still plays, as audio only: P23) stays until its replacement has
+                // been verified: the new bytes go to the partial file, which then takes its place in one step.
                 setFile(i, FileState.DOWNLOADING, (on as? OnPhone.Partial)?.bytes ?: 0)
                 try {
-                    val local = transfer.fetch(s.target, i, store) { bytes -> setFile(i, FileState.DOWNLOADING, bytes) }
+                    val local = fetchWhileAllowed(s.target, i)
+                    if (local == null) {
+                        forWifi = true
+                        break
+                    }
                     publish { d -> d.copy(files = d.files.map { if (it.index == i) it.copy(state = FileState.VERIFIED, sizeBytes = local.size, bytesOnPhone = local.size, failure = null) else it }) }
                     // Linked at once, so the part can be read along while the next one downloads.
                     publish { d -> d.copy(onPhone = List(d.files.size) { n -> if (n == i) local else d.onPhone.getOrNull(n) }) }
@@ -359,15 +403,52 @@ class AudioDownloads(
             withContext(NonCancellable + Dispatchers.IO) {
                 val failure = stop ?: failures.entries.minByOrNull { it.key }?.value
                 val look = look()
-                publish { it.with(look).copy(running = false, failure = failure) }
+                publish { it.with(look).copy(running = false, failure = failure, network = if (forWifi) NetworkDecision.WAIT_FOR_WIFI else it.network) }
             }
         }
         val after = _detail.value
         when {
             after.allVerified -> RunOutcome.DONE
+            forWifi -> RunOutcome.WAITING
             stop is DownloadFailure.Network -> RunOutcome.RETRY
             else -> RunOutcome.FAILED
         }
+    }
+
+    /**
+     * Whether recording [id] may be fetched over [access] (confirm 13): anything but mobile data,
+     * or mobile data the person allowed for it. No network at all is not a reason to stop: the
+     * transfer fails by itself and is tried again.
+     */
+    private fun mayUse(access: NetworkAccess?, id: String): Boolean =
+        access == null || access.blocked || !access.metered || answers[id] == MobileDataAnswer.ALLOWED
+
+    /**
+     * Part [index]'s transfer, stopped (its partial kept) as soon as the phone moves to mobile data
+     * that this recording may not use: null then. The background runner may be held only to "any
+     * network" because another queued recording may use mobile data, so the rule is applied here.
+     */
+    private suspend fun fetchWhileAllowed(t: DownloadTarget, index: Int): LocalFile? = try {
+        coroutineScope {
+            val fetch = async {
+                transfer.fetch(t, index, store, { bytes -> setFile(index, FileState.DOWNLOADING, bytes) }, mayGoOn = { mayUse(network(), t.recording) })
+            }
+            // Whichever runs the download (the background runner, or this process), the network is watched while it runs.
+            val guard = launch {
+                networkChanges.collect { access -> if (!mayUse(access, t.recording)) fetch.cancel() }
+            }
+            try {
+                fetch.await()
+            } catch (e: CancellationException) {
+                if (!fetch.isCancelled || !currentCoroutineContext().isActive) throw e
+                null
+            } finally {
+                guard.cancel()
+            }
+        }
+    } catch (e: NetworkWithheld) {
+        // A broken connection is not tried again over a network this recording may not use.
+        null
     }
 
     private fun ready(): RecordingSource.Ready? = known as? RecordingSource.Ready

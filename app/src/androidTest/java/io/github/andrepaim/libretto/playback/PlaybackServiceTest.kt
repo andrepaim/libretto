@@ -155,6 +155,85 @@ class PlaybackServiceTest {
         }
     }
 
+    /**
+     * Issue #53: a headset's Play after the process died starts where the app's Play would. The
+     * place was saved in part 2 with other bytes than the pack's (P24): it starts again at 0.
+     */
+    @Test fun aHeadsetsResumptionStartsWhereTheAppsPlayWould() = runBlocking(Dispatchers.Main) {
+        val saved = io.github.andrepaim.libretto.TestContainers.place(withText = false).copy(audio = libretto.core.AudioPlace("90001", 1, "0".repeat(40), 42_000))
+        val container = io.github.andrepaim.libretto.TestContainers.install(
+            io.github.andrepaim.libretto.TestContainers.tinyPack, position = saved, onPhone = io.github.andrepaim.libretto.TestContainers.tinyOnPhone,
+        )
+        val ownHub = PlaybackHub()
+        ownHub.recording.value = Recording(
+            "90001", "The Lantern", null,
+            listOf(
+                RecordingFile("/nowhere/0.mp3", "Part 1", io.github.andrepaim.libretto.TestContainers.tinyOnPhone[0].sha1, 60_000, linked = true, skips = emptyList()),
+                RecordingFile("/nowhere/1.mp3", "Part 2", io.github.andrepaim.libretto.TestContainers.tinyOnPhone[1].sha1, 95_000, linked = true, skips = emptyList()),
+            ),
+        )
+        val items = withTimeout(30_000) { PlaybackService.resumption(container, ownHub) }!!
+        assertEquals(2, items.mediaItems.size)
+        assertEquals(1, items.startIndex)
+        assertEquals(0L, items.startPositionMs)
+        assertEquals(libretto.core.Notice.FileChanged(fromText = false), container.player.notice.value)
+    }
+
+    /** Issue #54: the open recording removed, the player lets go of it, and its own play plays nothing. */
+    @Test fun unloadingLeavesNothingToPlay() = runBlocking(Dispatchers.Main) {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val a = File(dir, "unload.wav").also { writeTone(it, 3_000, 440.0) }
+        val rec = Recording("removed", "Removed Book", "Nobody", listOf(RecordingFile(a.path, "Part 1", "1".repeat(40), 3_000, linked = false, skips = emptyList())))
+        val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+        val ownHub = PlaybackHub()
+        val director = PlaybackDirector(exo, ownHub, scope)
+        try {
+            ownHub.recording.value = rec
+            director.load(rec, FilePoint(0, 1_000))
+            withTimeout(30_000) { while (exo.playbackState != androidx.media3.common.Player.STATE_READY) delay(50) }
+            ownHub.recording.value = null
+            director.unload()
+            assertEquals(0, exo.mediaItemCount)
+            assertEquals(false, ownHub.state.value.loaded)
+            // What the media session's play (a headset, the lock screen) asks first.
+            assertEquals(false, director.readyToPlay())
+            director.play()
+            delay(500)
+            assertEquals(false, exo.isPlaying)
+        } finally {
+            director.release()
+            exo.release()
+        }
+    }
+
+    /** Issue #54 through the real service: after unload, a controller's Play (as the lock screen's) plays nothing. */
+    @Test fun afterUnloadAControllersPlayPlaysNothing() = runBlocking {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val a = File(dir, "unload-service.wav").also { writeTone(it, 3_000, 440.0) }
+        val rec = Recording("removed", "Removed Book", "Nobody", listOf(RecordingFile(a.path, "Part 1", "1".repeat(40), 3_000, linked = false, skips = emptyList())))
+        val p = ServicePlayer(context, { rec }).also { player = it }
+        p.load(rec, null)
+        withTimeout(60_000) { while (!hub.state.value.loaded || hub.state.value.fileDurationsMs.isEmpty()) delay(50) }
+        p.seekTo(0, 500)
+        delay(1_000)
+        p.unload()
+        withTimeout(30_000) { while (hub.recording.value != null || hub.state.value.loaded) delay(50) }
+        val token = androidx.media3.session.SessionToken(context, android.content.ComponentName(context, PlaybackService::class.java))
+        val future = kotlinx.coroutines.withContext(Dispatchers.Main) { androidx.media3.session.MediaController.Builder(context, token).buildAsync() }
+        val controller = kotlinx.coroutines.withContext(Dispatchers.IO) { future.get() }
+        try {
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                assertEquals(0, controller.mediaItemCount)
+                controller.play()
+            }
+            delay(1_000)
+            assertEquals(false, kotlinx.coroutines.withContext(Dispatchers.Main) { controller.isPlaying })
+            assertEquals(false, hub.state.value.isPlaying)
+        } finally {
+            kotlinx.coroutines.withContext(Dispatchers.Main) { controller.release() }
+        }
+    }
+
     @Test fun aPartNotOnThePhoneIsNotOpened() = runBlocking(Dispatchers.Main) {
         val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
         val second = File(dir, "present.wav").also { writeTone(it, 3_000, 660.0) }

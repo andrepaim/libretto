@@ -141,13 +141,17 @@ class SavingPlayer(
      * Another recording is about to be opened (the library asks): the place of the one open now is
      * taken from where the player is and stored, as at a pause, and the player pauses. A save point
      * of this recording that arrives after the switch is not stored over another recording's place
-     * ([keep] drops it). Nothing is stored when nothing was played or moved since it was loaded (P3).
+     * ([keep] drops it). Nothing is stored when nothing was played or moved since it was loaded (P3),
+     * nor when the player is still where its last save point put it: a place the reader set since
+     * (P13) is not put back, as [keep] does for a passive save.
      */
     fun beforeSwitch() {
         val book = books.rulesBook.value
         val s = inner.state.value
         val stored = positions.position.value ?: Position()
-        if (book != null && s.loaded && lastFromPlayer != null) {
+        val last = lastFromPlayer
+        val moved = last == null || last.recording != book?.recording || last.file != s.fileIndex || last.ms != s.positionMs
+        if (book != null && s.loaded && last != null && moved) {
             val next = PositionRules.listen(
                 stored, book, s.fileIndex, s.positionMs, clock(), Playback(false, skipsOn = false), PositionRules.ListenEvent.PAUSE,
             ).position
@@ -156,6 +160,7 @@ class SavingPlayer(
         inner.pause()
         lastFromPlayer = null
         ruled = null
+        announced = null
         _notice.value = null
     }
 
@@ -180,6 +185,7 @@ class SavingPlayer(
         if (atEnd(s)) {
             // The rules say nothing about a finished book; Media3 would restart the last part.
             _notice.value = null
+            announced = null
             inner.skipToFile(0)
             inner.play()
             return
@@ -187,12 +193,15 @@ class SavingPlayer(
         // A move the caller has just decided with the rules (a tap on a sentence, Undo): play from there.
         if (ruled != null) {
             _notice.value = null
+            announced = null
             return inner.play()
         }
         val stored = positions.position.value ?: Position()
         // P20 is applied by the player when it starts inside a checked skip, so not here.
         val out = PositionRules.play(stored, book, clock(), Playback(playing = false, skipsOn = false))
-        _notice.value = out.notice
+        // What the opening of the recording said (a switch's P23, P27) stays when Play has nothing to say.
+        _notice.value = out.notice ?: announced
+        announced = null
         val target = (out.play as? PlayCommand.PlayFrom)?.place
         if (target == null) {
             // P18: nothing is read aloud after the place; nothing plays and no place changes.
@@ -211,10 +220,38 @@ class SavingPlayer(
         inner.play()
     }
 
+    /**
+     * A Play from outside the app with nothing in the player (a headset's or Bluetooth play after
+     * the process died, PlaybackService.onPlaybackResumption): where it starts, decided by the same
+     * rules as [play] (P17, P18, P24, P25), with the Position they decide stored and their notice
+     * shown. The player is not touched: the media session loads it at the place returned. Null when
+     * nothing is to play (P18: nothing read aloud after the text place).
+     */
+    fun resumePlace(): io.github.andrepaim.libretto.playback.FilePoint? {
+        val book = books.rulesBook.value
+        val s = inner.state.value
+        val here = io.github.andrepaim.libretto.playback.FilePoint(s.fileIndex, s.positionMs)
+        if (book == null || !s.loaded) return here
+        if (atEnd(s)) return io.github.andrepaim.libretto.playback.FilePoint(0, 0)
+        val stored = positions.position.value ?: Position()
+        val out = PositionRules.play(stored, book, clock(), Playback(playing = false, skipsOn = false))
+        _notice.value = out.notice
+        announced = null
+        val target = (out.play as? PlayCommand.PlayFrom)?.place
+            ?: return if (out.notice is Notice.RecordingEndsBefore) null else here
+        val decided = stored.audio != null && out.position != stored
+        if (decided) {
+            store(out.position)
+            ruled = target
+        }
+        return io.github.andrepaim.libretto.playback.FilePoint(target.file, target.ms)
+    }
+
     private fun atEnd(s: PlayerState): Boolean {
         if (inner.issue.value == PlaybackIssue.RecordingEnded) return true
         val last = s.fileDurationsMs.lastIndex
-        return last >= 0 && s.fileIndex == last && s.positionMs >= s.fileDurationMs - END_SLACK_MS
+        // A length of 0 is not known (the catalog's, for a section LibriVox gives no playtime): only the player's end says so then.
+        return last >= 0 && s.fileIndex == last && s.fileDurationMs > 0 && s.positionMs >= s.fileDurationMs - END_SLACK_MS
     }
 
     /** P18: "Play the last part read aloud", as P10 on the last timed sentence before the text place. */
@@ -244,7 +281,21 @@ class SavingPlayer(
         inner.playSkipped()
     }
 
+    /**
+     * A notice decided by the rules outside the player, as a recording is opened (P27, the edition
+     * updated; a switch's P21, P23 and P17), for the screens to show until dismissed or replaced.
+     * The first Play after it keeps it unless the rules then say something else.
+     */
+    fun announce(notice: Notice) {
+        announced = notice
+        _notice.value = notice
+    }
+
+    /** The notice of [announce], until Play or a dismissal. */
+    private var announced: Notice? = null
+
     override fun dismissNotice() {
+        announced = null
         _notice.value = null
     }
 

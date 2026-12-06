@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -39,7 +40,7 @@ class AudioDownloadsTest {
     private lateinit var answersFile: File
     private val scopes = mutableListOf<CoroutineScope>()
     private val pack = Fixtures.pack()
-    private var network: NetworkAccess? = NetworkAccess(blocked = false, metered = false)
+    @Volatile private var network: NetworkAccess? = NetworkAccess(blocked = false, metered = false)
 
     private val book = listOf(
         AudioFile(Fixtures.NAMES[0], "Chapter 1", Fixtures.first.size.toLong(), "", 1000),
@@ -245,6 +246,82 @@ class AudioDownloadsTest {
     }
 
     @Test
+    fun `a changed part that plays stays on the phone when fetching its replacement fails`() {
+        // Review round 1, area A, finding 2. A part whose bytes differ from the target's plays as
+        // audio only (P23); a download that fails must not leave the phone without it.
+        val first = downloads()
+        first.settled()
+        first.start(book)
+        first.await { it == DownloadState.Downloaded }
+        val f = AudioStore(root).file(pack, 0)
+        val changed = Fixtures.bytes(77, Fixtures.first.size)
+        val time = f.lastModified()
+        f.writeBytes(changed)
+        f.setLastModified(time + 5_000)
+
+        val next = downloads()
+        assertEquals(FileState.CHANGED, next.settled().files[0].state)
+        assertEquals("it plays from the phone", f.path, next.pathOf(0))
+        archive.scripted += okhttp3.mockwebserver.MockResponse().setResponseCode(404) // the archive no longer has it
+        next.start(book)
+        runBlocking { withTimeout(10_000) { next.detail.first { !it.running && it.failure != null } } }
+        assertTrue("the part that played is still on the phone", f.isFile)
+        assertArrayEquals(changed, f.readBytes())
+        assertEquals(f.path, next.pathOf(0))
+    }
+
+    @Test
+    fun `a part under way stops at once when the phone moves to mobile data the recording may not use`() {
+        // Issue #47: the background runner may be held only to "any network"; the rule holds all the same.
+        archive.slow += "/a.mp3"
+        val changes = kotlinx.coroutines.flow.MutableStateFlow<NetworkAccess?>(network)
+        val runner = RecordingBackground()
+        val d = downloads(background = runner, changes = changes)
+        d.settled()
+        val run = CoroutineScope(Dispatchers.IO).also { scopes += it }.async { d.run() }
+        runBlocking { withTimeout(10_000) { d.detail.first { (it.files.firstOrNull()?.bytesOnPhone ?: 0) > 2_000 } } }
+        network = NetworkAccess(blocked = false, metered = true)
+        changes.value = network
+        assertEquals(RunOutcome.WAITING, runBlocking { withTimeout(10_000) { run.await() } })
+        val asked = archive.requests.size
+        assertEquals("one request, stopped", listOf("/a.mp3"), paths())
+        assertTrue("what arrived is kept", AudioStore(root).partial(pack, 0).length() > 2_000)
+        assertEquals(NetworkDecision.WAIT_FOR_WIFI, d.detail.value.network)
+        Thread.sleep(300)
+        assertEquals(asked, archive.requests.size)
+    }
+
+    @Test
+    fun `run in this process, a download stops as soon as the phone moves to mobile data it may not use`() {
+        // Issue #47 (the transcripts agent's note): no background runner, so no network constraint either.
+        archive.slow += "/a.mp3"
+        val changes = kotlinx.coroutines.flow.MutableStateFlow<NetworkAccess?>(network)
+        val d = downloads(changes = changes)
+        d.settled()
+        d.start(book)
+        runBlocking { withTimeout(10_000) { d.detail.first { (it.files.firstOrNull()?.bytesOnPhone ?: 0) > 2_000 } } }
+        network = NetworkAccess(blocked = false, metered = true)
+        changes.value = network
+        runBlocking { withTimeout(10_000) { d.detail.first { !it.running } } }
+        Thread.sleep(300)
+        assertEquals("one request, stopped; the second part not asked for", listOf("/a.mp3"), paths())
+        assertTrue("what arrived is kept", AudioStore(root).partial(pack, 0).length() > 2_000)
+        assertFalse(AudioStore(root).file(pack, 0).exists())
+    }
+
+    @Test
+    fun `a broken connection is not tried again over mobile data the recording may not use`() {
+        // Issue #47: the connection breaks as the phone leaves Wi-Fi; the retry would go over mobile
+        // data before any network change is reported.
+        archive.dropOnce += "/a.mp3"
+        archive.onRequest = { n -> if (n == 1) network = NetworkAccess(blocked = false, metered = true) }
+        val d = downloads(background = RecordingBackground())
+        d.settled()
+        assertEquals(RunOutcome.WAITING, runBlocking { withTimeout(10_000) { d.run() } })
+        assertEquals("not tried again", listOf("/a.mp3"), paths())
+    }
+
+    @Test
     fun `deleting the book's audio leaves nothing and says NotDownloaded`() {
         val d = downloads()
         d.settled()
@@ -265,7 +342,7 @@ class AudioDownloadsTest {
         assertEquals(NetworkDecision.ASK_MOBILE_DATA, d.detail.value.network)
         assertTrue(archive.requests.isEmpty())
 
-        d.answerMobileData(allow = true)
+        runBlocking { d.answer(true) }
         d.await { it == DownloadState.Downloaded }
         assertEquals(MobileDataAnswer.ALLOWED, MobileDataAnswers(answersFile)["90001"])
 
@@ -283,18 +360,18 @@ class AudioDownloadsTest {
         val runner = RecordingBackground()
         val d = downloads(background = runner)
         d.settled()
-        d.answerMobileData(allow = true)
+        runBlocking { d.answer(true) }
         assertTrue(d.detail.value.mobileAllowed)
         assertEquals(MobileDataAnswer.ALLOWED, MobileDataAnswers(answersFile)["90001"])
         assertEquals(DownloadState.NotDownloaded, d.state.value)
         assertEquals(emptyList<Boolean>(), runner.scheduled)
         // Declining, too, only records the answer.
-        d.answerMobileData(allow = false)
+        runBlocking { d.answer(false) }
         assertEquals(DownloadState.NotDownloaded, d.state.value)
         assertEquals(emptyList<Boolean>(), runner.scheduled)
         assertTrue(archive.requests.isEmpty())
         // The person then downloads it: the kept answer is used, without asking again.
-        d.answerMobileData(allow = true)
+        runBlocking { d.answer(true) }
         d.start(book)
         assertEquals(listOf(false), runner.scheduled)
     }
@@ -306,7 +383,7 @@ class AudioDownloadsTest {
         val d = downloads(background = runner)
         d.settled()
         d.start(book)
-        d.answerMobileData(allow = false)
+        runBlocking { d.answer(false) }
         assertEquals(NetworkDecision.WAIT_FOR_WIFI, d.detail.value.network)
         assertEquals(listOf(true), runner.scheduled)
         assertEquals(MobileDataAnswer.DECLINED, MobileDataAnswers(answersFile)["90001"])
@@ -377,7 +454,7 @@ class AudioDownloadsTest {
         d.start(book)
         val total = (Fixtures.first.size + Fixtures.second.size).toLong()
         assertEquals(DownloadState.AskMobileData(total, 0, 2), d.state.value)
-        d.answerMobileData(allow = false)
+        runBlocking { d.answer(false) }
         assertEquals(DownloadState.Waiting(WaitReason.WIFI, 0, 2, 0, total), d.state.value)
         d.pause()
         assertEquals(DownloadState.NotDownloaded, d.state.value)
@@ -426,6 +503,29 @@ class AudioDownloadsTest {
         assertEquals(NetworkDecision.WAIT_FOR_WIFI, NetworkRule.decide(mobile, MobileDataAnswer.DECLINED))
         assertEquals(NetworkDecision.WAIT_FOR_NETWORK, NetworkRule.decide(null, MobileDataAnswer.ALLOWED))
         assertEquals(NetworkDecision.WAIT_FOR_NETWORK, NetworkRule.decide(NetworkAccess(blocked = true, metered = false), MobileDataAnswer.ALLOWED))
+    }
+
+    @Test
+    fun `an answer that cannot be saved does not throw, and what is in memory says what is stored`() {
+        // Issue #49. The player's "Use mobile data for this book" calls this on the main thread; a
+        // storage error must not escape it, and the answer used must be the one on disk.
+        network = NetworkAccess(blocked = false, metered = true)
+        val blocker = File(tmp.root, "not-a-folder").apply { writeText("x") }
+        answersFile = File(blocker, "download-answers.properties") // its folder cannot be made: every write fails
+        val d = downloads()
+        d.settled()
+        try {
+            d.answerMobileData(allow = true)
+        } catch (e: Exception) {
+            throw AssertionError("the answer threw to its caller: $e", e)
+        }
+        assertFalse("told that it was not stored", runBlocking { d.answer(true) })
+        assertFalse("not used for streaming", d.detail.value.mobileAllowed)
+        assertEquals("not stored", MobileDataAnswer.UNASKED, MobileDataAnswers(answersFile)["90001"])
+        // Nor for downloading: on mobile data the question is asked again.
+        d.start(book)
+        assertEquals(NetworkDecision.ASK_MOBILE_DATA, d.detail.value.network)
+        assertTrue(archive.requests.isEmpty())
     }
 
     @Test

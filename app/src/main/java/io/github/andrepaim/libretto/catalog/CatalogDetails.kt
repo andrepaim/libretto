@@ -28,7 +28,11 @@ class CatalogDetails(private val client: OkHttpClient, private val dir: File) {
     fun files(catalog: Catalog, id: Int, base: String?): DetailResult {
         val recording = catalog.recording(id) ?: return DetailResult.NotInCatalog
         recording.files?.let { return DetailResult.Files(it) }
-        val folder = File(dir, "${catalog.header.catalogDate}-${catalog.header.copySha256.take(12)}")
+        // The folder's name is made of the date and the copy's checksum: checked, so that it never leaves [dir].
+        val date = catalog.header.catalogDate
+        val copy = catalog.header.copySha256.take(12)
+        if (!DATE.matches(date) || !HEX.matches(copy)) return DetailResult.Failed("The catalog's date or checksum cannot name a folder: $date")
+        val folder = File(dir, "$date-$copy")
         val kept = File(folder, "$id.json")
         if (kept.isFile) {
             val r = kept.inputStream().use { CatalogReader.readDetail(it, recording) }
@@ -61,5 +65,10 @@ class CatalogDetails(private val client: OkHttpClient, private val dir: File) {
                 DetailResult.Files(r.files)
             }
         }
+    }
+
+    private companion object {
+        val DATE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+        val HEX = Regex("[0-9a-f]{12}")
     }
 }

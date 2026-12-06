@@ -2,9 +2,11 @@ package io.github.andrepaim.libretto.recordings
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,8 +70,10 @@ class InMemoryShelfStore(initial: Shelf = Shelf()) : ShelfStore {
 /**
  * The shelf in one file, [ShelfCodec]'s form, as FilePositionStore keeps the place: read once on
  * [io] (after [before], which the library uses to move alpha 2's files into place), written to
- * `<name>.tmp`, flushed and renamed over the old file in one step. A file that cannot be used is
- * moved aside to `<name>.refused`, [report] is told, and the shelf starts empty.
+ * `<name>.tmp`, flushed and renamed over the old file in one step. A missing file is an empty
+ * shelf. A file that cannot be used is moved aside to `<name>.refused`, [report] is told, and the
+ * shelf starts empty. A file that cannot be read (an I/O error) is never written over: the shelf
+ * stays not [loaded], changes wait, and it is read again, every [retryMs] at first, then less often.
  */
 class FileShelfStore(
     private val file: File,
@@ -77,6 +81,7 @@ class FileShelfStore(
     scope: CoroutineScope,
     private val report: (String) -> Unit,
     before: suspend () -> Unit = {},
+    private val retryMs: Long = 1_000,
 ) : ShelfStore {
     private val _shelf = MutableStateFlow(Shelf())
     override val shelf: StateFlow<Shelf> = _shelf.asStateFlow()
@@ -85,23 +90,42 @@ class FileShelfStore(
     private val lock = Mutex()
     private val tmp get() = File(file.parentFile, file.name + ".tmp")
 
+    /** What reading the file came to: a shelf, or an I/O error that may pass. */
+    private class Unreadable(val message: String?)
+
     init {
         scope.launch {
-            lock.withLock {
-                _shelf.value = withContext(io) {
-                    try {
-                        before()
-                    } catch (e: Exception) {
-                        report("Moving the files of an earlier version failed: ${e.message}")
-                    }
-                    read()
+            withContext(io) {
+                try {
+                    before()
+                } catch (e: Exception) {
+                    report("Moving the files of an earlier version failed: ${e.message}")
                 }
-                _loaded.value = true
+            }
+            var wait = retryMs
+            var told = false
+            while (true) {
+                when (val r = lock.withLock { withContext(io) { read() } }) {
+                    is Shelf -> {
+                        _shelf.value = r
+                        _loaded.value = true
+                        if (told) report("The shelf could be read again.")
+                        return@launch
+                    }
+                    is Unreadable -> {
+                        if (!told) report("The shelf could not be read (${r.message}); it is kept as it is and read again.")
+                        told = true
+                        delay(wait)
+                        wait = (wait * 2).coerceAtMost(MAX_RETRY_MS)
+                    }
+                }
             }
         }
     }
 
+    /** Changes wait for the shelf to have been read: one that could not be read is never written over. */
     override suspend fun update(change: (Shelf) -> Shelf) {
+        loaded.first { it }
         lock.withLock {
             val next = synchronized(this) { change(_shelf.value).also { _shelf.value = it } }
             withContext(io) {
@@ -114,7 +138,8 @@ class FileShelfStore(
         }
     }
 
-    private fun read(): Shelf {
+    /** The stored shelf ([Shelf]), or [Unreadable]. */
+    private fun read(): Any {
         if (!file.exists()) return Shelf()
         val text = try {
             Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
@@ -122,8 +147,7 @@ class FileShelfStore(
         } catch (e: CharacterCodingException) {
             return refuse("it is not UTF-8 text")
         } catch (e: IOException) {
-            report("The shelf could not be read (${e.message}); the app starts with an empty one.")
-            return Shelf()
+            return Unreadable(e.message)
         }
         return when (val d = ShelfCodec.decode(text)) {
             is ShelfCodec.Decoded.Ok -> d.shelf
@@ -144,6 +168,11 @@ class FileShelfStore(
             out.fd.sync()
         }
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    private companion object {
+        /** The longest wait between two reads of a shelf that could not be read. */
+        const val MAX_RETRY_MS = 30_000L
     }
 }
 

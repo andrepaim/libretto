@@ -373,4 +373,45 @@ class FileTransferTest {
         fails<DownloadFailure.Network> { fetch() }
         assertFalse(store.file(pack, 0).exists())
     }
+
+    // Review round 1, area A, finding 5: a file of an audio-only recording, whose size the catalog
+    // may know but whose checksum it does not, so nothing but HTTP's validators tells two versions apart.
+    private val v2 = Fixtures.bytes(42, Fixtures.first.size)
+    private fun noChecksum() = DownloadTarget("70009", listOf(TargetFile(0, "a.mp3", archive.url("/a.mp3"), Fixtures.first.size.toLong(), null)))
+
+    @Test
+    fun `killed after a new version's validators are written, the old partial is never continued with the new version`() {
+        val target = noChecksum()
+        archive.dropOnce += "/a.mp3"
+        fails<DownloadFailure.Network> { runBlocking { transfer(politeness = Politeness(networkBackoffMs = emptyList())).fetch(target, 0, store) } }
+        assertTrue(store.partial(target, 0).length() in 1 until Fixtures.first.size)
+        // The archive replaces the file with another version of the same length.
+        archive.put("/a.mp3", v2, etag = "\"e0-new\"")
+        // The next start: If-Range no longer matches, so the new version comes whole (200); the
+        // process is killed just before the partial is truncated for it.
+        val killed = transfer(openOutput = { f, append -> if (!append) throw IllegalStateException("killed") else FileOutputStream(f, append) })
+        runCatching { runBlocking { killed.fetch(target, 0, store) } }
+        // The start after that.
+        runCatching { runBlocking { transfer().fetch(target, 0, store) } }
+        val f = store.file(target, 0)
+        assertTrue("never a file made of two versions", !f.exists() || f.readBytes().contentEquals(v2) || f.readBytes().contentEquals(Fixtures.first))
+    }
+
+    @Test
+    fun `with a weak ETag, a range answered from a file whose date changed is not stitched`() {
+        val target = noChecksum()
+        val entry = archive.put("/a.mp3", Fixtures.first, etag = "W/\"weak\"")
+        archive.dropOnce += "/a.mp3"
+        archive.honourIfRange = false // a server or cache that answers the range anyway
+        archive.onRequest = { n ->
+            if (n == 2) {
+                entry.bytes = v2
+                entry.lastModified = "Wed, 27 Jul 2016 10:00:00 GMT" // the validator If-Range was sent with
+            }
+        }
+        runCatching { runBlocking { transfer().fetch(target, 0, store) } }
+        assertEquals("Tue, 26 Jul 2016 15:45:28 GMT", archive.requests[1].getHeader("If-Range"))
+        val f = store.file(target, 0)
+        assertTrue("never a file made of two versions", !f.exists() || f.readBytes().contentEquals(v2) || f.readBytes().contentEquals(Fixtures.first))
+    }
 }
