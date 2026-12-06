@@ -218,12 +218,22 @@ def split_listen_url(url: str) -> tuple[str, str]:
     return parts[2], parts[3]
 
 
+def section_order(sections: list) -> list:
+    """A recording's sections in listening order, the one rule the fetcher and the catalog builder share:
+    by `section_number`; sections with the same number keep LibriVox's order; sections without a
+    readable number come last, in LibriVox's order."""
+    def key(section):
+        number = str(section.get("section_number") or "").strip()
+        return (0, int(number)) if number.isdigit() else (1, 0)
+    return sorted(sections, key=key)
+
+
 def parse_librivox(response: dict) -> dict:
     books = response.get("books") or []
     if len(books) != 1:
         raise FetchError(f"expected one book from LibriVox, got {len(books)}")
     book = books[0]
-    sections = sorted(book.get("sections") or [], key=lambda s: int(s["section_number"]))
+    sections = section_order(book.get("sections") or [])
     if not sections:
         raise FetchError("the LibriVox record lists no sections")
     # LibriVox's own count is not reliable: recording 16158 states 6 sections and lists 4, and the

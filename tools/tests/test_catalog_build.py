@@ -460,8 +460,15 @@ def test_a_rebuild_stopped_half_way_leaves_the_published_files_of_one_build(data
     assert (folder / "prepared" / "catalog.json").read_bytes() == cb.dumps(cb.prepared(one))
 
 
-@pytest.mark.xfail(reason="issue pending: The catalog keeps LibriVox's section order, the fetcher sorts by number",
-                   strict=True)
+def test_the_fetcher_and_the_builder_order_sections_by_one_rule():
+    from libretto_tools import fetch
+
+    sections = [{"section_number": n, "title": t} for n, t in
+                [("10", "a"), ("2", "b"), (None, "c"), ("2", "d"), ("x", "e"), (" 1 ", "f")]]
+    # by number; a repeated number keeps LibriVox's order; no readable number goes last, in LibriVox's order
+    assert [s["title"] for s in fetch.section_order(sections)] == ["f", "b", "d", "a", "c", "e"]
+
+
 def test_sections_listed_out_of_order_are_published_in_section_order_and_keep_the_pack(data):
     records = books()
     records[0]["sections"] = list(reversed(records[0]["sections"]))  # recording 1: sections 3, 2, 1

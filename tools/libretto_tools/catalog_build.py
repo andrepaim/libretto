@@ -28,7 +28,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import catalog, norm, pack_validate, paths
+from . import catalog, fetch, norm, pack_validate, paths
 
 VERSION = "1"
 TOOL = {"name": "libretto_tools.catalog_build", "version": VERSION}
@@ -218,7 +218,7 @@ def _recording(raw: dict, rec: dict, copy: catalog.CatalogCopy) -> dict | None:
     """One recording in the published form, or None when LibriVox lists no audio for it."""
     ia = rec["ia_identifier"] or ""
     files, readers, missing = [], {}, 0
-    for s in raw.get("sections") or []:
+    for s in fetch.section_order(raw.get("sections") or []):  # listening order, as the fetcher has it
         url = str(s.get("listen_url") or "").strip()
         if not url:
             missing += 1
