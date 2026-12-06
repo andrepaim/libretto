@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.net.toUri
 import kotlinx.coroutines.flow.StateFlow
+import libretto.core.companion.ConversationOwner
 
 /**
  * The person's ChatGPT account, for the screens. Every call returns at once and does its work off
@@ -32,6 +33,14 @@ interface Account {
 
     /** Fetches the models the account offers into [AccountState.SignedIn.models]; for a screen that shows them. */
     fun refreshModels()
+
+    /**
+     * The owner record of the connected account with [salt] (core's `ConversationOwner.of` of its
+     * verified subject), for the companion to tell whose conversation it keeps; null when no
+     * account is connected or its connection cannot be read. The subject itself never leaves the
+     * account. Reads the stored connection: call off the main thread.
+     */
+    suspend fun owner(salt: String): ConversationOwner?
 }
 
 sealed interface AccountState {

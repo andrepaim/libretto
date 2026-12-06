@@ -177,7 +177,7 @@ class CompanionCheckTest {
         val second = rig.process()
         assertEquals("the place was kept", five, (second.companion.state.value.limit as Limit.TextPlace).sentence)
         advanceUntilIdle()
-        assertEquals(listOf(early, late), second.companion.conversation.value.map { it.question })
+        assertEquals(listOf(early, late), shown(second.companion).map { it.question })
         var mark = rig.requests.size
         second.companion.storySoFar().states()
         assertEquals("the stored recaps are found again: only the final request is sent", mark + 1, rig.requests.size)
@@ -185,7 +185,7 @@ class CompanionCheckTest {
         // Back to chapter II, with the older conversation and the later recaps and turn on disk.
         val two = lastOf("CHAPTER II.")
         second.markPlace(two)
-        assertEquals(listOf(early), second.companion.conversation.value.map { it.question })
+        assertEquals(listOf(early), shown(second.companion).map { it.question })
         val seen = Seen()
         mark = rig.requests.size
         val again = "Who keeps the inn?"
@@ -261,7 +261,7 @@ class CompanionCheckTest {
         (rig.gateway as FakeGateway).failure = AiProblem.AllowanceUsedUp
         assertEquals(Answer.Failed(Problem.AllowanceUsedUp(null)), app.companion.storySoFar().states().last())
         assertEquals(Answer.Failed(Problem.AllowanceUsedUp(null)), app.companion.ask("Who is Draventhol?").states().last())
-        assertTrue("no turn is kept for an answer that did not come", app.companion.conversation.value.isEmpty())
+        assertTrue("no turn is kept for an answer that did not come", shown(app.companion).isEmpty())
         assertEquals(Availability.ON, app.companion.state.value.availability)
         listeningAndReadingWork(rig, app)
     }
@@ -283,7 +283,7 @@ class CompanionCheckTest {
         val answers = app.companion.ask("Who is Vellisandre?").states()
         assertEquals(Answer.Failed(Problem.NoNetwork), answers.last())
         assertTrue("part of it had arrived", answers.any { it is Answer.Arriving })
-        assertTrue(app.companion.conversation.value.isEmpty())
+        assertTrue(shown(app.companion).isEmpty())
         // And once the network is back, the next answer comes.
         g.failure = null
         assertTrue(app.companion.ask("Who is Vellisandre?").states().last() is Answer.Done)
@@ -334,7 +334,7 @@ class CompanionCheckTest {
         val app = rig.process()
         app.markPlace(lastOf("CHAPTER I."))
         app.companion.state.value
-        app.companion.conversation.value
+        shown(app.companion)
         advanceUntilIdle()
         assertEquals(1, rig.companionsMade)
         assertEquals(1, rig.accountsMade)

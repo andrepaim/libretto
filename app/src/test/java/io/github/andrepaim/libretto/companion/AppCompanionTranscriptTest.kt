@@ -184,7 +184,7 @@ class AppCompanionTranscriptTest {
         assertTrue(story.text, story.text.contains("mirelda") && story.text.contains("orlanzo"))
         val asked = c.ask("Who is on the road?").toList().last() as Answer.Done
         advanceUntilIdle()
-        assertEquals(asked.ref, c.conversation.value.single().ref)
+        assertEquals(asked.ref, shown(c).single().ref)
         assertTrue(c.whoIsInPhrase("Orlanzo", 0, 5).toList().last() is Answer.Done)
         assertTrue(c.explainPhrase(1, 4, "pt-BR").toList().last() is Answer.Done)
         assertTrue(rig.requests().last().instructions.contains("Write in Portuguese (Brazil)."))
@@ -291,7 +291,7 @@ class AppCompanionTranscriptTest {
         assertEquals(setOf(id), rig.asked.toSet())
         assertTrue(c.explainPhrase(2, 6, "en").toList().last() is Answer.Done)
         assertTrue(rig.requests().last().instructions.contains("speech recognition"))
-        assertTrue(c.conversation.value.isEmpty())
+        assertTrue(shown(c).isEmpty())
 
         // And back: the edition again, its own limit, no transcript.
         rig.edition()
