@@ -95,6 +95,8 @@ dependencies {
     // bundleCatalog runs core's BundledStore on the desktop to make the compact store of the
     // catalog of every recording, so the phone copies it instead of indexing 105 MB of JSON.
     "librettoCatalogTool"(project(":core"))
+    // bundlePack runs core's PackCheck on the prepared edition, so a pack the app would refuse fails the build.
+    "librettoPackTool"(project(":core"))
 
     implementation(platform("androidx.compose:compose-bom:2026.06.01"))
     implementation("androidx.compose.material3:material3")
