@@ -50,11 +50,16 @@ class CatalogDetailsTest {
         assertEquals(1, server.requestCount)
     }
 
-    @org.junit.Ignore("issue pending: the detail cache uses the catalog's date as a folder name unchecked")
     @Test fun aCatalogDateThatIsAPathDoesNotPutADetailFileOutsideItsFolder() {
-        // Review round 1, area A, finding 15. The reader only checks that catalog_date is a string.
-        val text = File(fixtures, "split/index.json").readText().replace("\"catalog_date\":\"2026-11-30\"", "\"catalog_date\":\"../escaped\"")
-        val index = CatalogFiles.open(text.toByteArray(), tmp.newFolder("open"))
+        // Issue #57. Core's reader now refuses such a date (issue #1); the detail cache checks it too,
+        // for a catalog that reached it some other way.
+        val text = File(fixtures, "split/index.json").readText()
+        val bad = libretto.core.catalog.CompactCatalog.build(text.replace("\"catalog_date\":\"2026-11-30\"", "\"catalog_date\":\"../escaped\"").byteInputStream(), File(tmp.root, "bad.lbcat"))
+        assertTrue("refused by the reader: $bad", bad is libretto.core.catalog.CatalogReadResult.Refused)
+        val real = CatalogFiles.open(text.toByteArray(), tmp.newFolder("open"))
+        val index = object : libretto.core.catalog.Catalog by real {
+            override val header = real.header.copy(catalogDate = "../escaped")
+        }
         server.enqueue(MockResponse().setBody(File(fixtures, "split/recordings/1.json").readText()))
         val dir = File(tmp.root, "details").apply { mkdirs() } // as after an earlier detail was kept
         val r = CatalogDetails(OkHttpClient(), dir).files(index, 1, base)
