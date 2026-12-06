@@ -67,6 +67,77 @@ def test_colons_and_upper_case_in_the_pinned_certificate_are_accepted(tmp_path):
     assert rm.metadata(repo(tmp_path, cert=spaced))["certificateSha256"] == CERT
 
 
+# Version codes against the codes of the earlier v* tags (the tagged commits' gradle.properties).
+
+def git(root, *args):
+    import subprocess
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True,
+                   env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+                        "GIT_COMMITTER_EMAIL": "t@example.invalid", "HOME": str(root), "PATH": "/usr/bin:/bin"})
+
+
+def history(tmp_path, *releases):
+    """A Git repository with one commit and tag per (name, code), in order; the last one is checked out."""
+    git(tmp_path, "init", "-q")
+    for name, code in releases:
+        repo(tmp_path, name=name, code=code)
+        git(tmp_path, "add", "-A")
+        git(tmp_path, "commit", "-q", "-m", name)
+        git(tmp_path, "tag", "-a", "v" + name, "-m", name)
+    return tmp_path
+
+
+def candidate(root, name, code):
+    """The candidate release: a new commit with this version, not tagged yet unless tagged by the caller."""
+    repo(root, name=name, code=code)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", name)
+    return root
+
+
+def test_a_code_not_above_every_earlier_tags_is_refused(tmp_path):
+    root = history(tmp_path, ("0.1.0-alpha.5", 5), ("0.1.0-alpha.6", 7))
+    for name, code in (("0.1.0-alpha.7", 7), ("0.1.0-alpha.7", 6)):
+        candidate(root, name, code)
+        with pytest.raises(ReleaseError, match=r"v0\.1\.0-alpha\.6.*7"):
+            rm.check_history(root, "v" + name, code)
+    candidate(root, "0.1.0-alpha.7", 8)
+    rm.check_history(root, "v0.1.0-alpha.7", 8)
+
+
+def test_a_failed_tags_code_is_used_up_but_that_tag_can_run_again(tmp_path):
+    # alpha.6 failed and published nothing; its tag stays, and so does its code.
+    root = history(tmp_path, ("0.1.0-alpha.5", 5), ("0.1.0-alpha.6", 6))
+    rm.check_history(root, "v0.1.0-alpha.6", 6)  # the rerun of the same tag
+    candidate(root, "0.1.0-alpha.7", 6)
+    with pytest.raises(ReleaseError, match="alpha.6"):
+        rm.check_history(root, "v0.1.0-alpha.7", 6)
+
+
+def test_tags_without_a_version_code_and_other_tags_are_ignored(tmp_path):
+    root = history(tmp_path, ("0.1.0-alpha.5", 5))
+    git(root, "tag", "build-data-2026-11-30")
+    (root / "gradle.properties").write_text("org.gradle.jvmargs=-Xmx3g\n")
+    git(root, "commit", "-q", "-am", "no version")
+    git(root, "tag", "v0.0.1")
+    candidate(root, "0.1.0-alpha.6", 6)
+    rm.check_history(root, "v0.1.0-alpha.6", 6)
+
+
+def test_the_command_line_checks_the_history_with_the_tag(tmp_path, capsys):
+    root = history(tmp_path, ("0.1.0-alpha.5", 5), ("0.1.0-alpha.6", 6))
+    candidate(root, "0.1.0-alpha.7", 6)
+    assert rm.main(["--root", str(root), "--tag", "v0.1.0-alpha.7"]) == 1
+    assert "alpha.6" in capsys.readouterr().err
+    candidate(root, "0.1.0-alpha.7", 7)
+    assert rm.main(["--root", str(root), "--tag", "v0.1.0-alpha.7"]) == 0
+
+
+def test_without_git_history_the_check_fails_rather_than_passing(tmp_path):
+    with pytest.raises(ReleaseError, match="tags"):
+        rm.check_history(repo(tmp_path), "v0.1.0-alpha.5", 5)
+
+
 def test_badging_must_match_and_not_be_debuggable(tmp_path):
     meta = rm.metadata(repo(tmp_path))
     rm.validate_badging(badging(), meta)

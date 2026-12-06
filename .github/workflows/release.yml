@@ -5,7 +5,8 @@
 #
 # 1. source: the tagged commit is on main, the tag equals gradle.properties' version, the version
 #    code is not below release/release.json's floor (alphas 1 to 4 were made by hand and their tags
-#    publish nothing), and the notes name the version.
+#    publish nothing) and is above the code at every other v* tag (fetch-depth 0 brings the tags),
+#    and the notes name the version.
 # 2. validation: the whole CI, plus the unsigned release APK built with the verified build data.
 # 3. publish (environment alpha-release): align, sign with the alpha key from the environment's
 #    secrets, check the certificate against the one pinned in release/release.json, package the

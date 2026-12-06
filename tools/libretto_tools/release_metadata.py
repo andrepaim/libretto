@@ -7,7 +7,9 @@
 The version is `librettoVersionName` and `librettoVersionCode` in `gradle.properties`; the tag must be
 exactly `v` followed by the version name. `release/release.json` pins the application ID, the SHA-256
 of the signing certificate every published alpha carries, and the lowest version code the pipeline
-may publish (alphas 1 to 4 were made by hand and are never published by it).
+may publish (alphas 1 to 4 were made by hand and are never published by it). With `--tag`, the version
+code must also be higher than the code in `gradle.properties` at every other `v*` tag of the
+repository, failed releases' tags included; the same tag may run again.
 
 Given an APK, it checks the package name, version name and code and that the APK is not debuggable
 (`aapt dump badging`); with `--build-data`, that it carries the prepared edition and the catalog of
@@ -82,6 +84,40 @@ def check_tag(tag: str, expected: dict) -> None:
         raise ReleaseError(f"the tag {tag!r} does not match gradle.properties, which gives {expected['tag']}")
 
 
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+
+
+def earlier_codes(root: Path, tag: str) -> dict[str, int]:
+    """The version code in `gradle.properties` at every `v*` tag but `tag`, for the tags that have one.
+    Every tag counts, a failed release's too: its code is used up (docs/releases.md, "The policy")."""
+    listed = _git(root, "tag", "--list", "v*")
+    if listed.returncode != 0:
+        raise ReleaseError(f"cannot list the repository's tags to compare version codes: {listed.stderr.strip()}")
+    codes = {}
+    for other in listed.stdout.split():
+        if other == tag:
+            continue
+        shown = _git(root, "show", f"refs/tags/{other}:gradle.properties")
+        if shown.returncode != 0:
+            continue
+        for line in shown.stdout.splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "librettoVersionCode" and value.strip().isdigit():
+                codes[other] = int(value.strip())
+    return codes
+
+
+def check_history(root: Path, tag: str, code: int) -> None:
+    """`code` must be higher than the code of every other `v*` tag. The same tag may run again."""
+    codes = earlier_codes(root, tag)
+    if codes:
+        highest = max(codes, key=lambda t: (codes[t], t))
+        if code <= codes[highest]:
+            raise ReleaseError(f"version code {code} is not above {highest}'s {codes[highest]}: every release, "
+                               "even after a failed tag, needs a new, higher librettoVersionCode")
+
+
 def validate_badging(text: str, expected: dict) -> None:
     match = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", text, re.M)
     if not match or match.groups() != (expected["applicationId"], str(expected["versionCode"]), expected["versionName"]):
@@ -149,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         expected = metadata(args.root)
         if args.tag is not None:
             check_tag(args.tag, expected)
+            check_history(args.root, args.tag, expected["versionCode"])
         result = dict(expected)
         if args.apk:
             if not args.build_tools:
