@@ -9,6 +9,7 @@ import io.github.andrepaim.libretto.data.ReadAlong
 import io.github.andrepaim.libretto.data.RulesBook
 import io.github.andrepaim.libretto.fake.FakePlayer
 import io.github.andrepaim.libretto.fake.FakeTranscripts
+import io.github.andrepaim.libretto.fake.InMemoryPositionStore
 import io.github.andrepaim.libretto.transcripts.PartState
 import io.github.andrepaim.libretto.transcripts.TranscriptProgress
 import io.github.andrepaim.libretto.transcripts.Wait
@@ -19,6 +20,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import libretto.core.AudioPlace
+import libretto.core.LastSet
+import libretto.core.Position
+import libretto.core.SetBy
+import libretto.core.Which
 import libretto.core.transcript.AudioIdentity
 import libretto.core.transcript.PartTranscript
 import libretto.core.transcript.Phrase
@@ -53,6 +59,8 @@ class TranscriptViewModelTest {
     private val transcripts = FakeTranscripts()
     private val player = FakePlayer()
     private val follow = MutableStateFlow(true)
+    private var positions = InMemoryPositionStore()
+    private val wall = 1_000_000L
     private lateinit var books: Books
 
     @Before fun setUp() {
@@ -74,7 +82,7 @@ class TranscriptViewModelTest {
         ).filter { it.endMs <= throughMs },
     )
 
-    private fun vm() = TranscriptViewModel(transcripts, books, player, follow)
+    private fun vm() = TranscriptViewModel(transcripts, books, player, follow, positions, wallClock = { wall })
 
     private fun ready(vm: TranscriptViewModel) = vm.state.value as TranscriptUiState.Ready
 
@@ -193,16 +201,38 @@ class TranscriptViewModelTest {
         assertEquals("the phrase asked about is now within the place", asked, cut.last)
     }
 
-    /** P7: a tap on a phrase plays from it, with an Undo for 5 seconds (P12). */
-    @Ignore("issue pending: A tap on a transcript phrase moves the place without playing or Undo")
-    @Test fun aTapOnAPhrasePlaysFromIt() {
+    /** P7: a tap on a phrase plays from it, with an Undo for 5 seconds (P12) that puts the place and the pause back. */
+    @Test fun aTapOnAPhrasePlaysFromItAndUndoPutsThePlaceBack() {
         transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        positions = InMemoryPositionStore(Position(recording = "2", audio = AudioPlace("2", 0, "a".repeat(40), 5_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0)))
         val vm = vm()
         player.seekTo(0, 5_000)
         assertFalse(player.state.value.isPlaying)
         vm.tap(PhraseRef(0, 3))
         assertEquals(12_000L, player.state.value.positionMs)
         assertTrue("P7: playback runs from the phrase", player.state.value.isPlaying)
+        assertEquals(AudioPlace("2", 0, "a".repeat(40), 12_000), positions.position.value?.audio)
+        assertEquals(LastSet(Which.AUDIO, SetBy.READING, wall), positions.position.value?.lastSet)
+        assertEquals(TranscriptChip(fromPart = 1, fromMs = 5_000, undo = true), ready(vm).chip)
+        vm.undo()
+        assertEquals(0 to 5_000L, player.state.value.fileIndex to player.state.value.positionMs)
+        assertFalse("paused again, as before the tap", player.state.value.isPlaying)
+        assertEquals(5_000L, positions.position.value?.audio?.ms)
+        assertNull(ready(vm).chip)
+    }
+
+    /** P7 while playing: it plays on from the phrase, and Undo plays on from where it was. */
+    @Test fun aTapWhilePlayingAndUndoPlayOn() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val vm = vm()
+        player.seekTo(0, 5_000)
+        player.play()
+        vm.tap(PhraseRef(0, 1))
+        assertEquals(1_000L, player.state.value.positionMs)
+        assertTrue(player.state.value.isPlaying)
+        vm.undo()
+        assertEquals(5_000L, player.state.value.positionMs)
+        assertTrue(player.state.value.isPlaying)
     }
 
     /** P6: the lit phrase is the one whose time span holds the place; in a silence none is. */

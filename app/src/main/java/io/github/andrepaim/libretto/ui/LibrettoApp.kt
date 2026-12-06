@@ -84,7 +84,7 @@ fun LibrettoApp(container: AppContainer) {
         initializer { MyBooksViewModel(container.library) }
         initializer { ShelvesViewModel(container.catalog, container.library) }
         initializer { SwitchRecordingViewModel(container.catalog, container.library) }
-        initializer { TranscriptViewModel(container.transcripts, container.books, container.player, container.settings.followVoice) }
+        initializer { TranscriptViewModel(container.transcripts, container.books, container.player, container.settings.followVoice, container.positions) }
         initializer { MakeTranscriptViewModel(container.transcripts, container.speech, download = { container.library.download(it) }) }
     }
     val home: HomeViewModel = viewModel(factory = factory)

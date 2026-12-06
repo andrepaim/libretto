@@ -126,7 +126,7 @@ private fun paraText(p: TranscriptItem.Para): ParaText {
  * colours, between a top bar (the part at the top of the page, the text sheet, More) and the
  * reader's dock (where the audio is, the companion's ✦, the transport). The phrase being spoken is
  * lit and followed; a drag stops following and "Back to the voice" returns; a tap on a phrase
- * moves the audio there; a long-press opens Play from here and the companion's rows.
+ * plays from it, with Undo (P7, P12); a long-press opens Play from here and the companion's rows.
  */
 @Composable
 fun TranscriptScreen(
@@ -184,7 +184,13 @@ fun TranscriptScreen(
                     }
                 }
             }
-            if (ready.pill) Pill(vm::backToTheVoice, Modifier.align(Alignment.BottomCenter))
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ready.chip?.let { Chip(it, vm::undo) }
+                if (ready.pill) Pill(vm::backToTheVoice, Modifier)
+            }
         }
         Dock(ready, vm, companion)
         Follow(ready, items, lit, listState, geometry, vm)
@@ -308,6 +314,28 @@ private fun Pill(onClick: () -> Unit, modifier: Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Text(stringResource(R.string.back_to_the_voice), style = MaterialTheme.typography.labelLarge, color = c.onAccentContainer, modifier = Modifier.padding(vertical = 12.dp))
+    }
+}
+
+/** P7's chip, as the reader's (P10): "Moved from Part 1, 1:41", with Undo (P12) for five seconds. */
+@Composable
+private fun Chip(chip: TranscriptChip, onUndo: () -> Unit) {
+    val c = Libretto.colors
+    Row(
+        Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 48.dp).background(c.inverse, RoundedCornerShape(12.dp)).padding(start = 16.dp, end = 4.dp).testTag("chip"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val words = if (chip.fromPart != null && chip.fromMs != null) stringResource(R.string.moved_from_part, chip.fromPart, Format.clock(chip.fromMs)) else stringResource(R.string.moved)
+        Text(words, style = MaterialTheme.typography.bodyMedium, color = c.onInverse, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+        if (chip.undo) {
+            androidx.compose.material3.TextButton(
+                onClick = onUndo,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("chip-undo"),
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = c.inverseAccent),
+            ) {
+                Text(stringResource(R.string.undo), style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
 

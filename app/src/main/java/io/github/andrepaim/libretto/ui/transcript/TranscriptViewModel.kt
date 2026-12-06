@@ -5,11 +5,15 @@ import androidx.lifecycle.viewModelScope
 import io.github.andrepaim.libretto.data.BookRepository
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.Player
+import io.github.andrepaim.libretto.data.PositionStore
+import io.github.andrepaim.libretto.data.RulesBook
 import io.github.andrepaim.libretto.transcripts.PartState
 import io.github.andrepaim.libretto.transcripts.TranscriptProgress
 import io.github.andrepaim.libretto.transcripts.Transcripts
 import io.github.andrepaim.libretto.transcripts.Wait
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +25,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import libretto.core.Outcome
+import libretto.core.PlayCommand
+import libretto.core.Playback
+import libretto.core.Position
+import libretto.core.PositionRules
+import libretto.core.Transcript
+import libretto.core.Undo
 import libretto.core.transcript.PhraseRef
 import libretto.core.transcript.RecogniserTags
 import libretto.core.transcript.RecordingTranscript
@@ -68,6 +79,9 @@ sealed interface TranscriptItem {
 /** The long-press menu on a phrase: Play from here, and the companion's rows. */
 data class PhraseMenu(val phrase: PhraseRef, val text: String)
 
+/** P7's chip after a tap on a phrase: "Moved from Part 1, 1:41" ([fromPart] counted from 1), with Undo (P12) while [undo]. */
+data class TranscriptChip(val fromPart: Int?, val fromMs: Long?, val undo: Boolean)
+
 sealed interface TranscriptUiState {
     data object Loading : TranscriptUiState
 
@@ -90,6 +104,8 @@ sealed interface TranscriptUiState {
         /** A move of the page to the phrase being spoken, asked for by [serial]. */
         val scrollSerial: Int,
         val menu: PhraseMenu? = null,
+        /** P7, P12: where a tap moved the audio from, with Undo, for five seconds. */
+        val chip: TranscriptChip? = null,
     ) : TranscriptUiState {
         /** Nothing is transcribed yet in any part. */
         val empty: Boolean get() = items.none { it is TranscriptItem.Para }
@@ -100,8 +116,8 @@ sealed interface TranscriptUiState {
  * The transcript page: the open recording's transcript as far as it is made, part by part with
  * each part's title, paragraphs of phrases (the recogniser's tags left out), and each part not
  * wholly transcribed named as such. The phrase being spoken ([lit]) is highlighted and followed;
- * a scroll by hand stops following until "Back to the voice"; a tap on a phrase moves the audio
- * there; a long-press opens [PhraseMenu]. Follows the reader's "Follow the voice" ([followVoice]).
+ * a scroll by hand stops following until "Back to the voice"; a tap on a phrase plays from it
+ * with Undo (P7, P12); a long-press opens [PhraseMenu]. Follows the reader's "Follow the voice" ([followVoice]).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TranscriptViewModel(
@@ -109,10 +125,14 @@ class TranscriptViewModel(
     private val books: BookRepository,
     private val player: Player,
     private val followVoice: StateFlow<Boolean>,
+    /** The open recording's Position, which a tap on a phrase sets by the rules (P7) and Undo puts back (P12). */
+    private val positions: PositionStore,
+    private val wallClock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
-    private data class Ui(val following: Boolean, val serial: Int, val menu: PhraseMenu?)
+    private data class Ui(val following: Boolean, val serial: Int, val menu: PhraseMenu?, val chip: TranscriptChip? = null, val undo: Undo? = null)
 
     private val ui = MutableStateFlow(Ui(followVoice.value, 0, null))
+    private var chipTimer: Job? = null
 
     private val recording = books.book.map { (it as? BookState.Ready)?.book }.distinctUntilChanged()
 
@@ -148,6 +168,7 @@ class TranscriptViewModel(
                 pill = !u.following && l != null,
                 scrollSerial = u.serial,
                 menu = u.menu,
+                chip = u.chip,
             )
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, TranscriptUiState.Loading)
@@ -165,12 +186,60 @@ class TranscriptViewModel(
 
     fun backToTheVoice() = ui.update { it.copy(following = true, serial = it.serial + 1) }
 
-    /** A tap on phrase [ref]: the audio moves to its start, and the page follows from there. */
+    /**
+     * P7: a tap on phrase [ref] plays from its start, and the page follows from there; the chip
+     * offers Undo (P12) for five seconds.
+     */
     fun tap(ref: PhraseRef) {
         val t = text.value ?: return
-        val phrase = runCatching { t.phrase(ref) }.getOrNull() ?: return
-        player.seekTo(ref.part, phrase.startMs)
-        ui.update { it.copy(following = followVoice.value || it.following) }
+        val part = t.part(ref.part) ?: return
+        if (ref.index !in part.phrases.indices) return
+        val book = rules() ?: return
+        val p = current(book)
+        val transcript = Transcript(book.recording, ref.part, book.sha1Of(ref.part) ?: "", part.phrases.map { it.startMs }.toLongArray(), part.phrases.map { it.endMs }.toLongArray())
+        val o = PositionRules.tapPhrase(p, book, transcript, ref.index, wallClock(), player.state.value.isPlaying)
+        apply(o, p)
+        chipTimer?.cancel()
+        val from = p.audio
+        ui.update {
+            it.copy(following = followVoice.value || it.following, chip = TranscriptChip(from?.let { a -> a.file + 1 }, from?.ms, undo = o.undo != null), undo = o.undo)
+        }
+        chipTimer = viewModelScope.launch {
+            delay(Undo.SHOWN_MS)
+            ui.update { it.copy(chip = null, undo = null) }
+        }
+    }
+
+    /** P12: the chip's Undo puts the place, and playing or paused, back as they were before the tap. */
+    fun undo() {
+        val u = ui.value.undo ?: return
+        val book = rules() ?: return
+        val p = current(book)
+        val o = PositionRules.undo(p, u, wallClock())
+        chipTimer?.cancel()
+        ui.update { it.copy(chip = null, undo = null) }
+        apply(o, p)
+    }
+
+    private fun rules(): RulesBook? = books.rulesBook.value ?: (books.book.value as? BookState.Ready)?.book?.withoutTimings()
+
+    /** The Position now: the stored one, brought to the playing position while audio plays (P4, P5). */
+    private fun current(book: RulesBook): Position {
+        val stored = positions.position.value ?: Position()
+        val s = player.state.value
+        if (!s.loaded || !s.isPlaying) return stored
+        return PositionRules.listen(stored, book, s.fileIndex, s.positionMs, wallClock(), Playback(playing = true)).position
+    }
+
+    /** Does what [o] asks of the player, and stores its Position. */
+    private fun apply(o: Outcome, before: Position) {
+        // The seek is the rule's: its save point stores nothing over the Position stored here.
+        when (val c = o.play) {
+            is PlayCommand.PlayFrom -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (!player.state.value.isPlaying) player.play() }
+            is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (player.state.value.isPlaying) player.pause() }
+            else -> Unit
+        }
+        if (o.position != before) viewModelScope.launch { positions.save(o.position) }
     }
 
     fun longPress(ref: PhraseRef) {
@@ -181,11 +250,10 @@ class TranscriptViewModel(
 
     fun dismissMenu() = ui.update { it.copy(menu = null) }
 
-    /** The menu's Play from here: the audio moves to the phrase and plays. */
+    /** The menu's Play from here: the audio moves to the phrase and plays (P7). */
     fun playFrom(ref: PhraseRef) {
         dismissMenu()
         tap(ref)
-        if (!player.state.value.isPlaying) player.play()
     }
 
     fun playing(): Boolean = player.state.value.isPlaying

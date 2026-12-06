@@ -149,7 +149,7 @@ class ScreensReviewRound1Test {
             override fun startDownload() {}
         }
         val player = FakePlayer().also { it.load(book.files, null); it.seekTo(0, 30_000) }
-        val page = TranscriptViewModel(transcripts, books, player, MutableStateFlow(true))
+        val page = TranscriptViewModel(transcripts, books, player, MutableStateFlow(true), InMemoryPositionStore())
         show {
             TranscriptScreen(page.state.collectAsStateWithLifecycle().value, page.lit.collectAsStateWithLifecycle(), page, {}, InMemorySettings(), {}, {}, TranscriptCompanion({}, { _, _, _ -> }, { _, _, _ -> }))
         }
