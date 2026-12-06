@@ -197,6 +197,20 @@ class LoopbackCallbackServerTest {
         } finally { server.close(); executor.shutdownNow() }
     }
 
+    // Libretto's (review round 1).
+    @Test fun `a callback address that is not a valid URI cannot terminate the pending attempt`() {
+        LoopbackCallbackServer(timeoutMs = 3000).use { server ->
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val received = executor.submit<String> { server.awaitCallback(attempt(server)) }
+                // Printable, so the request line is read; but '|' is not allowed in a URI.
+                assertTrue(request(server, "/auth/callback?state=expected-state|x").startsWith("HTTP/1.1 400"))
+                assertTrue(request(server, valid).startsWith("HTTP/1.1 200"))
+                assertTrue(received.get(2, TimeUnit.SECONDS).endsWith(valid))
+            } finally { executor.shutdownNow() }
+        }
+    }
+
     @Test fun `missing callback has a bounded timeout`() {
         LoopbackCallbackServer(timeoutMs = 100).use { server ->
             assertThrows(SocketTimeoutException::class.java) { server.awaitCallback(attempt(server)) }

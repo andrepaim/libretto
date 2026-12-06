@@ -85,6 +85,12 @@ class PlantedFactsTest {
         val who = runSync { d.whoIs(book, "Cormuldine", pressedAt = later) }
         check("Who is this? (Cormuldine)", "Cormuldine")
         if (limit < later) assertTrue(who is Reply.NotInBookYet)
+        // A name read from the page that runs on past the place: the later word is not the
+        // person's choice, so it is not taken out before the check.
+        for (w in SaltRoad.laterThan(limit)) {
+            runSync { d.whoIs(book, "Quenneth ${w.replaceFirstChar { it.uppercase() }}", pressedAt = limit) }
+            check("Who is this? (a name running on past the place)", "Quenneth")
+        }
 
         runSync { d.explain(book, limit) }
         check("Explain this passage (at the place)")

@@ -85,6 +85,24 @@ class TranscriptPlantedFactsTest {
         }
     }
 
+    /** A name read from the page can run on past the place: only its words the book so far has are sent. */
+    @Test fun ofANamePressedOnlyTheWordsHeardAreSent() {
+        val t = LanternFerry.transcript()
+        val (part, i) = LanternFerry.facts.getValue("ostrevane")
+        val book = LanternFerry.cut(t, part, LanternFerry.end(i - 1))
+        for (name in listOf("Brindlecove Xu", "Brindlecove of Ostrevane", "Tobias Brindlecove Ostrevane")) {
+            val rec = Recorder(words)
+            assertTrue(runSync { driver(rec).whoIs(book, name) } is Reply.Answered)
+            val sent = rec.calls.last().input
+            assertTrue(sent, sent.contains("== The name ==\n" + name.split(' ').filter { it != "Xu" && it != "Ostrevane" }.joinToString(" ")))
+            assertFalse(sent, Regex("\\bXu\\b").containsMatchIn(sent) || sent.lowercase().contains("ostrevane"))
+        }
+        // A name the book so far has none of sends nothing.
+        val rec = Recorder(words)
+        assertEquals(Reply.NotInBookYet("Ostrevane Xu"), runSync { driver(rec).whoIs(book, "Ostrevane Xu") })
+        assertTrue(rec.calls.isEmpty())
+    }
+
     @Test fun aPhraseStillBeingSpokenIsNotSent() {
         val t = LanternFerry.transcript()
         val (part, i) = LanternFerry.facts.getValue("zandrethil")

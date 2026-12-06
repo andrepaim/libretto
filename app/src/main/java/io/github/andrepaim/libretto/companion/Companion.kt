@@ -257,6 +257,9 @@ sealed interface Problem {
     /** The account cannot be used for this. */
     data object NoAccess : Problem
 
+    /** ChatGPT declined to answer (it refused, or wrote nothing); nothing of it was kept. Asking another way may help. */
+    data object Declined : Problem
+
     /** Anything else: trying again may help. */
     data object Failed : Problem
 }

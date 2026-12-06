@@ -80,7 +80,7 @@ class TranscriptStoresTest {
         }
         ask(1, LanternFerry.end(10), "Who wrote down the names?")
         val turn = talk.transcriptTurns(LanternFerry.RECORDING).single()
-        assertEquals(TranscriptStop(LanternFerry.RECORDING, 1, LanternFerry.end(10), LanternFerry.audio(1).sha1), turn.transcript)
+        assertEquals(TranscriptStop(LanternFerry.RECORDING, 1, LanternFerry.end(10), LanternFerry.audio(1).sha1), turn.transcript!!.copy(sent = null))
         assertEquals(null, turn.edition)
         // Going back, the turn is not sent; at the same place and further on it is.
         assertFalse(ask(1, LanternFerry.end(9), "Earlier?").calls.last().input.contains("Who wrote down the names?"))
@@ -96,6 +96,60 @@ class TranscriptStoresTest {
         assertTrue(talk.turns(e).none { it.transcript != null })
         val book = SaltRoad.cut(SaltRoad.sentenceIds.last())
         assertTrue(talk.all().filter { it.transcript != null }.none { book.mayUse(it) })
+    }
+
+    /**
+     * A part recognised again from the same audio (another model) can put a phrase later than the
+     * first transcript did. A turn made from the first transcript must not bring it back before
+     * the place where the new transcript has it.
+     */
+    @Test fun aTurnMadeFromAnEarlierTranscriptOfTheSameAudioDoesNotCarryAPhraseNowAfterThePlace() {
+        val talk = InMemoryConversationStore()
+        val first = LanternFerry.transcript()
+        val (part, i) = LanternFerry.facts.getValue("zandrethil")
+        runSync { CompanionDriver(Recorder(words), InMemoryRecapStore(), talk, Budget(8000)).ask(LanternFerry.cut(first, part, LanternFerry.end(i)), "What did the flood do?") }
+        assertTrue("the first answer names the fact", talk.all().single().answer.contains("zandrethil"))
+        // The same audio heard again by another model: the phrase that names the fact is now the next one.
+        val again = LanternFerry.part(part, model = LanternFerry.tiny).let { p ->
+            p.copy(phrases = p.phrases.mapIndexed { k, ph ->
+                when (k) {
+                    i -> ph.copy(text = "The rope creaked against the post. Line 3.$i.")
+                    i + 1 -> ph.copy(text = "The flood carried away the house of old Zandrethil.")
+                    else -> ph
+                }
+            })
+        }
+        val remade = LanternFerry.transcript((0..3).map { if (it == part) again else LanternFerry.part(it) })
+        val book = LanternFerry.cut(remade, part, LanternFerry.end(i))
+        assertFalse("the fact is after the place in the remade transcript", (0..i).any { book.passage(PhraseIds.of(part, it))?.text?.lowercase()?.contains("zandrethil") == true })
+        val rec = Recorder(words)
+        val question = "And now?"
+        runSync { CompanionDriver(rec, InMemoryRecapStore(), talk, Budget(8000)).ask(book, question) }
+        for (c in rec.calls) assertFalse("a fact after the place was sent:\n${c.input}", c.input.replace(question, "").lowercase().contains("zandrethil"))
+    }
+
+    @Test fun aTranscriptTurnKeptWithoutWhatWasSentIsNotSentAgainAndOneWithItRoundTrips() {
+        val talk = InMemoryConversationStore()
+        val t = LanternFerry.transcript()
+        runSync { CompanionDriver(Recorder(words), InMemoryRecapStore(), talk, Budget(8000)).ask(LanternFerry.cut(t, 1, LanternFerry.end(10)), "Who wrote down the names?") }
+        val made = talk.all().single()
+        val sent = made.transcript!!.sent!!
+        assertEquals(PhraseIds.of(0, 0), sent.from)
+        // Written and read back, it is used as before.
+        val text = ConversationJson.encode(talk.all())
+        assertTrue(text, text.contains("\"sent\":{\"from\":{\"part\":0,\"phrase\":0},\"sha256\":\"${sent.sha256}\"}"))
+        val back = (ConversationJson.decode(text) as ConversationJson.Decoded.Ok).turns
+        assertEquals(talk.all(), back)
+        val later = LanternFerry.cut(t, 2, 5_000)
+        assertTrue(later.mayUse(back.single()))
+        // The same turn as a file of version 2 kept it, with no record of what was sent: not used.
+        assertFalse(later.mayUse(made.copy(transcript = made.transcript!!.copy(sent = null))))
+        val v2 = text.replace("\"libretto_conversation\":3", "\"libretto_conversation\":2").replace(Regex(",\"sent\":\\{[^}]*\\}[^}]*\\}"), "")
+        val old = (ConversationJson.decode(v2) as ConversationJson.Decoded.Ok).turns.single()
+        assertEquals(null, old.transcript!!.sent)
+        assertFalse(later.mayUse(old))
+        // A `sent` in a file of version 2 is damage.
+        assertEquals(StoreReason.DAMAGED, (ConversationJson.decode(text.replace("\"libretto_conversation\":3", "\"libretto_conversation\":2")) as ConversationJson.Decoded.Refused).reason)
     }
 
     // --- the files ------------------------------------------------------------------------------
@@ -120,7 +174,7 @@ class TranscriptStoresTest {
         talk.add(Turn(null, PhraseIds.of(1, 10), "Transcript?", "Yes.", 2_000, TranscriptStop("70001", 1, 43_000, "a".repeat(40))))
         talk.add(Turn(null, PhraseIds.of(0, 3), "No checksum?", "Yes.", 3_000, TranscriptStop("70001", 0, 15_000, null)))
         val c = ConversationJson.encode(talk.all())
-        assertTrue(c, c.startsWith("{\"libretto_conversation\":2,"))
+        assertTrue(c, c.startsWith("{\"libretto_conversation\":3,"))
         assertTrue(c, c.contains("\"transcript\":{\"recording\":\"70001\",\"part\":1,\"ms\":43000,\"audio_sha1\":\"${"a".repeat(40)}\"},\"limit\":{\"part\":1,\"phrase\":10}"))
         assertEquals(talk.all(), (ConversationJson.decode(c) as ConversationJson.Decoded.Ok).turns)
     }
@@ -152,6 +206,6 @@ class TranscriptStoresTest {
             """{$tr,"kind":"part","from":{"part":99999,"phrase":0},"to":{"part":99999,"phrase":1},"text":"x"}""",
         )) assertEquals(bad, StoreReason.DAMAGED, (recaps(bad) as RecapsJson.Decoded.Refused).reason)
         assertEquals(StoreReason.UNKNOWN_VERSION, (RecapsJson.decode("""{"libretto_recaps":3,"recaps":[]}""") as RecapsJson.Decoded.Refused).reason)
-        assertEquals(StoreReason.UNKNOWN_VERSION, (ConversationJson.decode("""{"libretto_conversation":3,"turns":[]}""") as ConversationJson.Decoded.Refused).reason)
+        assertEquals(StoreReason.UNKNOWN_VERSION, (ConversationJson.decode("""{"libretto_conversation":4,"turns":[]}""") as ConversationJson.Decoded.Refused).reason)
     }
 }

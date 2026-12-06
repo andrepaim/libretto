@@ -2,6 +2,7 @@ package io.github.andrepaim.libretto.companion
 
 import io.github.andrepaim.libretto.AppContainer
 import io.github.andrepaim.libretto.DefaultAppContainer
+import io.github.andrepaim.libretto.ai.Account
 import io.github.andrepaim.libretto.ai.AccountState
 import io.github.andrepaim.libretto.ai.AiGateway
 import io.github.andrepaim.libretto.data.BookSource
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import libretto.core.EditionText
@@ -113,6 +115,8 @@ class SaltRoadRig(
     val budget: Budget = Budget(1200),
     val account: FakeAccount = FakeAccount(AccountState.SignedIn(FakeAccount.MODELS)),
     val gateway: AiGateway = FakeGateway(pieceDelayMs = 1).also { it.respond = SaltRoadApp::echo },
+    /** An account to use instead of [account], such as the real one over a test server. */
+    private val otherAccount: Account? = null,
 ) {
     /** What was sent, when [gateway] is a [FakeGateway]. */
     val requests: List<FakeGateway.Request> get() = (gateway as FakeGateway).requests.toList()
@@ -155,13 +159,23 @@ class SaltRoadRig(
             io = dispatcher,
             clock = { test.testScheduler.currentTime },
             settings = settings,
-            account = { accountsMade++; account },
+            account = { accountsMade++; otherAccount ?: account },
             ai = { gatewaysMade++; gateway },
             companion = { c: AppContainer, s: CoroutineScope -> companionsMade++; factory(c, s) },
         )
         test.advanceUntilIdle()
         return App(container, player, scope)
     }
+}
+
+/**
+ * The conversation as the Ask page shows it: the companion works it out only while someone shows
+ * it, so this follows it for a moment, as the page would, and reads it.
+ */
+fun TestScope.shown(c: ReadingCompanion): List<Exchange> {
+    val page = launch { c.conversation.collect {} }
+    advanceUntilIdle()
+    return c.conversation.value.also { page.cancel() }
 }
 
 /** Every state of an answer, to its end. */

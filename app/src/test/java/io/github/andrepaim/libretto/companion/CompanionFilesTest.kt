@@ -15,6 +15,7 @@ import libretto.core.companion.Turn
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -104,6 +105,30 @@ class CompanionFilesTest {
         for (i in 1..50) s.conversation.add(Turn(edition, i, "q$i", "a$i", i.toLong()))
         advanceUntilIdle()
         assertEquals(50, files().stores().conversation.turns(edition).size)
+    }
+
+    /**
+     * The stored conversation cannot be read (an I/O error); the storage then recovers. The file
+     * is set aside as a damaged one is: the next change does not write over it.
+     */
+    @Test fun aConversationThatCouldNotBeReadIsSetAsideNotReplacedByTheNextChange() = runTest(dispatcher) {
+        val process = CoroutineScope(coroutineContext + Job())
+        files(process).stores().conversation.add(Turn(edition, 9, "Who is Ann?", "The ferry keeper's niece.", 1_000))
+        advanceUntilIdle()
+        process.cancel()
+        val file = File(dir, "conversation.json")
+        val aside = File(dir, "conversation.json.refused")
+        assertTrue(file.setReadable(false))
+        assumeFalse("this user can read a file whatever its mode", file.canRead())
+        val reports = mutableListOf<String>()
+        val s = try { files(report = { reports += it }).stores() } finally { file.setReadable(true); aside.setReadable(true) }
+        assertEquals(1, reports.size)
+        assertTrue(reports.single(), reports.single().contains("could not be read") && reports.single().contains("conversation.json.refused"))
+        // The storage is fine again; the person asks another question.
+        s.conversation.add(Turn(edition, 12, "And the bench?", "It was wet.", 2_000))
+        advanceUntilIdle()
+        assertEquals(listOf("And the bench?"), files().stores().conversation.turns(edition).map { it.question })
+        assertTrue("the earlier conversation is kept aside, whole", aside.readText().contains("Who is Ann?"))
     }
 
     @Test fun reportsAreKeptOnThePhoneOneAfterAnother() = runTest(dispatcher) {

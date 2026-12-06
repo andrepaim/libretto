@@ -4,6 +4,9 @@ import libretto.core.EditionVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** The stored recaps and conversation: in memory, and the JSON the app keeps in files. */
 class StoresTest {
@@ -41,6 +44,32 @@ class StoresTest {
         assertEquals(1, store.all().size)
     }
 
+    @Test fun theConversationKeepsASaltedOwnerAndAClaimForgetsTheTurnsBefore() {
+        val salt = ConversationOwner.newSalt()
+        val a = ConversationOwner.of(salt, "subject-a")
+        assertEquals(a, ConversationOwner.of(salt, "subject-a"))
+        assertTrue("the subject itself is not kept", !a.toString().contains("subject-a"))
+        assertTrue(a != ConversationOwner.of(salt, "subject-b"))
+        assertTrue("another salt, another record", a != ConversationOwner.of(ConversationOwner.newSalt(), "subject-a"))
+
+        val saved = ArrayList<String>()
+        lateinit var store: InMemoryConversationStore
+        store = InMemoryConversationStore(owner = a) { all -> saved += ConversationJson.encode(all, store.owner) }
+        store.add(Turn(e, 4, "Mine?", "Yes.", 1))
+        val text = saved.last()
+        assertTrue(text, text.startsWith("{\"libretto_conversation\":3,\"owner\":{\"salt\":\"$salt\",\"sha256\":\"${a.sha256}\"},\"turns\":["))
+        assertEquals(ConversationJson.Decoded.Ok(store.all(), a), ConversationJson.decode(text))
+        val b = ConversationOwner.of(ConversationOwner.newSalt(), "subject-b")
+        store.claim(b)
+        assertTrue(store.isEmpty())
+        assertEquals(ConversationJson.Decoded.Ok(emptyList(), b), ConversationJson.decode(saved.last()))
+        // Files of versions 1 and 2 have no owner; an owner in them is damage, as is a bad one in version 3.
+        assertEquals(null, (ConversationJson.decode("""{"libretto_conversation":2,"turns":[]}""") as ConversationJson.Decoded.Ok).owner)
+        assertEquals(StoreReason.DAMAGED, (ConversationJson.decode("""{"libretto_conversation":2,"owner":{"salt":"$salt","sha256":"${a.sha256}"},"turns":[]}""") as ConversationJson.Decoded.Refused).reason)
+        assertEquals(StoreReason.DAMAGED, (ConversationJson.decode("""{"libretto_conversation":3,"owner":{"salt":"xyz","sha256":"${a.sha256}"},"turns":[]}""") as ConversationJson.Decoded.Refused).reason)
+        assertEquals(StoreReason.DAMAGED, (ConversationJson.decode("""{"libretto_conversation":3,"owner":"subject-a","turns":[]}""") as ConversationJson.Decoded.Refused).reason)
+    }
+
     @Test fun damagedOrUnknownFilesAreRefusedWithAReason() {
         assertEquals(StoreReason.NOT_JSON, (RecapsJson.decode("{") as RecapsJson.Decoded.Refused).reason)
         assertEquals(StoreReason.WRONG_KIND, (RecapsJson.decode("""{"libretto_conversation":1,"turns":[]}""") as RecapsJson.Decoded.Refused).reason)
@@ -51,5 +80,46 @@ class StoresTest {
         assertTrue(refused.message, refused.message.contains("from"))
         assertEquals(StoreReason.DAMAGED, (ConversationJson.decode("""{"libretto_conversation":1,"turns":[{"limit":1}]}""") as ConversationJson.Decoded.Refused).reason)
         assertEquals(RecapsJson.Decoded.Ok(emptyList()), RecapsJson.decode(RecapsJson.encode(emptyList())))
+    }
+
+    /**
+     * Two changes on two threads: the first one's snapshot is held back before it is handed on.
+     * What the store hands on last (what the app saves and shows) must be the latest state.
+     */
+    @Test fun theLastSnapshotHandedOnIsTheLatestEvenWhenChangesOverlap() {
+        fun <S> overlap(make: ((List<String>) -> Unit) -> S, change: S.(Int) -> Unit, all: S.() -> List<String>) {
+            val firstTaken = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val handed = java.util.Collections.synchronizedList(ArrayList<List<String>>())
+            val store = make { snapshot ->
+                if (Thread.currentThread().name == "first") {
+                    firstTaken.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+                handed += snapshot
+            }
+            val first = thread(name = "first") { store.change(1) }
+            check(firstTaken.await(10, TimeUnit.SECONDS))
+            // The second change runs while the first one's snapshot is held back: it either
+            // finishes (and hands on its newer snapshot first) or waits for the first.
+            val second = thread(name = "second") { store.change(2) }
+            val until = System.nanoTime() + 5_000_000_000L
+            while (second.state != Thread.State.TERMINATED && second.state != Thread.State.BLOCKED && System.nanoTime() < until) Thread.sleep(5)
+            release.countDown()
+            first.join(); second.join()
+            assertEquals(listOf("1", "2"), store.all())
+            assertEquals("the last state handed on to be saved", listOf("1", "2"), handed.last())
+        }
+        overlap({ hand -> InMemoryConversationStore(onChange = { all -> hand(all.map { it.question }) }) }, { add(Turn(e, it, "$it", "a", it.toLong())) }, { all().map { it.question } })
+        overlap({ hand -> InMemoryRecapStore(onChange = { all -> hand(all.map { it.text }) }) }, { put(Recap(e, Recap.Kind.PART, it, it, "$it")) }, { all().map { it.text } })
+    }
+
+    /** An answer that came back empty (a refusal, or nothing written) is not kept as the recap of a piece. */
+    @Test fun anEmptyAnswerIsNotStoredAsARecap() {
+        val recaps = InMemoryRecapStore()
+        val empty = Completer { instructions, _, _ -> if ("Write a recap of the part" in instructions) "" else "The story so far." }
+        val book = SaltRoad.cut(SaltRoad.chapterSentences("CHAPTER III. The Bridge").last())
+        runCatching { runSync { CompanionDriver(empty, recaps, InMemoryConversationStore(), Budget(1200)).storySoFar(book) } }
+        assertEquals("recaps stored with no text", emptyList<Recap>(), recaps.all().filter { it.text.isBlank() })
     }
 }

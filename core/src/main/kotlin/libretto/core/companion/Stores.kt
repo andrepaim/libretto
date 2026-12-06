@@ -1,5 +1,6 @@
 package libretto.core.companion
 
+import libretto.core.Checksums
 import libretto.core.EditionVersion
 
 /**
@@ -51,7 +52,11 @@ interface RecapStore {
     fun put(recap: Recap)
 }
 
-/** Recaps in memory; [onChange] is given every recap after each change, for the app to save. */
+/**
+ * Recaps in memory; [onChange] is given every recap after each change, for the app to save. It is
+ * called under the store's lock, in the order of the changes, so the last list it was given is the
+ * latest: it must be quick and must not call the store back.
+ */
 class InMemoryRecapStore(initial: List<Recap> = emptyList(), private val onChange: (List<Recap>) -> Unit = {}) : RecapStore {
     private data class Key(val edition: EditionVersion?, val transcript: TranscriptKey?, val kind: Recap.Kind, val from: Int, val to: Int)
 
@@ -67,12 +72,9 @@ class InMemoryRecapStore(initial: List<Recap> = emptyList(), private val onChang
 
     @Synchronized override fun transcriptRecaps(recording: String): List<Recap> = map.values.filter { it.transcript?.recording == recording }
 
-    override fun put(recap: Recap) {
-        val all = synchronized(this) {
-            map[key(recap)] = recap
-            map.values.toList()
-        }
-        onChange(all)
+    @Synchronized override fun put(recap: Recap) {
+        map[key(recap)] = recap
+        onChange(map.values.toList())
     }
 
     @Synchronized fun all(): List<Recap> = map.values.toList()
@@ -103,9 +105,17 @@ data class Turn(
 
 /**
  * Where the transcript sent with a turn ended: at [ms] into part [part] (from 0) of [recording],
- * the end of the last phrase sent, in that part's audio [audioSha1] (null: not known).
+ * the end of the last phrase sent, in that part's audio [audioSha1] (null: not known). [sent] is
+ * what was sent, to check it is still there; null in a turn kept before it was recorded, which is
+ * never sent again.
  */
-data class TranscriptStop(val recording: String, val part: Int, val ms: Long, val audioSha1: String?)
+data class TranscriptStop(val recording: String, val part: Int, val ms: Long, val audioSha1: String?, val sent: SentKey? = null)
+
+/**
+ * The transcript sent with a turn: phrases [from] to the turn's limit, whose checksum is
+ * [sha256], made as a recap's is ([TranscriptKey], formats.md section 14).
+ */
+data class SentKey(val from: Int, val sha256: String)
 
 /** Where the conversation is kept. The app keeps it in a file, with [ConversationJson]. */
 interface ConversationStore {
@@ -124,29 +134,84 @@ interface ConversationStore {
     fun clearTranscript(recording: String)
 }
 
-/** The conversation in memory; [onChange] is given every turn after each change, for the app to save. */
-class InMemoryConversationStore(initial: List<Turn> = emptyList(), private val onChange: (List<Turn>) -> Unit = {}) : ConversationStore {
+/**
+ * The conversation in memory; [onChange] is given every turn after each change, for the app to
+ * save. As for [InMemoryRecapStore], it is called under the store's lock, in the order of the
+ * changes.
+ */
+class InMemoryConversationStore(
+    initial: List<Turn> = emptyList(),
+    owner: ConversationOwner? = null,
+    private val onChange: (List<Turn>) -> Unit = {},
+) : ConversationStore {
     private val list = ArrayList(initial)
+
+    /** Whose conversation this is, or null when no account has claimed it (a file kept before owners were recorded). */
+    @get:Synchronized var owner: ConversationOwner? = owner
+        private set
+
+    /**
+     * [owner] claims the conversation: every turn kept so far is forgotten, and later turns are
+     * theirs. A null [owner] leaves it with no owner, and empty.
+     */
+    @Synchronized fun claim(owner: ConversationOwner?) {
+        list.clear()
+        this.owner = owner
+        onChange(list.toList())
+    }
+
+    /** Adds [turn] only while the conversation is still [owner]'s; false when it was claimed meanwhile. */
+    @Synchronized fun addFor(owner: ConversationOwner?, turn: Turn): Boolean {
+        if (this.owner != owner) return false
+        add(turn)
+        return true
+    }
+
+    @Synchronized fun isEmpty(): Boolean = list.isEmpty()
 
     @Synchronized override fun turns(edition: EditionVersion): List<Turn> = list.filter { it.edition == edition }
 
     @Synchronized override fun transcriptTurns(recording: String): List<Turn> = list.filter { it.transcript?.recording == recording }
 
-    override fun add(turn: Turn) {
-        val all = synchronized(this) { list += turn; list.toList() }
-        onChange(all)
+    @Synchronized override fun add(turn: Turn) {
+        list += turn
+        onChange(list.toList())
     }
 
     override fun clear(edition: EditionVersion) = remove { it.edition == edition }
 
     override fun clearTranscript(recording: String) = remove { it.transcript?.recording == recording }
 
-    private fun remove(which: (Turn) -> Boolean) {
-        val all = synchronized(this) { list.removeAll(which); list.toList() }
-        onChange(all)
+    @Synchronized private fun remove(which: (Turn) -> Boolean) {
+        list.removeAll(which)
+        onChange(list.toList())
     }
 
     @Synchronized fun all(): List<Turn> = list.toList()
+}
+
+/**
+ * Whose conversation it is (formats.md section 14): [sha256] is the SHA-256 of the account's
+ * verified subject with [salt], made by [of]. The subject itself is never kept with the
+ * conversation, nor anything else of the account.
+ */
+data class ConversationOwner(val salt: String, val sha256: String) {
+    init {
+        require(SALT.matches(salt)) { "a salt is 32 lower-case hex digits" }
+        require(HEX64.matches(sha256)) { "an owner is 64 lower-case hex digits" }
+    }
+
+    companion object {
+        private val SALT = Regex("[0-9a-f]{32}")
+        private val HEX64 = Regex("[0-9a-f]{64}")
+
+        /** The owner record of the account whose verified subject is [subject], with [salt]. */
+        fun of(salt: String, subject: String): ConversationOwner =
+            ConversationOwner(salt, Checksums.sha256Hex(Checksums.utf8("libretto conversation owner 1\n$salt\n$subject")))
+
+        /** A new salt: 16 random bytes in lower-case hex. */
+        fun newSalt(): String = Checksums.hex(ByteArray(16).also { java.security.SecureRandom().nextBytes(it) })
+    }
 }
 
 /**

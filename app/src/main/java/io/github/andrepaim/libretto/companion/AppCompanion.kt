@@ -26,7 +26,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -34,6 +36,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import libretto.core.EditionVersion
 import libretto.core.JsonWriter
 import libretto.core.Position
@@ -41,6 +45,10 @@ import libretto.core.companion.BookSoFar
 import libretto.core.companion.Budget
 import libretto.core.companion.CompanionDriver
 import libretto.core.companion.Completer
+import libretto.core.companion.ConversationOwner
+import libretto.core.companion.EmptyAnswer
+import libretto.core.companion.ConversationStore
+import libretto.core.companion.InMemoryConversationStore
 import libretto.core.companion.PhraseIds
 import libretto.core.companion.Progress
 import libretto.core.companion.Reply
@@ -103,6 +111,9 @@ class AppCompanion(
     private val declined: StateFlow<Boolean> get() = settings.companionNotNow
     private val turns = MutableStateFlow<List<Turn>>(emptyList())
 
+    /** False from a sign-in until every conversation is checked for its owner: none is shown meanwhile. */
+    private val ownersChecked = MutableStateFlow(true)
+
     /** The recording to follow from its transcript: the open one, when it has no prepared edition. */
     private fun transcribed(b: RulesBook?): String? = b?.takeIf { it.edition == null }?.recording
 
@@ -118,29 +129,55 @@ class AppCompanion(
         return { i -> files.getOrNull(i)?.title }
     }
 
-    private fun placeNow(p: Position?, b: RulesBook?, t: RecordingTranscript?, book: BookState): Place =
-        SeamMapping.placeOf(p, b, t?.takeIf { b != null && transcribed(b) == it.recording }, titlesOf(book))
+    /**
+     * The book cut at the place: for an answer, or the conversation while it is shown, both on
+     * [compute]. Never while the companion is closed, never on the main thread.
+     */
+    private fun placeNow(p: Position?, b: RulesBook?, t: RecordingTranscript?, book: BookState): Place {
+        cutsMade.incrementAndGet()
+        return SeamMapping.placeOf(p, b, t?.takeIf { b != null && transcribed(b) == it.recording }, titlesOf(book))
+    }
 
-    private val place: StateFlow<Place> = combine(positions.position, books.rulesBook, transcript, books.book) { p, b, t, k -> placeNow(p, b, t, k) }
+    /** How many times the book was cut, for the tests. */
+    internal val cutsMade = java.util.concurrent.atomic.AtomicInteger()
+
+    /** What the sheets show of the limit, worked out without cutting the book: cheap enough for every saved place. */
+    private fun limitNow(p: Position?, b: RulesBook?, t: RecordingTranscript?, book: BookState): Pair<Limit?, NoPlace> =
+        SeamMapping.limitOf(p, b, t?.takeIf { b != null && transcribed(b) == it.recording }, titlesOf(book))
+
+    private class Where(val position: Position?, val rules: RulesBook?, val transcript: RecordingTranscript?, val book: BookState)
+
+    private val where = combine(positions.position, books.rulesBook, transcript, books.book) { p, b, t, k -> Where(p, b, t, k) }
+
+    private val limit: StateFlow<Pair<Limit?, NoPlace>> = where.map { limitNow(it.position, it.rules, it.transcript, it.book) }
+        .distinctUntilChanged()
         .flowOn(compute)
-        .stateIn(scope, SharingStarted.Eagerly, placeNow(positions.position.value, books.rulesBook.value, transcript.value, books.book.value))
+        .stateIn(scope, SharingStarted.Eagerly, limitNow(positions.position.value, books.rulesBook.value, transcript.value, books.book.value))
 
     override val state: StateFlow<CompanionState> =
-        combine(place, account.state, cancelled, declined, books.book) { p, a, c, d, b -> stateOf(p, a, c, d, b) }
-            .stateIn(scope, SharingStarted.Eagerly, stateOf(place.value, account.state.value, cancelled.value, declined.value, books.book.value))
+        combine(limit, account.state, cancelled, declined, books.book) { l, a, c, d, b -> stateOf(l, a, c, d, b) }
+            .stateIn(scope, SharingStarted.Eagerly, stateOf(limit.value, account.state.value, cancelled.value, declined.value, books.book.value))
 
-    private fun stateOf(p: Place, a: AiAccount, cancelled: Boolean, declined: Boolean, b: BookState) = CompanionState(
-        limit = (p as? Place.On)?.limit,
-        noPlace = (p as? Place.Off)?.why ?: NoPlace.NO_TEXT,
+    private fun stateOf(l: Pair<Limit?, NoPlace>, a: AiAccount, cancelled: Boolean, declined: Boolean, b: BookState) = CompanionState(
+        limit = l.first,
+        noPlace = l.second,
         account = SeamMapping.accountOf(a, cancelled),
         declined = declined,
         bookTitle = (b as? BookState.Ready)?.book?.title,
     )
 
-    override val conversation: StateFlow<List<Exchange>> = combine(place, turns) { p, all ->
-        val book = (p as? Place.On)?.book ?: return@combine emptyList()
+    /**
+     * The exchanges kept for the limit now. The book is cut for them only while someone shows them
+     * (the Ask page), on [compute], and only when there are turns to sort; with no one showing them
+     * the flow is idle, and it starts again from empty, never from what it showed before.
+     */
+    override val conversation: StateFlow<List<Exchange>> = combine(where, turns, ownersChecked) { w, all, checked ->
+        if (!checked || all.isEmpty()) return@combine emptyList()
+        val book = (placeNow(w.position, w.rules, w.transcript, w.book) as? Place.On)?.book ?: return@combine emptyList()
         all.filter { book.mayUse(it) }.map { Exchange(it.question, it.answer, refOf(it)) }
-    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    }.distinctUntilChanged()
+        .flowOn(compute)
+        .stateIn(scope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), emptyList())
 
     /** The open recording, whose files the companion uses. */
     private val recording: String? get() = books.rulesBook.value?.recording
@@ -176,16 +213,121 @@ class AppCompanion(
         settings.setCompanionNotNow(true)
     }
 
-    /** Signs out of ChatGPT on this phone and forgets every recording's conversation; the recaps stay (they hold only the book). */
+    /**
+     * Signs out of ChatGPT on this phone and forgets every recording's conversation; the recaps
+     * stay (they hold only the book). The answers under way end at once and keep nothing
+     * ([session]); the account is signed out once the forgotten conversation is on the disk, so a
+     * kill in between leaves the account signed in, never a conversation kept after sign-out.
+     */
     override fun signOut() {
-        account.signOut()
+        synchronized(sessionLock) { session.value++ }
         scope.launch {
-            for (id in files.recordings()) {
-                val talk = files.of(id).stores().conversation
-                for (e in talk.all().mapNotNull { it.edition }.distinct()) talk.clear(e)
-                for (r in talk.all().mapNotNull { it.transcript?.recording }.distinct()) talk.clearTranscript(r)
+            try {
+                forgetConversations()
+            } finally {
+                account.signOut()
             }
         }
+    }
+
+    /** Forgets every recording's conversation, and waits until that is written. */
+    private suspend fun forgetConversations() {
+        for (id in files.recordings()) {
+            val f = files.of(id)
+            val talk = f.stores().conversation
+            for (e in talk.all().mapNotNull { it.edition }.distinct()) talk.clear(e)
+            for (r in talk.all().mapNotNull { it.transcript?.recording }.distinct()) talk.clearTranscript(r)
+            f.flush()
+        }
+    }
+
+    /**
+     * The sign-in session the companion is in: sign-out moves it on. An answer belongs to the
+     * session it started in; once that is over it is stopped, and its turn is never kept.
+     */
+    private val session = MutableStateFlow(0L)
+    private val sessionLock = Any()
+
+    /**
+     * [inner], keeping a turn only while [session] is still [at] and the conversation is still
+     * [owner]'s: a turn is never added after sign-out has begun, nor after another account claimed it.
+     */
+    private inner class SessionConversation(
+        private val inner: InMemoryConversationStore,
+        private val at: Long,
+        private val owner: ConversationOwner?,
+    ) : ConversationStore by inner {
+        override fun add(turn: Turn) = synchronized(sessionLock) { if (session.value == at) inner.addFor(owner, turn) }
+    }
+
+    /** The session ended while an answer was under way. */
+    private class SessionOver : Exception()
+
+    // --- whose conversation it is (docs/formats.md section 14) ---------------------------------
+
+    /** The account's state the companion last saw, to tell a sign-in from the app opening signed in. */
+    private var seen: AiAccount? = null
+    private val seenLock = Any()
+
+    /** A sign-in has finished since the conversations were last checked: every one is checked before anything is sent or shown. */
+    @Volatile private var signedInAfresh = false
+        set(value) {
+            field = value
+            ownersChecked.value = !value
+        }
+    private val owners = Mutex()
+
+    /**
+     * Notes the account's state [s]. Signed in after being signed out, signing in or needing to
+     * reconnect is a sign-in; signed in when the companion is made, or after the stored connection
+     * was read at start, is the app opening, not a sign-in.
+     */
+    private fun noteState(s: AiAccount) = synchronized(seenLock) {
+        val before = seen
+        seen = s
+        if (s is AiAccount.SignedIn && before != null && before !is AiAccount.SignedIn && before !is AiAccount.Checking) signedInAfresh = true
+    }
+
+    init {
+        scope.launch {
+            account.state.collect { s ->
+                noteState(s)
+                if (signedInAfresh) owners.withLock { checkAfterSignIn() }
+            }
+        }
+    }
+
+    /** After a sign-in: every recording's conversation that is not the account's own is forgotten, and the account claims it. Call holding [owners]. */
+    private suspend fun checkAfterSignIn() {
+        if (!signedInAfresh) return
+        for (id in files.recordings()) {
+            val f = files.of(id)
+            val talk = f.stores().conversation
+            if (own(talk, afterSignIn = true) == null) talk.claim(null)
+            f.flush()
+        }
+        signedInAfresh = false
+    }
+
+    /** What [own] found: the conversation is [owner]'s (null: a file from before owners were kept, left until the next sign-in). */
+    private class Owned(val owner: ConversationOwner?)
+
+    /**
+     * Makes [talk] the connected account's, forgetting it if it was another's. A file kept before
+     * owners were recorded (no owner, some turns) is left as it is, unless [afterSignIn]: then it
+     * is forgotten too. Null when the connected account cannot be read: nothing may be sent.
+     */
+    private suspend fun own(talk: InMemoryConversationStore, afterSignIn: Boolean): Owned? {
+        val o = talk.owner
+        if (o == null) {
+            if (!afterSignIn && !talk.isEmpty()) return Owned(null)
+        } else {
+            val mine = account.owner(o.salt) ?: return null
+            if (mine == o) return Owned(o)
+        }
+        val fresh = account.owner(ConversationOwner.newSalt()) ?: return null
+        talk.claim(fresh)
+        return Owned(fresh)
     }
 
     override fun manageUsage(browser: (url: String) -> Unit) {
@@ -243,22 +385,37 @@ class AppCompanion(
         val id = rules?.recording
         return channelFlow {
             send(Answer.Waiting)
+            val at = session.value
             if (account.state.value !is AiAccount.SignedIn) return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
             val book = (placeNow(position, rules, heardSoFar, bookNow) as? Place.On)?.book ?: return@channelFlow send(Answer.Failed(Problem.Failed))
             val stores = files.of(id ?: return@channelFlow send(Answer.Failed(Problem.Failed))).stores()
-            val driver = CompanionDriver(completer, stores.recaps, stores.conversation, budget, clock)
+            // Whose conversation it is, before anything of it is sent.
+            noteState(account.state.value)
+            val owned = owners.withLock {
+                checkAfterSignIn()
+                own(stores.conversation, afterSignIn = false)
+            } ?: return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
+            val driver = CompanionDriver(completer, stores.recaps, SessionConversation(stores.conversation, at, owned.owner), budget, clock)
             val sofar = StringBuilder()
             val reply = try {
-                request(
-                    driver,
-                    book,
-                    { piece -> trySend(Answer.Arriving(synchronized(sofar) { sofar.append(piece).toString() })) },
-                    { p -> trySend(Answer.Preparing(p.done, p.total)) },
-                )
+                coroutineScope {
+                    // Sign-out stops the answer: its request is cancelled, and nothing of it is kept.
+                    val watch = launch { session.first { it != at }; throw SessionOver() }
+                    request(
+                        driver,
+                        book,
+                        { piece -> trySend(Answer.Arriving(synchronized(sofar) { sofar.append(piece).toString() })) },
+                        { p -> trySend(Answer.Preparing(p.done, p.total)) },
+                    ).also { watch.cancel() }
+                }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SessionOver) {
+                return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
             } catch (e: AiFailure) {
                 return@channelFlow send(Answer.Failed(SeamMapping.problemOf(e.problem)))
+            } catch (e: EmptyAnswer) {
+                return@channelFlow send(Answer.Failed(Problem.Declined))
             } catch (e: Exception) {
                 return@channelFlow send(Answer.Failed(Problem.Failed))
             }

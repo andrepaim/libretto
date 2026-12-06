@@ -20,6 +20,8 @@ sealed interface AiProblem {
     data object NoAccess : AiProblem
     /** The service is busy (rate limited) or down, or a reply broke off on its side. Try later. */
     data object ServiceUnavailable : AiProblem
+    /** The model refused the request, or answered with nothing. Asking another way may help. */
+    data object Declined : AiProblem
     /** The phone could not reach the service. */
     data object NoNetwork : AiProblem
     /** Anything else: a rejected request, an identity that did not verify, an account switched meanwhile. Try again. */
@@ -45,6 +47,7 @@ fun aiProblemOf(error: Throwable, signingIn: Boolean = false): AiProblem = when 
     is ReauthorizationRequired -> AiProblem.NeedsReconnecting
     is QuotaExceeded -> AiProblem.AllowanceUsedUp
     is AccountEntitlementDenied, is PlanUsageNotAuthorized -> AiProblem.NoAccess
+    is AiDeclined -> AiProblem.Declined
     is AiRateLimited, is AiServiceUnavailable, is AiResponseFailed -> AiProblem.ServiceUnavailable
     is AccountServerError -> if (error.status == 429 || error.status >= 500) AiProblem.ServiceUnavailable else AiProblem.Failed
     is IOException -> AiProblem.NoNetwork

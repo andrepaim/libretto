@@ -156,9 +156,71 @@ class BookSoFar private constructor(
                 }
                 sectionIndex[k] = sections.size
             }
-            sections += Section(sections.size, title, ids[from], ids[last])
+            sections += Section(sections.size, titleInCut(inc, text, title, from, last, starts, ends), ids[from], ids[last])
+            // The label is shown, never sent: it keeps the chapter's whole title.
             val label = LimitLabel(inc.chapterOfSentence(place.sentence)?.title, opening(text, starts[last], ends[last]))
             return BookSoFar(edition.version, place, text, ids, starts, ends, sectionIndex, sections, label)
+        }
+
+        /**
+         * The label of [cut] of [edition] at [place], without cutting: null where that cut is null.
+         * For the sheets, which show it at every saved place.
+         */
+        fun textLabel(edition: EditionText, place: TextPlace): LimitLabel? {
+            if (place.edition != edition.version) return null
+            val inc = edition.included
+            val i = inc.sentences.indexOf(place.sentence)
+            if (i < 0) return null
+            return LimitLabel(inc.chapterOfSentence(place.sentence)?.title, opening(inc.text, inc.sentences.start(i), inc.sentences.end(i)))
+        }
+
+        /**
+         * The label and the missing parts of [cut] of [transcript] at [place], without cutting:
+         * only the last part with a phrase kept up to the place is cleaned, and no text is joined.
+         * Null where that cut is null.
+         */
+        fun heardLabel(transcript: RecordingTranscript, place: TranscriptPlace, partTitle: (Int) -> String?): Pair<LimitLabel, List<MissingPart>>? {
+            if (place.part >= PhraseIds.MAX_PARTS || place.part !in 0 until transcript.partCount) return null
+            var label: LimitLabel? = null
+            for (p in place.part downTo 0) {
+                val t = transcript.part(p) ?: continue
+                val heard = if (p < place.part) t.phrases else t.phrases.takeWhile { it.endMs <= place.ms }
+                val last = TranscriptCleaning.rows(heard).lastOrNull { (i, _) -> i < PhraseIds.MAX_PHRASES } ?: continue
+                label = LimitLabel(partTitle(p)?.takeIf { it.isNotBlank() }?.trim() ?: "Part ${p + 1}", opening(last.second, 0, last.second.length))
+                break
+            }
+            label ?: return null
+            // As TranscriptSoFar.cut names them: earlier parts not wholly transcribed, and the
+            // place's own part when recognition has not reached the place.
+            val missing = (0..place.part).mapNotNull { p ->
+                val c = transcript.coverage(p)
+                val t = transcript.part(p)
+                val lacks = if (p < place.part) c != Coverage.Complete else t == null || !t.covers(place.ms)
+                if (lacks) MissingPart(p, partTitle(p), c) else null
+            }
+            return label to missing
+        }
+
+        /** What the requests call a chapter whose title is not yet in the book so far, and whose heading has no sentence in it either. */
+        const val CURRENT_CHAPTER = "the current chapter"
+
+        /**
+         * The title of the section holding the place, rows [from] to [last] of [text], as the
+         * requests may name it: [title] when every word of it is in the section so far. A title
+         * made of heading blocks that run past the place ("CHAPTER I." then "A Single Man", the
+         * place on the first) is not: the section is then named by its heading sentences in the
+         * book so far, or [CURRENT_CHAPTER].
+         */
+        private fun titleInCut(inc: libretto.core.IncludedText, text: String, title: String?, from: Int, last: Int, starts: IntArray, ends: IntArray): String? {
+            if (title == null) return null
+            val have = Norm.words(text.substring(starts[from], ends[last])).toSet()
+            if (Norm.words(title).all { it in have }) return title
+            val s = inc.sentences
+            val heading = (from..last).takeWhile { k ->
+                val b = inc.blocks.indexOf(s.block(k))
+                b >= 0 && inc.blocks.kind(b) == libretto.core.BlockKind.HEADING
+            }.joinToString(" ") { k -> text.substring(starts[k], ends[k]).trim() }.replace(Regex("\\s+"), " ").trim()
+            return heading.ifEmpty { CURRENT_CHAPTER }
         }
 
         private const val QUOTES = "\"'“”‘’«»„‚‹›([ "
@@ -298,7 +360,12 @@ class BookSoFar private constructor(
         val s = t.transcript ?: return false
         val here = stop!!
         if (s.recording != here.recording) return false
-        return s.part < here.part || (s.part == here.part && s.ms <= here.ms && s.audioSha1 == here.audioSha1)
+        if (!(s.part < here.part || (s.part == here.part && s.ms <= here.ms && s.audioSha1 == here.audioSha1))) return false
+        // And what was sent with it is still here, phrase for phrase: a part recognised again can
+        // put the same words later. A turn kept without this record is not sent again.
+        val sent = s.sent ?: return false
+        if (sent.from > t.limit || !contains(sent.from) || !contains(t.limit)) return false
+        return fingerprint(sent.from, t.limit) == sent.sha256
     }
 
     /** The recaps [store] keeps for what this book was cut from; each must still pass [mayUse]. */
@@ -315,7 +382,8 @@ class BookSoFar private constructor(
 
     /** A turn of the conversation made at this book's limit. */
     internal fun newTurn(question: String, answer: String, at: Long): Turn =
-        if (heardFrom == null) Turn(edition, limit, question, answer, at) else Turn(null, limit, question, answer, at, stop)
+        if (heardFrom == null) Turn(edition, limit, question, answer, at)
+        else Turn(null, limit, question, answer, at, stop!!.copy(sent = SentKey(firstSentence, fingerprint(firstSentence, limit))))
 
     private val fingerprints = ConcurrentHashMap<Long, String>()
 
@@ -391,6 +459,21 @@ class BookSoFar private constructor(
         }
         scored.sortWith(compareBy({ -it.second }, { it.first }))
         return gather(scored.map { it.first }, maxChars, exclude, neighbours)
+    }
+
+    private val wordSet: Set<String> by lazy { norms.flatMapTo(HashSet()) { it } }
+
+    /**
+     * [name] with only the words the book so far has, each as it was given, or null when it has
+     * none of them. A name read from the page can run on past the place (the end of the last
+     * phrase heard, and the start of the next): the words not yet heard or read are left out,
+     * short and small ones too, so nothing after the place goes with the name.
+     */
+    fun knownPartOf(name: String): String? {
+        val kept = Norm.wordSpans(name).map { name.substring(it.start, it.end) }.filter { w ->
+            Norm.normalizeWord(w).let { it.isNotEmpty() && it in wordSet }
+        }
+        return kept.joinToString(" ").ifEmpty { null }
     }
 
     /** The sentences of the book so far that name [name]: each of its words (less small words) in one sentence. */

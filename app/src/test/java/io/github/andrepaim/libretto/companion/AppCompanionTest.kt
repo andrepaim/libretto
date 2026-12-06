@@ -108,6 +108,25 @@ class AppCompanionTest {
         assertTrue(rig.requests.last().input.contains(SaltRoadApp.edition.included.sentenceText(one)!!))
     }
 
+    @Test fun theBookIsNotCutWhileTheCompanionIsClosedAndTheLimitStillFollows() = runTest(dispatcher) {
+        val app = rig().process()
+        app.markPlace(lastOf("CHAPTER I."))
+        app.companion.ask("Kept?").toList()
+        advanceUntilIdle()
+        val c = app.companion as AppCompanion
+        val before = c.cutsMade.get()
+        // Listening on with the sheet closed: the place is saved again and again.
+        val two = SaltRoadApp.chapter(SaltRoadApp.firstWithTitle("CHAPTER II."))
+        for (s in two) app.markPlace(s)
+        advanceUntilIdle()
+        assertEquals("no cut while closed", before, c.cutsMade.get())
+        val label = BookSoFar.cut(SaltRoadApp.edition, SaltRoadApp.edition.place(two.last()))!!.label
+        assertEquals(Limit.TextPlace(two.last(), label.chapter, label.opening), c.state.value.limit)
+        // The Ask page shows the conversation: now the book is cut for it.
+        assertEquals(listOf("Kept?"), shown(c).map { it.question })
+        assertTrue(c.cutsMade.get() > before)
+    }
+
     @Test fun aFlowSendsNothingUntilItIsCollected() = runTest(dispatcher) {
         val rig = rig()
         val app = rig.process()
@@ -220,12 +239,12 @@ class AppCompanionTest {
         app.markPlace(lastOf("CHAPTER III."))
         val second = c.ask("What is on the bridge?").toList().last() as Answer.Done
         advanceUntilIdle()
-        assertEquals(listOf(first.ref, second.ref), c.conversation.value.map { it.ref })
-        assertEquals(listOf("Who rows the ferry?", "What is on the bridge?"), c.conversation.value.map { it.question })
+        assertEquals(listOf(first.ref, second.ref), shown(c).map { it.ref })
+        assertEquals(listOf("Who rows the ferry?", "What is on the bridge?"), shown(c).map { it.question })
         app.markPlace(lastOf("CHAPTER II."))
-        assertEquals(listOf("Who rows the ferry?"), c.conversation.value.map { it.question })
+        assertEquals(listOf("Who rows the ferry?"), shown(c).map { it.question })
         app.markPlace(lastOf("CHAPTER VI."))
-        assertEquals(2, c.conversation.value.size)
+        assertEquals(2, shown(c).size)
     }
 
     // --- the account ----------------------------------------------------------------------------
@@ -298,14 +317,118 @@ class AppCompanionTest {
         app.markPlace(lastOf("CHAPTER III."))
         app.companion.ask("What is on the bridge?").toList()
         advanceUntilIdle()
-        assertEquals(1, app.companion.conversation.value.size)
+        assertEquals(1, shown(app.companion).size)
         val recaps = File(rig.recordingDir, CompanionFiles.RECAPS).readText()
         app.companion.signOut()
         advanceUntilIdle()
         assertEquals(1, rig.account.signOuts)
-        assertTrue(app.companion.conversation.value.isEmpty())
+        assertTrue(shown(app.companion).isEmpty())
         assertFalse(File(rig.recordingDir, CompanionFiles.CONVERSATION).readText().contains("bridge"))
         assertEquals(recaps, File(rig.recordingDir, CompanionFiles.RECAPS).readText())
+    }
+
+    /** A gateway whose answer to Ask waits until the test lets it go; everything else is answered at once. */
+    private class HeldAsk : AiGateway {
+        val inner = FakeGateway().also { it.respond = SaltRoadApp::echo }
+        val reached = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        override suspend fun complete(instructions: String, input: String, onDelta: (String) -> Unit): AiText {
+            if ("Answer the reader's question" in instructions) {
+                reached.complete(Unit)
+                release.await()
+            }
+            return inner.complete(instructions, input, onDelta)
+        }
+    }
+
+    @Test fun anAnswerThatFinishesAfterSigningOutIsNotKept() = runTest(dispatcher) {
+        val held = HeldAsk()
+        val rig = rig(gateway = held)
+        val app = rig.process()
+        app.markPlace(lastOf("CHAPTER I."))
+        val question = "A question asked just before signing out?"
+        val asking = launch { app.companion.ask(question).toList() }
+        held.reached.await()
+        // Signed out while the answer is still arriving (the menu can open over the Ask page).
+        app.companion.signOut()
+        advanceUntilIdle()
+        held.release.complete(Unit)
+        asking.join()
+        advanceUntilIdle()
+        assertFalse("the turn is shown after signing out", shown(app.companion).any { it.question == question })
+        val file = File(rig.recordingDir, CompanionFiles.CONVERSATION)
+        assertFalse("the turn is kept on the phone after signing out", file.exists() && file.readText().contains(question))
+    }
+
+    /**
+     * A conversation kept before owners were recorded (version 2, no owner) goes on while the app
+     * opens signed in as before, and is forgotten at the next sign-in, whoever signs in.
+     */
+    @Test fun aConversationFromBeforeOwnersIsKeptUntilTheNextSignIn() = runTest(dispatcher) {
+        val rig = rig()
+        val one = lastOf("CHAPTER I.")
+        val e = SaltRoadApp.edition.version
+        rig.recordingDir.mkdirs()
+        File(rig.recordingDir, CompanionFiles.CONVERSATION).writeText(
+            """{"libretto_conversation":2,"turns":[{"edition":{"text_sha256":"${e.textSha256}","importer":"${e.importer}"},"limit":$one,"question":"An old question?","answer":"An old answer.","at":1}]}""",
+        )
+        val app = rig.process()
+        app.markPlace(one)
+        app.companion.ask("Still there?").toList()
+        advanceUntilIdle()
+        assertTrue("opening the app signed in keeps it", rig.requests.last().input.contains("An old question?"))
+        assertFalse(File(rig.recordingDir, CompanionFiles.CONVERSATION).readText().contains("\"owner\""))
+
+        rig.account.loseConnection()
+        advanceUntilIdle()
+        app.companion.signIn { }
+        advanceUntilIdle()
+        assertTrue("a sign-in forgets it", shown(app.companion).isEmpty())
+        app.companion.ask("And now?").toList()
+        advanceUntilIdle()
+        assertFalse(rig.requests.last().input.contains("An old question?"))
+        val file = File(rig.recordingDir, CompanionFiles.CONVERSATION).readText()
+        assertTrue(file, file.contains("\"owner\":{\"salt\":") && file.contains("And now?") && !file.contains("Still there?"))
+    }
+
+    @Test fun anotherAccountSigningInAfterALostConnectionForgetsTheConversationAndTheSameOneKeepsIt() = runTest(dispatcher) {
+        val rig = rig()
+        val app = rig.process()
+        app.markPlace(lastOf("CHAPTER I."))
+        app.companion.ask("Mine?").toList()
+        advanceUntilIdle()
+        // The same account again: kept.
+        rig.account.loseConnection()
+        advanceUntilIdle()
+        app.companion.signIn { }
+        advanceUntilIdle()
+        assertEquals(listOf("Mine?"), shown(app.companion).map { it.question })
+        // Another account: forgotten before anything is sent.
+        rig.account.loseConnection()
+        rig.account.subject = "someone-else"
+        advanceUntilIdle()
+        app.companion.signIn { }
+        app.companion.ask("Theirs?").toList()
+        advanceUntilIdle()
+        assertFalse(rig.requests.last().input.contains("Mine?"))
+        assertEquals(listOf("Theirs?"), shown(app.companion).map { it.question })
+    }
+
+    @Test fun aRefusalOrAnEmptyAnswerIsShownAsDeclinedAndNothingOfItIsKept() = runTest(dispatcher) {
+        val gateway = FakeGateway().also { g -> g.respond = { r -> if ("Write a recap of the part" in r.instructions) "" else SaltRoadApp.echo(r) } }
+        val rig = rig(gateway = gateway)
+        val app = rig.process()
+        app.markPlace(lastOf("CHAPTER IV."))
+        assertEquals(Answer.Failed(Problem.Declined), app.companion.storySoFar().toList().last())
+        advanceUntilIdle()
+        val recaps = File(rig.recordingDir, CompanionFiles.RECAPS)
+        assertFalse("an empty recap is kept", recaps.exists() && recaps.readText().contains("\"text\":\"\""))
+        // A refusal reported by the gateway: no turn is kept.
+        gateway.respond = SaltRoadApp::echo
+        gateway.failure = AiProblem.Declined
+        assertEquals(Answer.Failed(Problem.Declined), app.companion.ask("Will you?").toList().last())
+        advanceUntilIdle()
+        assertTrue(shown(app.companion).isEmpty())
     }
 
     @Test fun manageUsageOpensOpenAIsPage() = runTest(dispatcher) {
@@ -347,7 +470,7 @@ class AppCompanionTest {
         val second = rig.process()
         second.companion // opened: its files are read now
         advanceUntilIdle()
-        val exchange = second.companion.conversation.value.single()
+        val exchange = shown(second.companion).single()
         assertTrue(second.companion.report(AnswerReport(exchange.ref, Feature.ASK, ReportReason.OTHER, "note")))
         assertTrue(File(rig.companionDir, CompanionFiles.REPORTS).readText().contains("Who rows the ferry?"))
     }
@@ -360,7 +483,7 @@ class AppCompanionTest {
         val app = rig.process()
         app.markPlace(lastOf("CHAPTER II."))
         assertTrue(app.companion.storySoFar().toList().last() is Answer.Done)
-        assertTrue(app.companion.conversation.value.isEmpty())
+        assertTrue(shown(app.companion).isEmpty())
     }
 
     @Test fun takingTheFirstStatesOfAnAnswerStopsIt() = runTest(dispatcher) {

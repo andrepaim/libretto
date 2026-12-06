@@ -154,4 +154,52 @@ class ChatGptGatewayTest {
         assertEquals("gpt-a", resolveAiModel("", listOf("gpt-a", "gpt-b")))
         assertNull(resolveAiModel("gpt-a", emptyList()))
     }
+
+    @Test fun `after a refresh removed the plan scope no request carries the text`() = runBlocking {
+        MockWebServer().use { server ->
+            var saved: String? = JSONObject(credentials("old")).put("expires_at", 0).put("scope", "chatgpt.tokens.use.direct").toString()
+            var now = 1_000_000L
+            val gateway = ChatGptGateway(AuthSession({ saved }, { saved = it }, server.url("/auth/"), clock = { now }), { "" }, SubscriptionProvider(server.url("/v1/")), clock = { 0L })
+            server.enqueue(MockResponse().setBody("""{"access_token":"new","refresh_token":"r2","expires_in":3600,"scope":"openid"}"""))
+            assertEquals(AiProblem.NoAccess, problemOf { gateway.complete("i", "BOOK TEXT") })
+            // Asked again: the reduced token is not expired, and still may not be used.
+            assertEquals(AiProblem.NoAccess, problemOf { gateway.complete("i", "BOOK TEXT") })
+            val paths = (0 until server.requestCount).map { server.takeRequest().path }
+            assertEquals("only the refresh went out: $paths", listOf("/auth/api/accounts/oauth/token"), paths)
+            // Once it expires, a refresh that brings the plan scope back is used again.
+            now += 3_600_000
+            server.enqueue(MockResponse().setBody("""{"access_token":"back","refresh_token":"r3","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}"""))
+            server.enqueue(catalog("gpt-a")); server.enqueue(reply("answer"))
+            assertEquals("answer", gateway.complete("i", "BOOK TEXT").text)
+        }
+    }
+
+    @Test fun `a refusal with no text is not a finished answer`() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(catalog("gpt-a"))
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                "data: {\"type\":\"response.refusal.delta\",\"delta\":\"I can't help with that.\"}\n\n" +
+                    "data: {\"type\":\"response.refusal.done\",\"refusal\":\"I can't help with that.\"}\n\n" +
+                    "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"))
+            val outcome = runCatching { gateway(server).complete("Write a recap of the part", "text") }
+            assertTrue("a refusal came back as the answer ${outcome.getOrNull()}", outcome.isFailure)
+            assertEquals(AiProblem.Declined, (outcome.exceptionOrNull() as AiFailure).problem)
+        }
+    }
+
+    @Test fun `a completed reply with no text is declined too, and a refusal after text is not an answer`() {
+        val empty = ResponseStream()
+        empty.accept("""{"type":"response.completed","response":{"status":"completed"}}""")
+        assertThrows(AiDeclined::class.java) { empty.result() }
+        val blank = ResponseStream()
+        blank.accept("""{"type":"response.output_text.delta","delta":"  \n"}""")
+        blank.accept("""{"type":"response.completed","response":{"status":"completed"}}""")
+        assertThrows(AiDeclined::class.java) { blank.result() }
+        val mixed = ResponseStream()
+        mixed.accept("""{"type":"response.output_text.delta","delta":"Some text"}""")
+        mixed.accept("""{"type":"response.refusal.delta","delta":"but no."}""")
+        mixed.accept("""{"type":"response.completed","response":{"status":"completed"}}""")
+        assertThrows(AiDeclined::class.java) { mixed.result() }
+        assertEquals(AiProblem.Declined, aiProblemOf(AiDeclined()))
+    }
 }
