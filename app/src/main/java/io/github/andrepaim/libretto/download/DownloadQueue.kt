@@ -63,9 +63,15 @@ class DownloadQueue(
     private val runner: QueueRunner?,
     private val engine: suspend (String) -> AudioDownloads?,
 ) {
-    data class Item(val id: String, val unmeteredOnly: Boolean)
+    /**
+     * A queued recording. [token] tells one request from the next for the same recording (a new
+     * network rule queues it again while its old run is still stopping): a run takes out only the
+     * item it ran. Not stored.
+     */
+    data class Item(val id: String, val unmeteredOnly: Boolean, val token: Long = 0)
 
     private val items = MutableStateFlow<List<Item>>(emptyList())
+    private val tokens = java.util.concurrent.atomic.AtomicLong()
 
     /** The recordings waiting or downloading, in order. */
     val queued: StateFlow<List<String>> = MutableStateFlow<List<String>>(emptyList()).also { out ->
@@ -112,7 +118,8 @@ class DownloadQueue(
     }
 
     private fun enqueue(id: String, unmeteredOnly: Boolean) {
-        change { list -> if (list.any { it.id == id }) list.map { if (it.id == id) Item(id, unmeteredOnly) else it } else list + Item(id, unmeteredOnly) }
+        val item = Item(id, unmeteredOnly, tokens.incrementAndGet())
+        change { list -> if (list.any { it.id == id }) list.map { if (it.id == id) item else it } else list + item }
         val r = runner
         if (r != null) {
             // A run under way takes the new recording in its turn.
@@ -133,13 +140,17 @@ class DownloadQueue(
      * finishes, or stops for a reason trying again will not help soon, leaves the queue. Returns
      * [RunOutcome.RETRY] when a connection failed and [retry] allows the runner to try again later
      * (the recording stays first); otherwise that recording leaves the queue too, with its problem
-     * shown. Recordings that must wait for Wi-Fi are left queued, and the runner is asked again.
+     * shown. Recordings that must wait for Wi-Fi are left queued, and the runner is asked again;
+     * so is one that stopped part-way because the phone moved to mobile data it may not use
+     * ([RunOutcome.WAITING]), while the others go on.
      */
     suspend fun runAll(retry: Boolean): RunOutcome = runLock.withLock {
         loaded.await()
+        // Requests that stopped to wait for Wi-Fi in this run: they stay queued, and are not tried again in it.
+        val waiting = HashSet<Long>()
         while (true) {
             val net = network()
-            val next = items.value.firstOrNull { net != null && !net.blocked && (!net.metered || !it.unmeteredOnly) } ?: break
+            val next = items.value.firstOrNull { it.token !in waiting && net != null && !net.blocked && (!net.metered || !it.unmeteredOnly) } ?: break
             val eng = engine(next.id)
             if (eng == null) {
                 change { list -> list.filterNot { it.id == next.id } }
@@ -163,7 +174,14 @@ class DownloadQueue(
                 _current.value = null
             }
             if (outcome == RunOutcome.RETRY && retry) return RunOutcome.RETRY
-            change { list -> list.filterNot { it.id == next.id } }
+            if (outcome == RunOutcome.WAITING) {
+                // The phone moved to mobile data this recording may not use: it waits for Wi-Fi.
+                waiting += next.token
+                change { list -> list.map { if (it == next) it.copy(unmeteredOnly = true) else it } }
+                continue
+            }
+            // Only the request this run took: one queued again meanwhile (a new network rule) stays.
+            change { list -> list.filterNot { it == next } }
         }
         val left = items.value
         if (left.isNotEmpty()) runner?.schedule(anyNetwork = left.any { !it.unmeteredOnly }, running = true)
@@ -185,7 +203,7 @@ class DownloadQueue(
         return runCatching {
             f.readLines().mapNotNull { line ->
                 val p = line.split('\t')
-                if (p.size == 2 && p[0].isNotBlank()) Item(p[0], p[1] != "any") else null
+                if (p.size == 2 && p[0].isNotBlank()) Item(p[0], p[1] != "any", tokens.incrementAndGet()) else null
             }
         }.getOrDefault(emptyList())
     }

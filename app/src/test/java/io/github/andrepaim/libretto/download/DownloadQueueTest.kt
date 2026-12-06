@@ -133,7 +133,6 @@ class DownloadQueueTest {
         assertTrue(archive.requests.none { it.path!!.startsWith("/1-") })
     }
 
-    @org.junit.Ignore("issue pending: a Wi-Fi-only recording goes on downloading over mobile data in a mixed queue")
     @Test fun aRecordingThatKeepsToWifiStopsWhenThePhoneMovesToMobileDataInAMixedQueue() {
         // Review round 1, area A, finding 4. 70001 was never allowed mobile data, 70002 was: the
         // runner is then held only to "connected" (any network). When Wi-Fi goes during 70001's
@@ -163,9 +162,12 @@ class DownloadQueueTest {
         runBlocking { queue.runAll(retry = true) }
         val paths = archive.requests.map { it.path }
         assertTrue("nothing more of 70001 over mobile data: $paths", "/1-b.mp3" !in paths)
+        // 70002 went on; 70001 stays queued for Wi-Fi, and the runner is asked again for it.
+        assertEquals(DownloadState.Downloaded, engines.getValue("70002").await { it == DownloadState.Downloaded })
+        assertEquals(listOf("70001"), runBlocking { withTimeout(5_000) { queue.queued.first { it == listOf("70001") } } })
+        assertEquals(false to true, scheduled.last())
     }
 
-    @org.junit.Ignore("issue pending: changing the mobile-data answer during a download stops it")
     @Test fun changingTheMobileDataAnswerWhileARecordingDownloadsKeepsItQueued() {
         // Review round 1, area A, finding 13. The answer cancels the queue item and enqueues it
         // again with its new network rule; the cancelled run must not take the new item with it.

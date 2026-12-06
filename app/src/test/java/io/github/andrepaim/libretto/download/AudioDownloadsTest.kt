@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -268,6 +269,27 @@ class AudioDownloadsTest {
         assertTrue("the part that played is still on the phone", f.isFile)
         assertArrayEquals(changed, f.readBytes())
         assertEquals(f.path, next.pathOf(0))
+    }
+
+    @Test
+    fun `a part under way stops at once when the phone moves to mobile data the recording may not use`() {
+        // Issue #47: the background runner may be held only to "any network"; the rule holds all the same.
+        archive.slow += "/a.mp3"
+        val changes = kotlinx.coroutines.flow.MutableStateFlow<NetworkAccess?>(network)
+        val runner = RecordingBackground()
+        val d = downloads(background = runner, changes = changes)
+        d.settled()
+        val run = CoroutineScope(Dispatchers.IO).also { scopes += it }.async { d.run() }
+        runBlocking { withTimeout(10_000) { d.detail.first { (it.files.firstOrNull()?.bytesOnPhone ?: 0) > 2_000 } } }
+        network = NetworkAccess(blocked = false, metered = true)
+        changes.value = network
+        assertEquals(RunOutcome.WAITING, runBlocking { withTimeout(10_000) { run.await() } })
+        val asked = archive.requests.size
+        assertEquals("one request, stopped", listOf("/a.mp3"), paths())
+        assertTrue("what arrived is kept", AudioStore(root).partial(pack, 0).length() > 2_000)
+        assertEquals(NetworkDecision.WAIT_FOR_WIFI, d.detail.value.network)
+        Thread.sleep(300)
+        assertEquals(asked, archive.requests.size)
     }
 
     @Test

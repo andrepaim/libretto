@@ -121,7 +121,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }
         return when (outcome) {
-            RunOutcome.DONE -> Result.success()
+            RunOutcome.DONE, RunOutcome.WAITING -> Result.success()
             RunOutcome.RETRY -> Result.retry()
             RunOutcome.FAILED -> Result.failure()
         }
