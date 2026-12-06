@@ -259,14 +259,25 @@ class _ProxyNotFound(CatalogHttp):
         return super().open(url, headers)
 
 
-@pytest.mark.xfail(reason="issue pending: Any HTTP 404 ends the LibriVox copy and marks it complete", strict=True)
 def test_a_404_that_is_not_the_services_end_of_list_leaves_the_copy_to_be_resumed(data):
     books = [book(i) for i in range(1, 8)]
     http = _ProxyNotFound(books, offset=3)
     try:
-        catalog.copy_librivox("2026-11-30", http=http, page_size=3)
+        catalog.copy_librivox("2026-11-30", http=http, page_size=3, retries=0, sleep=lambda s: None)
     except catalog.CatalogError:
         pass  # stopping is fine; marking the copy complete is not
+    manifest = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())
+    assert manifest["librivox"]["complete"] is False
     catalog.copy_librivox("2026-11-30", http=http, page_size=3)  # the retry
     manifest = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())
-    assert manifest["librivox"]["records"] == 7
+    assert manifest["librivox"]["complete"] is True and manifest["librivox"]["records"] == 7
+
+
+def test_a_foreign_404_is_retried_like_any_other_error(data):
+    books = [book(i) for i in range(1, 8)]
+    http = _ProxyNotFound(books, offset=3)
+    catalog.copy_librivox("2026-11-30", http=http, page_size=3, retries=2, sleep=lambda s: None)
+    part = json.loads((data / "catalog" / "2026-11-30" / "manifest.json").read_text())["librivox"]
+    assert part["complete"] is True and part["records"] == 7
+    assert [e["status"] for e in part["errors"]] == [404]
+    assert [p["status"] for p in part["pages"]] == [200, 200, 200]

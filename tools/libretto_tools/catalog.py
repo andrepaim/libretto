@@ -14,7 +14,8 @@ The catalog service is asked for `extended=1` (the only way to get sections, rea
 translators and the Archive link; `fields=` can only remove fields from that answer) at most 500
 recordings a request, in its own order (project id, ascending), with a pause between requests and the
 tools' User-Agent. A page with fewer records than asked for, or the service's "could not be found"
-answer, ends the listing. An answer already on disk and in the manifest is never asked for again, so
+answer (HTTP 404 with a JSON `error` saying so), ends the listing; any other 404 is retried like any
+other error and, if it persists, leaves the copy incomplete for the next run. An answer already on disk and in the manifest is never asked for again, so
 an interrupted copy resumes where it stopped. A copy is read only through `load`, which checks every
 file against the SHA-256 the manifest states and refuses an incomplete copy.
 """
@@ -100,8 +101,22 @@ def _kept(folder: Path, entry: dict) -> bool:
     return path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == entry["sha256"]
 
 
-def _ask(http, url: str, part: dict, retries: int, backoff_s: float, log, sleep) -> tuple[dict, bytes]:
-    """One request, retried on an answer other than 200 or 404. Returns the manifest entry and body."""
+def end_of_list(body: bytes) -> bool:
+    """The catalog service's own answer past the last recording: HTTP 404 with a JSON object whose
+    `error` says the audiobooks "could not be found". Any other 404 (a proxy's or a web server's page)
+    is an error like any other."""
+    try:
+        answer = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return False
+    error = answer.get("error") if isinstance(answer, dict) else None
+    return isinstance(error, str) and "could not be found" in error.lower()
+
+
+def _ask(http, url: str, part: dict, retries: int, backoff_s: float, log, sleep,
+         final_404=lambda body: False) -> tuple[dict, bytes]:
+    """One request, retried on an answer other than 200 or a 404 that `final_404` accepts. Returns the
+    manifest entry and body."""
     for attempt in range(retries + 1):
         requested = _now()
         start = time.monotonic()
@@ -110,7 +125,7 @@ def _ask(http, url: str, part: dict, retries: int, backoff_s: float, log, sleep)
         entry = {"url": url, "requested_at": requested, "received_at": _now(),
                  "elapsed_ms": round((time.monotonic() - start) * 1000), "status": response.status,
                  "size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
-        if response.status in (200, 404):
+        if response.status == 200 or (response.status == 404 and final_404(body)):
             return entry, body
         part.setdefault("errors", []).append(entry)
         log(f"HTTP {response.status} for {url} (attempt {attempt + 1} of {retries + 1})")
@@ -154,7 +169,7 @@ def copy_librivox(date: str, http=None, page_size: int = PAGE_SIZE, pause_s: flo
             if not first:
                 sleep(pause_s)
             first = False
-            entry, body = _ask(http, url, part, retries, backoff_s, log, sleep)
+            entry, body = _ask(http, url, part, retries, backoff_s, log, sleep, final_404=end_of_list)
             if entry["status"] == 200:
                 try:
                     books = json.loads(body)["books"]
