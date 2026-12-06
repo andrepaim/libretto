@@ -437,13 +437,13 @@ private fun StatusLine(state: PlayerUiState.Ready, actions: PlayerActions) {
             if (state.readAlongWaits) {
                 val d = state.download as? DownloadState.Downloading
                 val part = state.part?.takeIf { d != null && it.sizeBytes > 0 }
-                val words = if (d != null) stringResource(R.string.reader_waiting_progress, Format.megabytes(part?.bytesOnPhone ?: d.bytesDone), Format.megabytes(part?.sizeBytes ?: d.bytesTotal))
+                val words = if (d != null) stringResource(R.string.reader_waiting_progress, Format.bytesOf(part?.bytesOnPhone ?: d.bytesDone, part?.sizeBytes ?: d.bytesTotal))
                 else stringResource(R.string.reader_waiting)
                 Text(" · $words", style = small, color = c.muted, modifier = center.testTag("read-along-waits"))
             }
         } else when (val d = state.download) {
             is DownloadState.Downloading -> Text(
-                stringResource(R.string.status_downloading, Format.megabytes(d.bytesDone), Format.megabytes(d.bytesTotal)),
+                stringResource(R.string.status_downloading, Format.bytesOf(d.bytesDone, d.bytesTotal)),
                 style = small, color = c.muted, modifier = center,
             )
             else -> if (state.partOnPhone) {

@@ -399,7 +399,7 @@ private fun Banner(state: ReaderUiState.Ready) {
     val download = whole?.let { if (part != null) it.copy(bytesDone = part.bytesOnPhone, bytesTotal = part.sizeBytes) else it }
     val words = when (state.readAlong) {
         ReadAlongMode.WAITING ->
-            if (download != null) stringResource(R.string.reader_waiting_progress, Format.megabytes(download.bytesDone), Format.megabytes(download.bytesTotal))
+            if (download != null) stringResource(R.string.reader_waiting_progress, Format.bytesOf(download.bytesDone, download.bytesTotal))
             else stringResource(R.string.reader_waiting)
         ReadAlongMode.UNTIMED_PART -> stringResource(R.string.reader_untimed_part)
         ReadAlongMode.NO_TIMINGS -> stringResource(R.string.reader_no_timings)
@@ -414,7 +414,7 @@ private fun Banner(state: ReaderUiState.Ready) {
         Column(Modifier.weight(1f)) {
             Text(words, style = MaterialTheme.typography.bodySmall, color = c.text)
             if (download != null && state.readAlong == ReadAlongMode.WAITING) {
-                ProgressLine(if (download.bytesTotal > 0) download.bytesDone.toFloat() / download.bytesTotal else 0f, Modifier.padding(top = 6.dp))
+                Format.fractionOf(download.bytesDone, download.bytesTotal)?.let { ProgressLine(it, Modifier.padding(top = 6.dp)) }
             }
         }
     }

@@ -269,7 +269,7 @@ fun AudioLine(audio: AudioOnPhone, bytesOnPhone: Long, modifier: Modifier = Modi
             is AudioOnPhone.Waiting -> audio.bytesDone to audio.bytesTotal
             else -> null
         }
-        if (progress != null) ProgressLine(if (progress.second > 0) progress.first.toFloat() / progress.second else 0f, Modifier.padding(top = 6.dp))
+        progress?.let { (done, total) -> Format.fractionOf(done, total) }?.let { ProgressLine(it, Modifier.padding(top = 6.dp)) }
     }
 }
 

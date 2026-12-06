@@ -35,6 +35,12 @@ object Format {
         return if (mb >= 10) "${mb.roundToLong()} MB" else "%.1f MB".format(Locale.ROOT, mb)
     }
 
+    /** How far [done] is of [total], 0 to 1; null when the total is not known, or is less than what is done (part sizes not known). */
+    fun fractionOf(done: Long, total: Long): Float? = if (total > 0 && done <= total) done.toFloat() / total else null
+
+    /** "9.6 MB of 41 MB"; only "52 MB" when the total cannot be trusted ([fractionOf] is null). */
+    fun bytesOf(done: Long, total: Long): String = if (fractionOf(done, total) != null) "${megabytes(done)} of ${megabytes(total)}" else megabytes(done)
+
     fun percent(part: Long, whole: Long): Int = if (whole <= 0) 0 else (part * 100 / whole).toInt().coerceIn(0, 100)
 
     /** "Read by A", "Read by A and B", "Read by A, B and C"; null without readers. */
