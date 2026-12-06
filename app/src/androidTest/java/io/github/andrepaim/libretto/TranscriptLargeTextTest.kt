@@ -237,7 +237,7 @@ class TranscriptLargeTextTest {
             override fun startDownload() {}
         }
         val fake = FakePlayer().also { it.load(book.files, null); it.seekTo(0, 4_000) }
-        val page = TranscriptViewModel(transcripts, books, fake, MutableStateFlow(true))
+        val page = TranscriptViewModel(transcripts, books, fake, MutableStateFlow(true), io.github.andrepaim.libretto.fake.InMemoryPositionStore())
         show {
             TranscriptScreen(page.state.collectAsStateWithLifecycle().value, page.lit.collectAsStateWithLifecycle(), page, {}, InMemorySettings(), {}, {}, TranscriptCompanion({}, { _, _, _ -> }, { _, _, _ -> }))
         }

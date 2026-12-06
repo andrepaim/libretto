@@ -195,7 +195,9 @@ private fun StorageHead(state: MyBooksUiState, speech: SpeechStorage?) {
         Text(stringResource(R.string.storage_total, Format.megabytes(state.storage.totalBytes)), style = MaterialTheme.typography.titleSmall)
         state.storage.catalogBytes?.takeIf { it > 0 }?.let { Text(stringResource(R.string.storage_catalog, Format.megabytes(it)), style = MaterialTheme.typography.bodySmall, color = c.muted) }
         if (speech != null) io.github.andrepaim.libretto.ui.transcript.ModelStorage(speech.models, speech.transcriptBytes, speech.delete)
-        state.storage.freeBytes?.let { Text(stringResource(R.string.storage_free, gigabytes(it)), style = MaterialTheme.typography.bodySmall, color = c.muted) }
+        state.storage.freeBytes?.let {
+            Text(stringResource(if (state.someCannotComeBack) R.string.storage_free_some_gone else R.string.storage_free, gigabytes(it)), style = MaterialTheme.typography.bodySmall, color = c.muted)
+        }
     }
 }
 
@@ -236,6 +238,6 @@ private fun ShelfRowView(row: ShelfRow, storage: Boolean, onOpen: () -> Unit, tr
                 }
             }
         }
-        if (storage) RecordingActions(row.actions, LibraryWords.readersName(e.recording), e.bytesOnPhone, onAction, Modifier.padding(start = 16.dp))
+        if (storage) RecordingActions(row.actions, LibraryWords.readersName(e.recording), e.bytesOnPhone, onAction, Modifier.padding(start = 16.dp), canDownloadAgain = e.canStream)
     }
 }

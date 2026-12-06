@@ -67,7 +67,7 @@ internal fun CompanionPageView(page: CompanionPage, ui: CompanionUiState, vm: Co
         )
         when (page) {
             is CompanionPage.StorySoFar -> StorySoFar(page, ui.heldAudio, vm, actions, Modifier.weight(1f))
-            is CompanionPage.Ask -> Ask(page, ui.heldAudio, vm, actions, Modifier.weight(1f))
+            is CompanionPage.Ask -> Ask(page, ui.heldAudio, vm, { turn -> if (turn.mine == null) actions else AnswerActions({ vm.retry(turn) }, { vm.reconnect(browser, turn) }, actions.manageUsage, actions.movePlaceHere) }, Modifier.weight(1f))
         }
     }
 }
@@ -90,10 +90,10 @@ private fun StorySoFar(page: CompanionPage.StorySoFar, held: Boolean, vm: Compan
 
 /** co-3: the conversation, the last answer perhaps still arriving, and the composer. */
 @Composable
-private fun Ask(page: CompanionPage.Ask, held: Boolean, vm: CompanionViewModel, actions: AnswerActions, modifier: Modifier) {
+private fun Ask(page: CompanionPage.Ask, held: Boolean, vm: CompanionViewModel, actions: (Turn) -> AnswerActions, modifier: Modifier) {
     val c = Libretto.colors
     val list = rememberLazyListState()
-    val inFlight = page.turns.lastOrNull()?.answer.let { it is Answer.Waiting || it is Answer.Preparing || it is Answer.Arriving }
+    val inFlight = page.turns.any { it.answer.inFlight }
     val last = page.turns.lastOrNull()?.answer
     // The newest question and its answer stay in view as they grow.
     LaunchedEffect(page.turns.size, (last as? Answer.Arriving)?.text?.length, last?.javaClass) {
@@ -131,7 +131,8 @@ private fun Ask(page: CompanionPage.Ask, held: Boolean, vm: CompanionViewModel, 
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                             .testTag("bubble-ai"),
                     ) {
-                        AnswerBody(turn.answer, actions, style = AnswerType.copy(fontSize = 16.sp, lineHeight = 23.2.sp)) { done ->
+                        // Its own Try again: the question it is under.
+                        AnswerBody(turn.answer, actions(turn), style = AnswerType.copy(fontSize = 16.sp, lineHeight = 23.2.sp)) { done ->
                             Row(Modifier.padding(top = 4.dp)) { TextAction(stringResource(R.string.co_report), { vm.report(done.ref, Feature.ASK) }) }
                         }
                     }

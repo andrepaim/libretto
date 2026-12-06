@@ -76,7 +76,7 @@
 
     <!-- The first time: the sheet -->
     <string name="transcript_sheet_title">Make a transcript</string>
-    <string name="transcript_sheet_body">Libretto writes down what the reader says, on this phone, from the downloaded audio. It takes a while and goes on in the background. Names and old words may be misspelled. Nothing leaves the phone.</string>
+    <string name="transcript_sheet_body">Libretto writes down what the reader says, on this phone, from the downloaded audio. It takes a while and goes on in the background. Names and old words may be misspelled. Nothing leaves the phone to make it.</string>
     <string name="transcript_sheet_model">Speech model</string>
     <string name="transcript_model_tiny">Tiny · %1$s</string>
     <string name="transcript_model_tiny_sub">Faster, with more mistakes</string>

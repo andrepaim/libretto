@@ -38,6 +38,8 @@ data class MyBooksUiState(
     val filter: String? = null,
     /** Nothing on the shelf at all (not only under this chip). */
     val shelfEmpty: Boolean = true,
+    /** Some audio on the phone cannot be downloaded again once deleted: its recording can no longer stream. */
+    val someCannotComeBack: Boolean = false,
 )
 
 /**
@@ -60,7 +62,7 @@ class MyBooksViewModel(private val library: Library) : ViewModel() {
             MyBooksTab.DOWNLOADED -> matching.filter { holdsAudio(it) }.sortedByDescending { it.bytesOnPhone }
             MyBooksTab.FINISHED -> matching.filter { it.finished }
         }
-        MyBooksUiState(t, chosen.map(::row), storage, f, shelf.isEmpty())
+        MyBooksUiState(t, chosen.map(::row), storage, f, shelf.isEmpty(), someCannotComeBack = shelf.any { holdsAudio(it) && !it.canStream })
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MyBooksUiState())
 
     fun select(t: MyBooksTab) {

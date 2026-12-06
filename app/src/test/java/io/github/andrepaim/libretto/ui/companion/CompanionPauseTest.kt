@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -408,5 +409,54 @@ class CompanionPauseTest {
         assertEquals("still playing: the menu's own move", SentenceAction.PLAY_FROM_HERE, moveAction(playingMenu, playingNow = true))
         assertEquals(SentenceAction.MARK_MY_PLACE, moveAction(pausedMenu, playingNow = false))
         assertEquals(SentenceAction.MARK_MY_PLACE, moveAction(pausedMenu, playingNow = true))
+    }
+
+    /**
+     * "Move my place here" waits in the view model's scope for the place to be stored, then asks
+     * again with the request it captured. Closing the sheet meanwhile does not stop that wait.
+     */
+    @Test fun aSheetClosedWhileThePlaceIsStoredAsksNothingAfterwards() = runTest {
+        val r = rig()
+        r.vm.explain(sentence = 52, passage = "And she went on planning to herself how she would manage it.", move = {
+            // The place is stored a moment later, as a save to the phone's storage is.
+            backgroundScope.launch {
+                delay(1_000)
+                r.limits.value = Limit.TextPlace(52, "Chapter II", "And she went on planning")
+            }
+        })
+        settle()
+        assertEquals(Answer.PastYourPlace, (r.ui.sheet as CompanionSheet.Explain).answer)
+        r.vm.movePlaceHere()
+        runCurrent()
+        r.vm.closeSheet()
+        runCurrent()
+        assertTrue("left: the book plays again", r.playing)
+        settle()
+        assertEquals("the sheet stays closed", null, r.ui.sheet)
+        assertTrue("nothing was sent after the sheet was closed", r.fake.requests.isEmpty())
+        assertTrue("the book was not paused again", r.playing)
+    }
+
+    /**
+     * "Continue with ChatGPT" under an answer that needs the sign-in renewed keeps the request to
+     * ask once signed in ([CompanionViewModel.reconnect]); leaving the page does not drop it.
+     */
+    @Test fun aPageLeftBeforeTheSignInIsRenewedAsksNothingAfterwards() = runTest {
+        val r = rig()
+        r.fake.script.problem = Problem.NeedsReconnecting
+        r.vm.open(Origin.READER)
+        r.vm.openStorySoFar()
+        settle()
+        assertEquals(Answer.Failed(Problem.NeedsReconnecting), (r.ui.page as CompanionPage.StorySoFar).answer)
+        r.fake.script.problem = null
+        r.vm.reconnect {}
+        runCurrent()
+        // Back in Libretto before the sign-in has ended: the page is left, the book plays again.
+        r.vm.closePage()
+        runCurrent()
+        assertTrue(r.playing)
+        settle()
+        assertEquals("only the first request", listOf("storySoFar"), r.fake.requests)
+        assertTrue("the book was not paused again", r.playing)
     }
 }

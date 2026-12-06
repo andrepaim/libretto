@@ -150,4 +150,27 @@ class ShelfViewModelsTest {
         settle()
         assertFalse(vm.canSwitch.value)
     }
+
+    /**
+     * #31: audio on the phone of a recording that can no longer stream cannot be downloaded again;
+     * the storage line does not promise it, and Delete audio's confirmation says so.
+     */
+    @Test fun audioThatCannotComeBackIsNotPromisedBack() = runTest {
+        val (_, base) = setUp(seeded = false)
+        val alice = FakeCatalog.WORKS.first { it.id == "w-alice" }
+        val listed = io.github.andrepaim.libretto.library.ShelfEntry(alice.recordings[0], alice.summary, AudioOnPhone.Downloaded, 41_000_000, null)
+        val shelf = kotlinx.coroutines.flow.MutableStateFlow(listOf(listed))
+        val library = object : io.github.andrepaim.libretto.library.Library by base {
+            override val shelf = shelf
+        }
+        val vm = MyBooksViewModel(library)
+        vm.select(MyBooksTab.DOWNLOADED)
+        settle()
+        assertFalse(vm.state.value.someCannotComeBack)
+        shelf.value = listOf(listed.copy(listed = false, canStream = false))
+        settle()
+        assertTrue(vm.state.value.someCannotComeBack)
+        assertEquals(io.github.andrepaim.libretto.R.string.delete_audio_body, io.github.andrepaim.libretto.ui.work.deleteAudioBody(canDownloadAgain = true))
+        assertEquals(io.github.andrepaim.libretto.R.string.delete_audio_body_gone, io.github.andrepaim.libretto.ui.work.deleteAudioBody(canDownloadAgain = false))
+    }
 }

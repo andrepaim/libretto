@@ -87,7 +87,7 @@ sealed interface PlayerUiState {
          * "LibriVox notices skipped": the setting is on and this part's notices are checked, which
          * needs a prepared edition's timings; a recording without them skips nothing.
          */
-        val noticesSkipped: Boolean get() = skipNotices && readsAlong && !audioOnly
+        val noticesSkipped: Boolean get() = skipNotices && readsAlong && !audioOnly && !streaming && parts.getOrNull(partNumber - 1)?.readAlong != false
 
         /** The download is under way or waiting: a missing part will come by itself. */
         val downloading: Boolean get() = download is DownloadState.Downloading || download is DownloadState.Waiting
@@ -105,7 +105,8 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
         when (val b = s.book) {
             BookState.Loading -> PlayerUiState.Loading
             BookState.NoBook, is BookState.Unreadable -> PlayerUiState.NoBook
-            is BookState.Ready -> {
+            // A recording with no parts (a damaged shelf) has nothing to play.
+            is BookState.Ready -> if (b.book.files.isEmpty()) PlayerUiState.NoBook else {
                 val p = s.player
                 val index = p.fileIndex.coerceIn(0, b.book.files.lastIndex)
                 PlayerUiState.Ready(
@@ -134,9 +135,11 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
                         (x.issue as? PlaybackIssue.StreamWaits)?.let { it.wifi && it.file == index } == true,
                     readAlongWaits = b.book.readAlong == ReadAlong.READY && (index in streams || p.parts.getOrNull(index) == PartPlay.STREAMED),
                     parts = b.book.files.mapIndexed { i, f ->
-                        // P21, P23: a streamed part, or one whose bytes changed, plays as audio only.
+                        // P21, P23: a streamed part, or one whose bytes changed, plays as audio only;
+                        // a part the timing map does not time never reads along. One not on the phone yet will.
                         val play = p.parts.getOrNull(i)
-                        val readAlong = b.book.readAlong == ReadAlong.READY && parts.getOrNull(i)?.status != PartStatus.CHANGED && play != PartPlay.STREAMED
+                        val timed = s.rulesBook?.map?.hasTiming(i) != false
+                        val readAlong = b.book.readAlong == ReadAlong.READY && timed && parts.getOrNull(i)?.status != PartStatus.CHANGED && play != PartPlay.STREAMED
                         PlayerPart(f.title, f.durationMs, play, readAlong)
                     },
                 )

@@ -85,7 +85,7 @@ class CompanionViewModelTest {
 
         r.limits.value = place
         settle()
-        assertEquals(MenuContent.Consent, r.menu) // the first time: Libretto's own consent
+        assertEquals(MenuContent.Consent(), r.menu) // the first time: Libretto's own consent
         r.vm.notNow()
         settle()
         assertEquals(MenuContent.Off(OffWhy.NOT_NOW), r.menu)
@@ -94,7 +94,7 @@ class CompanionViewModelTest {
         settle()
         assertEquals(MenuContent.Off(OffWhy.NOT_NOW), r.menu) // remembered
         r.vm.signInAgain()
-        assertEquals(MenuContent.Consent, r.menu)
+        assertEquals(MenuContent.Consent(), r.menu)
 
         r.fake.script.signIn = SignInProblem.DECLINED
         r.vm.continueWithChatGpt(browser)
@@ -124,7 +124,7 @@ class CompanionViewModelTest {
 
         r.vm.signOut()
         settle()
-        assertEquals(MenuContent.Consent, r.menu)
+        assertEquals(MenuContent.Consent(), r.menu)
     }
 
     @Test fun theStorySoFarShowsThePartialAnswerAsItArrives() = runTest {
@@ -359,6 +359,17 @@ class CompanionViewModelTest {
         assertEquals(listOf("explain 40 en", "explain 40 pt-BR"), r.fake.requests)
     }
 
+    /** #34: the consent names what is sent: the book's text, or for a recording followed from its transcript, that transcript. */
+    @Test fun theConsentNamesWhatIsSent() = runTest {
+        val r = rig(signedIn = false)
+        r.vm.open(Origin.READER)
+        settle()
+        assertEquals(MenuContent.Consent(Sent.BOOK_TEXT), r.menu)
+        r.limits.value = Limit.Heard(part = 2, ms = 250_000, title = "Chapter 2", opening = "The ferry left")
+        settle()
+        assertEquals(MenuContent.Consent(Sent.TRANSCRIPT), r.menu)
+    }
+
     @Test fun fromATranscriptThePhraseFeaturesAreAskedForWithThePhrase() = runTest {
         val heard = Limit.Heard(part = 2, ms = 250_000, title = "Chapter 2", opening = "The ferry left")
         val r = rig(limit = heard, languages = listOf("en", "pt-BR"))
@@ -389,7 +400,7 @@ class CompanionViewModelTest {
         val r = rig(signedIn = false)
         r.vm.whoIs(sentence = 3, name = "White Rabbit", move = {})
         settle()
-        assertEquals(MenuContent.Consent, r.menu)
+        assertEquals(MenuContent.Consent(), r.menu)
         r.vm.continueWithChatGpt(browser)
         settle()
         assertTrue((r.ui.sheet as CompanionSheet.WhoIs).answer is Answer.Done)
@@ -467,5 +478,59 @@ class CompanionViewModelTest {
         r.vm.open(Origin.READER)
         settle()
         assertEquals(MenuContent.Reconnect, r.menu)
+    }
+
+    /**
+     * Each question's "Try again" asks that question again ([CompanionViewModel.retry]), not the one
+     * sent last, and the page keeps every exchange once, where it was asked (issue #29: one shared
+     * Try again asked the later, kept, question again, and showing it crashed).
+     */
+    @Test fun tryAgainUnderAnEarlierFailedQuestionAsksThatQuestion() = runTest {
+        val r = rig()
+        r.fake.script.ask = { q -> "An answer to $q" }
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openAsk()
+        val page = { r.ui.page as CompanionPage.Ask }
+        r.fake.script.problem = Problem.NoNetwork
+        r.vm.setDraft("Who is the Hatter?")
+        r.vm.send()
+        settle()
+        assertEquals(Answer.Failed(Problem.NoNetwork), page().turns.single().answer)
+        r.fake.script.problem = null
+        r.vm.setDraft("Why is the Queen angry?")
+        r.vm.send()
+        settle()
+        assertTrue(page().turns.last().answer is Answer.Done)
+        // "Try again" under the first, failed, question.
+        val failed = page().turns.first()
+        assertEquals("Who is the Hatter?", failed.question)
+        r.vm.retry(failed)
+        settle()
+        assertEquals(listOf("ask Who is the Hatter?", "ask Why is the Queen angry?", "ask Who is the Hatter?"), r.fake.requests)
+        assertEquals(listOf("Who is the Hatter?", "Why is the Queen angry?"), page().turns.map { it.question })
+        assertTrue(page().turns.all { it.answer is Answer.Done })
+    }
+
+    /** While one answer is still being made, another question's Try again waits: the answer under way is not cut off. */
+    @Test fun tryAgainWaitsForTheAnswerBeingMade() = runTest {
+        val r = rig()
+        r.vm.open(Origin.READER)
+        settle()
+        r.vm.openAsk()
+        val page = { r.ui.page as CompanionPage.Ask }
+        r.fake.script.problem = Problem.NoNetwork
+        r.vm.setDraft("Who is the Hatter?")
+        r.vm.send()
+        settle()
+        r.fake.script.problem = null
+        r.vm.setDraft("Why is the Queen angry?")
+        r.vm.send()
+        settle(250)
+        assertTrue(page().turns.last().answer is Answer.Arriving)
+        r.vm.retry(page().turns.first())
+        settle()
+        assertEquals(listOf("ask Who is the Hatter?", "ask Why is the Queen angry?"), r.fake.requests)
+        assertTrue(page().turns.last().answer is Answer.Done)
     }
 }

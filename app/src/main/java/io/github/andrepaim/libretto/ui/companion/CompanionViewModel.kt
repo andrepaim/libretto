@@ -36,8 +36,8 @@ sealed interface MenuContent {
     /** P36: off for this recording. */
     data class NoPlace(val why: io.github.andrepaim.libretto.companion.NoPlace) : MenuContent
 
-    /** Libretto's own consent, before ChatGPT's sign-in: what is sent, Continue with ChatGPT, Not now. */
-    data object Consent : MenuContent
+    /** Libretto's own consent, before ChatGPT's sign-in: what is sent ([sent]), Continue with ChatGPT, Not now. */
+    data class Consent(val sent: Sent = Sent.BOOK_TEXT) : MenuContent
 
     /** The stored ChatGPT connection is being read: a moment, then the features or the consent. */
     data object Checking : MenuContent
@@ -53,16 +53,21 @@ sealed interface MenuContent {
 
 enum class OffWhy { NOT_NOW, DECLINED, NO_ACCESS, NO_NETWORK, SERVICE_BUSY, FAILED }
 
+/** What the companion sends of the book: its text, or the transcript made on the phone from its audio. */
+enum class Sent { BOOK_TEXT, TRANSCRIPT }
+
 /** The sheet's content for [state]; [consentAgain]: the person asked to sign in from "The companion is off". */
 fun menuContent(state: CompanionState, consentAgain: Boolean = false): MenuContent {
     val limit = state.limit ?: return MenuContent.NoPlace(state.noPlace)
+    // A place heard in a transcript: what is sent is that transcript, made on the phone.
+    val sent = if (limit is Limit.Heard) Sent.TRANSCRIPT else Sent.BOOK_TEXT
     return when (val a = state.account) {
         is AccountState.SignedIn -> MenuContent.Features(limit, a)
         AccountState.Checking -> MenuContent.Checking
         AccountState.SigningIn -> MenuContent.SigningIn
         AccountState.NeedsReconnecting -> MenuContent.Reconnect
         is AccountState.SignedOut -> when {
-            consentAgain -> MenuContent.Consent
+            consentAgain -> MenuContent.Consent(sent)
             a.problem != null -> MenuContent.Off(
                 when (a.problem) {
                     SignInProblem.DECLINED -> OffWhy.DECLINED
@@ -73,7 +78,7 @@ fun menuContent(state: CompanionState, consentAgain: Boolean = false): MenuConte
                 },
             )
             state.declined -> MenuContent.Off(OffWhy.NOT_NOW)
-            else -> MenuContent.Consent
+            else -> MenuContent.Consent(sent)
         }
     }
 }
@@ -112,7 +117,14 @@ sealed interface CompanionPage {
     data class Ask(val limit: Limit?, val turns: List<Turn>, val draft: String) : CompanionPage
 }
 
-data class Turn(val question: String, val answer: Answer)
+/**
+ * One exchange on the Ask page. [mine]: for a question of this visit, its place among them, so
+ * that its own "Try again" asks it again ([CompanionViewModel.retry]); null for a kept exchange.
+ */
+data class Turn(val question: String, val answer: Answer, val mine: Int? = null)
+
+/** An answer still being made: nothing else is asked until it ends. */
+internal val Answer.inFlight: Boolean get() = this is Answer.Waiting || this is Answer.Preparing || this is Answer.Arriving
 
 enum class ReportSaved { KEPT, NOT_KEPT }
 
@@ -158,11 +170,17 @@ class CompanionViewModel(
     /** The request to run again by "Try again". */
     private var again: (() -> Unit)? = null
 
-    /** A passage asked about before the companion was on: asked once it is. */
+    /**
+     * A passage asked about before the companion was on, or an answer's request waiting for the
+     * sign-in to be renewed: asked once it is on, unless the sheet or page it was for is left first.
+     */
     private var waiting: (() -> Unit)? = null
 
     /** What "Move my place here" does for the passage on the sheet. */
     private var move: (() -> Unit)? = null
+
+    /** "Move my place here" waiting for the place to be stored before asking again; it ends with its sheet. */
+    private var moving: Job? = null
 
     private val pause = AnswerPause(player, viewModelScope) { held -> _state.update { it.copy(heldAudio = held) } }
 
@@ -198,6 +216,8 @@ class CompanionViewModel(
         if (sheet is CompanionSheet.WhoIs || sheet is CompanionSheet.Explain) stop()
         waiting = null
         move = null
+        moving?.cancel()
+        moving = null
         _state.update { it.copy(sheet = null) }
         leftIfDone()
     }
@@ -269,7 +289,10 @@ class CompanionViewModel(
      * sent, to tell its own exchange from those read since. [kept]: its exchange has been in the
      * conversation, so if it leaves it (the place moved back before it) it leaves the page too.
      */
-    private class Asked(val question: String, var answer: Answer, val before: Set<AnswerRef>, var kept: Boolean = false)
+    private class Asked(val question: String, var answer: Answer, val before: Set<AnswerRef>, var kept: Boolean = false) {
+        /** Sends this question, and shows its answer where it was asked. */
+        var ask: () -> Unit = {}
+    }
 
     /** The questions of this visit to the Ask page, oldest first. */
     private var asked = mutableListOf<Asked>()
@@ -306,8 +329,9 @@ class CompanionViewModel(
         // An answer still being written may already be kept: shown once, where it was asked.
         val writing = asked.filter { it.answer !is Answer.Done }
         val kept = talk.filter { e -> e.ref !in mine && writing.none { w -> e.question == w.question && e.ref !in w.before } }
-        val shown = asked.filter { a -> !a.kept || (a.answer as Answer.Done).ref in inTalk }
-        val turns = kept.map { Turn(it.question, Answer.Done(it.answer, it.ref)) } + shown.map { Turn(it.question, it.answer) }
+        // A kept exchange that has left the conversation leaves the page; one being asked again stays.
+        val shown = asked.withIndex().filter { (_, a) -> !a.kept || (a.answer as? Answer.Done)?.let { it.ref in inTalk } ?: true }
+        val turns = kept.map { Turn(it.question, Answer.Done(it.answer, it.ref)) } + shown.map { (i, a) -> Turn(a.question, a.answer, mine = i) }
         val limit = c.state.value.limit
         _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(limit = limit, turns = turns)) } ?: u }
     }
@@ -317,6 +341,8 @@ class CompanionViewModel(
         askPage?.cancel()
         askPage = null
         asked = mutableListOf()
+        // A request kept for once the sign-in is renewed was this page's: it is not asked any more.
+        waiting = null
         _state.update { it.copy(page = null, report = null) }
         leftIfDone()
     }
@@ -326,7 +352,7 @@ class CompanionViewModel(
     fun send() {
         val page = _state.value.page as? CompanionPage.Ask ?: return
         val question = page.draft.trim()
-        if (question.isEmpty() || page.turns.lastOrNull()?.answer.let { it is Answer.Waiting || it is Answer.Preparing || it is Answer.Arriving }) return
+        if (question.isEmpty() || page.turns.any { it.answer.inFlight }) return
         val c = companion()
         val mine = Asked(question, Answer.Waiting, c.conversation.value.mapTo(HashSet()) { it.ref })
         asked += mine
@@ -338,8 +364,24 @@ class CompanionViewModel(
                 showAsk()
             }
         }
+        mine.ask = ::ask
         again = ::ask
         ask()
+    }
+
+    /** "Try again" under [turn], a question of this visit: that question is asked again, unless another answer is still being made. */
+    fun retry(turn: Turn) {
+        val a = turn.mine?.let { asked.getOrNull(it) } ?: return
+        if (asked.any { it.answer.inFlight }) return
+        again = a.ask
+        a.ask()
+    }
+
+    /** "Continue with ChatGPT" under [turn]: signs in, then asks that question again. */
+    fun reconnect(browser: (url: String) -> Unit, turn: Turn) {
+        val a = turn.mine?.let { asked.getOrNull(it) } ?: return
+        again = a.ask
+        reconnect(browser)
     }
 
     /** "Ask more" under Who is this?: the conversation, with a question about the name to send or change. */
@@ -368,7 +410,7 @@ class CompanionViewModel(
     }
 
     /**
-     * Who is this? from the transcript page: [name] in phrase [phrase]; [move] moves the audio to
+     * Who is this? from the transcript page: [name] in phrase [phrase]; [move] moves the place to the end of
      * that phrase, for a phrase not heard yet.
      */
     fun whoIsInPhrase(phrase: libretto.core.transcript.PhraseRef, name: String, move: () -> Unit) {
@@ -403,6 +445,8 @@ class CompanionViewModel(
 
     private fun passage(move: () -> Unit, ask: () -> Unit) {
         val c = companion()
+        moving?.cancel()
+        moving = null
         this.move = move
         again = ask
         if (c.state.value.availability == Availability.ON) {
@@ -421,8 +465,11 @@ class CompanionViewModel(
         val ask = again ?: return
         val before = current.limit
         m()
-        viewModelScope.launch {
+        moving?.cancel()
+        // Cancelled when the sheet is closed or another passage is asked about meanwhile.
+        moving = viewModelScope.launch {
             withTimeoutOrNull(MOVE_WAIT_MS) { companion().state.first { it.limit != before } }
+            moving = null
             ask()
         }
     }

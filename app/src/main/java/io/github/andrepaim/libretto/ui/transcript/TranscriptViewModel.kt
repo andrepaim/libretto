@@ -5,22 +5,37 @@ import androidx.lifecycle.viewModelScope
 import io.github.andrepaim.libretto.data.BookRepository
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.Player
+import io.github.andrepaim.libretto.data.PositionStore
+import io.github.andrepaim.libretto.data.RulesBook
 import io.github.andrepaim.libretto.transcripts.PartState
 import io.github.andrepaim.libretto.transcripts.TranscriptProgress
 import io.github.andrepaim.libretto.transcripts.Transcripts
 import io.github.andrepaim.libretto.transcripts.Wait
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import libretto.core.Outcome
+import libretto.core.PlayCommand
+import libretto.core.Playback
+import libretto.core.Position
+import libretto.core.PositionRules
+import libretto.core.Transcript
+import libretto.core.Undo
+import libretto.core.transcript.PartTranscript
 import libretto.core.transcript.PhraseRef
 import libretto.core.transcript.RecogniserTags
 import libretto.core.transcript.RecordingTranscript
@@ -68,6 +83,9 @@ sealed interface TranscriptItem {
 /** The long-press menu on a phrase: Play from here, and the companion's rows. */
 data class PhraseMenu(val phrase: PhraseRef, val text: String)
 
+/** P7's chip after a tap on a phrase: "Moved from Part 1, 1:41" ([fromPart] counted from 1), with Undo (P12) while [undo]. */
+data class TranscriptChip(val fromPart: Int?, val fromMs: Long?, val undo: Boolean)
+
 sealed interface TranscriptUiState {
     data object Loading : TranscriptUiState
 
@@ -90,6 +108,8 @@ sealed interface TranscriptUiState {
         /** A move of the page to the phrase being spoken, asked for by [serial]. */
         val scrollSerial: Int,
         val menu: PhraseMenu? = null,
+        /** P7, P12: where a tap moved the audio from, with Undo, for five seconds. */
+        val chip: TranscriptChip? = null,
     ) : TranscriptUiState {
         /** Nothing is transcribed yet in any part. */
         val empty: Boolean get() = items.none { it is TranscriptItem.Para }
@@ -100,8 +120,8 @@ sealed interface TranscriptUiState {
  * The transcript page: the open recording's transcript as far as it is made, part by part with
  * each part's title, paragraphs of phrases (the recogniser's tags left out), and each part not
  * wholly transcribed named as such. The phrase being spoken ([lit]) is highlighted and followed;
- * a scroll by hand stops following until "Back to the voice"; a tap on a phrase moves the audio
- * there; a long-press opens [PhraseMenu]. Follows the reader's "Follow the voice" ([followVoice]).
+ * a scroll by hand stops following until "Back to the voice"; a tap on a phrase plays from it
+ * with Undo (P7, P12); a long-press opens [PhraseMenu]. Follows the reader's "Follow the voice" ([followVoice]).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TranscriptViewModel(
@@ -109,26 +129,42 @@ class TranscriptViewModel(
     private val books: BookRepository,
     private val player: Player,
     private val followVoice: StateFlow<Boolean>,
+    /** The open recording's Position, which a tap on a phrase sets by the rules (P7) and Undo puts back (P12). */
+    private val positions: PositionStore,
+    private val wallClock: () -> Long = System::currentTimeMillis,
+    /** Where the page's rows are made: off the main thread. */
+    private val work: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
-    private data class Ui(val following: Boolean, val serial: Int, val menu: PhraseMenu?)
+    private data class Ui(val following: Boolean, val serial: Int, val menu: PhraseMenu?, val chip: TranscriptChip? = null, val undo: Undo? = null)
 
     private val ui = MutableStateFlow(Ui(followVoice.value, 0, null))
+    private var chipTimer: Job? = null
 
     private val recording = books.book.map { (it as? BookState.Ready)?.book }.distinctUntilChanged()
 
+    // The page watches the transcript only while it is on the screen (and a few seconds after, through a rotation).
     private val text: StateFlow<RecordingTranscript?> = recording.flatMapLatest { b -> if (b == null) flowOf(null) else transcripts.transcript(b.librivoxId) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SHOWN_FOR_MS), null)
     private val progress = recording.flatMapLatest { b -> if (b == null) flowOf(null) else transcripts.status(b.librivoxId) }
 
-    /** The phrase being spoken: the last one started at the player's place, where recognition has heard it. */
+    /**
+     * The phrase being spoken (P6), where recognition has heard the player's place: the one whose
+     * span holds the place, or the one just before it in a gap shorter than [LIT_GAP_MS] to the
+     * next phrase. In a longer silence, and after a part's last phrase, nothing is lit.
+     */
     val lit: StateFlow<PhraseRef?> = combine(text, player.state) { t, p ->
         if (t == null || !p.loaded) null
-        else t.at(p.fileIndex, p.positionMs).takeIf { it.covered }?.phrase?.takeIf { RecogniserTags.shown(t.phrase(it)) }
-    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        else t.at(p.fileIndex, p.positionMs).takeIf { it.covered }
+            ?.let { at -> at.phrase?.takeIf { at.speaking || bridged(t, it) } }
+            ?.takeIf { RecogniserTags.shown(t.phrase(it)) }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(SHOWN_FOR_MS), null)
+
+    /** Each part's paragraphs as last made, used again while its transcript is the same. Only [items] touches it, one change at a time. */
+    private val made = HashMap<Int, Pair<PartTranscript, List<TranscriptItem.Para>>>()
 
     private val items = combine(recording, text, progress) { b, t, p ->
-        if (b == null) null else items(b.files.map { it.title }, t, p)
-    }
+        if (b == null) null else items(b.files.map { it.title }, t, p, made)
+    }.flowOn(work)
 
     val state: StateFlow<TranscriptUiState> = combine(recording, items, player.state, ui, lit) { b, list, p, u, l ->
         if (b == null || list == null) {
@@ -148,9 +184,10 @@ class TranscriptViewModel(
                 pill = !u.following && l != null,
                 scrollSerial = u.serial,
                 menu = u.menu,
+                chip = u.chip,
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, TranscriptUiState.Loading)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SHOWN_FOR_MS), TranscriptUiState.Loading)
 
     init {
         // "Follow the voice" changed in the text sheet.
@@ -165,12 +202,77 @@ class TranscriptViewModel(
 
     fun backToTheVoice() = ui.update { it.copy(following = true, serial = it.serial + 1) }
 
-    /** A tap on phrase [ref]: the audio moves to its start, and the page follows from there. */
+    /**
+     * P7: a tap on phrase [ref] plays from its start, and the page follows from there; the chip
+     * offers Undo (P12) for five seconds.
+     */
     fun tap(ref: PhraseRef) {
         val t = text.value ?: return
-        val phrase = runCatching { t.phrase(ref) }.getOrNull() ?: return
-        player.seekTo(ref.part, phrase.startMs)
-        ui.update { it.copy(following = followVoice.value || it.following) }
+        val part = t.part(ref.part) ?: return
+        if (ref.index !in part.phrases.indices) return
+        val book = rules() ?: return
+        val p = current(book)
+        val transcript = Transcript(book.recording, ref.part, book.sha1Of(ref.part) ?: "", part.phrases.map { it.startMs }.toLongArray(), part.phrases.map { it.endMs }.toLongArray())
+        val o = PositionRules.tapPhrase(p, book, transcript, ref.index, wallClock(), player.state.value.isPlaying)
+        apply(o, p)
+        chipTimer?.cancel()
+        val from = p.audio
+        ui.update {
+            it.copy(following = followVoice.value || it.following, chip = TranscriptChip(from?.let { a -> a.file + 1 }, from?.ms, undo = o.undo != null), undo = o.undo)
+        }
+        chipTimer = viewModelScope.launch {
+            delay(Undo.SHOWN_MS)
+            ui.update { it.copy(chip = null, undo = null) }
+        }
+    }
+
+    /**
+     * The companion's "Move my place here" for phrase [ref], not heard yet: the audio place moves
+     * to the phrase's end, so that the companion, which uses the phrases that ended at or before
+     * the place, has it; playback does not start (as P13's mark). Last set is audio, by reading.
+     */
+    fun moveHereToAsk(ref: PhraseRef) {
+        val phrase = text.value?.part(ref.part)?.phrases?.getOrNull(ref.index) ?: return
+        val book = rules() ?: return
+        val p = current(book)
+        // P7's rule, at the phrase's end rather than its start, and without playing.
+        val end = Transcript(book.recording, ref.part, book.sha1Of(ref.part) ?: "", longArrayOf(phrase.endMs), longArrayOf(phrase.endMs + 1))
+        val o = PositionRules.tapPhrase(p, book, end, 0, wallClock(), player.state.value.isPlaying)
+        apply(o.copy(play = (o.play as? PlayCommand.PlayFrom)?.let { PlayCommand.Load(it.place) }), p)
+    }
+
+    /** P12: the chip's Undo puts the place, and playing or paused, back as they were before the tap. */
+    fun undo() {
+        val u = ui.value.undo ?: return
+        val book = rules() ?: return
+        val p = current(book)
+        val o = PositionRules.undo(p, u, wallClock())
+        chipTimer?.cancel()
+        ui.update { it.copy(chip = null, undo = null) }
+        apply(o, p)
+    }
+
+    private fun rules(): RulesBook? = books.rulesBook.value ?: (books.book.value as? BookState.Ready)?.book?.withoutTimings()
+
+    /** The Position now: the stored one, brought to the playing position while audio plays (P4, P5). */
+    private fun current(book: RulesBook): Position {
+        val stored = positions.position.value ?: Position()
+        val s = player.state.value
+        if (!s.loaded || !s.isPlaying) return stored
+        return PositionRules.listen(stored, book, s.fileIndex, s.positionMs, wallClock(), Playback(playing = true)).position
+    }
+
+    /** Does what [o] asks of the player, and stores its Position. */
+    private fun apply(o: Outcome, before: Position) {
+        // The seek is the rule's: its save point stores nothing over the Position stored here.
+        when (val c = o.play) {
+            is PlayCommand.PlayFrom -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (!player.state.value.isPlaying) player.play() }
+            is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (player.state.value.isPlaying) player.pause() }
+            // P12: undone back to no audio place, as it was paused.
+            PlayCommand.Pause -> if (player.state.value.isPlaying) player.pause()
+            else -> Unit
+        }
+        if (o.position != before) viewModelScope.launch { positions.save(o.position) }
     }
 
     fun longPress(ref: PhraseRef) {
@@ -181,14 +283,11 @@ class TranscriptViewModel(
 
     fun dismissMenu() = ui.update { it.copy(menu = null) }
 
-    /** The menu's Play from here: the audio moves to the phrase and plays. */
+    /** The menu's Play from here: the audio moves to the phrase and plays (P7). */
     fun playFrom(ref: PhraseRef) {
         dismissMenu()
         tap(ref)
-        if (!player.state.value.isPlaying) player.play()
     }
-
-    fun playing(): Boolean = player.state.value.isPlaying
 
     fun togglePlay() = if (player.state.value.isPlaying) player.pause() else player.play()
     fun back15() = player.seekBy(-15_000)
@@ -198,17 +297,47 @@ class TranscriptViewModel(
     fun playhead(): Pair<Int, Long> = player.state.value.let { it.fileIndex to it.positionMs }
 
     companion object {
-        /** The page's rows: per part its heading, its paragraphs, and what is missing of it. */
-        fun items(titles: List<String?>, t: RecordingTranscript?, p: TranscriptProgress?): List<TranscriptItem> {
+        /**
+         * P6's tolerance: a phrase stays lit through a gap to the next phrase shorter than this, so
+         * the highlight does not blink between phrases; a longer gap is a silence and lights nothing.
+         */
+        const val LIT_GAP_MS = 1_000L
+
+        /** How long the page's work goes on once it is no longer watched: a rotation does not start it again. */
+        const val SHOWN_FOR_MS = 5_000L
+
+        /** After [ref] ended, the next phrase of its part starts less than [LIT_GAP_MS] later. */
+        private fun bridged(t: RecordingTranscript, ref: PhraseRef): Boolean {
+            val phrases = t.part(ref.part)?.phrases ?: return false
+            val next = phrases.getOrNull(ref.index + 1) ?: return false
+            return next.startMs - phrases[ref.index].endMs < LIT_GAP_MS
+        }
+
+        /**
+         * The page's rows: per part its heading, its paragraphs, and what is missing of it. With
+         * [made], a part's paragraphs made before from the same part transcript are taken again
+         * rather than made anew: progress alone changes only the gaps.
+         */
+        fun items(
+            titles: List<String?>,
+            t: RecordingTranscript?,
+            p: TranscriptProgress?,
+            made: MutableMap<Int, Pair<PartTranscript, List<TranscriptItem.Para>>>? = null,
+        ): List<TranscriptItem> {
             val out = ArrayList<TranscriptItem>()
             for (part in titles.indices) {
                 out += TranscriptItem.Heading(part, titles[part])
                 val part0 = t?.part(part)
                 if (t != null && part0 != null) {
-                    for (para in t.paragraphs(part)) {
+                    val before = made?.get(part)?.takeIf { it.first === part0 }?.second
+                    val paras = before ?: t.paragraphs(part).mapNotNull { para ->
                         val shown = (para.first..para.last).mapNotNull { i -> RecogniserTags.clean(part0.phrases[i].text)?.let { ShownPhrase(i, it) } }
-                        if (shown.isNotEmpty()) out += TranscriptItem.Para(part, shown)
+                        if (shown.isNotEmpty()) TranscriptItem.Para(part, shown) else null
                     }
+                    if (made != null && before == null) made[part] = part0 to paras
+                    out += paras
+                } else {
+                    made?.remove(part)
                 }
                 val state = p?.parts?.getOrNull(part)
                 val gap = when {

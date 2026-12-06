@@ -75,7 +75,7 @@ internal fun CompanionSheets(ui: CompanionUiState, vm: CompanionViewModel, onOpe
 private fun MenuSheet(sheet: CompanionSheet.Menu, vm: CompanionViewModel, onOpenReader: () -> Unit, browser: (String) -> Unit) {
     when (val m = sheet.content) {
         is MenuContent.Features -> FeaturesContent(m, sheet.from, vm, onOpenReader, browser)
-        MenuContent.Consent -> ConsentContent(vm, browser)
+        is MenuContent.Consent -> ConsentContent(m.sent, vm, browser)
         MenuContent.Checking -> CheckingContent()
         MenuContent.SigningIn -> SigningInContent(vm)
         is MenuContent.Off -> OffContent(m.why, vm)
@@ -115,12 +115,17 @@ private fun FeaturesContent(m: MenuContent.Features, from: Origin, vm: Companion
 
 /** co-6: Libretto's own consent, before ChatGPT's sign-in. */
 @Composable
-private fun ConsentContent(vm: CompanionViewModel, browser: (String) -> Unit) {
+private fun ConsentContent(sent: Sent, vm: CompanionViewModel, browser: (String) -> Unit) {
     SheetTitle(stringResource(R.string.consent_title))
     Fine(stringResource(R.string.consent_sends), Modifier.padding(bottom = 4.dp))
+    // What is really sent: the book's text, or for a recording followed from its transcript, that transcript.
+    val (text, sub) = when (sent) {
+        Sent.BOOK_TEXT -> R.string.consent_text to R.string.consent_text_sub
+        Sent.TRANSCRIPT -> R.string.consent_transcript to R.string.consent_transcript_sub
+    }
     Group(
         listOf(
-            { FeatureRow(R.drawable.ic_book, stringResource(R.string.consent_text), stringResource(R.string.consent_text_sub), null) },
+            { FeatureRow(if (sent == Sent.TRANSCRIPT) R.drawable.ic_wave else R.drawable.ic_book, stringResource(text), stringResource(sub), null) },
             { FeatureRow(R.drawable.ic_chat, stringResource(R.string.consent_asks), stringResource(R.string.consent_asks_sub), null) },
         ),
     )

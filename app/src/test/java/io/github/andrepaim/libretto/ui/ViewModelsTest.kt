@@ -370,4 +370,55 @@ class ViewModelsTest {
         vm.forward30()
         assertEquals(131_000L, (vm.state.value as ReaderUiState.Ready).positionMs)
     }
+
+    /**
+     * A shelf entry with `"parts": []` is accepted by the shelf's reader and opens as a book with
+     * no files; the player's and the reader's `coerceIn(0, files.lastIndex)` is then `coerceIn(0, -1)`.
+     */
+    @Test fun aRecordingWithNoPartsBreaksNeitherThePlayerNorTheReader() = runTest {
+        books.book.value = BookState.Ready(book.copy(files = emptyList()))
+        val playerState = PlayerViewModel(books, player, positions).state.value
+        val readerState = ReaderViewModel(books, player, positions).state.value
+        assertTrue(playerState.toString(), playerState is PlayerUiState.NoBook || playerState is PlayerUiState.Ready)
+        assertTrue(readerState.toString(), readerState is ReaderUiState.NoBook || readerState is ReaderUiState.Ready)
+        val homeState = HomeViewModel(books, player, positions).state.value
+        assertTrue(homeState.toString(), homeState !is HomeUiState.Loading)
+    }
+
+    /** P21: a streamed part of a prepared recording skips nothing, so the player does not say its notices are skipped. */
+    @Test fun aStreamedPartOfAPreparedRecordingDoesNotSayItsNoticesAreSkipped() = runTest {
+        ready(place)
+        books.streaming.value = setOf(0)
+        val s = PlayerViewModel(books, player, positions).state.value as PlayerUiState.Ready
+        assertTrue(s.streaming)
+        assertTrue("read-along waits for the download", s.readAlongWaits)
+        assertFalse("P21: no skip is applied to a streamed part", s.noticesSkipped)
+        // Downloaded, it is linked again: its notices are skipped.
+        books.streaming.value = emptySet()
+        assertTrue((PlayerViewModel(books, player, positions).state.value as PlayerUiState.Ready).noticesSkipped)
+    }
+
+    /**
+     * #41: the list of parts says "Read along" for a part of a prepared recording whose audio is
+     * not on the phone yet (it will, once downloaded), not for a part its timing map does not time;
+     * nor are that part's notices said to be skipped.
+     */
+    @Test fun aPartWithoutTimingsIsNotSaidToReadAlong() = runTest {
+        val lantern = io.github.andrepaim.libretto.reader.TestPacks.rules(io.github.andrepaim.libretto.reader.TestPacks.lantern, 1)
+        // A third file the lantern's timing map has nothing for.
+        val rules = libretto.core.Book(lantern.recording, lantern.files + libretto.core.AudioFileState("c".repeat(40), downloaded = true), lantern.timeline, lantern.edition)
+        val three = book.copy(files = book.files + AudioFile("three.mp3", "Chapter Three", 9_000_000, "c".repeat(40), 1_000_000))
+        positions = InMemoryPositionStore(place)
+        books.book.value = BookState.Ready(three)
+        books.rulesBook.value = rules
+        player.load(three.files, place.audio)
+        val vm = PlayerViewModel(books, player, positions)
+        val parts = (vm.state.value as PlayerUiState.Ready).parts
+        assertTrue("part 2 is not on the phone yet, and will read along", parts[1].readAlong)
+        assertFalse("part 3 has no timings", parts[2].readAlong)
+        vm.actions.onChoosePart(2)
+        val s = vm.state.value as PlayerUiState.Ready
+        assertEquals(3, s.partNumber)
+        assertFalse(s.noticesSkipped)
+    }
 }

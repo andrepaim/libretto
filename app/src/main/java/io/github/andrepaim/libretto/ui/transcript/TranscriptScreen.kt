@@ -47,13 +47,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -97,10 +96,9 @@ class TranscriptCompanion(
     val explain: (phrase: PhraseRef, passage: String, move: () -> Unit) -> Unit,
 )
 
-/** Where each paragraph's text is laid out, for following the phrase spoken. */
+/** Where each paragraph composed now is laid out, for following the phrase spoken; a paragraph scrolled away is forgotten. */
 private class ParaGeometry {
     val layouts = HashMap<String, TextLayoutResult>()
-    val coordinates = HashMap<String, LayoutCoordinates>()
 }
 
 /** A paragraph's text and where each of its phrases is in it. */
@@ -126,7 +124,7 @@ private fun paraText(p: TranscriptItem.Para): ParaText {
  * colours, between a top bar (the part at the top of the page, the text sheet, More) and the
  * reader's dock (where the audio is, the companion's ✦, the transport). The phrase being spoken is
  * lit and followed; a drag stops following and "Back to the voice" returns; a tap on a phrase
- * moves the audio there; a long-press opens Play from here and the companion's rows.
+ * plays from it, with Undo (P7, P12); a long-press opens Play from here and the companion's rows.
  */
 @Composable
 fun TranscriptScreen(
@@ -184,7 +182,13 @@ fun TranscriptScreen(
                     }
                 }
             }
-            if (ready.pill) Pill(vm::backToTheVoice, Modifier.align(Alignment.BottomCenter))
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ready.chip?.let { Chip(it, vm::undo) }
+                if (ready.pill) Pill(vm::backToTheVoice, Modifier)
+            }
         }
         Dock(ready, vm, companion)
         Follow(ready, items, lit, listState, geometry, vm)
@@ -272,17 +276,28 @@ private fun Paragraph(item: TranscriptItem.Para, lit: State<PhraseRef?>, geometr
         val offset = l.getOffsetForPosition(o)
         return text.phraseAt(offset)?.let { it to offset }
     }
+    // Its layout is kept while it is composed, and dropped when it scrolls away.
+    DisposableEffect(item.key) { onDispose { geometry.layouts.remove(item.key) } }
     val first = item.phrases.first().index
+    // TalkBack: each phrase as actions of its own, as a tap and a long-press on it would be.
+    val phraseActions = item.phrases.flatMap { ph ->
+        val ref = PhraseRef(item.part, ph.index)
+        val words = io.github.andrepaim.libretto.ui.reader.openingWords(ph.text)
+        listOf(
+            androidx.compose.ui.semantics.CustomAccessibilityAction(stringResource(R.string.a11y_play_from, words)) { vm.tap(ref); true },
+            androidx.compose.ui.semantics.CustomAccessibilityAction(stringResource(R.string.a11y_options_for, words)) { onName(null); vm.longPress(ref); true },
+        )
+    }
     Text(
         shown,
         style = ReadingType.book.copy(color = c.readText),
         onTextLayout = { layout = it; geometry.layouts[item.key] = it },
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-            .onPlaced { geometry.coordinates[item.key] = it }
             .semantics {
                 mine?.let { litPhrase = it }
                 onClick { vm.tap(PhraseRef(item.part, first)); true }
                 onLongClick { vm.longPress(PhraseRef(item.part, first)); true }
+                customActions = phraseActions
             }
             .pointerInput(item) {
                 detectTapGestures(
@@ -308,6 +323,28 @@ private fun Pill(onClick: () -> Unit, modifier: Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Text(stringResource(R.string.back_to_the_voice), style = MaterialTheme.typography.labelLarge, color = c.onAccentContainer, modifier = Modifier.padding(vertical = 12.dp))
+    }
+}
+
+/** P7's chip, as the reader's (P10): "Moved from Part 1, 1:41", with Undo (P12) for five seconds. */
+@Composable
+private fun Chip(chip: TranscriptChip, onUndo: () -> Unit) {
+    val c = Libretto.colors
+    Row(
+        Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 48.dp).background(c.inverse, RoundedCornerShape(12.dp)).padding(start = 16.dp, end = 4.dp).testTag("chip"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val words = if (chip.fromPart != null && chip.fromMs != null) stringResource(R.string.moved_from_part, chip.fromPart, Format.clock(chip.fromMs)) else stringResource(R.string.moved)
+        Text(words, style = MaterialTheme.typography.bodyMedium, color = c.onInverse, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+        if (chip.undo) {
+            androidx.compose.material3.TextButton(
+                onClick = onUndo,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("chip-undo"),
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = c.inverseAccent),
+            ) {
+                Text(stringResource(R.string.undo), style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
 
@@ -420,8 +457,8 @@ private fun PhraseSheet(menu: PhraseMenu, name: String?, vm: TranscriptViewModel
         Column(Modifier.padding(bottom = 16.dp).navigationBarsPadding()) {
             SheetRow(R.drawable.ic_play, stringResource(R.string.play_from_here), null, Modifier.testTag("menu-play")) { vm.playFrom(menu.phrase) }
             if (companion != null) {
-                // A phrase not heard yet: "Move my place here" moves the audio to it (and plays it if the book plays now).
-                val move = { if (vm.playing()) vm.playFrom(menu.phrase) else vm.tap(menu.phrase) }
+                // A phrase not heard yet: "Move my place here" moves the place to its end, without playing.
+                val move = { vm.moveHereToAsk(menu.phrase) }
                 if (name != null) {
                     SheetRow(R.drawable.ic_person, stringResource(R.string.feature_who), name, Modifier.testTag("menu-who")) {
                         vm.dismissMenu()
