@@ -102,8 +102,20 @@ class TranscriptQueue(
     private val loaded = CompletableDeferred<Unit>()
     private val runLock = Mutex()
     private val trigger = Channel<Unit>(Channel.CONFLATED)
-    private val pendingSave = AtomicReference<List<QueuedRecording>?>(null)
+    /** A state of the queue to write, numbered in the order of the changes (under [lock]). */
+    internal data class Snapshot(val revision: Long, val queued: List<QueuedRecording>)
+
+    /** The last revision handed to the writer; under [lock]. */
+    private var revision = 0L
+    private val pendingSave = AtomicReference<Snapshot?>(null)
     private val saveLock = Mutex()
+
+    /** The revision now in [file]; only the writer, under [saveLock], raises it. Never goes back. */
+    private val _savedRevision = MutableStateFlow(0L)
+    internal val savedRevision: StateFlow<Long> = _savedRevision
+
+    /** The revision of the newest queue handed to the writer: [savedRevision] reaches it once that is in the file. */
+    internal fun handedRevision(): Long = synchronized(lock) { revision }
 
     /** The part being recognised now, or null. */
     val running: StateFlow<TranscriptTask?> = MutableStateFlow<TranscriptTask?>(null).also { out ->
@@ -415,7 +427,7 @@ class TranscriptQueue(
             // Handed to the writer under the lock, so in the order of the changes: the writer
             // always ends with the newest (issue #74).
             if (persist && n.queued != before.queued && loaded.isCompleted && file != null) {
-                pendingSave.set(n.queued)
+                pendingSave.set(Snapshot(++revision, n.queued))
                 write = true
             }
         }
@@ -475,12 +487,22 @@ class TranscriptQueue(
         scope.launch(io) {
             saveLock.withLock {
                 val latest = pendingSave.getAndSet(null) ?: return@withLock
-                try {
-                    TranscriptStore.writeAtomically(f, TranscriptQueueJson.encode(latest))
-                } catch (e: IOException) {
-                    report("The queue of transcripts could not be saved (${e.message}); it is kept until the app closes.")
-                }
+                write(f, latest)
             }
+        }
+    }
+
+    /**
+     * Writes [s] to [f] unless a newer revision is already there: an older queue is never written
+     * after a newer one, whatever order writers come in (issue #74). Called under [saveLock].
+     */
+    internal fun write(f: File, s: Snapshot) {
+        if (s.revision <= _savedRevision.value) return
+        try {
+            TranscriptStore.writeAtomically(f, TranscriptQueueJson.encode(s.queued))
+            _savedRevision.value = s.revision
+        } catch (e: IOException) {
+            report("The queue of transcripts could not be saved (${e.message}); it is kept until the app closes.")
         }
     }
 
