@@ -128,12 +128,16 @@ jobs:
           set -euo pipefail
           assets=(dist/*.apk dist/*.tar.gz dist/SHA256SUMS dist/build-info.json dist/THIRD_PARTY_NOTICES.md)
           # Fails, changing nothing, if the tag's release is published or the lookup fails.
-          action="$(PYTHONPATH=tools python3 -m libretto_tools.release_publication --repo "$GH_REPO" --tag "$GITHUB_REF_NAME" "${assets[@]}")"
+          decision="$(PYTHONPATH=tools python3 -m libretto_tools.release_publication --repo "$GH_REPO" --tag "$GITHUB_REF_NAME" "${assets[@]}")"
+          read -r action draft_id <<< "$decision"
           case "$action" in
             create)
               gh release create "$GITHUB_REF_NAME" --verify-tag --title "Libretto $GITHUB_REF_NAME" --notes-file docs/releases/current.md --prerelease --draft "${assets[@]}"
               ;;
             resume)
+              # Looks again just before the upload: stops, changing nothing, unless the tag's one release
+              # is still the draft found above (a draft published by hand meanwhile is left alone).
+              PYTHONPATH=tools python3 -m libretto_tools.release_publication --repo "$GH_REPO" --tag "$GITHUB_REF_NAME" --confirm-draft "$draft_id"
               echo "Replacing the assets of the existing draft release $GITHUB_REF_NAME"
               gh release upload "$GITHUB_REF_NAME" --clobber "${assets[@]}"
               ;;

@@ -57,3 +57,44 @@ def test_lookup_calls_gh_with_drafts_and_fails_closed():
         rp.lookup("owner/libretto", run=lambda c, **k: subprocess.CompletedProcess(c, 1, stdout=""))
     with pytest.raises(PublicationError, match="owner/name"):
         rp.lookup("../x", run=run)
+
+
+# --- the draft a rerun resumes is confirmed again, by its id, just before anything is uploaded ---
+
+def draft(tag, id, draft=True, *names):
+    return dict(release(tag, draft, *names), id=id)
+
+
+def test_a_resume_names_the_draft_it_found():
+    assert rp.draft_id("v1", [draft("v0", 6), draft("v1", 7, True, "SHA256SUMS")]) == 7
+
+
+def test_the_draft_is_confirmed_while_it_is_still_the_tags_only_release_and_a_draft():
+    rp.confirm_draft("v1", [draft("v0", 6, False), draft("v1", 7)], 7)
+
+
+@pytest.mark.parametrize("releases,message", [
+    ([draft("v1", 7, False)], "published"),           # published by hand since the decision
+    ([draft("v1", 8)], "not the draft"),              # another draft took its place
+    ([draft("v1", 7), draft("v1", 8)], "2 releases"),
+    ([], "no release"),
+    ([{"tag_name": "v1", "draft": True}], "unexpected record"),
+])
+def test_anything_else_stops_before_the_upload(releases, message):
+    with pytest.raises(PublicationError, match=message):
+        rp.confirm_draft("v1", releases, 7)
+
+
+def test_the_command_line_prints_the_drafts_id_and_confirms_it(monkeypatch, capsys):
+    releases = [draft("v1", 7)]
+    monkeypatch.setattr(rp, "lookup", lambda repo: releases)
+    assert rp.main(["--repo", "o/r", "--tag", "v1", *ASSETS]) == 0
+    assert capsys.readouterr().out.split() == ["resume", "7"]
+    assert rp.main(["--repo", "o/r", "--tag", "v1", "--confirm-draft", "7"]) == 0
+    assert capsys.readouterr().out.split() == ["draft", "7"]
+    releases[0]["draft"] = False
+    assert rp.main(["--repo", "o/r", "--tag", "v1", "--confirm-draft", "7"]) == 1
+    assert capsys.readouterr().out == ""
+    monkeypatch.setattr(rp, "lookup", lambda repo: [])
+    assert rp.main(["--repo", "o/r", "--tag", "v1", *ASSETS]) == 0
+    assert capsys.readouterr().out.split() == ["create"]
