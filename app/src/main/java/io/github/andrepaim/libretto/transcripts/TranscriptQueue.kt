@@ -404,16 +404,22 @@ class TranscriptQueue(
     private fun change(persist: Boolean = false, transform: (State) -> State) {
         var wake = false
         var stop: Deferred<*>? = null
-        val next = synchronized(lock) {
+        var write = false
+        synchronized(lock) {
             val before = state.value
             val n = transform(before)
             state.value = n
             val head = pick(n)
             if (!runActive && n.blocked == null && head != null) wake = true
             if (n.running != null && head != n.running) stop = recognition
-            if (persist && n.queued == before.queued) null else n
+            // Handed to the writer under the lock, so in the order of the changes: the writer
+            // always ends with the newest (issue #74).
+            if (persist && n.queued != before.queued && loaded.isCompleted && file != null) {
+                pendingSave.set(n.queued)
+                write = true
+            }
         }
-        if (persist && next != null && loaded.isCompleted) save(next.queued)
+        if (write) save()
         stop?.cancel()
         if (wake) {
             val r = runner
@@ -463,9 +469,9 @@ class TranscriptQueue(
         }
     }
 
-    private fun save(list: List<QueuedRecording>) {
+    /** Writes the newest queue handed over in [pendingSave], if no writer has taken it yet. */
+    private fun save() {
         val f = file ?: return
-        pendingSave.set(list)
         scope.launch(io) {
             saveLock.withLock {
                 val latest = pendingSave.getAndSet(null) ?: return@withLock
