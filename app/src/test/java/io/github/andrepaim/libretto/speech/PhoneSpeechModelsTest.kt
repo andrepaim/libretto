@@ -19,6 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -97,6 +98,19 @@ class PhoneSpeechModelsTest {
         val request = server.requests.single()
         assertEquals("/models/ggml-tiny.bin", request.path)
         assertEquals("Libretto/9.9.9-test (Android)", request.getHeader("User-Agent"))
+    }
+
+    @Ignore("issue pending: a model check that fails to read the file ends the app")
+    @Test
+    fun `a download whose file cannot be read back for its check fails as storage`() = runBlocking {
+        val m = PhoneSpeechModels(
+            File(tmp.root, "speech"),
+            FileTransfer(LibrettoHttp.client("9.9.9-test"), Politeness(), sleep = {}),
+            address = server.url("/models/"),
+            models = listOf(model, base),
+            sha256 = { throw java.io.IOException("I/O error") },
+        )
+        fails(SpeechModelFailure.Kind.STORAGE) { m.download(model) }
     }
 
     @Test

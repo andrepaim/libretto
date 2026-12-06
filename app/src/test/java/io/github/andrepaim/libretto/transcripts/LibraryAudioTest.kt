@@ -11,9 +11,19 @@ import io.github.andrepaim.libretto.recordings.PartInfo
 import io.github.andrepaim.libretto.recordings.Progress
 import io.github.andrepaim.libretto.recordings.RecordingInfo
 import io.github.andrepaim.libretto.recordings.ShelfItem
+import io.github.andrepaim.libretto.fake.FakeModelGate
+import io.github.andrepaim.libretto.fake.FakePartRecogniser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import libretto.core.transcript.PartTranscript
+import libretto.core.transcript.Phrase
+import libretto.core.transcript.SpeechModel
+import org.junit.Ignore
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +42,8 @@ import java.io.File
 /** The library's downloads as the queue sees them, and the queue following the player. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryAudioTest {
+    @get:Rule val tmp = TemporaryFolder()
+
     private val info = RecordingInfo(
         "90001", "Book", listOf("Author"), emptyList(),
         (0 until 3).map { PartInfo("$it.mp3", null, "https://archive.test/$it.mp3", 10_000) },
@@ -65,6 +77,33 @@ class LibraryAudioTest {
         )
         assertEquals(emptyList<AudioOnPhone?>(), audio.onPhone("not on the shelf").first())
         assertEquals(info, audio.recording("90001"))
+    }
+
+    @Ignore("issue pending: the transcript of a part whose file changed on the phone is still used")
+    @Test fun aPartChangedOnThePhoneDoesNotUseTheTranscriptOfItsOldBytes() = runTest {
+        // The catalog knows the part's checksum; the transcript was made from those bytes; then
+        // the file on the phone changed. The player plays the changed file (as audio only).
+        val catalog = "a".repeat(40)
+        val changed = "b".repeat(40)
+        val known = info.copy(parts = info.parts.mapIndexed { i, p -> if (i == 0) p.copy(sizeBytes = 100, sha1 = catalog) else p })
+        val d = StubDownloads()
+        d.onPhone.value = listOf(LocalFile(changed, 100), null, null)
+        d.parts.value = listOf(PartDownload(0, 100, 100, PartStatus.CHANGED), PartDownload(1, 100, 0, PartStatus.NOT_DOWNLOADED), PartDownload(2, 100, 0, PartStatus.NOT_DOWNLOADED))
+        val shelf = ShelfItem(known, 0, null, false, DownloadState.NotDownloaded, 0, Progress(0, 0), open = false)
+        val audio = LibraryAudio(MutableStateFlow(listOf(shelf)), MutableStateFlow(true)) { id -> if (id == "90001") d else null }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val store = TranscriptStore(File(tmp.root, "transcripts"), dispatcher)
+        val old = PartTranscript.begin("90001", 0, "0.mp3", AudioIdentity(100, catalog), SpeechModel("tiny", null), "en")
+            .withWindow(listOf(Phrase(0, 1_000, "Words of the old bytes.")), 10_000, 10_000).finished(10_000)
+        store.write(old)
+        val queue = TranscriptQueue(null, store, audio, FakePartRecogniser({ 10_000 }), FakeModelGate(), scope, dispatcher)
+        val t = queue.transcript("90001")
+        val watching = scope.launch { t.collect {} }
+        advanceUntilIdle()
+        assertNull("no transcript of other bytes is used for the part", t.value!!.part(0))
+        watching.cancel()
+        scope.cancel()
     }
 
     @Test fun thePlaceOfARecordingGivesItsPart() = runTest {
