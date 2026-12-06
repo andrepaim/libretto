@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -278,6 +279,15 @@ private fun Paragraph(item: TranscriptItem.Para, lit: State<PhraseRef?>, geometr
     // Its layout is kept while it is composed, and dropped when it scrolls away.
     DisposableEffect(item.key) { onDispose { geometry.layouts.remove(item.key) } }
     val first = item.phrases.first().index
+    // TalkBack: each phrase as actions of its own, as a tap and a long-press on it would be.
+    val phraseActions = item.phrases.flatMap { ph ->
+        val ref = PhraseRef(item.part, ph.index)
+        val words = io.github.andrepaim.libretto.ui.reader.openingWords(ph.text)
+        listOf(
+            androidx.compose.ui.semantics.CustomAccessibilityAction(stringResource(R.string.a11y_play_from, words)) { vm.tap(ref); true },
+            androidx.compose.ui.semantics.CustomAccessibilityAction(stringResource(R.string.a11y_options_for, words)) { onName(null); vm.longPress(ref); true },
+        )
+    }
     Text(
         shown,
         style = ReadingType.book.copy(color = c.readText),
@@ -287,6 +297,7 @@ private fun Paragraph(item: TranscriptItem.Para, lit: State<PhraseRef?>, geometr
                 mine?.let { litPhrase = it }
                 onClick { vm.tap(PhraseRef(item.part, first)); true }
                 onLongClick { vm.longPress(PhraseRef(item.part, first)); true }
+                customActions = phraseActions
             }
             .pointerInput(item) {
                 detectTapGestures(

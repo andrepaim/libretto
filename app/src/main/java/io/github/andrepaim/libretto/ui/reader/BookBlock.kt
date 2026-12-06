@@ -32,8 +32,10 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -145,6 +147,16 @@ internal fun BookBlock(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val barX = with(density) { -14.dp.toPx() }
     val barWidth = with(density) { 3.dp.toPx() }
+    // TalkBack: each sentence of the block as actions of its own: play from it (where it is timed) and its menu.
+    val sentenceActions = text.sentenceIds(block).flatMap { s ->
+        val words = text.sentenceRange(s)?.let { display.toDisplay(it) }?.takeIf { !it.isEmpty() }
+            ?.let { openingWords(display.text.substring(it.first.coerceAtLeast(0), (it.last + 1).coerceAtMost(display.text.length))) }
+            ?: return@flatMap emptyList()
+        listOfNotNull(
+            text.timeOf(s)?.let { CustomAccessibilityAction(stringResource(R.string.a11y_play_from, words)) { tap(s); true } },
+            CustomAccessibilityAction(stringResource(R.string.a11y_options_for, words)) { pressName(null); press(s); true },
+        )
+    }
 
     Column(
         Modifier
@@ -189,6 +201,7 @@ internal fun BookBlock(
                 .semantics {
                     litSentence = litHere ?: -1
                     placeBar = bar?.sentence ?: -1
+                    if (sentenceActions.isNotEmpty()) customActions = sentenceActions
                 }
                 .drawBehind {
                     val l = layout.value ?: return@drawBehind
@@ -208,6 +221,12 @@ internal fun BookBlock(
                 },
         )
     }
+}
+
+/** The first [count] words of [sentence], with "…" when there are more: how TalkBack names a sentence or phrase. */
+internal fun openingWords(sentence: String, count: Int = 6): String {
+    val words = sentence.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return if (words.size <= count) words.joinToString(" ") else words.take(count).joinToString(" ") + "…"
 }
 
 /** The sentence under the finger, from the text layout and the sentences' offsets. */

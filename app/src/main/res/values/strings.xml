@@ -22,6 +22,9 @@
     <string name="contents">Contents</string>
     <string name="text_size">Text size and theme</string>
     <string name="more">More options</string>
+    <!-- TalkBack: each sentence of the book, and each phrase of a transcript, as actions of its paragraph -->
+    <string name="a11y_play_from">Play from “%1$s”</string>
+    <string name="a11y_options_for">Options for “%1$s”</string>
 
     <!-- The reader's text sheet and More menu (reader.html) -->
     <string name="text_sheet_title">Text</string>

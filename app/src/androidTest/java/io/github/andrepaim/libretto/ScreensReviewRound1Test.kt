@@ -59,7 +59,6 @@ import libretto.core.transcript.PartTranscript
 import libretto.core.transcript.Phrase
 import libretto.core.transcript.RecordingTranscript
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -126,7 +125,6 @@ class ScreensReviewRound1Test {
      * first phrase (TranscriptScreen.kt, `Paragraph`). A phrase after the first cannot be reached
      * through the accessibility tree.
      */
-    @Ignore("issue pending: TalkBack cannot reach a sentence or phrase after the first in a block")
     @Test fun talkBackReachesTheSecondPhraseOfAParagraph() {
         val white = FakeCatalog.WORKS.first { it.id == "w-white-nights" }.recordings[0]
         val book = BookInfo(
@@ -164,7 +162,6 @@ class ScreensReviewRound1Test {
      * second sentence of a block cannot be chosen through the accessibility tree. In the tiny
      * pack, block 3 holds sentences 4 (44 s) and 5 (50 s).
      */
-    @Ignore("issue pending: TalkBack cannot reach a sentence or phrase after the first in a block")
     @Test fun talkBackReachesTheSecondSentenceOfABlock() {
         val books = BundledBookRepository(io.github.andrepaim.libretto.data.BookSource.once(TestContainers.tinyPack, Dispatchers.IO), SimulatedDownloads(scope, onPhone = TestContainers.tinyOnPhone), scope)
         val player = ReaderTest.RecordingPlayer()
