@@ -100,7 +100,6 @@ class PhoneSpeechModelsTest {
         assertEquals("Libretto/9.9.9-test (Android)", request.getHeader("User-Agent"))
     }
 
-    @Ignore("issue pending: a model check that fails to read the file ends the app")
     @Test
     fun `a download whose file cannot be read back for its check fails as storage`() = runBlocking {
         val m = PhoneSpeechModels(

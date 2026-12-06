@@ -101,7 +101,15 @@ class TranscriptWork(
     private val missed = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** The model gate the queue is given: the chosen model, when it is on the phone. */
-    val gate: ModelGate = ModelGate { chosenGate.ready().also { missed.set(it == null) } }
+    val gate: ModelGate = ModelGate {
+        try {
+            chosenGate.ready().also { missed.set(it == null) }
+        } catch (e: SpeechModelFailure) {
+            // The model's file could not be checked: the model step shows why.
+            missed.set(true)
+            throw e
+        }
+    }
 
     private val lock = Any()
     private var generation = 0L
@@ -249,16 +257,27 @@ class TranscriptWork(
             if (_download.value !is ModelDownload.Failed) _download.value = ModelDownload.None
             return
         }
-        if (withContext(io) { speech.ready(model) } != null) {
-            _download.value = ModelDownload.None
-            return
-        }
-        val failed = _download.value as? ModelDownload.Failed
-        if (failed != null && failed.model == model) return
-        when (decide(network())) {
-            NetworkDecision.GO -> fetch(model)
-            NetworkDecision.WAIT_FOR_WIFI, NetworkDecision.ASK_MOBILE_DATA -> _download.value = ModelDownload.Waiting(model, forWifi = true)
-            NetworkDecision.WAIT_FOR_NETWORK -> _download.value = ModelDownload.Waiting(model, forWifi = false)
+        try {
+            if (withContext(io) { speech.ready(model) } != null) {
+                _download.value = ModelDownload.None
+                return
+            }
+            val failed = _download.value as? ModelDownload.Failed
+            if (failed != null && failed.model == model) return
+            when (decide(network())) {
+                NetworkDecision.GO -> fetch(model)
+                NetworkDecision.WAIT_FOR_WIFI, NetworkDecision.ASK_MOBILE_DATA -> _download.value = ModelDownload.Waiting(model, forWifi = true)
+                NetworkDecision.WAIT_FOR_NETWORK -> _download.value = ModelDownload.Waiting(model, forWifi = false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The model's file could not be checked, or the download failed in a way it does not
+            // name: shown as a storage failure, waiting for Try again. Never out of serve(), where
+            // it would end the app (issue #78).
+            report("Transcripts: the speech model ${model.id} could not be checked or downloaded (${e.javaClass.simpleName}: ${e.message}).")
+            _download.value = ModelDownload.Failed(model, (e as? SpeechModelFailure)?.kind ?: SpeechModelFailure.Kind.STORAGE)
+            refresh()
         }
     }
 

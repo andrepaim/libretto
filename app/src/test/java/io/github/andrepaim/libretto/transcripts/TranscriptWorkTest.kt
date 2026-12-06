@@ -411,7 +411,6 @@ class TranscriptWorkTest {
         r.scope.cancel()
     }
 
-    @Ignore("issue pending: a model check that fails to read the file ends the app")
     @Test fun aModelThatCannotBeReadForItsCheckDoesNotThrowOutOfServe() = runTest {
         val r = rig(this, modelOnPhone = false)
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -434,6 +433,8 @@ class TranscriptWorkTest {
         }
         advanceUntilIdle()
         assertEquals(listOf("90001"), queue.queued.value)
+        // The failure is shown, and waits for Try again.
+        assertEquals(ModelDownload.Failed(SpeechModel.TINY, SpeechModelFailure.Kind.STORAGE), work.download.value)
         scope.cancel()
         r.scope.cancel()
     }
