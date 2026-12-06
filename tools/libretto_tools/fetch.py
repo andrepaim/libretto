@@ -69,11 +69,12 @@ class IncompleteBody(FetchError, OSError):
 # --- HTTP ---------------------------------------------------------------------------------------
 
 class _Response:
-    def __init__(self, status: int, headers: dict[str, str], raw, done=None):
+    def __init__(self, status: int, headers: dict[str, str], raw, done=None, url: str | None = None):
         self.status = status
         self.headers = headers
         self._raw = raw
         self._done = done
+        self.url = url  # the address that answered, after any redirect
 
     def _finished(self) -> None:
         if self._done:
@@ -102,31 +103,77 @@ class _Response:
             raise IncompleteBody(f"the answer was cut short: {received} of the {announced} bytes announced")
 
 
+class RedirectRefused(FetchError, OSError):
+    """A redirect the tools must not follow. An OSError too, so that `fetch_text` passes over the mirror."""
+
+
+def forbidden_host(host: str | None) -> bool:
+    """gutenberg.org itself, which the tools never ask (CLAUDE.md); its mirrors are elsewhere."""
+    host = (host or "").lower().rstrip(".")
+    return host == "gutenberg.org" or host.endswith(".gutenberg.org")
+
+
+def _refusal(url: str, previous: str | None = None) -> str | None:
+    """Why the client must not ask `url` (reached by a redirect from `previous`), or None."""
+    target = urlparse(url)
+    if target.scheme not in ("http", "https"):
+        return f"only http and https are followed, not {url}"
+    if forbidden_host(target.hostname):
+        return f"{target.hostname} is gutenberg.org itself, which the tools never ask"
+    if previous and urlparse(previous).scheme == "https" and target.scheme == "http":
+        return f"a redirect from https to plain http is not followed ({url})"
+    return None
+
+
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Checks every hop before it is asked for, and makes it wait the client's pause like any request."""
+
+    def __init__(self, client: "Http"):
+        self.client = client
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        why = _refusal(newurl, req.full_url)
+        if why:
+            fp.close()
+            raise RedirectRefused(f"redirect from {req.full_url} refused: {why}")
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and self.client.pause_s > 0:
+            time.sleep(self.client.pause_s)
+        return new
+
+
 class Http:
-    """A polite client: fixed User-Agent, a pause between requests, redirects followed.
+    """A polite client: fixed User-Agent, a pause between requests, redirects followed after a check.
 
     The pause is counted from the end of the previous answer: from its last byte when the body was
     read, otherwise from its headers. A large answer can stream for many seconds after its headers,
-    and counting from them would send the next request with no gap at all."""
+    and counting from them would send the next request with no gap at all. A redirect is a request
+    too: it waits the pause, and it is followed only to http or https, never from https down to http,
+    and never to gutenberg.org itself; the response's `url` is the address that finally answered."""
 
     def __init__(self, pause_s: float = PAUSE_S, timeout_s: float = 60.0):
         self.pause_s = pause_s
         self.timeout_s = timeout_s
         self._last = 0.0
+        self._opener = urllib.request.build_opener(_CheckedRedirects(self))
 
     def open(self, url: str, headers: dict[str, str] | None = None) -> _Response:
+        why = _refusal(url)
+        if why:
+            raise RedirectRefused(f"refused: {why}")
         wait = self._last + self.pause_s - time.monotonic()
         if wait > 0:
             time.sleep(wait)
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
         try:
-            raw = urllib.request.urlopen(request, timeout=self.timeout_s)
+            raw = self._opener.open(request, timeout=self.timeout_s)
             status = raw.status
         except urllib.error.HTTPError as error:
             raw, status = error, error.code
         finally:
             self._last = time.monotonic()
-        return _Response(status, dict(raw.headers.items()), raw, done=self._mark)
+        served = raw.geturl() if hasattr(raw, "geturl") else url
+        return _Response(status, dict(raw.headers.items()), raw, done=self._mark, url=served or url)
 
     def _mark(self) -> None:
         self._last = time.monotonic()
@@ -449,6 +496,7 @@ def fetch_text(gutenberg_id: int, http=None, mirrors=MIRRORS, time_limit_s: floa
                 "format": 1,
                 "gutenberg_id": int(gutenberg_id),
                 "url": url,
+                "served_by": getattr(response, "url", None) or url,
                 "mirror": mirror,
                 "variant": url.rsplit("/", 1)[1].removeprefix(str(int(gutenberg_id))),
                 "size": len(body),

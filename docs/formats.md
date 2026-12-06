@@ -642,7 +642,7 @@ Each tool is one module, run from `tools/` with the project's virtual environmen
 | Command | Reads | Writes |
 |---|---|---|
 | `python -m libretto_tools.fetch recording <librivox_id> [--first-file]` | LibriVox, Internet Archive | (2) and the audio; with `--first-file` only the first audio file in listening order, and (2) says which were left out |
-| `python -m libretto_tools.fetch text <gutenberg_id>` | Project Gutenberg mirrors, in the order of `fetch.MIRRORS`, never gutenberg.org itself | `source.txt`, `source.json`; `source.json` names the `mirror` that served the file and lists every address `tried` with its status, error and time. A mirror that fails or does not deliver the whole file within 60 seconds is passed over |
+| `python -m libretto_tools.fetch text <gutenberg_id>` | Project Gutenberg mirrors, in the order of `fetch.MIRRORS`, never gutenberg.org itself | `source.txt`, `source.json`; `source.json` names the `mirror` that served the file, the address asked (`url`) and the one that answered after any redirect (`served_by`), and lists every address `tried` with its status, error and time. A mirror that fails, answers with fewer bytes than its `Content-Length`, redirects to gutenberg.org or from https to http, or does not deliver the whole file within 60 seconds is passed over |
 | `python -m libretto_tools.fetch model <tiny\|base>` | The model's public address | the model, checked |
 | `tools/scripts/build_whisper.sh` | `third_party/whisper.cpp` | the recogniser and decoder under `build/` |
 | `./gradlew :importer:run --args="<source.txt> --source-url <url> --out <edition.json>"` | `source.txt` | (1) |

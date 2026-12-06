@@ -377,7 +377,8 @@ def test_the_pause_is_counted_from_the_end_of_the_answer_not_from_its_headers(mo
 
     monkeypatch.setattr(fetch.time, "monotonic", lambda: now["t"])
     monkeypatch.setattr(fetch.time, "sleep", sleep)
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda request, timeout=None: Raw())
+    monkeypatch.setattr(fetch.urllib.request, "build_opener",
+                        lambda *handlers: type("Opener", (), {"open": lambda self, request, timeout=None: Raw()})())
 
     http = fetch.Http(pause_s=5.0)
     assert list(http.open("https://one.example/a").iter_chunks()) == [b"x" * 10]
@@ -478,7 +479,6 @@ def test_a_download_cut_short_keeps_its_part_file_and_installs_nothing(tmp_path,
     assert (tmp_path / "a.mp3.part").read_bytes() == AUDIO_1[:50]  # the next run resumes from here
 
 
-@pytest.mark.xfail(reason="issue pending: A mirror's redirect can send the text fetcher to gutenberg.org", strict=True)
 def test_a_mirror_redirect_to_gutenberg_org_is_not_followed(data, offline):
     server = _LocalMirrors({
         "/one/1/12/12-0.txt": (302, {"Location": "http://www.gutenberg.org:{port}/cache/epub/12/pg12.txt"}, b""),
@@ -492,3 +492,30 @@ def test_a_mirror_redirect_to_gutenberg_org_is_not_followed(data, offline):
         server.close()
     assert offline == [], f"requests went to {offline}"
     assert (data / "texts" / "12" / "source.txt").read_bytes() == FULL_TEXT
+    meta = json.loads((data / "texts" / "12" / "source.json").read_text())
+    assert meta["mirror"].endswith("/two") and "gutenberg.org" in meta["tried"][0]["error"]
+
+
+def test_a_redirect_elsewhere_is_followed_after_a_pause_and_the_serving_address_recorded(data, offline, monkeypatch):
+    slept = []
+    monkeypatch.setattr(fetch.time, "sleep", lambda s: slept.append(s))
+    server = _LocalMirrors({
+        "/one/1/12/12-0.txt": (301, {"Location": "http://localhost:{port}/moved/12-0.txt"}, b""),
+        "/moved/12-0.txt": (200, {}, FULL_TEXT),
+    })
+    try:
+        base = f"http://127.0.0.1:{server.port}"
+        fetch.fetch_text(12, http=fetch.Http(pause_s=0.25, timeout_s=10), mirrors=(base + "/one",))
+        port = server.port
+    finally:
+        server.close()
+    meta = json.loads((data / "texts" / "12" / "source.json").read_text())
+    assert meta["url"] == f"http://127.0.0.1:{port}/one/1/12/12-0.txt"
+    assert meta["served_by"] == f"http://localhost:{port}/moved/12-0.txt"
+    assert 0.25 in slept  # the hop waited like a request of its own
+
+
+@pytest.mark.parametrize("url", ["https://www.gutenberg.org/ebooks/12", "http://gutenberg.org/x", "https://GUTENBERG.ORG./x"])
+def test_the_client_never_asks_gutenberg_org_itself(url):
+    with pytest.raises(fetch.FetchError, match="gutenberg.org"):
+        fetch.Http(pause_s=0).open(url)
