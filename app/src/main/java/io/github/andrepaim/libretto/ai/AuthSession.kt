@@ -1,7 +1,9 @@
 // Copied from DistillPod's app/src/main/java/dev/distillpod/android/AuthSession.kt at commit
 // 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only). Changes: the package; a missing plan
 // scope and a failed token request throw their own types (PlanUsageNotAuthorized,
-// AccountServerError), subtypes of the ones thrown before, so that AiProblem can tell them apart.
+// AccountServerError), subtypes of the ones thrown before, so that AiProblem can tell them apart; a
+// stored token whose scope lacks the plan scope is refused on every read, not only on the refresh
+// that removed it (review round 1, issue 68).
 package io.github.andrepaim.libretto.ai
 import com.nimbusds.jose.jwk.JWKSet
 import okhttp3.FormBody
@@ -99,6 +101,9 @@ class AuthSession(private val read: () -> String?, private val write: (String?) 
             saved.put("expires_at", clock() + renewed.getLong("expires_in") * 1000)
             write(saved.toString())
             if (insufficientScope) throw AccountEntitlementDenied()
+        } else if (saved.has("scope") && !saved.getString("scope").split(' ').contains("chatgpt.tokens.use.direct")) {
+            // A token whose refresh took the plan scope away is never used; once it expires, a refresh may bring the scope back.
+            throw AccountEntitlementDenied()
         }
         return saved.getString("access_token")
     }

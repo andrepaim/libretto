@@ -14,7 +14,6 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
-import org.junit.Ignore
 import org.junit.Test
 import java.util.concurrent.TimeUnit
 
@@ -156,18 +155,22 @@ class ChatGptGatewayTest {
         assertNull(resolveAiModel("gpt-a", emptyList()))
     }
 
-    @Ignore("issue pending: a token that lost the plan scope is used on the next request")
     @Test fun `after a refresh removed the plan scope no request carries the text`() = runBlocking {
         MockWebServer().use { server ->
             var saved: String? = JSONObject(credentials("old")).put("expires_at", 0).put("scope", "chatgpt.tokens.use.direct").toString()
-            val gateway = ChatGptGateway(AuthSession({ saved }, { saved = it }, server.url("/auth/")), { "" }, SubscriptionProvider(server.url("/v1/")), clock = { 0L })
-            server.enqueue(MockResponse().setBody("""{"access_token":"new","expires_in":3600,"scope":"openid"}"""))
+            var now = 1_000_000L
+            val gateway = ChatGptGateway(AuthSession({ saved }, { saved = it }, server.url("/auth/"), clock = { now }), { "" }, SubscriptionProvider(server.url("/v1/")), clock = { 0L })
+            server.enqueue(MockResponse().setBody("""{"access_token":"new","refresh_token":"r2","expires_in":3600,"scope":"openid"}"""))
             assertEquals(AiProblem.NoAccess, problemOf { gateway.complete("i", "BOOK TEXT") })
-            // Asked again: the reduced token is not expired.
-            server.enqueue(catalog("gpt-a")); server.enqueue(reply("answer"))
-            runCatching { gateway.complete("i", "BOOK TEXT") }
+            // Asked again: the reduced token is not expired, and still may not be used.
+            assertEquals(AiProblem.NoAccess, problemOf { gateway.complete("i", "BOOK TEXT") })
             val paths = (0 until server.requestCount).map { server.takeRequest().path }
-            assertFalse("a request was sent with a token that has no plan scope: $paths", paths.any { it!!.endsWith("/responses") })
+            assertEquals("only the refresh went out: $paths", listOf("/auth/api/accounts/oauth/token"), paths)
+            // Once it expires, a refresh that brings the plan scope back is used again.
+            now += 3_600_000
+            server.enqueue(MockResponse().setBody("""{"access_token":"back","refresh_token":"r3","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}"""))
+            server.enqueue(catalog("gpt-a")); server.enqueue(reply("answer"))
+            assertEquals("answer", gateway.complete("i", "BOOK TEXT").text)
         }
     }
 
