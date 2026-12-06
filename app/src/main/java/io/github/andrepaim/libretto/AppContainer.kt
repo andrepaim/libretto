@@ -212,6 +212,12 @@ class DefaultAppContainer(
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
     val started = CompletableDeferred<AudioPlace?>()
 
+    /**
+     * Where a headset's Play after the process died starts ([SavingPlayer.resumePlace]): through the
+     * same rules as the app's Play. Null when nothing is to play. Main thread.
+     */
+    fun resumePlace(): io.github.andrepaim.libretto.playback.FilePoint? = saving.resumePlace()
+
     /** The id of the recording the player was last given, once it has it. */
     private val inPlayer = MutableStateFlow<String?>(null)
     private val containerScope = scope

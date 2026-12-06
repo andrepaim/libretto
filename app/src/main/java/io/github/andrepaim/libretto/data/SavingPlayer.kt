@@ -220,6 +220,33 @@ class SavingPlayer(
         inner.play()
     }
 
+    /**
+     * A Play from outside the app with nothing in the player (a headset's or Bluetooth play after
+     * the process died, PlaybackService.onPlaybackResumption): where it starts, decided by the same
+     * rules as [play] (P17, P18, P24, P25), with the Position they decide stored and their notice
+     * shown. The player is not touched: the media session loads it at the place returned. Null when
+     * nothing is to play (P18: nothing read aloud after the text place).
+     */
+    fun resumePlace(): io.github.andrepaim.libretto.playback.FilePoint? {
+        val book = books.rulesBook.value
+        val s = inner.state.value
+        val here = io.github.andrepaim.libretto.playback.FilePoint(s.fileIndex, s.positionMs)
+        if (book == null || !s.loaded) return here
+        if (atEnd(s)) return io.github.andrepaim.libretto.playback.FilePoint(0, 0)
+        val stored = positions.position.value ?: Position()
+        val out = PositionRules.play(stored, book, clock(), Playback(playing = false, skipsOn = false))
+        _notice.value = out.notice
+        announced = null
+        val target = (out.play as? PlayCommand.PlayFrom)?.place
+            ?: return if (out.notice is Notice.RecordingEndsBefore) null else here
+        val decided = stored.audio != null && out.position != stored
+        if (decided) {
+            store(out.position)
+            ruled = target
+        }
+        return io.github.andrepaim.libretto.playback.FilePoint(target.file, target.ms)
+    }
+
     private fun atEnd(s: PlayerState): Boolean {
         if (inner.issue.value == PlaybackIssue.RecordingEnded) return true
         val last = s.fileDurationsMs.lastIndex

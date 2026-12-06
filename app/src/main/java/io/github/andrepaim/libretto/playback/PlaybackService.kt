@@ -71,9 +71,25 @@ class PlaybackService : MediaSessionService() {
         session = builder.build()
     }
 
-    private companion object {
+    internal companion object {
         /** How long a media button waits for the book and the stored place to be read. */
         const val RESUMPTION_WAIT_MS = 10_000L
+
+        /**
+         * What a headset's Play after the process died plays: the recording the app loaded into
+         * [hub], from where the same rules as the app's Play start it ([DefaultAppContainer.resumePlace]:
+         * P17, P18, P24, P25), not the stored offset as it is. Null when there is nothing to play.
+         * Main thread.
+         */
+        suspend fun resumption(container: DefaultAppContainer?, hub: PlaybackHub): MediaSession.MediaItemsWithStartPosition? {
+            withTimeoutOrNull(RESUMPTION_WAIT_MS) { container?.started?.await() }
+            val rec = hub.recording.value ?: return null
+            if (rec.files.isEmpty()) return null
+            val state = hub.state.value
+            val at = if (container != null) container.resumePlace() ?: return null else FilePoint(state.fileIndex, state.positionMs)
+            val items = rec.files.mapIndexed { i, f -> PlaybackDirector.mediaItem(rec, i, f) }
+            return MediaSession.MediaItemsWithStartPosition(items, at.file.coerceIn(items.indices), at.ms)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -128,15 +144,9 @@ class PlaybackService : MediaSessionService() {
             val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             val container = runCatching { (application as LibrettoApplication).container as? DefaultAppContainer }.getOrNull()
             scope.launch {
-                withTimeoutOrNull(RESUMPTION_WAIT_MS) { container?.started?.await() }
-                val rec = PlaybackHub.shared.recording.value
-                val state = PlaybackHub.shared.state.value
-                if (rec == null || rec.files.isEmpty()) {
-                    result.setException(UnsupportedOperationException("No book to resume"))
-                } else {
-                    val items = rec.files.mapIndexed { i, f -> PlaybackDirector.mediaItem(rec, i, f) }
-                    result.set(MediaSession.MediaItemsWithStartPosition(items, state.fileIndex.coerceIn(items.indices), state.positionMs))
-                }
+                val items = resumption(container, PlaybackHub.shared)
+                if (items == null) result.setException(UnsupportedOperationException("No book to resume"))
+                else result.set(items)
             }
             return result
         }

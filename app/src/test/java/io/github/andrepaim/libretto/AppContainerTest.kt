@@ -467,6 +467,34 @@ class AppContainerTest {
         assertEquals(1 to 0L, fake.state.value.fileIndex to fake.state.value.positionMs)
     }
 
+    @Test fun aHeadsetsPlayAfterTheAppWasClosedStartsWhereTheAppsPlayWould() = scope.run {
+        // Issue #53, P24: the place was saved in part 2 with the pack's bytes; the file there now has
+        // others. The media session's resumption asks the container, which applies the rules.
+        val place = Position(recording = "90001", audio = AudioPlace("90001", 1, sha1, 42_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
+        val store = InMemoryPositionStore(place)
+        val changed = object : Downloads {
+            override val state: StateFlow<DownloadState> = MutableStateFlow(DownloadState.Downloaded)
+            override val onPhone: StateFlow<List<LocalFile?>> = MutableStateFlow(listOf(bothOnPhone[0], LocalFile("0".repeat(40), 800_000)))
+            override fun start(files: List<AudioFile>) = Unit
+            override fun pathOf(index: Int) = "/audio/$index.mp3"
+        }
+        val app = app(process(), FakePlayer(), changed, store)
+        assertEquals(io.github.andrepaim.libretto.playback.FilePoint(1, 0), app.resumePlace())
+        advanceUntilIdle()
+        assertEquals(AudioPlace("90001", 1, "0".repeat(40), 0), store.position.value?.audio)
+        assertEquals(Notice.FileChanged(fromText = false), app.player.notice.value)
+    }
+
+    @Test fun aHeadsetsPlayAfterTheAppWasClosedGoesOnFromTheStoredPlaceWhenTheRulesKeepIt() = scope.run {
+        val place = Position(recording = "90001", audio = AudioPlace("90001", 0, sha0, 30_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
+        val store = InMemoryPositionStore(place)
+        val app = app(process(), FakePlayer(), linked(), store)
+        assertEquals(io.github.andrepaim.libretto.playback.FilePoint(0, 30_000), app.resumePlace())
+        advanceUntilIdle()
+        assertEquals(30_000L, store.position.value?.audio?.ms)
+        assertNull(app.player.notice.value)
+    }
+
     @Test fun playWithNoPlaceStartsAtTheBeginning() = scope.run {
         val fake = FakePlayer()
         val app = app(process(), fake, linked(), InMemoryPositionStore())

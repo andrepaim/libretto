@@ -155,6 +155,30 @@ class PlaybackServiceTest {
         }
     }
 
+    /**
+     * Issue #53: a headset's Play after the process died starts where the app's Play would. The
+     * place was saved in part 2 with other bytes than the pack's (P24): it starts again at 0.
+     */
+    @Test fun aHeadsetsResumptionStartsWhereTheAppsPlayWould() = runBlocking(Dispatchers.Main) {
+        val saved = io.github.andrepaim.libretto.TestContainers.place(withText = false).copy(audio = libretto.core.AudioPlace("90001", 1, "0".repeat(40), 42_000))
+        val container = io.github.andrepaim.libretto.TestContainers.install(
+            io.github.andrepaim.libretto.TestContainers.tinyPack, position = saved, onPhone = io.github.andrepaim.libretto.TestContainers.tinyOnPhone,
+        )
+        val ownHub = PlaybackHub()
+        ownHub.recording.value = Recording(
+            "90001", "The Lantern", null,
+            listOf(
+                RecordingFile("/nowhere/0.mp3", "Part 1", io.github.andrepaim.libretto.TestContainers.tinyOnPhone[0].sha1, 60_000, linked = true, skips = emptyList()),
+                RecordingFile("/nowhere/1.mp3", "Part 2", io.github.andrepaim.libretto.TestContainers.tinyOnPhone[1].sha1, 95_000, linked = true, skips = emptyList()),
+            ),
+        )
+        val items = withTimeout(30_000) { PlaybackService.resumption(container, ownHub) }!!
+        assertEquals(2, items.mediaItems.size)
+        assertEquals(1, items.startIndex)
+        assertEquals(0L, items.startPositionMs)
+        assertEquals(libretto.core.Notice.FileChanged(fromText = false), container.player.notice.value)
+    }
+
     /** Issue #54: the open recording removed, the player lets go of it, and its own play plays nothing. */
     @Test fun unloadingLeavesNothingToPlay() = runBlocking(Dispatchers.Main) {
         val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
