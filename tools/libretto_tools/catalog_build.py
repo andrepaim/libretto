@@ -120,16 +120,28 @@ def display_title(sort_title: str, address: str, archive_title: str | None = Non
     return title
 
 
+# A death date that gives no latest year: a lower bound or a person still living.
+_OPEN_ENDED = re.compile(r"\b(?:after|post|aft|since|living|alive|present|or later|and later)\b|\d\s*\+|>")
+
+
 def death_year(text) -> int | None:
-    """The latest year a LibriVox death year allows, BCE negative; None for none or `fl.`."""
+    """The latest year a LibriVox death year allows, BCE negative; None for none, `fl.`, or a date with
+    no latest year (`after 1940`, `1940 or later`, `1940+`, `living`). A decade or a century written
+    with an `s` gives its last year (`1940s` 1949, `1800s` 1899)."""
     t = _clean(text).lower()
     if not t or t.startswith("fl"):
+        return None
+    if _OPEN_ENDED.search(t):
         return None
     bce = bool(re.search(r"\bb\.?\s*c", t))
     century = re.search(r"(\d+)\s*(?:st|nd|rd|th)\s*cen", t)
     if century:
         n = int(century.group(1))
         return -((n - 1) * 100 + 1) if bce else n * 100
+    if not bce:
+        plural = re.search(r"\b(\d+?)(0{1,2})'?s\b", t)
+        if plural:  # 1940s -> 1949, 1800s -> 1899
+            return int(plural.group(1) + plural.group(2)) + 10 ** len(plural.group(2)) - 1
     numbers = [int(x) for x in re.findall(r"\d+", t)]
     if not numbers:
         return None

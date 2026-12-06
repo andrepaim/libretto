@@ -202,10 +202,21 @@ def test_death_years_are_read_as_the_latest_year_the_text_allows(text, year):
     assert cb.death_year(text) == year
 
 
-@pytest.mark.xfail(reason="issue pending: An open-ended death date is read as an exact year", strict=True)
-@pytest.mark.parametrize("text,year", [("after 1940", None), ("1940s", 1949)])
+@pytest.mark.parametrize("text,year", [
+    ("after 1940", None), ("After 1940", None), ("post 1940", None), ("1940 or later", None), ("living", None),
+    ("1940+", None), (">1940", None), ("1940s", 1949), ("c. 1940s", 1949), ("1800s", 1899), ("1940's", 1949),
+    ("before 1940", 1940),
+])
 def test_a_death_date_with_no_latest_year_or_a_decade_is_not_read_as_its_first_year(text, year):
     assert cb.death_year(text) == year
+
+
+def test_an_open_ended_death_date_leaves_the_recording_out_under_the_death_year_rule(data):
+    records = books()
+    records[0]["authors"][0]["dod"] = "after 1940"  # recording 1, otherwise kept by the rule
+    write_copy(data, records, items())
+    cat = build(data, rights="death-year").catalog
+    assert 1 not in by_id(cat)
 
 
 @pytest.mark.parametrize("html,text", [
