@@ -306,7 +306,6 @@ class AppContainerTest {
         assertEquals(marked, store.position.value)
     }
 
-    @org.junit.Ignore("issue pending: a reading place in an older edition is not carried into the installed one")
     @Test fun aReadingPlaceInAnEarlierEditionIsCarriedIntoTheInstalledOne() = scope.run {
         // Review round 1, area A, finding 9. P27 step 2: the text place of an edition this build
         // replaced is found by its quote in the installed one; the reader opens there.
@@ -320,6 +319,50 @@ class AppContainerTest {
         val place = app.positions.position.value!!
         assertEquals(7, libretto.core.PositionRules.readerOpens(place, app.books.rulesBook.value!!, playing = false, lit = null).sentence)
         assertEquals(edition.version, place.text?.edition)
+        assertNull("P27 cases 1 to 3 announce nothing", app.player.notice.value)
+    }
+
+    @Test fun aReadingPlaceWhoseQuoteIsGoneFromTheInstalledEditionGoesToItsChapterAndSaysSo() = scope.run {
+        // P27 case 4, issue #51: the notice reaches the player's seam, where the screens read it.
+        val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())
+        val edition = probe.books.rulesBook.value!!.edition!!
+        val now = edition.place(7)
+        val older = now.copy(edition = libretto.core.EditionVersion("0".repeat(64), "0.0.1"), quote = libretto.core.Quote("", "words this edition does not have", ""))
+        val store = InMemoryPositionStore(Position(recording = "90001", text = older, lastSet = LastSet(Which.TEXT, SetBy.READING, 1), changedAt = 1))
+        val app = app(process(), FakePlayer(), linked(), store)
+        assertEquals(Notice.EditionUpdatedToChapter(now.chapter!!), app.player.notice.value)
+        assertEquals(edition.version, store.position.value?.text?.edition)
+        assertEquals(edition.chapterStart(now.chapter!!), store.position.value?.text?.sentence)
+    }
+
+    @Test fun aReadingPlaceUnderACorrectedTimingMapGetsTheAudioPlaceTheNewMapGivesWithoutANotice() = scope.run {
+        // P26, issue #51: the text place was set last; the audio place it was given came from an
+        // earlier map (here: a place the new map does not give the sentence).
+        val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())
+        val book = probe.books.rulesBook.value!!
+        val expected = libretto.core.PositionRules.markPlace(Position(recording = "90001"), book, 7, 5, playing = false).position.audio!!
+        val old = AudioPlace("90001", expected.file, expected.sha1, expected.ms + 1_234)
+        val store = InMemoryPositionStore(Position(recording = "90001", audio = old, text = book.edition!!.place(7), lastSet = LastSet(Which.TEXT, SetBy.READING, 1), changedAt = 1))
+        val app = app(process(), FakePlayer(), linked(), store)
+        assertEquals(expected, store.position.value?.audio)
+        assertEquals(7, store.position.value?.text?.sentence)
+        assertNull(app.player.notice.value)
+    }
+
+    @Test fun aReadingPlaceThatCannotBeFoundInTheInstalledEditionIsKeptForTheScreenAndSaysSo() = scope.run {
+        // P27 case 5, issue #51.
+        val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())
+        val edition = probe.books.rulesBook.value!!.edition!!
+        val older = edition.place(7).copy(
+            edition = libretto.core.EditionVersion("0".repeat(64), "0.0.1"),
+            quote = libretto.core.Quote("", "words this edition does not have", ""),
+            chapter = libretto.core.ChapterRef("A chapter this edition does not have", 1),
+        )
+        val store = InMemoryPositionStore(Position(recording = "90001", text = older, lastSet = LastSet(Which.TEXT, SetBy.READING, 1), changedAt = 1))
+        val app = app(process(), FakePlayer(), linked(), store)
+        assertEquals(Notice.EditionUpdatedPlaceLost(older), app.player.notice.value)
+        assertNull(store.position.value?.text)
+        assertEquals(older, store.position.value?.lostText)
     }
 
     @Test fun aMoveTheRulesDecidedIsStoredAsTheRuleSaidAndItsSeekStoresNothingOverIt() = scope.run {

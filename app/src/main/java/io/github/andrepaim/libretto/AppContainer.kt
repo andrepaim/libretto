@@ -143,7 +143,7 @@ class DefaultAppContainer(
     override val recordings: RecordingLibrary,
     scope: CoroutineScope,
     player: AudiobookPlayer = FakePlayer(),
-    clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = System::currentTimeMillis,
     override val settings: Settings = InMemorySettings(),
     account: () -> Account = { FakeAccount() },
     ai: () -> AiGateway = { FakeGateway() },
@@ -307,8 +307,10 @@ class DefaultAppContainer(
         val rules = openBook.rulesBook.value ?: installed?.rules(first) ?: info.withoutTimings()
         var place = o.positions.position.value
         if (place != null) {
-            val reopened = PositionRules.reopen(place, rules).position
+            val (updated, notice) = updatedFor(place, rules)
+            val reopened = PositionRules.reopen(updated, rules).position
             if (reopened != place) openPlace.save(reopened)
+            notice?.let(saving::announce)
             place = reopened
         }
         val start = place?.audio?.takeIf { it.recording == info.librivoxId && it.file in info.files.indices }
@@ -340,6 +342,23 @@ class DefaultAppContainer(
             }
             linked = now
         }
+    }
+
+    /**
+     * [p] carried into the edition and timing map this build has ([rules]), with the notice to show:
+     * P27 when its text place is of another edition; P26 when its text place was set last (a place
+     * set by listening follows the audio anyway, by [PositionRules.reopen]). Nothing changes when
+     * both are the ones the place was set under.
+     */
+    private fun updatedFor(p: libretto.core.Position, rules: io.github.andrepaim.libretto.data.RulesBook): Pair<libretto.core.Position, libretto.core.Notice?> {
+        val edition = rules.edition ?: return p to null
+        val text = p.text ?: return p to null
+        if (text.edition != edition.version) {
+            val out = PositionRules.editionUpdated(p, rules, clock())
+            return out.position to out.notice
+        }
+        if (p.lastSet?.which == libretto.core.Which.TEXT) return PositionRules.timingMapUpdated(p, rules, clock()).position to null
+        return p to null
     }
 
     companion object {

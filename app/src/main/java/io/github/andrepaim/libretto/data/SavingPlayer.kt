@@ -248,6 +248,14 @@ class SavingPlayer(
         inner.playSkipped()
     }
 
+    /**
+     * A notice decided by the rules outside the player (P27, the edition updated, when the open
+     * recording is wired), for the screens to show until dismissed or replaced.
+     */
+    fun announce(notice: Notice) {
+        _notice.value = notice
+    }
+
     override fun dismissNotice() {
         _notice.value = null
     }
