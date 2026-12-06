@@ -27,7 +27,6 @@ import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
-import org.junit.Ignore
 import org.junit.Test
 
 class ChatGptAccountTest {
@@ -259,7 +258,6 @@ class ChatGptAccountTest {
         assertEquals(AccountState.SignedIn(listOf("gpt-a", "gpt-b")), withTimeout(10_000) { account.state.first { it is AccountState.SignedIn && it.models.isNotEmpty() } })
     }
 
-    @Ignore("issue pending: cancelling a sign-in while its tokens are written leaves it signed in")
     @Test fun `cancelling while the tokens are being written leaves no connection`() = runBlocking {
         val writing = CountDownLatch(1)
         val proceed = CountDownLatch(1)

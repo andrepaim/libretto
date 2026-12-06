@@ -7,7 +7,9 @@
 // browser from the caller of signIn); Libretto's AccountState instead of DistillPod's messages; the
 // stored connection read off the main thread after construction instead of in it; the models
 // fetched only when a screen asks; owner(), the salted record of the verified subject for the
-// companion's conversation (review round 1, issue 59).
+// companion's conversation (review round 1, issue 59); Cancel pressed while the tokens are being
+// written takes them back, and a Cancel that comes after the sign-in finished leaves it signed in
+// with nothing declined (issue 67).
 package io.github.andrepaim.libretto.ai
 
 import android.content.Context
@@ -137,11 +139,18 @@ class ChatGptAccount internal constructor(
 
     override fun cancelSignIn() {
         val wasSigningIn = signingIn || canRetry()
+        val attempt = pendingAttempt
         val epoch = stopAttempt()
         scope.launch(Dispatchers.IO) {
             if (generation.get() != epoch) return@launch
+            // Waits for an exchange under way (the session's lock). Tokens it wrote just as Cancel
+            // was pressed are taken back: Cancel wins until the account has taken the connection up.
+            attempt?.let(session::withdraw)
             pendingVault.write(null); session.clearPendingConnection()
-            if (wasSigningIn) mutable.value = resting(AiProblem.SignInDeclined)
+            if (!wasSigningIn) return@launch
+            val s = resting(AiProblem.SignInDeclined)
+            // Cancel came after the sign-in had finished: it stays, with nothing declined.
+            mutable.value = if (s is AccountState.SignedIn) s.copy(problem = null) else s
         }
     }
 
@@ -163,7 +172,7 @@ class ChatGptAccount internal constructor(
                 markExchanging()
                 if (session.canRetryConnection()) session.retryConnection { job.isActive } else session.exchange(attempt, callback) { job.isActive }
                 currentCoroutineContext().ensureActive()
-                connected()
+                connected(attempt)
             } catch (error: Exception) { if (currentCoroutineContext().isActive) fail(error) }
         }
     }
@@ -205,10 +214,12 @@ class ChatGptAccount internal constructor(
         markExchanging()
         session.exchange(attempt, callback) { job.isActive }
         currentCoroutineContext().ensureActive()
-        connected()
+        connected(attempt)
     }
 
-    private fun connected() {
+    private fun connected(attempt: OAuthAttempt) {
+        // Cancel took the tokens back first: nothing to connect.
+        if (!session.settle(attempt)) return
         pendingVault.write(null); pendingAttempt = null; pendingCallback = null
         lost = false; models = emptyList()
         mutable.value = AccountState.SignedIn()

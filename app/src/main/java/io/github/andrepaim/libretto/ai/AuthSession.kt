@@ -3,7 +3,8 @@
 // scope and a failed token request throw their own types (PlanUsageNotAuthorized,
 // AccountServerError), subtypes of the ones thrown before, so that AiProblem can tell them apart; a
 // stored token whose scope lacks the plan scope is refused on every read, not only on the refresh
-// that removed it (review round 1, issue 68).
+// that removed it (review round 1, issue 68); the tokens an attempt wrote can be taken back by
+// Cancel until the account takes the connection up (withdraw, settle; issue 67).
 package io.github.andrepaim.libretto.ai
 import com.nimbusds.jose.jwk.JWKSet
 import okhttp3.FormBody
@@ -35,7 +36,33 @@ class AuthSession(private val read: () -> String?, private val write: (String?) 
         val retry = checkNotNull(pending) { "Start a new ChatGPT sign-in" }
         exchange(retry.attempt, retry.callbackUrl, canCommit)
     }
+    /** The last attempt whose tokens were written, and what the vault held before: until the account takes the connection up. */
+    private class Committed(val attempt: OAuthAttempt, val before: String?)
+    private var committed: Committed? = null
+
+    /**
+     * Cancel pressed while [attempt]'s tokens were being written: puts back what the vault held
+     * before them (any connection that existed, or none). True when there was something to take back.
+     */
+    @Synchronized fun withdraw(attempt: OAuthAttempt): Boolean {
+        val c = committed?.takeIf { it.attempt == attempt } ?: return false
+        committed = null
+        write(c.before)
+        return true
+    }
+
+    /**
+     * The connection [attempt] made is taken up by the account: Cancel can no longer take it back.
+     * False when Cancel took it back first.
+     */
+    @Synchronized fun settle(attempt: OAuthAttempt): Boolean {
+        if (committed?.attempt != attempt) return false
+        committed = null
+        return true
+    }
+
     @Synchronized fun exchange(attempt: OAuthAttempt, callbackUrl: String, canCommit: () -> Boolean = { true }) {
+        committed = null
         val callback = attempt.callback(callbackUrl)
         val current = pending?.takeIf { it.attempt == attempt && it.callbackUrl == callbackUrl }
             ?: PendingExchange(attempt, callbackUrl)
@@ -59,7 +86,9 @@ class AuthSession(private val read: () -> String?, private val write: (String?) 
             }
             response.put("client_id", callback.clientId).put("subject", identity.subject)
             if (!canCommit()) throw java.util.concurrent.CancellationException("Sign-in cancelled")
+            val before = runCatching { read() }.getOrNull()
             write(response.toString())
+            committed = Committed(attempt, before)
             onCredentialsChanged(true)
             pending = null
         } catch (error: Exception) {
@@ -125,7 +154,7 @@ class AuthSession(private val read: () -> String?, private val write: (String?) 
     }
     /** An unreadable vault (e.g. an invalidated Keystore key) needs a new sign-in, like a missing one. */
     private fun readSaved(): String? = try { read() } catch (error: Exception) { throw ReauthorizationRequired() }
-    @Synchronized fun disconnect() { pending = null; write(null); onCredentialsChanged(false) }
+    @Synchronized fun disconnect() { pending = null; committed = null; write(null); onCredentialsChanged(false) }
     private class InvalidGrant : IllegalStateException()
     /** An `invalid_grant` here means the code expired, was already used or does not match: only a fresh sign-in helps. */
     private fun codeTokens(attempt: OAuthAttempt, callback: OAuthCallback): JSONObject = try {
