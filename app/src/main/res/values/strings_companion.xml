@@ -31,6 +31,8 @@
     <string name="consent_sends">Libretto sends to ChatGPT, on your account:</string>
     <string name="consent_text">The book’s text up to your place</string>
     <string name="consent_text_sub">Never past it</string>
+    <string name="consent_transcript">The transcript up to your place</string>
+    <string name="consent_transcript_sub">Made on this phone from the audio; never past it</string>
     <string name="consent_asks">What you ask</string>
     <string name="consent_asks_sub">And the answers you ask about</string>
     <string name="consent_nothing_else">Nothing else: not your other books, not your listening history. Listening and reading never need an account.</string>

@@ -36,8 +36,8 @@ sealed interface MenuContent {
     /** P36: off for this recording. */
     data class NoPlace(val why: io.github.andrepaim.libretto.companion.NoPlace) : MenuContent
 
-    /** Libretto's own consent, before ChatGPT's sign-in: what is sent, Continue with ChatGPT, Not now. */
-    data object Consent : MenuContent
+    /** Libretto's own consent, before ChatGPT's sign-in: what is sent ([sent]), Continue with ChatGPT, Not now. */
+    data class Consent(val sent: Sent = Sent.BOOK_TEXT) : MenuContent
 
     /** The stored ChatGPT connection is being read: a moment, then the features or the consent. */
     data object Checking : MenuContent
@@ -53,16 +53,21 @@ sealed interface MenuContent {
 
 enum class OffWhy { NOT_NOW, DECLINED, NO_ACCESS, NO_NETWORK, SERVICE_BUSY, FAILED }
 
+/** What the companion sends of the book: its text, or the transcript made on the phone from its audio. */
+enum class Sent { BOOK_TEXT, TRANSCRIPT }
+
 /** The sheet's content for [state]; [consentAgain]: the person asked to sign in from "The companion is off". */
 fun menuContent(state: CompanionState, consentAgain: Boolean = false): MenuContent {
     val limit = state.limit ?: return MenuContent.NoPlace(state.noPlace)
+    // A place heard in a transcript: what is sent is that transcript, made on the phone.
+    val sent = if (limit is Limit.Heard) Sent.TRANSCRIPT else Sent.BOOK_TEXT
     return when (val a = state.account) {
         is AccountState.SignedIn -> MenuContent.Features(limit, a)
         AccountState.Checking -> MenuContent.Checking
         AccountState.SigningIn -> MenuContent.SigningIn
         AccountState.NeedsReconnecting -> MenuContent.Reconnect
         is AccountState.SignedOut -> when {
-            consentAgain -> MenuContent.Consent
+            consentAgain -> MenuContent.Consent(sent)
             a.problem != null -> MenuContent.Off(
                 when (a.problem) {
                     SignInProblem.DECLINED -> OffWhy.DECLINED
@@ -73,7 +78,7 @@ fun menuContent(state: CompanionState, consentAgain: Boolean = false): MenuConte
                 },
             )
             state.declined -> MenuContent.Off(OffWhy.NOT_NOW)
-            else -> MenuContent.Consent
+            else -> MenuContent.Consent(sent)
         }
     }
 }

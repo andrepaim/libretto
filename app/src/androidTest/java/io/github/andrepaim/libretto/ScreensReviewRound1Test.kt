@@ -99,7 +99,6 @@ class ScreensReviewRound1Test {
      * For a recording followed from its transcript, the companion sends the transcript made on the
      * phone. The consent names only "The book’s text up to your place".
      */
-    @Ignore("issue pending: The companion's consent does not say a transcript is sent")
     @Test fun theConsentForATranscriptRecordingNamesTheTranscript() {
         val limits = MutableStateFlow<Limit?>(Limit.Heard(part = 0, ms = 250_000, title = "Night 1", opening = "It was a wonderful night"))
         val fake = FakeCompanion(scope, limits, noPlace = NoPlace.NO_TEXT, signedIn = false, bookTitle = "White Nights")

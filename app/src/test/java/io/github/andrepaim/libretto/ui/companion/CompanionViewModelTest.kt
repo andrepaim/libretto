@@ -85,7 +85,7 @@ class CompanionViewModelTest {
 
         r.limits.value = place
         settle()
-        assertEquals(MenuContent.Consent, r.menu) // the first time: Libretto's own consent
+        assertEquals(MenuContent.Consent(), r.menu) // the first time: Libretto's own consent
         r.vm.notNow()
         settle()
         assertEquals(MenuContent.Off(OffWhy.NOT_NOW), r.menu)
@@ -94,7 +94,7 @@ class CompanionViewModelTest {
         settle()
         assertEquals(MenuContent.Off(OffWhy.NOT_NOW), r.menu) // remembered
         r.vm.signInAgain()
-        assertEquals(MenuContent.Consent, r.menu)
+        assertEquals(MenuContent.Consent(), r.menu)
 
         r.fake.script.signIn = SignInProblem.DECLINED
         r.vm.continueWithChatGpt(browser)
@@ -124,7 +124,7 @@ class CompanionViewModelTest {
 
         r.vm.signOut()
         settle()
-        assertEquals(MenuContent.Consent, r.menu)
+        assertEquals(MenuContent.Consent(), r.menu)
     }
 
     @Test fun theStorySoFarShowsThePartialAnswerAsItArrives() = runTest {
@@ -359,6 +359,17 @@ class CompanionViewModelTest {
         assertEquals(listOf("explain 40 en", "explain 40 pt-BR"), r.fake.requests)
     }
 
+    /** #34: the consent names what is sent: the book's text, or for a recording followed from its transcript, that transcript. */
+    @Test fun theConsentNamesWhatIsSent() = runTest {
+        val r = rig(signedIn = false)
+        r.vm.open(Origin.READER)
+        settle()
+        assertEquals(MenuContent.Consent(Sent.BOOK_TEXT), r.menu)
+        r.limits.value = Limit.Heard(part = 2, ms = 250_000, title = "Chapter 2", opening = "The ferry left")
+        settle()
+        assertEquals(MenuContent.Consent(Sent.TRANSCRIPT), r.menu)
+    }
+
     @Test fun fromATranscriptThePhraseFeaturesAreAskedForWithThePhrase() = runTest {
         val heard = Limit.Heard(part = 2, ms = 250_000, title = "Chapter 2", opening = "The ferry left")
         val r = rig(limit = heard, languages = listOf("en", "pt-BR"))
@@ -389,7 +400,7 @@ class CompanionViewModelTest {
         val r = rig(signedIn = false)
         r.vm.whoIs(sentence = 3, name = "White Rabbit", move = {})
         settle()
-        assertEquals(MenuContent.Consent, r.menu)
+        assertEquals(MenuContent.Consent(), r.menu)
         r.vm.continueWithChatGpt(browser)
         settle()
         assertTrue((r.ui.sheet as CompanionSheet.WhoIs).answer is Answer.Done)
