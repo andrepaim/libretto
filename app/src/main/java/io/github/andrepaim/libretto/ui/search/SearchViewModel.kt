@@ -10,6 +10,7 @@ import io.github.andrepaim.libretto.library.FilterChoices
 import io.github.andrepaim.libretto.library.Filters
 import io.github.andrepaim.libretto.library.LengthBucket
 import io.github.andrepaim.libretto.library.Refresh
+import io.github.andrepaim.libretto.library.RefreshProblem
 import io.github.andrepaim.libretto.library.SearchQuery
 import io.github.andrepaim.libretto.library.WorkSummary
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -67,7 +68,10 @@ data class CatalogNote(val text: Int?, val action: Int?, val error: Boolean = fa
 fun catalogNote(state: CatalogState): CatalogNote = when (val r = state.refresh) {
     Refresh.Idle -> if (state.refreshable) CatalogNote(null, R.string.catalog_refresh) else CatalogNote(R.string.catalog_comes_with_app, null)
     Refresh.Refreshing -> CatalogNote(if (state.refreshable) R.string.catalog_refreshing else R.string.catalog_taking_in, null)
-    is Refresh.Failed -> if (state.refreshable) CatalogNote(R.string.catalog_failed, R.string.try_again, error = true)
+    // The catalog kept on the phone was found damaged, and the small one that came with the app is in use.
+    is Refresh.Failed -> if (r.reason == RefreshProblem.DAMAGED && state.source == CatalogSource.Bundled) {
+        CatalogNote(R.string.catalog_kept_damaged, R.string.try_again.takeIf { state.refreshable }, error = true)
+    } else if (state.refreshable) CatalogNote(R.string.catalog_failed, R.string.try_again, error = true)
     else CatalogNote(R.string.catalog_take_in_failed, null, error = true)
 }
 
