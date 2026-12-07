@@ -25,11 +25,11 @@ The version is `librettoVersionName` and `librettoVersionCode` in `gradle.proper
    - `THIRD_PARTY_NOTICES.md`;
    - `SHA256SUMS`, the SHA-256 of the other four.
 
-   The release is created as a draft with its assets, then published. A rerun first looks at the tag's release (`python -m libretto_tools.release_publication`): with none it creates it; with exactly one draft holding no other assets it looks once more, immediately before the upload, that the tag's one release is still that draft (`--confirm-draft`), then replaces that draft's assets and publishes it; with a published release, two drafts, foreign assets or a failed lookup it stops and changes nothing.
+   The release is created as a draft with its assets, then published. A rerun first looks at the tag's release (`python -m libretto_tools.release_publication`): with none it creates it; with exactly one draft holding no other assets it looks once more, immediately before the upload, that the tag's one release is still that draft (`--confirm-draft`), then replaces that draft's assets and publishes it; with a published release, two drafts, foreign assets or a failed lookup it stops and changes nothing. Whichever way it went, the release is published as a prerelease with this run's title and notes, so a resumed draft made by hand (perhaps not marked prerelease) does not become a full release.
 
    **Recommended on GitHub: immutable releases**, a repository setting (`gh api "repos/$repo/immutable-releases"` shows it; off as of 4 December 2026). The workflow's checks leave a window of about a second between the last look and the upload in which a draft published by hand would still have its assets replaced; with immutable releases GitHub itself refuses any change to a published release, which is the policy above. Drafts stay editable, so this pipeline works unchanged. A change on GitHub for the owner.
 
-The scripts are modules of `tools/libretto_tools/` (standard library only), tested in `tools/tests/test_release_*.py`, `test_build_data.py` and `test_source_archive.py`. The workflow runs them with `PYTHONPATH=tools python3 -m ...`; nothing is installed.
+The scripts are modules of `tools/libretto_tools/` (standard library only), tested in `tools/tests/test_release_*.py`, `test_build_data.py`, `test_source_archive.py` and `test_workflows.py` (the workflow's publication rules, read as text). The workflow runs them with `PYTHONPATH=tools python3 -m ...`; nothing is installed.
 
 ## The signing key
 

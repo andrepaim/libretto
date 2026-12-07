@@ -146,4 +146,7 @@ jobs:
               exit 1
               ;;
           esac
-          gh release edit "$GITHUB_REF_NAME" --draft=false
+          # Every route ends as a prerelease with this run's title and notes, a resumed draft too
+          # (one made by hand may not be a prerelease, and its notes may be older).
+          gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease --title "Libretto $GITHUB_REF_NAME" \
+            --notes-file docs/releases/current.md
