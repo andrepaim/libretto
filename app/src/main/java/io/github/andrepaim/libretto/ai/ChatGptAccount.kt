@@ -9,7 +9,9 @@
 // fetched only when a screen asks; owner(), the salted record of the verified subject for the
 // companion's conversation (review round 1, issue 59); Cancel pressed while the tokens are being
 // written takes them back, and a Cancel that comes after the sign-in finished leaves it signed in
-// with nothing declined (issue 67).
+// with nothing declined (issue 67); the pending vault's writes and the attempt's own steps are
+// serialized with Cancel and dropped once the attempt's generation is over, so a callback saved
+// as Cancel is pressed is never taken up after a restart (review round 2, issue 151).
 package io.github.andrepaim.libretto.ai
 
 import android.content.Context
@@ -77,6 +79,18 @@ class ChatGptAccount internal constructor(
     private val signingIn get() = mutable.value is AccountState.SigningIn
     private fun step(step: AccountState.SigningIn.Step) { mutable.value = AccountState.SigningIn(step) }
 
+    /**
+     * Serializes the pending vault's writes, and the attempt's own changes of state, with Cancel:
+     * an attempt whose [generation] is over (Cancel, sign-out or a new attempt) changes nothing.
+     */
+    private val pendingLock = Any()
+
+    /** Runs [change] only while [epoch] is still the attempt under way; otherwise the job stops here. */
+    private fun <T> current(epoch: Long, change: () -> T): T = synchronized(pendingLock) {
+        if (generation.get() != epoch) throw CancellationException("Sign-in attempt is over")
+        change()
+    }
+
     /** Where the account rests after a sign-in ended: decided by what the vault holds now. Call off the main thread. */
     private fun resting(problem: AiProblem?, canRetry: Boolean = false): AccountState {
         val stored = runCatching { vault.read() != null }
@@ -89,7 +103,7 @@ class ChatGptAccount internal constructor(
 
     override fun signIn(browser: Browser) {
         if (signingIn) return
-        generation.incrementAndGet()
+        val epoch = generation.incrementAndGet()
         operation?.cancel(); server?.close()
         step(AccountState.SigningIn.Step.STARTING)
         operation = scope.launch(Dispatchers.IO) {
@@ -102,7 +116,7 @@ class ChatGptAccount internal constructor(
                 val saved = runCatching { vault.read()?.let(::JSONObject) }.getOrNull()
                 val clientId = saved?.optString("client_id")?.takeIf { it.isNotBlank() && it != "dynamic_agent_client" }
                 val attempt = OAuthAttempt(random(), random(), random(), listener.redirectUri, clientId)
-                pendingAttempt = attempt; pendingCallback = null; savePending(attempt, null)
+                pendingAttempt = attempt; pendingCallback = null; savePending(attempt, null, epoch)
                 val host = installationId()
                 val url = AUTHORIZE.toHttpUrl().newBuilder()
                     .addQueryParameter("client_id", clientId ?: "dynamic_agent_client")
@@ -119,11 +133,11 @@ class ChatGptAccount internal constructor(
                     if (error is CancellationException) throw error
                     throw NoBrowser(error)
                 }
-                step(AccountState.SigningIn.Step.IN_BROWSER)
+                current(epoch) { step(AccountState.SigningIn.Step.IN_BROWSER) }
                 // The listener answers browser repeats of this callback until finish() ends or the attempt is cancelled.
                 val callback = listener.awaitCallback(attempt)
-                pendingCallback = callback; savePending(attempt, callback)
-                finish(attempt, callback)
+                current(epoch) { pendingCallback = callback; savePending(attempt, callback, epoch) }
+                finish(attempt, callback, epoch)
             } catch (error: Exception) { if (currentCoroutineContext().isActive) fail(error) }
             finally { owned?.close(); if (server === owned) server = null }
         }
@@ -146,7 +160,9 @@ class ChatGptAccount internal constructor(
             // Waits for an exchange under way (the session's lock). Tokens it wrote just as Cancel
             // was pressed are taken back: Cancel wins until the account has taken the connection up.
             attempt?.let(session::withdraw)
-            pendingVault.write(null); session.clearPendingConnection()
+            // After any write of the attempt under way: one that comes later sees the attempt is over.
+            synchronized(pendingLock) { pendingVault.write(null) }
+            session.clearPendingConnection()
             if (!wasSigningIn) return@launch
             val s = resting(AiProblem.SignInDeclined)
             // Cancel came after the sign-in had finished: it stays, with nothing declined.
@@ -162,6 +178,7 @@ class ChatGptAccount internal constructor(
 
     override fun retrySignIn() {
         if (signingIn) return
+        val epoch = generation.get()
         operation = scope.launch(Dispatchers.IO) {
             val attempt = pendingAttempt
             val callback = pendingCallback
@@ -169,7 +186,7 @@ class ChatGptAccount internal constructor(
             step(AccountState.SigningIn.Step.FINISHING)
             try {
                 val job = currentCoroutineContext().job
-                markExchanging()
+                markExchanging(epoch)
                 if (session.canRetryConnection()) session.retryConnection { job.isActive } else session.exchange(attempt, callback) { job.isActive }
                 currentCoroutineContext().ensureActive()
                 connected(attempt)
@@ -206,12 +223,12 @@ class ChatGptAccount internal constructor(
         subject?.takeIf { it.isNotBlank() }?.let { ConversationOwner.of(salt, it) }
     }
 
-    private suspend fun finish(attempt: OAuthAttempt, callback: String) {
-        step(AccountState.SigningIn.Step.RETURN_TO_APP)
+    private suspend fun finish(attempt: OAuthAttempt, callback: String, epoch: Long) {
+        current(epoch) { step(AccountState.SigningIn.Step.RETURN_TO_APP) }
         foreground.first { it }
         val job = currentCoroutineContext().job
-        step(AccountState.SigningIn.Step.FINISHING)
-        markExchanging()
+        current(epoch) { step(AccountState.SigningIn.Step.FINISHING) }
+        markExchanging(epoch)
         session.exchange(attempt, callback) { job.isActive }
         currentCoroutineContext().ensureActive()
         connected(attempt)
@@ -239,6 +256,7 @@ class ChatGptAccount internal constructor(
     }
 
     private suspend fun restorePending() {
+        val epoch = generation.get()
         var owned: LoopbackCallbackServer? = null
         try {
             // Pending PKCE state is short-lived; an unreadable copy is discarded rather than reported as a failed sign-in.
@@ -254,24 +272,25 @@ class ChatGptAccount internal constructor(
             val attempt = OAuthAttempt(json.getString("state"), json.getString("nonce"), json.getString("verifier"), json.getString("redirectUri"), json.optString("clientId").takeIf(String::isNotBlank))
             pendingAttempt = attempt; pendingCreatedAt = json.getLong("createdAt")
             pendingCallback = json.optString("callback").takeIf(String::isNotBlank)
-            if (pendingCallback != null) finish(attempt, pendingCallback!!) else {
-                step(AccountState.SigningIn.Step.IN_BROWSER)
+            if (pendingCallback != null) finish(attempt, pendingCallback!!, epoch) else {
+                current(epoch) { step(AccountState.SigningIn.Step.IN_BROWSER) }
                 val remaining = (600_000 - (System.currentTimeMillis() - pendingCreatedAt)).coerceAtLeast(1)
                 val listener = LoopbackCallbackServer(timeoutMs = remaining, port = URI(attempt.redirectUri).port); owned = listener; server = listener
                 check(listener.redirectUri == attempt.redirectUri)
                 val callback = listener.awaitCallback(attempt)
-                pendingCallback = callback; savePending(attempt, callback)
-                finish(attempt, callback)
+                current(epoch) { pendingCallback = callback; savePending(attempt, callback, epoch) }
+                finish(attempt, callback, epoch)
             }
         } catch (error: Exception) { if (currentCoroutineContext().isActive) fail(error) }
         finally { owned?.close(); if (server === owned) server = null }
     }
 
-    private fun savePending(attempt: OAuthAttempt, callback: String?) {
+    /** Keeps [attempt] (and its [callback]) in the pending vault, while [epoch] is still the attempt under way. */
+    private fun savePending(attempt: OAuthAttempt, callback: String?, epoch: Long) = current(epoch) {
         pendingVault.write(JSONObject().put("state", attempt.state).put("nonce", attempt.nonce).put("verifier", attempt.verifier)
             .put("redirectUri", attempt.redirectUri).put("clientId", attempt.clientId ?: "").put("callback", callback ?: "").put("createdAt", pendingCreatedAt).put("phase", if (callback == null) "listening" else "received").toString())
     }
-    private fun markExchanging() { pendingVault.read()?.let { pendingVault.write(JSONObject(it).put("phase", "exchanging").toString()) } }
+    private fun markExchanging(epoch: Long) = current(epoch) { pendingVault.read()?.let { pendingVault.write(JSONObject(it).put("phase", "exchanging").toString()) } }
     private fun random(): String = ByteArray(32).also { SecureRandom().nextBytes(it) }.let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
 
     /** The browser could not be opened (no app on the phone opens web pages). */
