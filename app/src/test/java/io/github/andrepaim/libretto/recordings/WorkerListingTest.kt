@@ -64,23 +64,25 @@ class WorkerListingTest {
     private inner class WorkerProcess(build: String = "b1") {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
         val store = AudioStore(File(tmp.root, "audio"))
-        lateinit var queue: DownloadQueue
-        val recordings = RecordingLibrary(
-            scope = scope,
-            shelfStore = InMemoryShelfStore(Shelf(listOf(StoredRecording(r, addedAt = 1)))),
-            places = FilePositionStores(File(tmp.root, "places"), Dispatchers.IO, scope, report = {}),
-            packs = PackSource { null },
-            bundled = { BookState.NoBook },
-            downloadsFor = { id, source ->
-                AudioDownloads(
-                    source, store, FileTransfer(LibrettoHttp.client("test"), sleep = {}), { NetworkAccess(blocked = false, metered = false) },
-                    MobileDataAnswers(File(tmp.root, "answers.properties")), scope, queue.backgroundFor(id),
-                )
-            },
-            storedListing = FileListingStore(listingFile, build),
-        )
+        // The queue first: the library starts its work at once, on another thread, and that work
+        // asks for the queue. The queue asks for the library only when it runs.
+        lateinit var recordings: RecordingLibrary
+        val queue: DownloadQueue = DownloadQueue(queueFile, scope, { NetworkAccess(blocked = false, metered = false) }, runner = null) { id -> recordings.downloadsOf(id) as? AudioDownloads }
         init {
-            queue = DownloadQueue(queueFile, scope, { NetworkAccess(blocked = false, metered = false) }, runner = null) { id -> recordings.downloadsOf(id) as? AudioDownloads }
+            recordings = RecordingLibrary(
+                scope = scope,
+                shelfStore = InMemoryShelfStore(Shelf(listOf(StoredRecording(r, addedAt = 1)))),
+                places = FilePositionStores(File(tmp.root, "places"), Dispatchers.IO, scope, report = {}),
+                packs = PackSource { null },
+                bundled = { BookState.NoBook },
+                downloadsFor = { id, source ->
+                    AudioDownloads(
+                        source, store, FileTransfer(LibrettoHttp.client("test"), sleep = {}), { NetworkAccess(blocked = false, metered = false) },
+                        MobileDataAnswers(File(tmp.root, "answers.properties")), scope, queue.backgroundFor(id),
+                    )
+                },
+                storedListing = FileListingStore(listingFile, build),
+            )
         }
 
         fun run(): RunOutcome = runBlocking {
