@@ -20,7 +20,8 @@ import java.nio.file.StandardCopyOption
  * `audio/<id>/` (the same names, and its record of checked files), `settings.properties`,
  * `download-answers.properties`, the ChatGPT connection (`chatgpt.properties` and the encrypted
  * tokens in the app's preferences). Each move is one rename; a file already in alpha 3's place is
- * never overwritten, and running this again changes nothing.
+ * never overwritten, and running this again changes nothing. The place moves last, so that a run
+ * stopped part-way still finds the recording it names when it runs again.
  */
 object Alpha2Migration {
     const val OLD_POSITION = "position.json"
@@ -38,10 +39,12 @@ object Alpha2Migration {
         val named = if (old.isFile) runCatching { (PositionCodec.decode(old.readText()) as? PositionCodec.Decoded.Ok)?.position?.recording }.getOrNull() else null
         val id = named ?: bundled ?: return Moved(null, emptyList())
         val moved = ArrayList<String>()
-        if (old.isFile && move(old, FilePositionStores.fileOf(File(files, PLACES), id))) moved += OLD_POSITION
+        // The place last: until it has moved it still names the recording, so a run stopped part-way
+        // (a kill) sends what is left to the same recording when it runs again.
         for (f in oldCompanion) {
             if (move(f, File(files, "$COMPANION/${AudioStore.safe(id)}/${f.name}"))) moved += "$COMPANION/${f.name}"
         }
+        if (old.isFile && move(old, FilePositionStores.fileOf(File(files, PLACES), id))) moved += OLD_POSITION
         return Moved(id.takeIf { moved.isNotEmpty() }, moved)
     }
 

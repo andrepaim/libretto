@@ -45,24 +45,23 @@ class Alpha2MigrationTest {
         return dir
     }
 
-    @org.junit.Ignore("issue pending: An interrupted alpha 2 migration moves the companion files to another recording")
-    @Test fun aMigrationStoppedAfterThePlaceMovedSendsTheRestToTheSameRecording() {
-        // Review round 2, area A, finding 5. The recording is taken from position.json, which is
-        // moved first. If the migration stops after that move (a kill; here an obstacle where the
-        // companion's folder goes), the next run no longer finds the place and takes the build's
-        // recording, so the companion files go under another recording than the place.
+    @Test fun aMigrationStoppedPartWaySendsTheRestToTheSameRecording() {
+        // Issue #118 (review round 2, area A, finding 5). The recording is taken from position.json.
+        // If the migration stops part-way (a kill; here an obstacle where the companion's folder
+        // goes), the next run must still send everything to the recording the place names, not to
+        // the build's own recording.
         val files = alpha2() // the place names 11117
         val obstacle = File(files, "companion/11117").apply { writeText("not a folder") }
         runCatching { Alpha2Migration.run(files, bundled = "90001") }
-        assertTrue("the place moved", File(files, "places/11117.json").isFile)
-        assertTrue("the companion's files did not", File(files, "companion/recaps.json").isFile)
         obstacle.delete()
 
         Alpha2Migration.run(files, bundled = "90001")
 
+        assertTrue(File(files, "places/11117.json").isFile)
         assertTrue(File(files, "companion/11117/recaps.json").isFile)
         assertTrue(File(files, "companion/11117/conversation.json").isFile)
         assertFalse(File(files, "companion/90001").exists())
+        assertFalse(File(files, "places/90001.json").exists())
     }
 
     @Test fun alpha2sPlaceAndCompanionFilesMoveUnderTheRecordingAndTheRestStays() {
