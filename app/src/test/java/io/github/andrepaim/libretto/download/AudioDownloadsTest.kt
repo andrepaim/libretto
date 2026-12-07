@@ -86,8 +86,20 @@ class AudioDownloadsTest {
     private fun AudioDownloads.await(predicate: (DownloadState) -> Boolean): DownloadState =
         runBlocking { withTimeout(10_000) { state.first(predicate) } }
 
-    private fun AudioDownloads.settled(): BookDownload =
-        runBlocking { withTimeoutOrNull(10_000) { detail.first { !it.checking && !it.running } } } ?: error("not settled: ${detail.value}")
+    /**
+     * The detail once the files have been looked at and nothing runs, with the state, the parts and
+     * what is on the phone published for it too (they follow the detail, from another thread).
+     */
+    private fun AudioDownloads.settled(): BookDownload = runBlocking {
+        withTimeoutOrNull(10_000) {
+            while (true) {
+                val d = detail.value
+                if (!d.checking && !d.running && state.value == d.toState() && parts.value == d.parts && onPhone.value == d.onPhone) return@withTimeoutOrNull d
+                kotlinx.coroutines.delay(5)
+            }
+            @Suppress("UNREACHABLE_CODE") null
+        }
+    } ?: error("not settled: ${detail.value}")
 
     private fun paths() = archive.requests.map { it.path }
 
