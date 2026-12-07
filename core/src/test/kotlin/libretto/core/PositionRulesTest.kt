@@ -747,7 +747,6 @@ class PositionRulesTest {
         assertEquals(R.PlaceMark.LIT_SENTENCE, R.placeMark(never, book))
     }
 
-    @Ignore("issue pending: Play replaces P23's changed-part notice with P21's waiting notice")
     @Test
     fun P23_playKeepsSayingThatAPartListedWithOtherBytesChanged() {
         val other = "f".repeat(40)
@@ -759,5 +758,7 @@ class PositionRulesTest {
         val played = R.play(switched.position, r2, now + 1, paused)
         assertEquals(PlayCommand.PlayFrom(AudioPlace("200", 1, other, 0)), played.play)
         assertEquals(Notice.PartChanged(1), played.notice)
+        // Nor does the reader open at the stretch the map gives those bytes (P21's pairing): P14.
+        assertEquals(R.readerOpens(played.position, r2, playing = true, lit = null), R.readerOpens(played.position, r2, playing = true, lit = null, waitingFor = 1))
     }
 }

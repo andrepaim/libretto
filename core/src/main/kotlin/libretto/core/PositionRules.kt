@@ -223,7 +223,7 @@ object PositionRules {
     fun readerOpens(p: Position, book: Book, playing: Boolean, lit: Int?, waitingFor: Int? = null): ReaderTarget {
         if (playing && lit != null) return ReaderTarget(lit, backToPlace = false, offerMoveHere = false)
         val m = book.map
-        if (waitingFor != null && m != null && !book.linked(waitingFor) && m.hasTiming(waitingFor)) {
+        if (waitingFor != null && m != null && !book.linked(waitingFor) && m.hasTiming(waitingFor) && !book.listedOtherThanMap(waitingFor)) {
             m.firstSentenceOf(waitingFor)?.let { return ReaderTarget(it, backToPlace = false, offerMoveHere = false) }
         }
         val edition = book.edition
@@ -307,7 +307,9 @@ object PositionRules {
             }
         }
         if (notice == null && m != null && !book.linked(start.file) && m.hasTiming(start.file)) {
-            notice = Notice.WaitingForDownload(start.file, m.firstSentenceOf(start.file)) // P21
+            // P23 for a part listed with other bytes than the map's: its download cannot turn read-along on.
+            notice = if (book.listedOtherThanMap(start.file)) Notice.PartChanged(start.file)
+            else Notice.WaitingForDownload(start.file, m.firstSentenceOf(start.file)) // P21
         }
         return Outcome(q, play, Follow.ON, notice)
     }
