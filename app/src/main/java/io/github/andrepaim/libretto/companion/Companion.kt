@@ -235,7 +235,17 @@ sealed interface Answer {
      * the screen says so beside the answer, so that a recap is never shown as complete when it
      * is not. Empty when nothing was missing.
      */
-    data class Done(val text: String, val ref: AnswerRef, val missing: List<MissingPart> = emptyList()) : Answer
+    data class Done(
+        val text: String,
+        val ref: AnswerRef,
+        val missing: List<MissingPart> = emptyList(),
+        /**
+         * For "Who is this?": the name as it was sent, only its words heard or read up to the
+         * place (a name read from the page can run on past it); what "Ask more" asks about. Null
+         * for the other features.
+         */
+        val name: String? = null,
+    ) : Answer
 
     data class Failed(val problem: Problem) : Answer
 

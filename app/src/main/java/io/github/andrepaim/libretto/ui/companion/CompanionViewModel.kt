@@ -95,7 +95,10 @@ sealed interface CompanionSheet {
         val answer: Answer,
         /** For a transcript: the phrase pressed (part and index, from 0); [sentence] is then unused. */
         val phrase: libretto.core.transcript.PhraseRef? = null,
-    ) : CompanionSheet
+    ) : CompanionSheet {
+        /** With [a]; once answered, [name] is the name as it was sent (its words up to the place), which "Ask more" asks about. */
+        fun answered(a: Answer): WhoIs = copy(answer = a, name = (a as? Answer.Done)?.name ?: name)
+    }
 
     /** Explain this passage, in [language], one of [languages] (BCP 47 tags; English first). */
     data class Explain(
@@ -403,7 +406,7 @@ class CompanionViewModel(
         passage(move) {
             val c = companion()
             _state.update { it.copy(sheet = CompanionSheet.WhoIs(name, sentence, c.state.value.limit, Answer.Waiting)) }
-            run({ c.whoIs(name, sentence) }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
+            run({ c.whoIs(name, sentence) }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.answered(a)) } ?: u } }
         }
     }
 
@@ -422,7 +425,7 @@ class CompanionViewModel(
         passage(move) {
             val c = companion()
             _state.update { it.copy(sheet = CompanionSheet.WhoIs(name, -1, c.state.value.limit, Answer.Waiting, phrase)) }
-            run({ c.whoIsInPhrase(name, phrase.part, phrase.index) }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.copy(answer = a)) } ?: u } }
+            run({ c.whoIsInPhrase(name, phrase.part, phrase.index) }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.answered(a)) } ?: u } }
         }
     }
 

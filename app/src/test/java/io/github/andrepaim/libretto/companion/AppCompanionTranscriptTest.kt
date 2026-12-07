@@ -310,7 +310,6 @@ class AppCompanionTranscriptTest {
      * "Alice" (issue 64); "Ask more" then writes the whole selection into the question, and Send
      * sends it as if the person had typed it.
      */
-    @org.junit.Ignore("issue pending: Ask more puts the unheard words of a chosen name in the question")
     @Test fun askMoreSendsNothingOfTheNameAfterThePlace() = runTest(dispatcher) {
         val rig = Rig(this)
         rig.audioOnly()
@@ -330,11 +329,14 @@ class AppCompanionTranscriptTest {
         assertTrue("the first answer came: ${sheet.answer}", sheet.answer is Answer.Done)
         val unheard = Regex("\\bLi\\b")
         assertFalse("the first request sent only what was heard", unheard.containsMatchIn(rig.requests().last().input))
+        assertEquals("the sheet names what was asked about", "Alice", sheet.name)
         vm.askMore()
+        assertEquals("Tell me more about Alice.", (vm.state.value.page as io.github.andrepaim.libretto.ui.companion.CompanionPage.Ask).draft)
         vm.send()
         advanceUntilIdle()
         val sent = rig.requests().last().input
         assertFalse("the question Ask more wrote sends the word not heard yet:\n$sent", unheard.containsMatchIn(sent))
+        assertTrue(sent, sent.contains("Tell me more about Alice."))
         rig.close()
     }
 }

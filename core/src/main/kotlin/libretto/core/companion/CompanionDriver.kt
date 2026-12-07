@@ -15,8 +15,11 @@ class EmptyAnswer : Exception("The model's answer was empty")
 
 /** What a feature gives back. */
 sealed class Reply {
-    /** The model's answer, built from the book up to [label]'s place. */
-    data class Answered(val text: String, val label: LimitLabel) : Reply()
+    /**
+     * The model's answer, built from the book up to [label]'s place. [name]: for "Who is this?",
+     * the name as it was sent (only its words the book so far has); null for the other features.
+     */
+    data class Answered(val text: String, val label: LimitLabel, val name: String? = null) : Reply()
 
     /**
      * "Explain this passage" on a passage reaching past the place: nothing was sent. [from] is the
@@ -95,7 +98,7 @@ class CompanionDriver(
         val rows = mentions.filter { it !in current && it != pressedAt }.map { book.rowOf(it) }
         val order = if (rows.isEmpty()) rows else listOf(rows.first()) + rows.drop(1).reversed()
         val excerpts = book.gather(order, budget.extraChars - (pressed?.text?.length ?: 0), current, neighbours = 0)
-        return send(Requests.whoIs(c, pieces, name, excerpts, pressed), book, onDelta)
+        return send(Requests.whoIs(c, pieces, name, excerpts, pressed), book, onDelta).copy(name = name)
     }
 
     /**
@@ -153,7 +156,7 @@ class CompanionDriver(
     private fun laterId(book: BookSoFar, part: Int, phrase: Int): Int =
         if (PhraseIds.fits(part, phrase)) PhraseIds.of(part, phrase) else book.limit + 1
 
-    private suspend fun send(r: Request, book: BookSoFar, onDelta: (String) -> Unit): Reply =
+    private suspend fun send(r: Request, book: BookSoFar, onDelta: (String) -> Unit): Reply.Answered =
         Reply.Answered(complete(r, onDelta), book.label)
 
     /** The model's answer to [r]; an empty one is never kept as a recap, a turn or an answer ([EmptyAnswer]). */

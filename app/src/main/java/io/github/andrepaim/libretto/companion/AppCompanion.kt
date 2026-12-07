@@ -580,9 +580,9 @@ class AppCompanion(
             val turn = if (feature == Feature.ASK) kept.lastOrNull { it.question == asked && it.answer == reply.text && it.limit == book.limit } else null
             val ref = turn?.let(::refOf) ?: AnswerRef("answer-${clock()}-${serial.incrementAndGet()}")
             val heard = book.heard?.let { h -> Heard(recording ?: "", h.part, h.ms) }
-            answers[ref.id] = Kept(feature, book.edition, heard, book.limit, asked, reply.text)
+            answers[ref.id] = Kept(feature, book.edition, heard, book.limit, reply.name ?: asked, reply.text)
             // Never a recap shown as complete when parts are missing: the answer carries what it lacked.
-            Answer.Done(reply.text, ref, SeamMapping.missingOf(book))
+            Answer.Done(reply.text, ref, SeamMapping.missingOf(book), reply.name)
         }
     }
 
