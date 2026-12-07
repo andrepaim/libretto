@@ -357,8 +357,9 @@ class ReaderViewModel(
     override fun left() {
         onScreen = false
         val text = text.value ?: return
-        // Only the view of the edition the reader opened at: not the top of a book that came after.
-        if (openedAt != null && text.version != openedAt) return
+        // Only the view of the edition the reader opened at: not the top of a book that came after,
+        // and not before its place was read (#162): a view saved over no place would replace the place.
+        if (openedAt == null || text.version != openedAt || !positions.loaded.value) return
         val s = view.value.viewport.readingLine ?: return
         val p = positions.position.value ?: Position()
         val saved = PositionRules.readerLeft(p, ViewKey.Edition(text.version), s, wallClock())

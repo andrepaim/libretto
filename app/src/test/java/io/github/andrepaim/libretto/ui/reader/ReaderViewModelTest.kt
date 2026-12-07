@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -661,12 +662,11 @@ class ReaderViewModelTest {
     // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
 
     /**
-     * Finding 9: the book's text is there but the recording's place is still being read from its
-     * file. [ReaderViewModel.left] then takes no place as the place (`positions.position.value ?:
-     * Position()`), adds the view to it and saves that; the file store keeps a save made while it
-     * reads over what it read, so the audio place and the text place are gone.
+     * #162: the book's text is there but the recording's place is still being read from its file.
+     * Leaving the reader then stores nothing: a view saved over no place would be kept by the file
+     * store over what it read, and the audio and text places would be gone. Once the place is read,
+     * leaving stores the view with them.
      */
-    @org.junit.Ignore("issue pending: Leaving the reader before its place is read replaces the place with a view")
     @Test fun aReaderLeftBeforeItsPlaceIsReadKeepsThePlace() = runTest(dispatcher) {
         val key = ViewKey.Edition(TestPacks.lantern.edition!!.version)
         val rules = TestPacks.rules(TestPacks.lantern, 2)
@@ -688,10 +688,20 @@ class ReaderViewModelTest {
         vm.viewMoved(ReaderViewport(readingLine = 3, placeOnScreen = false, screensAway = 1.0))
         vm.left()
         runCurrent()
-        repeat(5) { while (held.isNotEmpty()) held.removeFirst().run(); runCurrent() }
-        assertTrue(positions.loaded.value)
+        fun disk() = repeat(5) { while (held.isNotEmpty()) held.removeFirst().run(); runCurrent() }
+        disk()
+        kotlinx.coroutines.withTimeout(5_000) { positions.loaded.first { it } }
         assertEquals("the audio place survives", saved.audio, positions.position.value?.audio)
         assertEquals("the text place survives", saved.text, positions.position.value?.text)
+        // Shown again and left once the place is read: the view is stored, with the places.
+        vm.opened()
+        vm.viewMoved(ReaderViewport(readingLine = 3, placeOnScreen = false, screensAway = 1.0))
+        vm.left()
+        runCurrent()
+        disk()
+        val stored = kotlinx.coroutines.withTimeout(5_000) { positions.position.first { it?.views?.get(key)?.sentence == 3 } }
+        assertEquals(saved.audio, stored?.audio)
+        assertEquals(saved.text, stored?.text)
         vm.viewModelScope.cancel()
         runCurrent()
         dir.deleteRecursively()
