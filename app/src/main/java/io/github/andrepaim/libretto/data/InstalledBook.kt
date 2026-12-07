@@ -67,10 +67,20 @@ class InstalledBook(
         // A file not on the phone is streamed: its checksum is the one the recording lists.
         return RulesBook(
             recording,
-            files.mapIndexed { i, f -> AudioFileState(sha1 = local[i]?.sha1 ?: f.sha1, downloaded = local[i] != null) },
+            files.indices.map { i -> AudioFileState(sha1 = local[i]?.sha1 ?: streamSha1(i), downloaded = local[i] != null) },
             timeline,
             edition,
         )
+    }
+
+    /**
+     * The checksum of part [index] as it is streamed: the one the bundled `recording.json` lists for
+     * the file of that name, which may be other bytes than the pack's (the archive replaced the file
+     * after the pack was made); the pack's when the list has none for it.
+     */
+    fun streamSha1(index: Int): String {
+        val f = files[index]
+        return list?.files?.firstOrNull { it.name == f.name }?.sha1 ?: f.sha1
     }
 
     private fun List<LocalFile?>.padded(): List<LocalFile?> = List(files.size) { getOrNull(it) }

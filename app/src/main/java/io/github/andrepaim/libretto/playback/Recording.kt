@@ -81,8 +81,10 @@ data class Recording(
         /** As above, with what the network and the person allow now ([StreamRule]); null: nothing streams. */
         fun of(book: InstalledBook, onPhone: List<LocalFile?>, pathOf: (Int) -> String?, streaming: StreamConditions?): Recording {
             val linked = book.linked(onPhone)
+            // A part not on the phone is streamed, and its place is saved with the streamed bytes' checksum.
+            val files = book.files.mapIndexed { i, f -> if (onPhone.getOrNull(i) == null) f.copy(sha1 = book.streamSha1(i)) else f }
             return of(
-                book.recording, book.title, book.author, book.files, book.timeline,
+                book.recording, book.title, book.author, files, book.timeline,
                 locate = { i, _ -> if (onPhone.getOrNull(i) != null) pathOf(i)?.let(::File) else null },
                 linked = { it in linked },
                 streaming = streaming,

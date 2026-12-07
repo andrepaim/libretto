@@ -197,9 +197,8 @@ class BundledPackTest {
         assertEquals("Mr. Bennet’s Daughters", BundledPack.titleCase("MR. BENNET’S DAUGHTERS"))
     }
 
-    @org.junit.Ignore("issue pending: A prepared part's stream is given the pack's checksum, not the listed one")
     @Test fun aPartTheRecordingListsWithOtherBytesStreamsUnderTheListedChecksum() {
-        // Review round 2, area A, finding 11. The bundled recording.json lists other bytes for part 2
+        // Issue #124 (review round 2, area A, finding 11). The bundled recording.json lists other bytes for part 2
         // than the pack was made from. A part not on the phone is streamed from the list's address,
         // so the position rules must see the list's checksum for it (core's AudioFileState: "the one
         // the catalog lists for a stream"); issue #7's rule then starts a text place in it at 0 ms
@@ -217,6 +216,12 @@ class BundledPackTest {
         )
         val out = libretto.core.PositionRules.play(place, rules, 2, libretto.core.Playback(playing = false))
         assertEquals(0L, (out.play as libretto.core.PlayCommand.PlayFrom).place.ms)
+        // The player's place in the stream is saved with the streamed bytes' checksum too; a part on
+        // the phone keeps the pack's (it is linked by it).
+        val streamed = io.github.andrepaim.libretto.playback.Recording.of(installed, emptyList()) { null }
+        assertEquals(listOf(installed.files[0].sha1, listed), streamed.files.map { it.sha1 })
+        val onPhone = listOf(null, libretto.core.LocalFile(installed.files[1].sha1, installed.files[1].sizeBytes))
+        assertEquals(installed.files[1].sha1, io.github.andrepaim.libretto.playback.Recording.of(installed, onPhone) { "/audio/$it.mp3" }.files[1].sha1)
     }
 
     @Test fun authorsAreJoinedAsTheMockupsWriteThem() {
