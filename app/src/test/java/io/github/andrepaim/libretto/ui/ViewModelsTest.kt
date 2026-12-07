@@ -20,6 +20,7 @@ import io.github.andrepaim.libretto.ui.reader.ReaderViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -445,22 +446,31 @@ class ViewModelsTest {
     // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
 
     /**
-     * Finding 14: a part the catalog gives no length (0) takes the length the player learns
+     * #167: a part the catalog gives no length (0) takes the length the player learns
      * (PlaybackDirector.learnDuration, published in PlayerState.fileDurationsMs). The scrubber seeks
-     * by that length, but the screen's part length, remaining time and whole-book totals stay at
-     * the catalog's 0: after a seek to the middle, the thumb is back at the start.
+     * by that length, and the screen's part length, list of parts and whole-book totals use it
+     * too: after a seek to the middle, the thumb is in the middle.
      */
-    @org.junit.Ignore("issue pending: Player's scrubber and times ignore the length the player learned for a part")
     @Test fun aPartOfUnknownLengthIsShownWithTheLengthThePlayerLearned() = runTest {
-        val unknown = book.copy(files = listOf(AudioFile("one.mp3", "Chapter One", 15_000_000, "a".repeat(40), 0)), readAlong = ReadAlong.AUDIO_ONLY)
+        val unknown = book.copy(
+            files = listOf(AudioFile("one.mp3", "Chapter One", 15_000_000, "a".repeat(40), 0), AudioFile("two.mp3", "Chapter Two", 11_000_000, "b".repeat(40), 1_468_000)),
+            readAlong = ReadAlong.AUDIO_ONLY,
+        )
         books.book.value = BookState.Ready(unknown)
-        // The player has learned that the part lasts 30 minutes.
-        player.load(listOf(AudioFile("one.mp3", "Chapter One", 15_000_000, "a".repeat(40), 1_800_000)), null)
+        // The player has learned that the first part lasts 30 minutes.
+        player.load(listOf(AudioFile("one.mp3", "Chapter One", 15_000_000, "a".repeat(40), 1_800_000), AudioFile("two.mp3", "Chapter Two", 11_000_000, "b".repeat(40), 1_468_000)), null)
         val vm = PlayerViewModel(books, player, positions)
         vm.seekToFraction(0.5f)
-        val s = vm.state.value as PlayerUiState.Ready
-        assertEquals(900_000L, s.positionMs)
+        val s = kotlinx.coroutines.withTimeout(5_000) { vm.state.first { (it as? PlayerUiState.Ready)?.positionMs == 900_000L } } as PlayerUiState.Ready
         assertEquals("the length the scrubber shows is the one its seek used", 1_800_000L, s.partDurationMs)
-        assertEquals("the whole book is at least that long", true, s.bookDurationMs >= 1_800_000L)
+        assertEquals("the list of parts", listOf(1_800_000L, 1_468_000L), s.parts.map { it.durationMs })
+        assertEquals("the whole book", 1_800_000L + 1_468_000L, s.bookDurationMs)
+        assertEquals(900_000L, s.bookPositionMs)
+    }
+
+    /** #167: while the length of a part is not known (0 from the catalog, not learned yet), no remaining time is said. */
+    @Test fun noRemainingTimeIsSaidForAPartOfUnknownLength() {
+        assertNull(io.github.andrepaim.libretto.ui.player.remainingOf(positionMs = 60_000, partDurationMs = 0))
+        assertEquals("−9:00", io.github.andrepaim.libretto.ui.player.remainingOf(positionMs = 60_000, partDurationMs = 600_000))
     }
 }

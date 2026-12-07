@@ -250,7 +250,7 @@ class ReaderViewModel(
                     partNumber = index + 1,
                     partCount = b.book.files.size,
                     positionMs = s.player.positionMs,
-                    partDurationMs = b.book.files[index].durationMs,
+                    partDurationMs = io.github.andrepaim.libretto.ui.player.partLengths(b.book.files, s.player)[index],
                     isPlaying = playing,
                     place = placeSentence?.let { PlaceMarkView(it, PositionRules.placeMark(p, rules)) },
                     following = v.following,

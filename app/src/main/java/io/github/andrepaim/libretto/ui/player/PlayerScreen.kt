@@ -314,10 +314,13 @@ private fun Scrubber(state: PlayerUiState.Ready, onSeek: (Float) -> Unit) {
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(Format.clock(state.positionMs), style = Numbers, color = c.muted)
-            Text(Format.remaining(state.partDurationMs - state.positionMs), style = Numbers, color = c.muted)
+            remainingOf(state.positionMs, state.partDurationMs)?.let { Text(it, style = Numbers, color = c.muted) }
         }
     }
 }
+
+/** The scrubber's remaining time: "−9:00"; none while the part's length is not known (#167). */
+internal fun remainingOf(positionMs: Long, partDurationMs: Long): String? = if (partDurationMs > 0) Format.remaining(partDurationMs - positionMs) else null
 
 private fun speedText(speed: Float): String {
     val rounded = Math.round(speed * 10) / 10f
