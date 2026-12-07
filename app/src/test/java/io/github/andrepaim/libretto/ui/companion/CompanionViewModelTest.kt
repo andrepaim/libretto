@@ -618,7 +618,6 @@ class CompanionViewModelTest {
      * when only the place moves (#71). Opened again after a move back, the page publishes the
      * conversation as last sorted, for the later place, before the sort for the new place is done.
      */
-    @org.junit.Ignore("depends on #154")
     @Test fun askOpenedAgainAfterThePlaceMovedBackShowsNothingPastIt() {
         val dispatcher = StandardTestDispatcher()
         Dispatchers.setMain(dispatcher)
