@@ -459,4 +459,47 @@ class CompanionPauseTest {
         assertEquals("only the first request", listOf("storySoFar"), r.fake.requests)
         assertTrue("the book was not paused again", r.playing)
     }
+
+    // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
+
+    /**
+     * Finding 7: the real player's pause is a command carried out by the playback service a moment
+     * later (ServicePlayer queues it), and the place it stopped at is stored only when its save
+     * point comes back (SavingPlayer). The companion's feature is called at once and takes its
+     * limit from the place stored at that instant (AppCompanion.answer reads positions.position.value):
+     * the last periodic save, up to 10 s before what was heard.
+     */
+    @org.junit.Ignore("issue pending: Companion's limit is the last periodic save, not where its pause stopped")
+    @Test fun theFeatureIsAskedAtThePlaceWhereThePauseStopped() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val limits = MutableStateFlow<Limit?>(place)
+        val fake = FakeCompanion(backgroundScope, limits, noPlace = NoPlace.NOT_STARTED, signedIn = true, bookTitle = "Alice’s Adventures in Wonderland")
+        val audio = FakePlayer().apply { load(listOf(AudioFile("01.mp3", "Chapter One", 1, "sha", 600_000)), null) }
+        // The stored place, from the player's save points, as SavingPlayer stores it.
+        val stored = io.github.andrepaim.libretto.fake.InMemoryPositionStore()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            audio.saves.collect { stored.save(libretto.core.Position(recording = it.place.recording, audio = it.place)) }
+        }
+        audio.play()
+        audio.advance(10_000)
+        audio.advance(10_000) // saved at 20 s
+        audio.advance(5_000) // heard up to 25 s
+        assertEquals(20_000L, stored.position.value?.audio?.ms)
+        // The playback service: the pause is carried out a moment after it is asked for.
+        val service = object : Player by audio {
+            override fun pause() {
+                backgroundScope.launch { delay(30); audio.pause() }
+            }
+        }
+        val atCall = mutableListOf<Long?>()
+        val companion = object : ReadingCompanion by fake {
+            override fun whoIs(name: String, sentence: Int): Flow<Answer> = fake.whoIs(name, sentence).also { atCall += stored.position.value?.audio?.ms }
+        }
+        val vm = CompanionViewModel({ companion }, languages = { listOf("en") }, player = { service })
+        vm.whoIs(sentence = 3, name = "White Rabbit", move = {})
+        settle()
+        assertFalse("paused", audio.state.value.isPlaying)
+        assertEquals("the pause's save point stored where it stopped", 25_000L, stored.position.value?.audio?.ms)
+        assertEquals("the feature was asked at the place where the pause stopped", listOf<Long?>(25_000L), atCall)
+    }
 }

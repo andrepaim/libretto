@@ -173,4 +173,62 @@ class ShelfViewModelsTest {
         assertEquals(io.github.andrepaim.libretto.R.string.delete_audio_body, io.github.andrepaim.libretto.ui.work.deleteAudioBody(canDownloadAgain = true))
         assertEquals(io.github.andrepaim.libretto.R.string.delete_audio_body_gone, io.github.andrepaim.libretto.ui.work.deleteAudioBody(canDownloadAgain = false))
     }
+
+    // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
+
+    /**
+     * Finding 12: the switcher looks the open recording's work up only when the open recording
+     * changes. At a start with a recording already open, the catalog in use is not open yet
+     * (PhoneCatalog answers nothing until it is); when it arrives, nothing looks again, and Switch
+     * recording stays out of the menu.
+     */
+    @org.junit.Ignore("issue pending: Switch recording stays hidden when the catalog opens after the recording")
+    @Test fun switchIsOfferedOnceTheCatalogArrivesAfterTheRecordingWasOpened() = runTest {
+        val (base, library) = setUp()
+        val inUse = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val catalogState = kotlinx.coroutines.flow.MutableStateFlow(base.state.value)
+        val catalog = object : io.github.andrepaim.libretto.library.Catalog by base {
+            override val state = catalogState
+            override suspend fun workOf(recordingId: String) = if (inUse.value) base.workOf(recordingId) else null
+        }
+        val alice = FakeCatalog.WORKS.first { it.id == "w-alice" }
+        library.open(alice.recordings[0], alice.summary)
+        val vm = SwitchRecordingViewModel(catalog, library)
+        settle()
+        assertFalse("no catalog yet", vm.canSwitch.value)
+        // The catalog is opened: another generation in use.
+        inUse.value = true
+        catalogState.value = catalogState.value.copy(generation = catalogState.value.generation + 1)
+        settle()
+        assertTrue("Alice has three recordings", vm.canSwitch.value)
+    }
+
+    /**
+     * Finding 13: P32, "When the person picks a section, the audio place is the start of that file
+     * and playback runs". The work page's chooser opens with play = true; the player's switch
+     * chooser leaves it false, so the part chosen waits paused.
+     */
+    @org.junit.Ignore("issue pending: Choosing a part in the player's switch chooser does not start playback")
+    @Test fun aPartChosenInTheSwitchChooserPlays() = runTest {
+        val (catalog, base) = setUp()
+        val opened = mutableListOf<Pair<io.github.andrepaim.libretto.library.StartAt, Boolean>>()
+        val library = object : io.github.andrepaim.libretto.library.Library by base {
+            override fun open(recording: io.github.andrepaim.libretto.library.RecordingSummary, work: io.github.andrepaim.libretto.library.WorkSummary, start: StartAt, play: Boolean) {
+                opened += start to play
+                base.open(recording, work, start, play)
+            }
+        }
+        val vm = SwitchRecordingViewModel(catalog, library)
+        val alice = FakeCatalog.WORKS.first { it.id == "w-alice" }
+        library.open(alice.recordings[0], alice.summary)
+        settle()
+        vm.openSwitch()
+        settle()
+        vm.switchTo(vm.switch.value!!.options[1].recording.id)
+        settle()
+        assertNotNull(vm.switch.value!!.chooser)
+        vm.choose(StartAt.Part(2))
+        settle()
+        assertEquals(StartAt.Part(2) to true, opened.last())
+    }
 }

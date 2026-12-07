@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -556,5 +557,78 @@ class CompanionViewModelTest {
         settle()
         assertEquals(listOf("ask Who is the Hatter?", "ask Why is the Queen angry?"), r.fake.requests)
         assertTrue(page().turns.last().answer is Answer.Done)
+    }
+
+    // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
+
+    /**
+     * Finding 5: the place moves back before the question's place while its answer is still being
+     * written. The kept exchange is past the new place, so the conversation never has it; the page
+     * keeps showing it all the same, under the earlier limit, until the page is left.
+     */
+    @org.junit.Ignore("issue pending: Ask keeps showing an answer finished after the place moved back before it")
+    @Test fun anAnswerFinishedAfterThePlaceMovedBackBeforeItLeavesThePage() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val limits = MutableStateFlow<Limit?>(place)
+        val fake = FakeCompanion(backgroundScope, limits, bookTitle = "Alice’s Adventures in Wonderland")
+        // As the app's conversation: the kept exchanges the place now may use (here: whose question is not past it).
+        val past = MutableStateFlow<Set<String>>(emptySet())
+        val companion = object : ReadingCompanion by fake {
+            override val conversation: StateFlow<List<Exchange>> =
+                combine(fake.conversation, past) { f, p -> f.filter { it.question !in p } }.stateIn(backgroundScope, SharingStarted.Eagerly, emptyList())
+        }
+        fake.script.ask = { "Because of what she drinks and eats." }
+        val vm = CompanionViewModel({ companion }, languages = { listOf("en") })
+        vm.open(Origin.READER)
+        settle()
+        vm.openAsk()
+        vm.setDraft("And the key?")
+        vm.send()
+        settle(250)
+        assertTrue((vm.state.value.page as CompanionPage.Ask).turns.single().answer is Answer.Arriving)
+        // The lock screen's back 15 s, again and again: the place is now before the question's.
+        limits.value = Limit.TextPlace(20, "Chapter I", "Down the Rabbit-Hole")
+        past.value = setOf("And the key?")
+        settle()
+        val page = vm.state.value.page as CompanionPage.Ask
+        assertEquals(Limit.TextPlace(20, "Chapter I", "Down the Rabbit-Hole"), page.limit)
+        assertEquals("nothing past the place is on the page", emptyList<String>(), page.turns.map { it.question })
+    }
+
+    @get:org.junit.Rule val tmp = org.junit.rules.TemporaryFolder()
+
+    /**
+     * Finding 6: with the Ask page closed, the real companion does not sort the conversation again
+     * when only the place moves (#71). Opened again after a move back, the page publishes the
+     * conversation as last sorted, for the later place, before the sort for the new place is done.
+     */
+    @org.junit.Ignore("issue pending: Reopening Ask after a rewind shows exchanges past the new place at first")
+    @Test fun askOpenedAgainAfterThePlaceMovedBackShowsNothingPastIt() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        runTest(dispatcher) {
+            val app = io.github.andrepaim.libretto.companion.SaltRoadRig(this, dispatcher, tmp.root).process()
+            val c = app.companion
+            val vm = CompanionViewModel({ c }, languages = { listOf("en") })
+            fun lastOf(prefix: String) = io.github.andrepaim.libretto.companion.SaltRoadApp.let { it.chapter(it.firstWithTitle(prefix)).last() }
+            app.markPlace(lastOf("CHAPTER I."))
+            c.ask("Who rows the ferry?").collect {}
+            app.markPlace(lastOf("CHAPTER III."))
+            c.ask("What is on the bridge?").collect {}
+            vm.openAsk()
+            advanceUntilIdle()
+            val page = { vm.state.value.page as CompanionPage.Ask }
+            assertEquals(listOf("Who rows the ferry?", "What is on the bridge?"), page().turns.map { it.question })
+            vm.closePage()
+            advanceUntilIdle()
+            // Back to chapter I with the page closed, then the page opened again.
+            app.markPlace(lastOf("CHAPTER I."))
+            vm.openAsk()
+            assertEquals("the first page shown has nothing past the place", listOf("Who rows the ferry?"), page().turns.map { it.question })
+            advanceUntilIdle()
+            assertEquals(listOf("Who rows the ferry?"), page().turns.map { it.question })
+            vm.closePage()
+            app.kill()
+        }
     }
 }

@@ -658,5 +658,44 @@ class ReaderViewModelTest {
         done(r)
     }
 
+    // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
+
+    /**
+     * Finding 9: the book's text is there but the recording's place is still being read from its
+     * file. [ReaderViewModel.left] then takes no place as the place (`positions.position.value ?:
+     * Position()`), adds the view to it and saves that; the file store keeps a save made while it
+     * reads over what it read, so the audio place and the text place are gone.
+     */
+    @org.junit.Ignore("issue pending: Leaving the reader before its place is read replaces the place with a view")
+    @Test fun aReaderLeftBeforeItsPlaceIsReadKeepsThePlace() = runTest(dispatcher) {
+        val key = ViewKey.Edition(TestPacks.lantern.edition!!.version)
+        val rules = TestPacks.rules(TestPacks.lantern, 2)
+        val saved = PositionRules.readerLeft(listened(TestPacks.lantern, rules, 0, 33_000), key, 7, wall0 - 60_000)
+        val dir = kotlin.io.path.createTempDirectory("reader-place").toFile()
+        val file = File(dir, "90001.json").apply { writeText(libretto.core.PositionCodec.encode(saved)) }
+        // The place file is read on a dispatcher of its own that runs nothing until told: a slow read.
+        val held = ArrayDeque<Runnable>()
+        val disk = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { held += block }
+        }
+        val positions = io.github.andrepaim.libretto.data.FilePositionStore(file, disk, backgroundScope, report = {})
+        val books = BundledBookRepository(io.github.andrepaim.libretto.data.BookSource.once(folder("pack"), dispatcher), SimulatedDownloads(backgroundScope, onPhone = TestPacks.onPhone(TestPacks.lantern, 2)), backgroundScope)
+        val vm = ReaderViewModel(books, Recording(), positions, wallClock = { wall0 + testScheduler.currentTime }, ticks = { testScheduler.currentTime })
+        runCurrent()
+        assertNotNull("the text is laid out", (vm.state.value as ReaderUiState.Ready).text)
+        assertFalse("the place is still being read", positions.loaded.value)
+        vm.opened()
+        vm.viewMoved(ReaderViewport(readingLine = 3, placeOnScreen = false, screensAway = 1.0))
+        vm.left()
+        runCurrent()
+        repeat(5) { while (held.isNotEmpty()) held.removeFirst().run(); runCurrent() }
+        assertTrue(positions.loaded.value)
+        assertEquals("the audio place survives", saved.audio, positions.position.value?.audio)
+        assertEquals("the text place survives", saved.text, positions.position.value?.text)
+        vm.viewModelScope.cancel()
+        runCurrent()
+        dir.deleteRecursively()
+    }
+
     private val unused: List<AudioFile> = emptyList()
 }

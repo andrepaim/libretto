@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -306,5 +308,51 @@ class LibraryContainerTest {
         p.forced = io.github.andrepaim.libretto.data.PlayerState(loaded = true, fileIndex = 0, positionMs = 120_000, fileDurationsMs = listOf(0L))
         a.container.player.play()
         assertEquals("Play did not start the recording again from its beginning", 0, p.restarts)
+    }
+
+    // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
+
+    /**
+     * Finding 4: the transcript queue finds a recording's finished files through
+     * [RecordingLibrary.downloadsOf] (LibraryAudio.of), which answers null for a recording the
+     * catalog no longer lists (#50). Its audio is on the phone and plays, but recognition sees no
+     * part on the phone: a transcript removed, or not finished, can never be made again, although
+     * the removal's confirmation says it can.
+     */
+    @org.junit.Ignore("issue pending: Transcripts of a recording no longer in the catalog cannot be made again")
+    @Test fun theFinishedAudioOfARecordingNoLongerListedIsStillThereForItsTranscript() = test.run {
+        val listed = kotlinx.coroutines.flow.MutableStateFlow(setOf("70001"))
+        val state = kotlinx.coroutines.flow.MutableStateFlow(
+            io.github.andrepaim.libretto.library.CatalogState(io.github.andrepaim.libretto.library.CatalogSource.Full("2026-11-30"), 1, 1, generation = 1),
+        )
+        val catalog = object : io.github.andrepaim.libretto.library.Catalog by io.github.andrepaim.libretto.fake.FakeCatalog(this) {
+            override val state = state
+            override suspend fun listed(recordingId: String) = recordingId in listed.value
+            override suspend fun recording(recordingId: String): RecordingInfo? = null
+        }
+        val a = app(process(), catalog = catalog)
+        a.recordings.add(audioOnly)
+        advanceUntilIdle()
+        // Part one downloaded and checked.
+        val d = a.downloads.getValue("70001") as SimulatedDownloads
+        d.setOnPhone(listOf(libretto.core.LocalFile("a".repeat(40), 1_000), null))
+        d.start(listOf(io.github.andrepaim.libretto.data.AudioFile("one.mp3", "Part One", 1_000, "a".repeat(40), 60_000)))
+        advanceUntilIdle()
+        val audio = io.github.andrepaim.libretto.transcripts.LibraryAudio.of(a.recordings)
+        fun onPhone(): List<io.github.andrepaim.libretto.transcripts.AudioOnPhone?>? {
+            var found: List<io.github.andrepaim.libretto.transcripts.AudioOnPhone?>? = null
+            val read = CoroutineScope(coroutineContext + Job()).launch { found = audio.onPhone("70001").first() }
+            advanceUntilIdle()
+            read.cancel()
+            return found
+        }
+        val listedOnPhone = onPhone()
+        assertNotNull("listed: part one is there to be recognised", listedOnPhone?.getOrNull(0))
+        // The catalog in use no longer lists it.
+        listed.value = emptySet()
+        state.value = state.value.copy(generation = 2)
+        advanceUntilIdle()
+        assertEquals(setOf("70001"), a.recordings.listing.value.unlisted)
+        assertEquals("unlisted: the same part is still there", listedOnPhone, onPhone())
     }
 }

@@ -74,4 +74,26 @@ class LibraryWordsTest {
         assertEquals("Gothic", name(ShelfKind.GENRE, "Gothic"))
         assertEquals("In German", name(ShelfKind.LANGUAGE, "German"))
     }
+
+    // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
+
+    /**
+     * Finding 11: a part whose size the catalog does not give counts all its bytes on the phone as
+     * done (#58), while the total counts only the sizes known. The mobile-data question subtracts
+     * one from the other and quotes the result as a size: here, "download -5.0 MB now?".
+     */
+    @org.junit.Ignore("issue pending: Mobile-data question can quote a negative or zero download size")
+    @Test fun theMobileDataQuestionQuotesNoSizeItDoesNotKnow() {
+        val d = io.github.andrepaim.libretto.download.BookDownload(
+            files = listOf(
+                io.github.andrepaim.libretto.download.FileDownload(0, "one.mp3", 0, 5_000_000, io.github.andrepaim.libretto.data.PartStatus.PARTLY),
+                io.github.andrepaim.libretto.download.FileDownload(1, "two.mp3", 0, 0, io.github.andrepaim.libretto.data.PartStatus.NOT_DOWNLOADED),
+            ),
+            checking = false,
+            network = io.github.andrepaim.libretto.download.NetworkDecision.ASK_MOBILE_DATA,
+        )
+        val asked = d.toState() as io.github.andrepaim.libretto.data.DownloadState.AskMobileData
+        val line = LibraryWords.audioLine(AudioOnPhone.AskMobileData(asked.bytesLeft, asked.filesDone, asked.fileCount), d.bytesOnPhone)
+        org.junit.Assert.assertFalse(line, line.contains("-") || line.contains("−") || line.contains(" 0.0 MB"))
+    }
 }

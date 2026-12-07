@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -332,5 +333,87 @@ class TranscriptViewModelTest {
         assertNull("in a gap of the tolerance, nothing is lit", vm.lit.value)
         player.seekTo(0, 6_000 + gap)
         assertEquals(PhraseRef(0, 2), vm.lit.value)
+    }
+
+    // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
+
+    /** Another audio-only recording, opened by a switch while the first one's Undo is still offered. */
+    private val other = BookInfo(
+        librivoxId = "3", title = "Another Tale", author = "Some Author", readers = listOf("Reader 12"),
+        files = listOf(AudioFile("other_01_64kb.mp3", "Part One", 0, "c".repeat(40), 90_000)),
+        readAlong = ReadAlong.AUDIO_ONLY, chapters = emptyList(),
+    )
+
+    /**
+     * Finding 2: the view model is the activity's, and its Undo is not tied to the recording that
+     * offered it. A tap in recording "2", then a switch to "3" and its transcript within the five
+     * seconds: Undo writes "2"'s old place into "3"'s place and seeks "3"'s player there.
+     */
+    @org.junit.Ignore("issue pending: Transcript Undo applies one recording's old place to another recording")
+    @Test fun undoOfATapInOneRecordingLeavesAnotherRecordingAlone() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        positions = InMemoryPositionStore(Position(recording = "2", audio = AudioPlace("2", 0, "a".repeat(40), 5_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0)))
+        val vm = vm()
+        player.seekTo(0, 5_000)
+        vm.tap(PhraseRef(0, 3))
+        // A second later "3" is open (the container's positions follow the open recording), and its transcript page is shown.
+        val own = Position(recording = "3", audio = AudioPlace("3", 0, "c".repeat(40), 40_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
+        player.load(other.files, own.audio)
+        books.book.value = BookState.Ready(other)
+        kotlinx.coroutines.runBlocking { positions.save(own) }
+        vm.opened()
+        vm.undo()
+        assertEquals("the other recording's place is untouched", own, positions.position.value)
+        assertEquals("its player stays where it was", 0 to 40_000L, player.state.value.fileIndex to player.state.value.positionMs)
+        assertNull("no Undo of the first recording on the other one's page", ready(vm).chip)
+    }
+
+    /**
+     * Finding 8: once nobody watches the page, its state keeps the last recording's rows. When the
+     * page is shown again for another recording, the first state a new collector gets, and every
+     * state until the rows are made again off the main thread, is the earlier recording's.
+     */
+    @org.junit.Ignore("issue pending: Reopened transcript page first shows the previous recording's rows")
+    @Test fun aPageShownAgainForAnotherRecordingNeverShowsTheFirstOnesRows() {
+        val slow = StandardTestDispatcher(main.scheduler)
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val vm = TranscriptViewModel(transcripts, books, player, follow, positions, wallClock = { wall }, work = slow)
+        val first = screen.launch { vm.state.collect {} }
+        main.scheduler.runCurrent()
+        assertEquals("2", ready(vm).recording)
+        first.cancel()
+        main.scheduler.advanceTimeBy(TranscriptViewModel.SHOWN_FOR_MS + 1_000)
+        main.scheduler.runCurrent()
+        // Another recording is opened, and its transcript page shown; its rows take a moment to make.
+        player.load(other.files, null)
+        books.book.value = BookState.Ready(other)
+        val seen = mutableListOf<TranscriptUiState>()
+        screen.launch { vm.state.collect { seen += it } }
+        assertEquals("the page shows only the open recording", emptyList<String>(), seen.filterIsInstance<TranscriptUiState.Ready>().map { it.recording }.filter { it != "3" })
+    }
+
+    /** The playback service's way: each command is carried out a moment later, in order, and only then does the state say so. */
+    private class Queued(val inner: io.github.andrepaim.libretto.fake.FakePlayer) : io.github.andrepaim.libretto.data.Player by inner {
+        private val waiting = ArrayDeque<() -> Unit>()
+        override fun play() { waiting += { inner.play() } }
+        override fun pause() { waiting += { inner.pause() } }
+        override fun seekTo(fileIndex: Int, positionMs: Long) { waiting += { inner.seekTo(fileIndex, positionMs) } }
+        fun drain() { while (waiting.isNotEmpty()) waiting.removeFirst()() }
+    }
+
+    /**
+     * Finding 10: Undo back to no audio place asks for a pause only if the state already says
+     * playing. Pressed before the service has carried out the tap's Play, it sends nothing, and the
+     * Play that follows starts the book.
+     */
+    @org.junit.Ignore("issue pending: Undo right after a phrase tap can leave the book playing")
+    @Test fun undoBeforeTheServiceHasPlayedStillEndsPaused() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val service = Queued(player)
+        val vm = TranscriptViewModel(transcripts, books, service, follow, positions, wallClock = { wall }, work = main).also { v -> screen.launch { v.state.collect {} } }
+        vm.tap(PhraseRef(0, 2))
+        vm.undo()
+        service.drain()
+        assertFalse("P12: undone to no audio place, paused", player.state.value.isPlaying)
     }
 }
