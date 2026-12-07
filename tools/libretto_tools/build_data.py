@@ -313,10 +313,13 @@ def record_store(manifest_path: Path, apk: Path) -> dict:
             store_manifest = json.loads(z.read(STORE_MANIFEST))
     except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
         raise BuildDataError(f"{apk} does not carry a catalog store and its manifest: {error}") from None
+    from .release_metadata import store_problem
+
     digest = hashlib.sha256(store).hexdigest()
-    if store_manifest.get("bytes") != len(store) or store_manifest.get("sha256") != digest:
-        raise BuildDataError(f"{apk}'s catalog store does not match its manifest")
-    header = store_manifest.get("catalog") or {}
+    problem = store_problem(store, store_manifest)
+    if problem:
+        raise BuildDataError(f"{apk}'s catalog store would be refused by the phone: {problem}")
+    header = store_manifest["catalog"]
     if header.get("catalog_date") != manifest["catalogDate"]:
         raise BuildDataError(f"{apk}'s catalog has the date {header.get('catalog_date')}, the bundle {manifest['catalogDate']}")
     recordings = header.get("recordings")

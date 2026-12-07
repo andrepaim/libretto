@@ -332,11 +332,15 @@ def test_the_committed_manifest_is_well_formed():
 
 # --- the catalog store's reference: recorded from a release build ---
 
-def built_apk(path, store=b"LBCAT\0\0\x01" + bytes(range(100)), date="2026-11-30", recordings=21, sha=None, size=None):
+def built_apk(path, store=b"LBCAT\0\0\x01" + bytes(range(100)), date="2026-11-30", recordings=21, sha=None, size=None,
+              version=1):
     import zipfile
-    store_manifest = {"kind": "libretto-catalog-store", "store_version": 1, "bytes": size or len(store),
-                      "sha256": sha or hashlib.sha256(store).hexdigest(),
-                      "catalog": {"catalog_date": date, "selection": "all", "recordings": recordings}}
+    header = {"format": 1, "kind": "libretto-catalog", "catalog_date": date, "copy_sha256": "c" * 64,
+              "downloads_read_at": "2026-11-30T12:00:00Z", "tool": {"name": "catalog_build", "version": "1"},
+              "selection": "all", "rights": {"rule": "none"}, "left_out": {"no_audio": 0, "rights": 0},
+              "recordings": recordings}
+    store_manifest = {"kind": "libretto-catalog-store", "store_version": version, "bytes": size or len(store),
+                      "sha256": sha or hashlib.sha256(store).hexdigest(), "catalog": header}
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("assets/catalog/all.lbcat", store)
         z.writestr("assets/catalog/all.lbcat.json", json.dumps(store_manifest))
@@ -357,6 +361,8 @@ def test_store_records_the_built_stores_sha256_and_count_in_the_manifest(tmp_pat
     ({"date": "2026-12-01"}, "date"),
     ({"sha": "0" * 64}, "does not match its manifest"),
     ({"size": 3}, "does not match its manifest"),
+    ({"version": 2}, "store_version"),  # the phone would refuse it (#138)
+    ({"recordings": "21"}, "recordings"),
 ])
 def test_store_refuses_a_build_whose_store_does_not_hold_together(tmp_path, change, message):
     manifest = make(tmp_path)

@@ -14,7 +14,7 @@ repository, failed releases' tags included; the same tag may run again.
 Given an APK, it checks the package name, version name and code and that the APK is not debuggable
 (`aapt dump badging`); with `--build-data`, that it carries the prepared edition and the catalog of
 the build-data bundle the manifest names, and a catalog store whose SHA-256 is the one the manifest
-records for that bundle; with `--verify-signature`, that `apksigner` verifies it and
+records for that bundle, beside a store manifest the phone would accept (`store_problem`); with `--verify-signature`, that `apksigner` verifies it and
 that it has exactly one signer, whose certificate is the one pinned. It prints the checked facts as
 JSON, which the release workflow publishes as `build-info.json`.
 
@@ -145,6 +145,54 @@ def _read(apk: zipfile.ZipFile, name: str) -> bytes:
         raise ReleaseError(f"the APK does not carry {name}: a release must carry the build data") from None
 
 
+STORE_KIND = "libretto-catalog-store"
+STORE_MAGIC = b"LBCAT\0\0"  # core's CompactCatalog: these 7 bytes, then the store's version
+
+
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def store_problem(store: bytes, store_manifest) -> str | None:
+    """What makes the phone refuse this catalog store and its manifest, or None. The phone reads the
+    manifest first (core's BundledStore.readManifest and CatalogJson.readHeader), refuses a store of a
+    version other than its own (CatalogKeeper.takeInStore), then checks the store's size and SHA-256.
+    The version is the store's own last magic byte, so a manifest naming another version than its store
+    is refused here; the store's bytes are pinned by the build data's catalogStoreSha256."""
+    if not isinstance(store_manifest, dict) or store_manifest.get("kind") != STORE_KIND:
+        return f"the catalog store manifest's kind is not {STORE_KIND}"
+    version = store_manifest.get("store_version")
+    if len(store) < 8 or store[:7] != STORE_MAGIC:
+        return "the catalog store does not begin as a catalog store of any version"
+    if not _whole(version) or version != store[7]:
+        return f"the catalog store manifest names store_version {version!r}, the store is version {store[7]}"
+    if store_manifest.get("bytes") != len(store) or store_manifest.get("sha256") != hashlib.sha256(store).hexdigest():
+        return "the catalog store does not match its manifest"
+    header = store_manifest.get("catalog")
+    if not isinstance(header, dict):
+        return "the catalog store manifest has no catalog header"
+    # The header as core's CatalogJson.header writes it and readHeader needs it; the bundled store is the
+    # catalog of every recording, made from the one-file catalog.
+    wanted = {"kind": "libretto-catalog", "selection": "all"}
+    for name, value in wanted.items():
+        if header.get(name) != value:
+            return f"the catalog store's header has {name} {header.get(name)!r}, not {value!r}"
+    for name in ("catalog_date", "copy_sha256", "downloads_read_at"):
+        if not isinstance(header.get(name), str):
+            return f"the catalog store's header has no {name}"
+    tool, rights, left = header.get("tool"), header.get("rights"), header.get("left_out")
+    if not (isinstance(tool, dict) and isinstance(tool.get("name"), str) and isinstance(tool.get("version"), str)):
+        return "the catalog store's header has no tool name and version"
+    if not (isinstance(rights, dict) and isinstance(rights.get("rule"), str)
+            and all(rights.get(k) is None or _whole(rights.get(k)) for k in ("term_years", "year"))):
+        return "the catalog store's header has no readable rights rule"
+    if not (isinstance(left, dict) and _whole(left.get("no_audio")) and _whole(left.get("rights"))):
+        return "the catalog store's header has no left_out counts"
+    if not _whole(header.get("recordings")):
+        return "the catalog store's header has no whole number of recordings"
+    return None
+
+
 def validate_data(apk_path: Path, manifest: dict) -> dict:
     """Check that the APK carries the pack and the catalogs of the build-data bundle `manifest` describes."""
     files = manifest["files"]
@@ -164,9 +212,10 @@ def validate_data(apk_path: Path, manifest: dict) -> dict:
         except ValueError:
             raise ReleaseError("the APK's catalog store manifest is not JSON") from None
     digest = hashlib.sha256(store).hexdigest()
-    if store_manifest.get("bytes") != len(store) or store_manifest.get("sha256") != digest:
-        raise ReleaseError("the APK's catalog store does not match its manifest")
-    catalog = store_manifest.get("catalog") or {}
+    problem = store_problem(store, store_manifest)
+    if problem:
+        raise ReleaseError(f"the APK's catalog store would be refused by the phone: {problem}")
+    catalog = store_manifest["catalog"]
     if catalog.get("catalog_date") != manifest["catalogDate"]:
         raise ReleaseError(f"the APK's catalog has the date {catalog.get('catalog_date')}, the bundle {manifest['catalogDate']}")
     # The reference from outside the APK: the store a release build made from this bundle (build_data store).
