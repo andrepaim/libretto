@@ -3,6 +3,7 @@ import gzip
 import json
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -548,21 +549,63 @@ def test_the_builder_never_writes_into_or_around_the_copy_it_read(data):
     assert catalog.load(data / "catalog" / DATE).records
 
 
-@pytest.mark.xfail(reason="issue pending: Catalog builder: the published folder is missing between its two renames",
-                   strict=True)
 def test_a_rebuild_stopped_between_its_two_renames_still_leaves_a_published_folder(data, monkeypatch):
-    folder = cb.write(build(data), data / "published" / DATE)
+    folder = cb.write(build(data), data / "published" / DATE)  # recording 1 has read-along
+    before = (folder / "one-file" / "catalog.json").read_bytes()
+    again = cb.build(catalog.load(data / "catalog" / DATE), cb.Packs(), corrections=NO_CORRECTIONS)  # none has
     real = os.replace
 
     def stopped_after_the_first_rename(src, dst):
-        if str(src).endswith(".building"):  # the old folder is already aside; the new one is not in place yet
+        if ".building" in Path(src).name:  # the old folder is already aside; the new one is not in place yet
             raise KeyboardInterrupt
         real(src, dst)
 
     monkeypatch.setattr(cb.os, "replace", stopped_after_the_first_rename)
     with pytest.raises(KeyboardInterrupt):
-        cb.write(build(data), folder)
-    assert (folder / "one-file" / "catalog.json").is_file()  # "folder holds either the old build or the new one"
+        cb.write(again, folder)
+    # "folder holds either the old build or the new one" (#132): here the old one, put back
+    assert (folder / "one-file" / "catalog.json").read_bytes() == before
+    assert sorted(p.name for p in folder.parent.iterdir()) == [DATE]
+
+
+def _dead_pid() -> int:
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+def test_a_run_killed_between_its_two_renames_is_put_right_by_the_next_one(data):
+    folder = cb.write(build(data), data / "published" / DATE)
+    before = (folder / "one-file" / "catalog.json").read_bytes()
+    pid = _dead_pid()
+    os.replace(folder, folder.with_name(f"{DATE}.previous-{pid}"))  # as a run killed outright would leave it
+    (folder.parent / f"{DATE}.building-{pid}").mkdir()
+    real = cb._write_set
+
+    def failing(result, staging):
+        raise cb.BuildError("stopped while writing")
+
+    cb._write_set = failing
+    try:
+        with pytest.raises(cb.BuildError):
+            cb.write(build(data), folder)
+    finally:
+        cb._write_set = real
+    # the old build is back, and the dead run's leftovers are gone
+    assert (folder / "one-file" / "catalog.json").read_bytes() == before
+    assert sorted(p.name for p in folder.parent.iterdir()) == [DATE]
+
+
+def test_each_builder_stages_under_its_own_name_and_leaves_a_running_builders_alone(data):
+    running = data / "published" / f"{DATE}.building-1"  # process 1 is always running
+    running.mkdir(parents=True)
+    (running / "half-written").write_text("x")
+    cb.write(build(data), data / "published" / DATE)
+    assert (running / "half-written").exists()
+    assert sorted(p.name for p in (data / "published").iterdir()) == [DATE, f"{DATE}.building-1"]
 
 
 @pytest.mark.parametrize("text,year", [("1940s–1960s", 1969), ("1940s-1960s", 1969), ("1940s or 1950", 1950),

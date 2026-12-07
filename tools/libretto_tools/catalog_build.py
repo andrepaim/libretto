@@ -1084,9 +1084,13 @@ def _text_reports(result: Build) -> dict[str, str]:
 def write(result: Build, folder: Path, source: Path | None = None) -> Path:
     """Write both shapes, the prepared catalog, the report and its text samples under `folder`.
 
-    The whole set is written into `<folder>.building` first and only then put in place of `folder`
-    (the old one is moved aside to `<folder>.previous` and removed), so a run stopped part-way never
-    leaves the files of two builds side by side: `folder` holds either the old build or the new one.
+    The whole set is written into `<folder>.building-<pid>` first and only then put in place of
+    `folder` (the old one is moved aside to `<folder>.previous-<pid>` and removed), so a run stopped
+    part-way never leaves the files of two builds side by side: `folder` holds either the old build or
+    the new one. A run stopped between the two renames puts the old one back; one killed outright there
+    leaves it under `.previous-<pid>`, and the next run puts it back before it starts. Each run stages
+    under its own process id, so two builders never share a folder, and a run removes only the
+    leftovers of runs that are no longer running.
     `source`, the catalog copy the build was read from, is never replaced: a `folder` that is that
     copy, lies inside it or holds it is refused before anything is written."""
     folder = Path(folder)
@@ -1095,19 +1099,51 @@ def write(result: Build, folder: Path, source: Path | None = None) -> Path:
         if target == copy or copy in target.parents or target in copy.parents:
             raise BuildError(f"refusing to write the published catalog to {folder}: that is, or holds, or lies inside "
                              f"the catalog copy {source} it was built from")
-    staging = folder.with_name(folder.name + ".building")
-    previous = folder.with_name(folder.name + ".previous")
-    if staging.exists():
-        shutil.rmtree(staging)  # left by a run that was stopped
-    _write_set(result, staging)
-    if previous.exists():
-        shutil.rmtree(previous)
-    if folder.exists():
-        os.replace(folder, previous)
-    os.replace(staging, folder)
-    if previous.exists():
-        shutil.rmtree(previous)
+    _put_right(folder)
+    staging = folder.with_name(f"{folder.name}.building-{os.getpid()}")
+    previous = folder.with_name(f"{folder.name}.previous-{os.getpid()}")
+    try:
+        _write_set(result, staging)
+        if folder.exists():
+            os.replace(folder, previous)
+        try:
+            os.replace(staging, folder)
+        except BaseException:
+            if previous.exists() and not folder.exists():
+                os.replace(previous, folder)  # the old build back in place (#132)
+            raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    shutil.rmtree(previous, ignore_errors=True)
     return folder
+
+
+def _running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _put_right(folder: Path) -> None:
+    """Undo what runs that are no longer running left beside `folder`: an old build moved aside by a run
+    killed between its two renames goes back in place (when `folder` is missing), and staging folders
+    and old builds that are no longer needed are removed. Folders of a running builder are left alone.
+    (`.building` and `.previous` without a process id are the names before #132.)"""
+    pattern = re.compile(re.escape(folder.name) + r"\.(building|previous)(?:-([0-9]+))?")
+    leftovers = []
+    for path in sorted(folder.parent.glob(folder.name + ".*")) if folder.parent.is_dir() else []:
+        m = pattern.fullmatch(path.name)
+        if m and path.is_dir() and not (m.group(2) and _running(int(m.group(2)))):
+            leftovers.append((m.group(1), path))
+    for kind, path in leftovers:
+        if kind == "previous" and not folder.exists():
+            os.replace(path, folder)
+        else:
+            shutil.rmtree(path)
 
 
 def _write_set(result: Build, folder: Path) -> None:
