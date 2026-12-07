@@ -271,7 +271,6 @@ class TranscriptQueueTest {
 
     // Round 2, area C, finding 1: an I/O error reading the queue's file starts an empty queue, and
     // the next change saved writes that queue over the file that could not be read.
-    @Ignore("issue pending: A queue file that cannot be read once is overwritten by the next change")
     @Test fun aQueueFileThatCannotBeReadOnceIsNotOverwritten() = rigTest { rig ->
         rig.recording("90001", 2)
         rig.recording("90002", 1)
@@ -296,6 +295,34 @@ class TranscriptQueueTest {
         val kept = (libretto.core.transcript.TranscriptQueueJson.decode(file.readText()) as libretto.core.transcript.TranscriptQueueJson.Decoded.Ok).recordings
         assertEquals("the recordings queued before are kept: $kept", listOf("90001", "90002", "90003"), kept.map { it.id })
         assertEquals(1, kept.first().focus)
+    }
+
+    @Test fun aRecordingCancelledWhileTheQueueFileCouldNotBeReadStaysCancelled() = rigTest { rig ->
+        rig.recording("90001", 1)
+        rig.recording("90002", 1)
+        rig.recording("90003", 1)
+        val first = rig.start()
+        first.queue.make("90001")
+        first.queue.make("90002")
+        advanceUntilIdle()
+        val file = File(tmp.root, "transcripts/${TranscriptQueue.QUEUE_FILE}")
+        file.setReadable(false)
+        val second = try {
+            assumeFalse("the test runs as a user who can read any file", file.canRead())
+            rig.start().also { p ->
+                advanceUntilIdle()
+                // Cancelled while the file still cannot be read: nothing is written, and it is remembered.
+                p.queue.cancel("90002")
+                advanceUntilIdle()
+            }
+        } finally {
+            file.setReadable(true)
+        }
+        second.queue.make("90003")
+        advanceUntilIdle()
+        val kept = (libretto.core.transcript.TranscriptQueueJson.decode(file.readText()) as libretto.core.transcript.TranscriptQueueJson.Decoded.Ok).recordings
+        assertEquals(listOf("90001", "90003"), kept.map { it.id })
+        assertEquals(listOf("90001", "90003"), second.queue.queued.value)
     }
 
     // Round 2, area C, finding 8: a part whose made transcript cannot be read is passed over, but
