@@ -105,10 +105,12 @@ class CatalogKeeper(val dir: File) {
 
     private class Pointer(val file: File, val store: String?, val source: String?)
 
+    /** The pointer `current`, or null when there is none or it names no catalog file; [IOException] when it is there but cannot be read. */
     private fun readPointer(): Pointer? = readPointer(pointer)
 
     private fun readPointer(from: File): Pointer? {
-        val lines = try { from.readLines(Charsets.UTF_8) } catch (e: IOException) { return null }
+        if (!from.exists()) return null
+        val lines = from.readLines(Charsets.UTF_8)
         val name = lines.firstOrNull()?.trim().orEmpty()
         if (name.isEmpty() || name.contains('/') || !name.endsWith(SUFFIX)) return null
         val file = File(dir, name).takeIf { it.isFile } ?: return null
@@ -117,11 +119,18 @@ class CatalogKeeper(val dir: File) {
         return Pointer(file, key("store"), key("source"))
     }
 
-    private fun currentFile(): File? = readPointer()?.file
+    /** The catalog file in use, or null, also when `current` cannot be read now. */
+    private fun currentFile(): File? = try { readPointer()?.file } catch (e: IOException) { null }
+
+    /**
+     * Null when `current` reads (or is absent), else why not: a take-in then changes nothing, since
+     * without it the catalog in use cannot be told from a stray file.
+     */
+    private fun unreadablePointer(): String? = try { readPointer(); null } catch (e: IOException) { "The catalog in use cannot be read now (${e.message}); nothing was changed" }
 
     /** The catalog in use and what is known of its content, or null. */
     private fun kept(): KeptCatalog? {
-        val p = readPointer() ?: return null
+        val p = try { readPointer() } catch (e: IOException) { null } ?: return null
         val identity = open()?.use { it.header.identity } ?: return null
         return KeptCatalog(identity, p.store, p.source)
     }
@@ -135,6 +144,7 @@ class CatalogKeeper(val dir: File) {
      */
     fun takeIn(source: () -> InputStream): TakeInResult = synchronized(lock) {
         if (!dir.isDirectory && !dir.mkdirs()) return TakeInResult.Failed("Cannot create $dir")
+        unreadablePointer()?.let { return TakeInResult.Failed(it) }
         clean()
         val installed = kept()
         try {
@@ -182,6 +192,7 @@ class CatalogKeeper(val dir: File) {
      */
     fun takeInStore(manifest: () -> InputStream, store: () -> InputStream): TakeInResult = synchronized(lock) {
         if (!dir.isDirectory && !dir.mkdirs()) return TakeInResult.Failed("Cannot create $dir")
+        unreadablePointer()?.let { return TakeInResult.Failed(it) }
         clean()
         val installed = kept()
         val m = try {
@@ -309,9 +320,12 @@ class CatalogKeeper(val dir: File) {
         true
     }
 
-    /** Removes everything in the folder but `current`, the file it names and the one set aside ([REFUSED]). */
+    /**
+     * Removes everything in the folder but `current`, the file it names and the one set aside
+     * ([REFUSED]); nothing when `current` is there but cannot be read now.
+     */
     fun clean() = synchronized(lock) {
-        val keep = currentFile()?.name
+        val keep = try { readPointer()?.file?.name } catch (e: IOException) { return@synchronized }
         for (f in dir.listFiles().orEmpty()) {
             if (f.name == CURRENT || f.name == keep || f.name == REFUSED) continue
             f.deleteRecursively()

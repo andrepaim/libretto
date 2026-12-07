@@ -318,7 +318,6 @@ class CatalogKeeperTest {
 
     // --- Codex review, round 2 (area D) ------------------------------------------------------
 
-    @Ignore("issue pending: a take-in while current cannot be read deletes the catalog in use")
     @Test fun aPointerThatCannotBeReadForAMomentDoesNotCostTheCatalogInUse() {
         val k = keeper()
         k.takeIn(source(full))
