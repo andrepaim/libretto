@@ -776,6 +776,16 @@ def _is_str(v) -> bool:
 
 
 MAX_PERSON_ID = 2_147_483_646  # core's CatalogReader: 2^31 - 2
+# core's CompactCatalog: a recording's JSON, compact, as the store keeps it, is at most 8 MiB (`too_large`).
+MAX_RECORD_BYTES = 8 << 20
+
+
+def _json_bytes(record: dict) -> int:
+    """The length of a recording's compact JSON in UTF-8, as the phone's store keeps it."""
+    try:
+        return len(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    except (TypeError, ValueError):
+        return 0  # not JSON at all: the field checks say what is wrong
 
 
 def _check_person(p, where: str, problems: list[str]) -> None:
@@ -952,6 +962,10 @@ def validate(cat, details: dict | None = None) -> list[str]:
             last = rid
             ids.add(rid)
         _check_recording(r, kind, details, problems)
+        if isinstance(r, dict):
+            size = _json_bytes(r)
+            if size > MAX_RECORD_BYTES:
+                problems.append(f"recording {rid}: too_large: its JSON is {size} bytes, over {MAX_RECORD_BYTES}")
         if isinstance(r, dict) and _is_int(r.get("rank")):
             if r["rank"] in ranks:
                 problems.append(f"recording {rid}: rank {r['rank']} is repeated")

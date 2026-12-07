@@ -432,6 +432,37 @@ def test_an_author_or_translator_id_outside_1_to_2147483646_is_refused_in_both_s
     assert where in cb.validate(index, details)
 
 
+def _compact(record) -> int:
+    return len(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+@pytest.mark.parametrize("shape", ["one-file", "index"])
+def test_a_recording_whose_json_is_over_8_mib_is_refused_as_too_large(data, shape):
+    # #102: core's store keeps a recording's JSON of at most 8,388,608 bytes and refuses a catalog with a
+    # longer one. A stand-in record: an invented description, padded to the limit and one byte past it.
+    cat = json.loads(cb.dumps(build(data).catalog))
+    if shape == "index":
+        cat, details = cb.split(cat)
+    else:
+        details = None
+    record = cat["recordings"][0]
+    record["description"] += "é" * ((cb.MAX_RECORD_BYTES - _compact(record)) // 2)  # two bytes each in UTF-8
+    record["description"] += "x" * (cb.MAX_RECORD_BYTES - _compact(record))
+    assert _compact(record) == cb.MAX_RECORD_BYTES == 8_388_608
+    assert cb.validate(cat, details) == []
+    record["description"] += "x"
+    problems = cb.validate(cat, details)
+    assert problems == [f"recording {record['id']}: too_large: its JSON is 8388609 bytes, over 8388608"]
+
+
+def test_the_builder_refuses_a_copy_with_a_recording_too_large_for_the_phone(data):
+    records = books()
+    records[0]["description"] = "x" * 8_388_608
+    write_copy(data, records, items())
+    with pytest.raises(cb.BuildError, match=r"recording 1: too_large"):
+        build(data)
+
+
 @pytest.mark.parametrize("good", [None, 1, 2147483646])
 def test_an_author_id_from_1_to_2147483646_or_null_is_valid(data, good):
     cat = json.loads(cb.dumps(build(data).catalog))
