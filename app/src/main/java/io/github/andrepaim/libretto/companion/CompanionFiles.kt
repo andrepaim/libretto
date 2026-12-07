@@ -104,7 +104,7 @@ class CompanionFiles(
             try {
                 file.readBytes()
             } catch (again: IOException) {
-                if (!setAside(file, what, "it could not be read (${again.message})")) slot.freeze()
+                refuse(file, slot, what, "it could not be read (${again.message})")
                 return empty
             }
         }
@@ -115,12 +115,17 @@ class CompanionFiles(
                 .decode(ByteBuffer.wrap(bytes)).toString()
             decode(text)
         } catch (e: CharacterCodingException) {
-            setAside(file, what, "it is not UTF-8 text"); empty
+            refuse(file, slot, what, "it is not UTF-8 text"); empty
         } catch (e: Refused) {
-            setAside(file, what, e.message.orEmpty().removeSuffix(".")); empty
+            refuse(file, slot, what, e.message.orEmpty().removeSuffix(".")); empty
         } catch (e: RuntimeException) {
-            setAside(file, what, "it could not be decoded (${e.javaClass.simpleName})"); empty
+            refuse(file, slot, what, "it could not be decoded (${e.javaClass.simpleName})"); empty
         }
+    }
+
+    /** [file] cannot be used: set aside, or, when it cannot even be moved, never written over ([slot] frozen). */
+    private fun refuse(file: File, slot: Slot, what: String, why: String) {
+        if (!setAside(file, what, why)) slot.freeze()
     }
 
     /** Moves [file] aside to `<name>.refused`; false when it could not be moved. */

@@ -77,7 +77,6 @@ class CompanionFilesTest {
      * folder with a file in it stands at `conversation.json.refused`). As for a file that cannot be
      * read at all, nothing may be written over the only copy.
      */
-    @org.junit.Ignore("issue pending: a refused file that cannot be set aside is written over")
     @Test fun aRefusedFileThatCannotBeSetAsideIsNeverWrittenOver() = runTest(dispatcher) {
         dir.mkdirs()
         val newer = "{\"libretto_conversation\":99,\"turns\":[],\"from\":\"a later app\"}"
