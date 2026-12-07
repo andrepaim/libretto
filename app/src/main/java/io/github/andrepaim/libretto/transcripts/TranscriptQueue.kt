@@ -314,7 +314,7 @@ class TranscriptQueue(
     private suspend fun runPart(task: TranscriptTask, model: ReadyModel) {
         val known = state.value.known[task.recording] ?: return
         val info = audio.recording(task.recording) ?: known.info ?: return
-        val onPhone = known.onPhone.getOrNull(task.part) ?: return
+        val onPhone = known.onPhone.getOrNull(task.part)?.takeIf { it.recognisable } ?: return
         val part = info.parts.getOrNull(task.part)
         if (part == null) {
             fail(task, FailReason.RECOGNISER, "The recording has no part ${task.part + 1} any more.", null)
@@ -417,7 +417,7 @@ class TranscriptQueue(
     /** The next task in [s], from what is known of the queued recordings. */
     private fun pick(s: State): TranscriptTask? =
         QueueOrder.next(s.queued, s.listening?.first, { id -> s.known[id]?.info?.parts?.size }) { r, p ->
-            val onPhone = s.known[r.id]?.onPhone?.getOrNull(p) ?: return@next false
+            val onPhone = s.known[r.id]?.onPhone?.getOrNull(p)?.takeIf { it.recognisable } ?: return@next false
             // A part whose transcript is on the phone but could not be read is not made again ("Try again" reads it).
             if (store.isUnreadable(r.id, p)) return@next false
             val t = store.cached(r.id)?.get(p)

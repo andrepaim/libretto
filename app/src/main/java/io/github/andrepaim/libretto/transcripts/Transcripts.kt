@@ -184,7 +184,7 @@ data class TranscriptProgress(
                     queued != null && failure != null -> PartState.Failed(failure, percent)
                     // Passed over by the queue, not waiting for a turn (issue #92).
                     queued != null && unreadable(i) -> PartState.Queued(Wait.UNREADABLE, percent)
-                    queued != null && onPhone.getOrNull(i) == null -> PartState.Queued(Wait.DOWNLOAD, percent)
+                    queued != null && onPhone.getOrNull(i)?.recognisable != true -> PartState.Queued(Wait.DOWNLOAD, percent)
                     queued != null -> PartState.Queued(blocked ?: Wait.TURN, percent)
                     t != null && (t.throughMs > 0 || t.phrases.isNotEmpty()) -> PartState.Partly(percent)
                     else -> PartState.None(otherAudio = transcript?.coverage(i) == Coverage.OtherAudio)

@@ -120,7 +120,6 @@ class LibraryAudioTest {
     // Round 2, area C, finding 3: while a changed part's replacement downloads, AudioDownloads
     // marks it DOWNLOADING but keeps the changed file, which still plays; LibraryAudio then drops
     // the part's file, and the queue judges the old transcript against the catalog instead.
-    @Ignore("issue pending: While a changed part is downloaded again, the transcript of other bytes is shown")
     @Test fun whileAChangedPartIsDownloadedAgainTheTranscriptOfOtherBytesStaysHidden() = runTest {
         val catalog = "a".repeat(40)
         val changed = "b".repeat(40)
@@ -138,11 +137,22 @@ class LibraryAudioTest {
             PartTranscript.begin("90001", 0, "0.mp3", AudioIdentity(100, catalog), SpeechModel("tiny", null), "en")
                 .withWindow(listOf(Phrase(0, 1_000, "Words of the catalog's bytes.")), 10_000, 10_000).finished(10_000),
         )
-        val queue = TranscriptQueue(null, store, audio, FakePartRecogniser({ 10_000 }), FakeModelGate(), scope, dispatcher)
+        val recogniser = FakePartRecogniser({ 10_000 })
+        val queue = TranscriptQueue(null, store, audio, recogniser, FakeModelGate(), scope, dispatcher)
         val t = queue.transcript("90001")
         val watching = scope.launch { t.collect {} }
         advanceUntilIdle()
         assertNull("the player plays the changed bytes: no transcript of other bytes is used", t.value!!.part(0))
+        // Asked for meanwhile, the part is not recognised from bytes about to be replaced.
+        queue.make("90001", focus = 0)
+        advanceUntilIdle()
+        assertEquals(emptyList<RecognitionRequest>(), recogniser.requests)
+        // The replacement is verified: the catalog's bytes are back, and so is their transcript.
+        d.onPhone.value = listOf(LocalFile(catalog, 100), null, null)
+        d.parts.value = listOf(PartDownload(0, 100, 100, PartStatus.VERIFIED), PartDownload(1, 100, 0, PartStatus.NOT_DOWNLOADED), PartDownload(2, 100, 0, PartStatus.NOT_DOWNLOADED))
+        advanceUntilIdle()
+        assertEquals("Words of the catalog's bytes.", t.value!!.part(0)!!.phrases.single().text)
+        assertEquals(emptyList<RecognitionRequest>(), recogniser.requests)
         watching.cancel()
         scope.cancel()
     }
