@@ -54,7 +54,6 @@ class SignInAndOutEdgesTest {
      * has checked the conversations. After the restart B is taken for a connection that was
      * already there, and the conversation with no owner is used as it is.
      */
-    @Ignore("issue pending: a kill between a sign-in and its owner check hands the old conversation on")
     @Test fun aKillBeforeTheCheckAfterASignInDoesNotHandAnOwnerlessConversationToTheNewAccount() = runTest(dispatcher) {
         val account = FakeAccount(AiAccount.NeedsReconnecting()).apply { subject = "reader-b" }
         val rig = rig(account)
@@ -68,8 +67,12 @@ class SignInAndOutEdgesTest {
         first.markPlace(place)
         first.companion.state.value
         advanceUntilIdle()
-        // Reader B signs in; the process is killed before the companion hears of it.
+        // Reader B signs in; the process is killed the moment the account has taken the new
+        // connection up, before the companion hears of it.
+        account.signInResult = FakeAccount.SignInResult.Waits
         first.companion.signIn { }
+        advanceUntilIdle()
+        account.finishSignIn()
         assertTrue(account.state.value is AiAccount.SignedIn)
         first.kill()
 
@@ -86,7 +89,6 @@ class SignInAndOutEdgesTest {
      * The same with a conversation that records its owner (reader A): nothing of it is sent to B,
      * but until B asks something the Ask page shows it.
      */
-    @Ignore("issue pending: a kill between a sign-in and its owner check hands the old conversation on")
     @Test fun aKillBeforeTheCheckAfterASignInDoesNotShowTheOldOwnersConversation() = runTest(dispatcher) {
         val account = FakeAccount(AiAccount.SignedIn(FakeAccount.MODELS)).apply { subject = "reader-a" }
         val rig = rig(account)
@@ -97,13 +99,60 @@ class SignInAndOutEdgesTest {
         account.loseConnection()
         advanceUntilIdle()
         account.subject = "reader-b"
+        account.signInResult = FakeAccount.SignInResult.Waits
         first.companion.signIn { }
+        advanceUntilIdle()
+        account.finishSignIn()
         assertTrue(account.state.value is AiAccount.SignedIn)
         first.kill()
 
         val second = rig.process()
         val shownToB = shown(second.companion)
         assertFalse("reader A's conversation is shown to reader B: $shownToB", shownToB.any { it.question == privateQuestion })
+    }
+
+    /**
+     * A conversation kept before owners were recorded, opened with the connection that was there
+     * (no sign-in): the account connected takes it up, turns and all, and records itself as its owner.
+     */
+    @Test fun aConversationWithNoOwnerIsTakenUpByTheAccountConnectedWhenTheAppOpens() = runTest(dispatcher) {
+        val account = FakeAccount(AiAccount.SignedIn(FakeAccount.MODELS)).apply { subject = "reader-a" }
+        val rig = rig(account)
+        val place = lastOf("CHAPTER I.")
+        rig.recordingDir.mkdirs()
+        File(rig.recordingDir, "conversation.json").writeText(
+            ConversationJson.encode(listOf(Turn(SaltRoadApp.edition.version, place, privateQuestion, "An answer for reader A.", 1)))
+                .replace("\"libretto_conversation\":3", "\"libretto_conversation\":2"),
+        )
+        val app = rig.process()
+        app.markPlace(place)
+        assertTrue("shown once checked", shown(app.companion).any { it.question == privateQuestion })
+        app.companion.ask("Who rows the ferry?").states()
+        advanceUntilIdle()
+        assertTrue("sent to the account that was connected", rig.requests.last().input.contains(privateQuestion))
+        val stored = ConversationJson.decode(File(rig.recordingDir, "conversation.json").readText()) as ConversationJson.Decoded.Ok
+        assertTrue("the owner is recorded", stored.owner != null)
+        assertTrue(stored.turns.any { it.question == privateQuestion })
+    }
+
+    /** A conversation is not shown in a process until it has been checked against an account signed in. */
+    @Test fun aConversationIsNotShownBeforeItsOwnerIsChecked() = runTest(dispatcher) {
+        val account = FakeAccount(AiAccount.SignedIn(FakeAccount.MODELS)).apply { subject = "reader-a" }
+        val rig = rig(account)
+        val first = rig.process()
+        first.markPlace(lastOf("CHAPTER I."))
+        assertTrue(first.companion.ask(privateQuestion).states().last() is Answer.Done)
+        advanceUntilIdle()
+        first.kill()
+        // The next start finds the connection lost: nobody can be checked against.
+        account.loseConnection()
+        val second = rig.process()
+        assertTrue("shown with no account to check it against", shown(second.companion).isEmpty())
+        // The same account signs in again: its conversation is back.
+        account.signInResult = FakeAccount.SignInResult.Succeeds
+        second.companion.signIn { }
+        advanceUntilIdle()
+        assertTrue(shown(second.companion).any { it.question == privateQuestion })
     }
 
     // --- finding 4: a question asked while Sign out is under way ---------------------------------

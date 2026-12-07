@@ -7,6 +7,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -35,9 +37,44 @@ class CompanionShelf(
         (stored + files.keys).distinct()
     }
 
+    private val dueFile get() = File(dir, OWNERS_DUE)
+
+    /**
+     * Marks on the disk that every conversation must be checked for its owner before anything of
+     * it is shown or sent (a sign-in is beginning): `owners.due`, an empty file (docs/formats.md
+     * section 14). False, reported, when it could not be written.
+     */
+    suspend fun markOwnersDue(): Boolean = withContext(io) {
+        beforeIo()
+        try {
+            if (!dir.isDirectory && !dir.mkdirs()) throw IOException("$dir cannot be made")
+            FileOutputStream(dueFile).use { it.fd.sync() }
+            true
+        } catch (e: IOException) {
+            report("The companion could not mark its conversations to be checked (${e.message}).")
+            false
+        }
+    }
+
+    /** Whether a check of every conversation's owner is due ([markOwnersDue]). */
+    suspend fun ownersDue(): Boolean = withContext(io) { beforeIo(); dueFile.exists() }
+
+    /** The check is done: the mark goes. */
+    suspend fun clearOwnersDue() {
+        withContext(io) {
+            beforeIo()
+            if (dueFile.exists() && !dueFile.delete()) report("The companion could not delete ${dueFile.name}.")
+        }
+    }
+
     /** Keeps one report at the end of `reports.jsonl`, whichever recording it is about. */
     suspend fun keepReport(line: String): Boolean = reportLock.withLock { reports.keepReport(line) }
 
     /** The reports are written by a [CompanionFiles] whose folder is [dir] itself; it is never asked for recaps. */
     private val reports by lazy { CompanionFiles(dir, io, scope, report, beforeIo) }
+
+    companion object {
+        /** Present while a check of every conversation's owner is due. */
+        const val OWNERS_DUE = "owners.due"
+    }
 }

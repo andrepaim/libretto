@@ -160,6 +160,17 @@ class InMemoryConversationStore(
         onChange(list.toList())
     }
 
+    /**
+     * [owner] takes up a conversation that has none (one kept before owners were recorded), turns
+     * and all; false, and nothing changes, when it already has an owner.
+     */
+    @Synchronized fun adopt(owner: ConversationOwner): Boolean {
+        if (this.owner != null) return false
+        this.owner = owner
+        onChange(list.toList())
+        return true
+    }
+
     /** Adds [turn] only while the conversation is still [owner]'s; false when it was claimed meanwhile. */
     @Synchronized fun addFor(owner: ConversationOwner?, turn: Turn): Boolean {
         if (this.owner != owner) return false

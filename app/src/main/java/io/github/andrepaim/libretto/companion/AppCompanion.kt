@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -120,10 +121,21 @@ class AppCompanion(
     /** The account as the companion uses it: signed out from the moment Sign out is pressed. */
     private val accountNow = combine(account.state, signingOut) { a, out -> if (out && a is AiAccount.SignedIn) AiAccount.SignedOut() else a }
     private val declined: StateFlow<Boolean> get() = settings.companionNotNow
-    private val turns = MutableStateFlow<List<Turn>>(emptyList())
+    /** The open recording and the turns of its conversation, as its files have them. */
+    private val turns = MutableStateFlow<Pair<String?, List<Turn>>>(null to emptyList())
 
-    /** False from a sign-in until every conversation is checked for its owner: none is shown meanwhile. */
-    private val ownersChecked = MutableStateFlow(true)
+    /**
+     * The recordings whose conversation has been checked for its owner in this process, against
+     * the account connected now ([checkOwners]). Nothing of any other conversation is shown or sent.
+     */
+    private val checked = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * A sign-in has begun or finished since the conversations were last checked: every one is
+     * checked again, and one with no owner is forgotten, before anything is sent or shown. Kept on
+     * the disk as well ([CompanionShelf.markOwnersDue]), so a kill cannot lose it.
+     */
+    private val due = MutableStateFlow(false)
 
     /** The recording to follow from its transcript: the open one, when it has no prepared edition. */
     private fun transcribed(b: RulesBook?): String? = b?.takeIf { it.edition == null }?.recording
@@ -188,16 +200,20 @@ class AppCompanion(
     /** Someone shows the conversation (the Ask page follows it). */
     private val talkShown = shownTalk.subscriptionCount.map { it > 0 }.distinctUntilChanged()
 
-    private class TalkInput(val where: Where, val turns: List<Turn>, val checked: Boolean, val shown: Boolean)
+    private class TalkInput(val where: Where, val recording: String?, val turns: List<Turn>, val checked: Boolean, val shown: Boolean)
 
     /** The turns [shownTalk] was last sorted from; null when it must be sorted again. */
     private var sortedFrom: List<Turn>? = null
 
+    /** The recording whose conversation [shownTalk] holds. */
+    private var sortedFor: String? = null
+
     /**
      * Keeps [shownTalk] up to date, cutting the book only when it must:
-     * - while a sign-in's check of whose conversation it is goes on, nothing new is shown: the
-     *   conversation stays as it was before the sign-in (what this phone showed a moment ago),
-     *   then is sorted again, kept whole for the same account or emptied for another;
+     * - a conversation not yet checked for its owner in this process is never shown; while a
+     *   sign-in's check goes on, nothing new is shown: the conversation stays as it was before
+     *   the sign-in (what this phone showed a moment ago, checked then), then is sorted again,
+     *   kept whole for the same account or emptied for another;
      * - with no turns, the conversation is empty, no cut needed;
      * - while the conversation is shown, every change of the place is followed (a cut each time);
      * - while it is not shown, the book is cut only when the turns themselves change (read at
@@ -206,9 +222,14 @@ class AppCompanion(
      */
     private suspend fun sortTurns(i: TalkInput) {
         if (!i.checked) {
+            if (sortedFor != i.recording) {
+                shownTalk.value = emptyList()
+                sortedFor = i.recording
+            }
             sortedFrom = null
             return
         }
+        sortedFor = i.recording
         if (i.turns.isEmpty()) { shownTalk.value = emptyList(); sortedFrom = i.turns; return }
         if (!i.shown && i.turns === sortedFrom) return
         val sorted = withContext(compute) {
@@ -226,11 +247,12 @@ class AppCompanion(
     init {
         scope.launch {
             books.rulesBook.map { it?.recording }.distinctUntilChanged().collectLatest { id ->
-                if (id == null) turns.value = emptyList() else files.of(id).stores().turns.collect { turns.value = it }
+                if (id == null) turns.value = null to emptyList() else files.of(id).stores().turns.collect { turns.value = id to it }
             }
         }
         scope.launch {
-            combine(where, turns, ownersChecked, talkShown) { w, t, c, s -> TalkInput(w, t, c, s) }.collectLatest { sortTurns(it) }
+            val ok = combine(checked, due) { c, d -> c to d }
+            combine(where, turns, ok, talkShown) { w, (id, t), (c, d), s -> TalkInput(w, id, t, id != null && id in c && !d, s) }.collectLatest { sortTurns(it) }
         }
     }
 
@@ -245,7 +267,13 @@ class AppCompanion(
             is AiAccount.NeedsReconnecting -> s.canRetry
             else -> false
         }
-        if (retry) account.retrySignIn() else account.signIn(Browser { browser(it) })
+        // Whoever signs in, every conversation is checked again before anything of it is shown or
+        // sent; that is on the disk before the account can take a new connection up.
+        dueNow()
+        scope.launch {
+            files.markOwnersDue()
+            if (retry) account.retrySignIn() else account.signIn(Browser { browser(it) })
+        }
     }
 
     override fun cancelSignIn() {
@@ -319,67 +347,102 @@ class AppCompanion(
     private var seen: AiAccount? = null
     private val seenLock = Any()
 
-    /** A sign-in has finished since the conversations were last checked: every one is checked before anything is sent or shown. */
-    @Volatile private var signedInAfresh = false
-        set(value) {
-            field = value
-            ownersChecked.value = !value
-        }
     private val owners = Mutex()
+
+    /** Whether the mark of a check due was read from the disk in this process. Under [owners]. */
+    private var dueRead = false
+
+    /** A sign-in's check is due: no conversation counts as checked until it is done. */
+    private fun dueNow() {
+        due.value = true
+        checked.value = emptySet()
+    }
 
     /**
      * Notes the account's state [s]. Signed in after being signed out, signing in or needing to
-     * reconnect is a sign-in; signed in when the companion is made, or after the stored connection
-     * was read at start, is the app opening, not a sign-in.
+     * reconnect is a sign-in (also marked on the disk, though [signIn] has marked it before);
+     * signed in when the companion is made, or after the stored connection was read at start, is
+     * the app opening, not a sign-in.
      */
     private fun noteState(s: AiAccount) = synchronized(seenLock) {
         val before = seen
         seen = s
-        if (s is AiAccount.SignedIn && before != null && before !is AiAccount.SignedIn && before !is AiAccount.Checking) signedInAfresh = true
+        if (s is AiAccount.SignedIn && before != null && before !is AiAccount.SignedIn && before !is AiAccount.Checking && !due.value) {
+            dueNow()
+            scope.launch { files.markOwnersDue() }
+        }
     }
 
     init {
         scope.launch {
             account.state.collect { s ->
                 noteState(s)
-                if (signedInAfresh) owners.withLock { checkAfterSignIn() }
+                if (s is AiAccount.SignedIn) owners.withLock { checkOwners(recording) }
             }
+        }
+        // The open recording's conversation is checked as soon as an account is signed in to check it against.
+        scope.launch {
+            combine(books.rulesBook.map { it?.recording }.distinctUntilChanged(), account.state.map { it is AiAccount.SignedIn }.distinctUntilChanged(), checked, due) { id, on, c, d ->
+                id?.takeIf { on && (d || it !in c) }
+            }.distinctUntilChanged().collect { id -> if (id != null) owners.withLock { checkOwners(id) } }
         }
     }
 
-    /** After a sign-in: every recording's conversation that is not the account's own is forgotten, and the account claims it. Call holding [owners]. */
+    /**
+     * Checks whose conversations they are, with the account signed in. Call holding [owners]. The
+     * mark of a check due is read from the disk first (once a process); while one is due, every
+     * recording's conversation is checked ([checkAfterSignIn]); otherwise recording [id]'s, if not
+     * yet checked in this process.
+     */
+    private suspend fun checkOwners(id: String?) {
+        if (!dueRead) {
+            dueRead = true
+            if (files.ownersDue()) dueNow()
+        }
+        if (due.value) checkAfterSignIn()
+        else if (id != null && id !in checked.value) own(files.of(id).stores().conversation, afterSignIn = false)?.let { checked.update { c -> c + id } }
+    }
+
+    /**
+     * After a sign-in: every recording's conversation that is not the account's own, or has no
+     * owner, is forgotten, and the account claims it; then the mark is taken off the disk. Call
+     * holding [owners], with the account signed in.
+     */
     private suspend fun checkAfterSignIn() {
-        if (!signedInAfresh) return
+        val done = HashSet<String>()
         for (id in files.recordings()) {
             val f = files.of(id)
             val talk = f.stores().conversation
-            if (own(talk, afterSignIn = true) == null) talk.claim(null)
+            if (own(talk, afterSignIn = true) == null) talk.claim(null) else done += id
             f.flush()
         }
-        signedInAfresh = false
+        files.clearOwnersDue()
+        checked.value = done
+        due.value = false
         checksDone.incrementAndGet()
     }
 
     /** How many sign-in checks have finished, for the tests. */
     internal val checksDone = java.util.concurrent.atomic.AtomicInteger()
 
-    /** What [own] found: the conversation is [owner]'s (null: a file from before owners were kept, left until the next sign-in). */
-    private class Owned(val owner: ConversationOwner?)
+    /** What [own] found: the conversation is [owner]'s. */
+    private class Owned(val owner: ConversationOwner)
 
     /**
      * Makes [talk] the connected account's, forgetting it if it was another's. A file kept before
-     * owners were recorded (no owner, some turns) is left as it is, unless [afterSignIn]: then it
-     * is forgotten too. Null when the connected account cannot be read: nothing may be sent.
+     * owners were recorded (no owner, some turns) is taken up by the account connected when it is
+     * first checked, turns and all, unless [afterSignIn]: then it is forgotten too (nothing tells
+     * whether the account that signed in made it). Null when the connected account cannot be
+     * read: nothing may be sent or shown.
      */
     private suspend fun own(talk: InMemoryConversationStore, afterSignIn: Boolean): Owned? {
         val o = talk.owner
-        if (o == null) {
-            if (!afterSignIn && !talk.isEmpty()) return Owned(null)
-        } else {
+        if (o != null) {
             val mine = account.owner(o.salt) ?: return null
             if (mine == o) return Owned(o)
         }
         val fresh = account.owner(ConversationOwner.newSalt()) ?: return null
+        if (o == null && !afterSignIn && talk.adopt(fresh)) return Owned(fresh)
         talk.claim(fresh)
         return Owned(fresh)
     }
@@ -447,8 +510,8 @@ class AppCompanion(
             // Whose conversation it is, before anything of it is sent.
             noteState(account.state.value)
             val owned = owners.withLock {
-                checkAfterSignIn()
-                own(stores.conversation, afterSignIn = false)
+                checkOwners(id)
+                own(stores.conversation, afterSignIn = false)?.also { checked.update { c -> c + id } }
             } ?: return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
             val driver = CompanionDriver(completer, stores.recaps, SessionConversation(stores.conversation, at, owned.owner), budget, clock)
             val sofar = StringBuilder()

@@ -285,6 +285,8 @@ class AppCompanionTest {
         assertEquals("Cancel goes back to the consent, with no problem", AccountState.SignedOut(), c.state.value.account)
         assertEquals(Availability.NOT_SIGNED_IN, c.state.value.availability)
         c.signIn { }
+        // The sign-in begins once the check it calls for is marked on the disk.
+        advanceUntilIdle()
         account.finishSignIn()
         advanceUntilIdle()
         assertEquals(AccountState.SignedIn(true), c.state.value.account)
@@ -363,10 +365,11 @@ class AppCompanionTest {
     }
 
     /**
-     * A conversation kept before owners were recorded (version 2, no owner) goes on while the app
-     * opens signed in as before, and is forgotten at the next sign-in, whoever signs in.
+     * A conversation kept before owners were recorded (version 2, no owner) is taken up by the
+     * account connected when the app opens signed in as before; from then on it is that account's,
+     * kept when it signs in again and forgotten when another does.
      */
-    @Test fun aConversationFromBeforeOwnersIsKeptUntilTheNextSignIn() = runTest(dispatcher) {
+    @Test fun aConversationFromBeforeOwnersIsTakenUpByTheAccountConnectedAtOpening() = runTest(dispatcher) {
         val rig = rig()
         val one = lastOf("CHAPTER I.")
         val e = SaltRoadApp.edition.version
@@ -379,18 +382,51 @@ class AppCompanionTest {
         app.companion.ask("Still there?").toList()
         advanceUntilIdle()
         assertTrue("opening the app signed in keeps it", rig.requests.last().input.contains("An old question?"))
-        assertFalse(File(rig.recordingDir, CompanionFiles.CONVERSATION).readText().contains("\"owner\""))
+        assertTrue("and records whose it is", File(rig.recordingDir, CompanionFiles.CONVERSATION).readText().contains("\"owner\":{\"salt\":"))
 
+        // The same account signs in again: kept.
         rig.account.loseConnection()
         advanceUntilIdle()
         app.companion.signIn { }
         advanceUntilIdle()
-        assertTrue("a sign-in forgets it", shown(app.companion).isEmpty())
+        assertTrue("the same account keeps it", shown(app.companion).any { it.question == "An old question?" })
+
+        // Another account signs in: forgotten.
+        rig.account.loseConnection()
+        advanceUntilIdle()
+        rig.account.subject = "another-subject"
+        app.companion.signIn { }
+        advanceUntilIdle()
+        assertTrue("another account's sign-in forgets it", shown(app.companion).isEmpty())
         app.companion.ask("And now?").toList()
         advanceUntilIdle()
         assertFalse(rig.requests.last().input.contains("An old question?"))
         val file = File(rig.recordingDir, CompanionFiles.CONVERSATION).readText()
         assertTrue(file, file.contains("\"owner\":{\"salt\":") && file.contains("And now?") && !file.contains("Still there?"))
+    }
+
+    /**
+     * A conversation with no owner found by a sign-in (nothing tells whether the account that signed
+     * in made it) is forgotten, whoever signs in.
+     */
+    @Test fun aConversationFromBeforeOwnersIsForgottenAtASignIn() = runTest(dispatcher) {
+        val rig = rig(FakeAccount(AiAccount.NeedsReconnecting()))
+        val one = lastOf("CHAPTER I.")
+        val e = SaltRoadApp.edition.version
+        rig.recordingDir.mkdirs()
+        File(rig.recordingDir, CompanionFiles.CONVERSATION).writeText(
+            """{"libretto_conversation":2,"turns":[{"edition":{"text_sha256":"${e.textSha256}","importer":"${e.importer}"},"limit":$one,"question":"An old question?","answer":"An old answer.","at":1}]}""",
+        )
+        val app = rig.process()
+        app.markPlace(one)
+        assertTrue("not shown before it is checked", shown(app.companion).isEmpty())
+        app.companion.signIn { }
+        advanceUntilIdle()
+        assertTrue(shown(app.companion).isEmpty())
+        app.companion.ask("And now?").toList()
+        advanceUntilIdle()
+        assertFalse(rig.requests.last().input.contains("An old question?"))
+        assertFalse("the mark of the check is gone", File(rig.companionDir, CompanionShelf.OWNERS_DUE).exists())
     }
 
     @Test fun anotherAccountSigningInAfterALostConnectionForgetsTheConversationAndTheSameOneKeepsIt() = runTest(dispatcher) {
