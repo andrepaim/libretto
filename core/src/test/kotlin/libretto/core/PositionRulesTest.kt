@@ -714,7 +714,6 @@ class PositionRulesTest {
         assertEquals(at(1, 5_000), o.position.audio)
     }
 
-    @Ignore("issue pending: a paused stream of unknown checksum is never linked when its download is checked")
     @Test
     fun P22_P28_aPausedStreamOfUnknownChecksumBecomesLinkedWhenItsDownloadIsChecked() {
         // File 1 streamed with no known checksum, paused at 8 s (inside sentence 6).
