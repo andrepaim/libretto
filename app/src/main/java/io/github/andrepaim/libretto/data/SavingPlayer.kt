@@ -331,6 +331,18 @@ class SavingPlayer(
             val out = PositionRules.downloadChecked(stored, book, file, clock(), inner.state.value.isPlaying)
             if (out.position != stored) store(out.position)
             if (out.notice != null) _notice.value = out.notice
+            // P24 when the place was set in other bytes: the player goes where the rules say (playing
+            // on, or paused there), and its save point there is not stored over the rules' Position.
+            // ToDownloadedFile (P22) is the player's own: it moves to the file at the same millisecond.
+            val target = when (val play = out.play) {
+                is PlayCommand.PlayFrom -> play.place
+                is PlayCommand.Load -> play.place
+                else -> null
+            }
+            if (target != null) {
+                ruled = target
+                inner.seekTo(target.file, target.ms)
+            }
         }
     }
 

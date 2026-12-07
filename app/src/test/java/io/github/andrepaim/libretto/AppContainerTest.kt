@@ -361,6 +361,32 @@ class AppContainerTest {
         assertFalse(fake.state.value.isPlaying)
     }
 
+    @Test fun aDownloadCheckedUnderAPlaceSetInOtherBytesMovesThePlayerWhereTheRulesSay() = scope.run {
+        // Issue #104 (core's downloadChecked now applies P24): the place was saved 42 s into part 2
+        // while it streamed with another listed checksum; the download that is then checked has the
+        // pack's bytes. The rules start the part again (paused here: Load), and the player must go
+        // there: left at 42 s, its next save would put the old millisecond back over the rules' place.
+        val saved = Position(recording = "90001", audio = AudioPlace("90001", 1, "0".repeat(40), 42_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0), changedAt = 0)
+        val store = InMemoryPositionStore(saved)
+        val onPhone = MutableStateFlow<List<LocalFile?>>(listOf(bothOnPhone[0], null))
+        val downloads = object : Downloads {
+            override val state: StateFlow<DownloadState> = MutableStateFlow(DownloadState.Downloaded)
+            override val onPhone: StateFlow<List<LocalFile?>> = onPhone
+            override fun start(files: List<AudioFile>) = Unit
+            override fun pathOf(index: Int) = "/audio/$index.mp3"
+        }
+        val fake = FakePlayer()
+        val app = app(process(), fake, downloads, store)
+        assertEquals(1, fake.state.value.fileIndex)
+        assertEquals(42_000L, fake.state.value.positionMs)
+        onPhone.value = bothOnPhone
+        advanceUntilIdle()
+        assertEquals(AudioPlace("90001", 1, sha1, 0), store.position.value?.audio)
+        assertEquals(1, fake.state.value.fileIndex)
+        assertEquals(0L, fake.state.value.positionMs)
+        assertEquals(Notice.FileChanged(fromText = false), app.player.notice.value)
+    }
+
     @Test fun aReadingPlaceWhoseQuoteIsGoneFromTheInstalledEditionGoesToItsChapterAndSaysSo() = scope.run {
         // P27 case 4, issue #51: the notice reaches the player's seam, where the screens read it.
         val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())
