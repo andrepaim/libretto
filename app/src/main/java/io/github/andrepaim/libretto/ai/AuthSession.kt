@@ -4,7 +4,9 @@
 // AccountServerError), subtypes of the ones thrown before, so that AiProblem can tell them apart; a
 // stored token whose scope lacks the plan scope is refused on every read, not only on the refresh
 // that removed it (review round 1, issue 68); the tokens an attempt wrote can be taken back by
-// Cancel until the account takes the connection up (withdraw, settle; issue 67).
+// Cancel until the account takes the connection up (withdraw, settle; issue 67); the scope the
+// exchange granted is kept (granted_scope), a refresh that names no scope restores it (OAuth), and
+// the scope is judged the same way on the refreshing call and on later ones (review round 2, issue 153).
 package io.github.andrepaim.libretto.ai
 import com.nimbusds.jose.jwk.JWKSet
 import okhttp3.FormBody
@@ -84,7 +86,7 @@ class AuthSession(private val read: () -> String?, private val write: (String?) 
                     require(original.getString("subject") == identity.subject) { "Sign in with the previously connected ChatGPT account" }
                 }
             }
-            response.put("client_id", callback.clientId).put("subject", identity.subject)
+            response.put("client_id", callback.clientId).put("subject", identity.subject).put("granted_scope", response.getString("scope"))
             if (!canCommit()) throw java.util.concurrent.CancellationException("Sign-in cancelled")
             val before = runCatching { read() }.getOrNull()
             write(response.toString())
@@ -122,18 +124,22 @@ class AuthSession(private val read: () -> String?, private val write: (String?) 
                 }
                 throw IllegalStateException("The account connection changed. Try again.")
             }
-            val insufficientScope = renewed.has("scope") &&
-                !renewed.getString("scope").split(' ').contains("chatgpt.tokens.use.direct")
             if (renewed.has("scope")) saved.put("scope", renewed.getString("scope"))
+            else {
+                // OAuth: a refresh that names no scope keeps the scope first granted, not one an
+                // earlier refresh narrowed (that scope was kept at the exchange; a connection made
+                // before it was has none to check, as it had none before).
+                val granted = saved.optString("granted_scope").ifBlank { null }
+                if (granted != null) saved.put("scope", granted) else saved.remove("scope")
+            }
             saved.put("access_token", renewed.getString("access_token"))
             if (renewed.has("refresh_token")) saved.put("refresh_token", renewed.getString("refresh_token"))
             saved.put("expires_at", clock() + renewed.getLong("expires_in") * 1000)
             write(saved.toString())
-            if (insufficientScope) throw AccountEntitlementDenied()
-        } else if (saved.has("scope") && !saved.getString("scope").split(' ').contains("chatgpt.tokens.use.direct")) {
-            // A token whose refresh took the plan scope away is never used; once it expires, a refresh may bring the scope back.
-            throw AccountEntitlementDenied()
         }
+        // A token whose scope lacks the plan scope is never used, on the call that refreshed it as
+        // on every later one; once it expires, a refresh may bring the scope back.
+        if (saved.has("scope") && !saved.getString("scope").split(' ').contains("chatgpt.tokens.use.direct")) throw AccountEntitlementDenied()
         return saved.getString("access_token")
     }
     fun <T> withAccessToken(request: (String) -> T): T {

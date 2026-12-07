@@ -57,7 +57,7 @@ class StoresTest {
         store = InMemoryConversationStore(owner = a) { all -> saved += ConversationJson.encode(all, store.owner) }
         store.add(Turn(e, 4, "Mine?", "Yes.", 1))
         val text = saved.last()
-        assertTrue(text, text.startsWith("{\"libretto_conversation\":3,\"owner\":{\"salt\":\"$salt\",\"sha256\":\"${a.sha256}\"},\"turns\":["))
+        assertTrue(text, text.startsWith("{\"libretto_conversation\":4,\"owner\":{\"salt\":\"$salt\",\"sha256\":\"${a.sha256}\"},\"turns\":["))
         assertEquals(ConversationJson.Decoded.Ok(store.all(), a), ConversationJson.decode(text))
         val b = ConversationOwner.of(ConversationOwner.newSalt(), "subject-b")
         store.claim(b)

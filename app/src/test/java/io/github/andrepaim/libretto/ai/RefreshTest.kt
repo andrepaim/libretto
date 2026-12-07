@@ -45,6 +45,38 @@ class RefreshTest {
             }
         }
     }
+    /**
+     * Libretto's (review round 2, area B): a refresh took the plan scope away and that token
+     * expired; the next refresh answers without a `scope`. The new token is returned by the call
+     * that refreshed and refused by the very next one, with nothing changed in between: an
+     * omitted scope must mean one thing.
+     */
+    @Test fun `a refresh that names no scope is judged the same on that call and the next`() {
+        // As OAuth reads it, no scope means the one first granted: here (a connection kept before
+        // the granted scope was recorded) nothing narrower is known, so the token is used, twice.
+        for (granted in listOf(null, "openid offline_access chatgpt.tokens.use.direct")) MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"access_token":"new","refresh_token":"r2","expires_in":3600}"""))
+            var saved: String? = JSONObject(expired()).put("scope", "openid").apply { if (granted != null) put("granted_scope", granted) }.toString()
+            val session = AuthSession({ saved }, { saved = it }, server.url("/"))
+            val refreshing = runCatching { session.accessToken() }
+            val next = runCatching { session.accessToken() }
+            assertEquals(1, server.requestCount)
+            assertEquals("the refreshing call gave ${refreshing.exceptionOrNull() ?: refreshing.getOrNull()}, the next ${next.exceptionOrNull() ?: next.getOrNull()}",
+                refreshing.isSuccess, next.isSuccess)
+            assertEquals("new", next.getOrNull())
+            if (granted != null) assertEquals(granted, JSONObject(saved!!).getString("scope"))
+        }
+        // A refresh that names a scope without the plan scope is refused on that call and the next alike.
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"access_token":"new","refresh_token":"r2","expires_in":3600,"scope":"openid"}"""))
+            var saved: String? = JSONObject(expired()).put("granted_scope", "openid chatgpt.tokens.use.direct").toString()
+            val session = AuthSession({ saved }, { saved = it }, server.url("/"))
+            assertThrows(AccountEntitlementDenied::class.java) { session.accessToken() }
+            assertThrows(AccountEntitlementDenied::class.java) { session.accessToken() }
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun `temporary forbidden token response keeps stored credentials`() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(403))

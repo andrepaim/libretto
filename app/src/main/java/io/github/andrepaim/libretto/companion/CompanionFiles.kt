@@ -72,7 +72,8 @@ class CompanionFiles(
                 is RecapsJson.Decoded.Refused -> throw Refused(d.message)
             }
         }
-        val talk = read(File(dir, CONVERSATION), conversationSlot, "conversation", ConversationJson.Decoded.Ok(emptyList())) { text ->
+        // A sign-out that could not finish forgetting the conversation: it is forgotten now, never read.
+        val talk = if (File(dir, FORGET).exists()) ConversationJson.Decoded.Ok(emptyList()).also { eraseConversation() } else read(File(dir, CONVERSATION), conversationSlot, "conversation", ConversationJson.Decoded.Ok(emptyList())) { text ->
             when (val d = ConversationJson.decode(text)) {
                 is ConversationJson.Decoded.Ok -> d
                 is ConversationJson.Decoded.Refused -> throw Refused(d.message)
@@ -104,7 +105,7 @@ class CompanionFiles(
             try {
                 file.readBytes()
             } catch (again: IOException) {
-                if (!setAside(file, what, "it could not be read (${again.message})")) slot.freeze()
+                refuse(file, slot, what, "it could not be read (${again.message})")
                 return empty
             }
         }
@@ -115,12 +116,17 @@ class CompanionFiles(
                 .decode(ByteBuffer.wrap(bytes)).toString()
             decode(text)
         } catch (e: CharacterCodingException) {
-            setAside(file, what, "it is not UTF-8 text"); empty
+            refuse(file, slot, what, "it is not UTF-8 text"); empty
         } catch (e: Refused) {
-            setAside(file, what, e.message.orEmpty().removeSuffix(".")); empty
+            refuse(file, slot, what, e.message.orEmpty().removeSuffix(".")); empty
         } catch (e: RuntimeException) {
-            setAside(file, what, "it could not be decoded (${e.javaClass.simpleName})"); empty
+            refuse(file, slot, what, "it could not be decoded (${e.javaClass.simpleName})"); empty
         }
+    }
+
+    /** [file] cannot be used: set aside, or, when it cannot even be moved, never written over ([slot] frozen). */
+    private fun refuse(file: File, slot: Slot, what: String, why: String) {
+        if (!setAside(file, what, why)) slot.freeze()
     }
 
     /** Moves [file] aside to `<name>.refused`; false when it could not be moved. */
@@ -170,6 +176,48 @@ class CompanionFiles(
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
+    /**
+     * Forgets the conversation for good (sign-out): `conversation.forget` is written first, then
+     * the conversation is emptied, with no owner, and its files (`conversation.json`, its `.tmp`
+     * and its `.refused` copy) are deleted; the mark goes last. Whatever fails on the way, the mark
+     * stays and the next start forgets the conversation again before reading it, so it is never
+     * offered back. False when something could not be deleted (it is reported).
+     */
+    suspend fun forgetConversation(): Boolean {
+        val marked = withContext(io) {
+            beforeIo()
+            try {
+                writeAtomically(File(dir, FORGET), "")
+                true
+            } catch (e: IOException) {
+                report("The companion could not mark the conversation to be forgotten (${e.message}).")
+                false
+            }
+        }
+        stores().conversation.claim(null)
+        conversationSlot.flush()
+        val erased = withContext(io) { beforeIo(); eraseConversation() }
+        // No file is left to keep from being written over: later turns are written again.
+        if (erased) conversationSlot.thaw()
+        return marked && erased
+    }
+
+    /** Deletes the conversation's files, then the mark to forget it; false (reported) when one could not be deleted. Call on [io]. */
+    private fun eraseConversation(): Boolean {
+        val left = listOf(CONVERSATION, "$CONVERSATION.tmp", "$CONVERSATION.refused").map { File(dir, it) }
+            .filter { f -> f.exists() && !(if (f.isDirectory) f.deleteRecursively() else f.delete()) }
+        if (left.isNotEmpty()) {
+            report("The companion could not delete ${left.joinToString { it.name }}; it will try again at the next start.")
+            return false
+        }
+        val mark = File(dir, FORGET)
+        if (mark.exists() && !mark.delete()) {
+            report("The companion could not delete ${mark.name}.")
+            return false
+        }
+        return true
+    }
+
     /** Waits until every change made so far is written (or could not be). */
     suspend fun flush() {
         recapsSlot.flush()
@@ -190,6 +238,10 @@ class CompanionFiles(
         fun freeze() {
             frozen = true
             report("The companion's ${file.name} is left as it is; changes to it are kept until the app closes.")
+        }
+
+        fun thaw() {
+            frozen = false
         }
 
         suspend fun flush() {
@@ -218,5 +270,8 @@ class CompanionFiles(
         const val RECAPS = "recaps.json"
         const val CONVERSATION = "conversation.json"
         const val REPORTS = "reports.jsonl"
+
+        /** Present while a sign-out's forgetting of the conversation is not finished (docs/formats.md section 14). */
+        const val FORGET = "conversation.forget"
     }
 }

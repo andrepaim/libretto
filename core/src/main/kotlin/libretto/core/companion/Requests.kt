@@ -82,7 +82,7 @@ internal object Requests {
         if (book.missing.isEmpty()) return ""
         val out = StringBuilder("== Parts of the recording up to the listener's place that the transcript does not have ==\n")
         for (m in book.missing) {
-            out.append(BookSoFar.partName(m.part, m.title)).append(": ")
+            out.append(book.sentName(m.part)).append(": ")
             out.append(
                 when (val c = m.coverage) {
                     is Coverage.Partly -> "transcribed only up to ${clock(c.throughMs)}."

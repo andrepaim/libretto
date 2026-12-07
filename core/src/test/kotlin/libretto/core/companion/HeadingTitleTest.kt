@@ -72,6 +72,30 @@ class HeadingTitleTest {
         assertEquals("CHAPTER I. A Single Man", book.label.chapter)
     }
 
+    /**
+     * Before issue 62 was fixed, a question asked at "CHAPTER I." sent the subtitle, and the
+     * answer could repeat it. That turn is kept in a file of version 2 (no prompt version in it)
+     * and is admitted again by edition and limit alone: the next question at the same place sends
+     * the subtitle through it.
+     */
+    @Test fun aTurnKeptBeforeTheSubtitleFixDoesNotBringTheSubtitleBack() {
+        val number = sentence("CHAPTER I.")
+        val old = Turn(edition.version, number, "What is this chapter called?", "It is called \"A Single Man\".", 1_000)
+        val stored = (libretto.core.companion.ConversationJson.decode(
+            libretto.core.companion.ConversationJson.encode(listOf(old)).replace("\"libretto_conversation\":4", "\"libretto_conversation\":2").replace(Regex(",\"rules\":\\d+"), ""),
+        ) as libretto.core.companion.ConversationJson.Decoded.Ok).turns
+        val book = BookSoFar.cut(edition, edition.place(number))!!
+        val rec = Recorder(emptyList())
+        runSync { CompanionDriver(rec, InMemoryRecapStore(), InMemoryConversationStore(stored), Budget(1200)).ask(book, "What has happened?") }
+        for (c in rec.calls) assertFalse("the subtitle after the place was sent through a kept answer:\n${c.input}", c.input.contains("Single"))
+        assertFalse(book.mayUse(stored.single()))
+        // A turn made under today's rules, kept and read back, is used as before.
+        val now = Turn(edition.version, number, "What happened first?", "The chapter began.", 2_000)
+        val back = (libretto.core.companion.ConversationJson.decode(libretto.core.companion.ConversationJson.encode(listOf(now))) as libretto.core.companion.ConversationJson.Decoded.Ok).turns
+        assertEquals(listOf(now), back)
+        assertTrue(book.mayUse(back.single()))
+    }
+
     @Test fun onceTheSubtitleIsReachedTheWholeTitleIsUsed() {
         val book = BookSoFar.cut(edition, edition.place(sentence("A Single Man")))!!
         assertEquals("CHAPTER I. A Single Man", book.sections().last().title)

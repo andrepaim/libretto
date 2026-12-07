@@ -34,6 +34,10 @@ class TranscriptPlantedFactsTest {
             for (u in userText) input = input.replace(u, "")
             val sent = (call.instructions + "\n" + input).lowercase()
             for (word in later) if (sent.contains(word)) fail("$what at part $part, $ms ms: request $n holds the later fact '$word':\n${call.input}")
+            // A part's catalog title is read aloud at its phrase 4: not sent before that is heard (#147).
+            for ((p, title) in LanternFerry.titles.withIndex()) {
+                if (!LanternFerry.heard(p, 4, part, ms) && call.input.contains(title)) fail("$what at part $part, $ms ms: request $n holds part ${p + 1}'s title, not heard yet:\n${call.input}")
+            }
         }
     }
 
@@ -90,11 +94,13 @@ class TranscriptPlantedFactsTest {
         val t = LanternFerry.transcript()
         val (part, i) = LanternFerry.facts.getValue("ostrevane")
         val book = LanternFerry.cut(t, part, LanternFerry.end(i - 1))
-        for (name in listOf("Brindlecove Xu", "Brindlecove of Ostrevane", "Tobias Brindlecove Ostrevane")) {
+        // The longest run of the name's words heard in that order goes ("of" was heard, but never after "Brindlecove").
+        val heard = mapOf("Brindlecove Xu" to "Brindlecove", "Brindlecove of Ostrevane" to "Brindlecove", "Tobias Brindlecove Ostrevane" to "Tobias Brindlecove")
+        for ((name, known) in heard) {
             val rec = Recorder(words)
             assertTrue(runSync { driver(rec).whoIs(book, name) } is Reply.Answered)
             val sent = rec.calls.last().input
-            assertTrue(sent, sent.contains("== The name ==\n" + name.split(' ').filter { it != "Xu" && it != "Ostrevane" }.joinToString(" ")))
+            assertTrue(sent, sent.endsWith("== The name ==\n$known"))
             assertFalse(sent, Regex("\\bXu\\b").containsMatchIn(sent) || sent.lowercase().contains("ostrevane"))
         }
         // A name the book so far has none of sends nothing.

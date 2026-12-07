@@ -104,6 +104,8 @@ class ChatGptAccountTest {
         val saved = JSONObject(vault.read()!!)
         assertEquals("account", saved.getString("subject"))
         assertEquals("issued", saved.getString("client_id"))
+        // The scope granted is kept, for a refresh that names none (issue 153).
+        assertEquals("chatgpt.tokens.use.direct", saved.getString("granted_scope"))
     }
 
     @Test fun `the browser can request the callback again while the app waits to finish`() = runBlocking {
@@ -285,6 +287,58 @@ class ChatGptAccountTest {
         val end = account.settle()
         assertNull("the tokens written as the sign-in was cancelled are kept", vault.value)
         assertEquals(AccountState.SignedOut(AiProblem.SignInDeclined), end)
+    }
+
+    /**
+     * The browser's callback arrives and the attempt starts saving it as received (a Keystore
+     * write, a moment); Cancel is pressed during that write. Whatever the order the two writes
+     * would take, the pending vault ends empty, the attempt shows declined, and after a restart
+     * within the attempt's ten minutes the saved code is not exchanged: the person cancelled.
+     */
+    @Test fun `a callback saved as Cancel is pressed is not taken up after a restart`() = runBlocking {
+        val saving = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        val pending = object : CredentialStore {
+            @Volatile var value: String? = null
+            override fun read() = value
+            override fun write(value: String?) {
+                if (value != null && JSONObject(value).optString("phase") == "received" && saving.count > 0) {
+                    saving.countDown(); check(proceed.await(10, TimeUnit.SECONDS))
+                }
+                this.value = value
+            }
+        }
+        val vault = Store(null)
+        foreground.value = false
+        val first = ChatGptAccount(scope, vault, pending, server.url("/"), { listOf("gpt-test") },
+            installationId = { "urn:uuid:00000000-0000-0000-0000-000000000001" }, foreground = foreground, main = Dispatchers.Unconfined)
+        assertEquals(AccountState.SignedOut(), first.settle())
+        val browser = TestBrowser()
+        first.signIn(browser)
+        val authorize = browser.authorize()
+        assertEquals(200, browserGet(approved(authorize)).first)
+        assertTrue(saving.await(10, TimeUnit.SECONDS))
+        first.cancelSignIn()
+        // Cancel's clean-up gets as far as it can while the write is held, then the write goes on.
+        Thread.sleep(100)
+        proceed.countDown()
+        val firstEnd = withTimeoutOrNull(10_000) { first.state.first { it == AccountState.SignedOut(AiProblem.SignInDeclined) } } ?: first.state.value
+        val until = System.nanoTime() + 5_000_000_000L
+        while (System.nanoTime() < until && pending.value != null) delay(10)
+        assertNull("the cancelled attempt is still in the pending vault", pending.value)
+        // The old attempt's job, released, changes nothing more.
+        delay(300)
+        assertEquals("the cancelled attempt shows as", AccountState.SignedOut(AiProblem.SignInDeclined), first.state.value)
+        assertEquals(AccountState.SignedOut(AiProblem.SignInDeclined), firstEnd)
+
+        // A restart, the app in front: the next start takes up whatever the pending vault holds.
+        foreground.value = true
+        grant(authorize.queryParameter("nonce"))
+        val second = account(vault, Store(pending.value))
+        val secondEnd = second.settle()
+        assertEquals("the cancelled attempt's code was exchanged after the restart (now $secondEnd)", 0, server.requestCount)
+        assertNull("the cancelled attempt connected after the restart", vault.value)
+        assertEquals(AccountState.SignedOut(), secondEnd)
     }
 
     @Test fun `an attempt left pending when the app stopped is taken up again`() = runBlocking {
