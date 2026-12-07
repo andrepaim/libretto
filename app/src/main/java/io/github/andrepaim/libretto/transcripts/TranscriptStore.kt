@@ -4,6 +4,7 @@ import io.github.andrepaim.libretto.download.AudioStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
@@ -51,11 +52,23 @@ class TranscriptStore(
         val lock = Mutex()
         val parts = MutableStateFlow<Map<Int, PartTranscript>?>(null)
 
+        /** What could not be read, for the screens to follow (issue #92). */
+        val unread = MutableStateFlow(Unread())
+
         /** Parts whose file is there but could not be read. */
-        @Volatile var unreadable: Set<Int> = emptySet()
+        var unreadable: Set<Int>
+            get() = unread.value.parts
+            set(v) { unread.value = unread.value.copy(parts = v) }
 
         /** The folder could not be listed: every part is taken as unreadable. */
-        @Volatile var unlisted = false
+        var unlisted: Boolean
+            get() = unread.value.all
+            set(v) { unread.value = unread.value.copy(all = v) }
+    }
+
+    /** What of a recording could not be read when last tried: [parts], or every part ([all]: its folder could not be listed). */
+    data class Unread(val parts: Set<Int> = emptySet(), val all: Boolean = false) {
+        operator fun contains(part: Int): Boolean = all || part in parts
     }
 
     private class Read(val parts: Map<Int, PartTranscript>, val unreadable: Set<Int>, val unlisted: Boolean = false)
@@ -111,6 +124,9 @@ class TranscriptStore(
      * them, and the next [load] tries them again.
      */
     fun unreadable(recording: String): Set<Int> = slots[recording]?.unreadable ?: emptySet()
+
+    /** What of [recording] could not be read when last tried, now and after every change. */
+    fun unread(recording: String): StateFlow<Unread> = slot(recording).unread
 
     /** Whether part [part] of [recording] could not be read when last tried. */
     fun isUnreadable(recording: String, part: Int): Boolean = slots[recording]?.let { it.unlisted || part in it.unreadable } ?: false

@@ -228,13 +228,13 @@ class TranscriptQueue(
         flow {
             val first = audio.recording(id)
             emitAll(
-                combine(store.observe(id), audio.onPhone(id), state) { found, phone, s ->
+                combine(store.observe(id), audio.onPhone(id), state, store.unread(id)) { found, phone, s, unread ->
                     // Watched before it was on the shelf (the book page): once queued, what the queue knows of it.
                     val (info, onPhone) = latest(id, first, phone, s)
                     val t = info?.let { usable(id, it, found, onPhone) }
                     val running = s.running?.takeIf { it.recording == id }?.let { it.part to s.runningMs }
                     val listening = s.listening?.takeIf { it.first == id }?.second
-                    TranscriptProgress.of(id, info, t, onPhone, s.queued.firstOrNull { it.id == id }, running, s.blocked, listening, s.pace)
+                    TranscriptProgress.of(id, info, t, onPhone, s.queued.firstOrNull { it.id == id }, running, s.blocked, listening, s.pace, unread::contains)
                 },
             )
         }.distinctUntilChanged().stateIn(scope, SharingStarted.WhileSubscribed(5_000), TranscriptProgress(id))
