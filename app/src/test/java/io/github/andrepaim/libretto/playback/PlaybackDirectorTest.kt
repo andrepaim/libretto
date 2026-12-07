@@ -25,7 +25,6 @@ class PlaybackDirectorTest {
         }
     } as ExoPlayer
 
-    @org.junit.Ignore("issue pending: A recording with no parts crashes the playback service on its first update")
     @Test fun aRecordingWithNoPartsCanBeUpdated() {
         // Review round 2, area A, finding 3 (issue #30's fix covered the screens only). The container
         // loads an open recording with no parts (load handles it), then sends an update whenever the

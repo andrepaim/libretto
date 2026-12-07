@@ -138,7 +138,8 @@ internal class PlaybackDirector(
     fun update(given: Recording) {
         val rec = withMeasured(given)
         val old = recording
-        if (old == null || old.id != rec.id || old.files.size != rec.files.size || exo.mediaItemCount != rec.files.size) {
+        // A recording with no parts (a damaged shelf) has no current part to look at: it is loaded as such.
+        if (old == null || rec.files.isEmpty() || old.id != rec.id || old.files.size != rec.files.size || exo.mediaItemCount != rec.files.size) {
             load(rec, if (old == null) FilePoint(0, 0) else place)
             return
         }
