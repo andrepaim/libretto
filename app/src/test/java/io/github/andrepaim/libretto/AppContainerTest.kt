@@ -322,9 +322,8 @@ class AppContainerTest {
         assertNull("P27 cases 1 to 3 announce nothing", app.player.notice.value)
     }
 
-    @org.junit.Ignore("issue pending: Reopening after an edition update moves the audio place P27 kept")
     @Test fun reopeningTheSameBuildChangesNeitherPlaceTheEditionUpdateLeft() = scope.run {
-        // Review round 2, area A, finding 12. P27 carries a text place set last into the installed
+        // Issue #125 (review round 2, area A, finding 12; cured in core by #103). P27 carries a text place set last into the installed
         // edition and leaves the audio place where it is. At the next opening the text place is of
         // the installed edition, so P26 is applied (every time, whether the map changed or not) and
         // moves the audio place to the text place's sentence: the second opening of the same build
