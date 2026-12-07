@@ -322,6 +322,71 @@ class AppContainerTest {
         assertNull("P27 cases 1 to 3 announce nothing", app.player.notice.value)
     }
 
+    @Test fun reopeningTheSameBuildChangesNeitherPlaceTheEditionUpdateLeft() = scope.run {
+        // Issue #125 (review round 2, area A, finding 12; cured in core by #103). P27 carries a text place set last into the installed
+        // edition and leaves the audio place where it is. At the next opening the text place is of
+        // the installed edition, so P26 is applied (every time, whether the map changed or not) and
+        // moves the audio place to the text place's sentence: the second opening of the same build
+        // changes what the first left, with nothing read or played in between.
+        val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())
+        val book = probe.books.rulesBook.value!!
+        val edition = book.edition!!
+        val audioOf7 = libretto.core.PositionRules.markPlace(Position(recording = "90001"), book, 7, 5, playing = false).position.audio!!
+        val listening = AudioPlace("90001", audioOf7.file, audioOf7.sha1, audioOf7.ms + 1_234)
+        val older = edition.place(7).copy(edition = libretto.core.EditionVersion("0".repeat(64), "0.0.1"))
+        val store = InMemoryPositionStore(Position(recording = "90001", audio = listening, text = older, lastSet = LastSet(Which.TEXT, SetBy.READING, 1), changedAt = 1))
+        val first = process()
+        app(first, FakePlayer(), linked(), store)
+        val afterFirst = store.position.value
+        first.cancel()
+        app(process(), FakePlayer(), linked(), store)
+        assertEquals(afterFirst, store.position.value)
+    }
+
+    @Test fun aPlayFromOutsideTheAppOnALoadedPlayerGoesThroughTheRules() = scope.run {
+        // Issue #123: the lock screen's, the notification's or a headset's Play on a player that has
+        // the recording. The place was saved 42 s into part 2 with other bytes than the pack's (P24):
+        // it starts again at 0 of part 2, the place is stored so, and the notice says why.
+        val saved = Position(recording = "90001", audio = AudioPlace("90001", 1, "0".repeat(40), 42_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0), changedAt = 0)
+        val store = InMemoryPositionStore(saved)
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), store)
+        assertEquals(42_000L, fake.state.value.positionMs)
+        assertEquals(io.github.andrepaim.libretto.data.PlayDecision.From(io.github.andrepaim.libretto.playback.FilePoint(1, 0)), app.outsidePlay())
+        advanceUntilIdle()
+        assertEquals(AudioPlace("90001", 1, sha1, 0), store.position.value?.audio)
+        assertEquals(Notice.FileChanged(fromText = false), app.player.notice.value)
+        // The player is not touched: the media session moves it.
+        assertEquals(42_000L, fake.state.value.positionMs)
+        assertFalse(fake.state.value.isPlaying)
+    }
+
+    @Test fun aDownloadCheckedUnderAPlaceSetInOtherBytesMovesThePlayerWhereTheRulesSay() = scope.run {
+        // Issue #104 (core's downloadChecked now applies P24): the place was saved 42 s into part 2
+        // while it streamed with another listed checksum; the download that is then checked has the
+        // pack's bytes. The rules start the part again (paused here: Load), and the player must go
+        // there: left at 42 s, its next save would put the old millisecond back over the rules' place.
+        val saved = Position(recording = "90001", audio = AudioPlace("90001", 1, "0".repeat(40), 42_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0), changedAt = 0)
+        val store = InMemoryPositionStore(saved)
+        val onPhone = MutableStateFlow<List<LocalFile?>>(listOf(bothOnPhone[0], null))
+        val downloads = object : Downloads {
+            override val state: StateFlow<DownloadState> = MutableStateFlow(DownloadState.Downloaded)
+            override val onPhone: StateFlow<List<LocalFile?>> = onPhone
+            override fun start(files: List<AudioFile>) = Unit
+            override fun pathOf(index: Int) = "/audio/$index.mp3"
+        }
+        val fake = FakePlayer()
+        val app = app(process(), fake, downloads, store)
+        assertEquals(1, fake.state.value.fileIndex)
+        assertEquals(42_000L, fake.state.value.positionMs)
+        onPhone.value = bothOnPhone
+        advanceUntilIdle()
+        assertEquals(AudioPlace("90001", 1, sha1, 0), store.position.value?.audio)
+        assertEquals(1, fake.state.value.fileIndex)
+        assertEquals(0L, fake.state.value.positionMs)
+        assertEquals(Notice.FileChanged(fromText = false), app.player.notice.value)
+    }
+
     @Test fun aReadingPlaceWhoseQuoteIsGoneFromTheInstalledEditionGoesToItsChapterAndSaysSo() = scope.run {
         // P27 case 4, issue #51: the notice reaches the player's seam, where the screens read it.
         val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())

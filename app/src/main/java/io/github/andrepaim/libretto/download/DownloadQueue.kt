@@ -3,9 +3,9 @@ package io.github.andrepaim.libretto.download
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -44,6 +44,13 @@ interface QueueRunner {
     /** Whether a run is arranged or under way, as the runner knows it, also across a restart. */
     val pending: Flow<Boolean> get() = emptyFlow()
 }
+
+/**
+ * The engine lookup's answer for a queued recording that may not be fetched yet (whether the
+ * catalog still lists it is not known in this process): it stays queued, and the run is tried again
+ * later ([RunOutcome.RETRY]), or when the listing becomes known ([DownloadQueue.kick]).
+ */
+class NotYet(message: String) : Exception(message)
 
 /**
  * Several recordings' downloads, one recording at a time, in the order they were asked for. Each
@@ -88,7 +95,6 @@ class DownloadQueue(
     private val lock = Any()
     @Volatile private var running: Deferred<RunOutcome>? = null
     @Volatile private var runningId: String? = null
-    @Volatile private var inProcess: Job? = null
 
     init {
         scope.launch(Dispatchers.IO) {
@@ -119,18 +125,25 @@ class DownloadQueue(
 
     private fun enqueue(id: String, unmeteredOnly: Boolean) {
         val item = Item(id, unmeteredOnly, tokens.incrementAndGet())
-        change { list -> if (list.any { it.id == id }) list.map { if (it.id == id) item else it } else list + item }
         val r = runner
-        if (r != null) {
+        if (r == null) {
+            change { list -> if (list.any { it.id == id }) list.map { if (it.id == id) item else it } else list + item }
+            // Always a run of its own: one already under way may be past its last look at the queue.
+            // Runs take turns (runLock); one that finds nothing to do ends at once.
+            scope.launch { runAll(retry = false) }
+            return
+        }
+        // The runner keeps its work across a restart, so it is given the request only once the
+        // queue's file holds it: a worker started after the process died finds what it was asked for.
+        changeThen(transform = { list -> if (list.any { it.id == id }) list.map { if (it.id == id) item else it } else list + item }) {
             // A run under way takes the new recording in its turn.
-            if (runningId == null) r.schedule(anyNetwork = items.value.any { !it.unmeteredOnly })
-        } else if (inProcess?.isActive != true) {
-            inProcess = scope.launch { runAll(retry = false) }
+            if (runningId == null && items.value.any { it.token == item.token }) r.schedule(anyNetwork = items.value.any { !it.unmeteredOnly })
         }
     }
 
     private fun remove(id: String) {
         change { list -> list.filterNot { it.id == id } }
+        // After the change: a run that registers its job does so only while the item is still queued.
         if (runningId == id) running?.cancel()
         if (items.value.isEmpty() && runningId == null) runner?.cancel()
     }
@@ -148,18 +161,33 @@ class DownloadQueue(
         loaded.await()
         // Requests that stopped to wait for Wi-Fi in this run: they stay queued, and are not tried again in it.
         val waiting = HashSet<Long>()
+        // Requests whose recording may not be fetched yet (NotYet): they stay queued, for a later run.
+        var notYet = false
         while (true) {
             val net = network()
             val next = items.value.firstOrNull { it.token !in waiting && net != null && !net.blocked && (!net.metered || !it.unmeteredOnly) } ?: break
-            val eng = engine(next.id)
+            val eng = try {
+                engine(next.id)
+            } catch (e: NotYet) {
+                waiting += next.token
+                notYet = true
+                continue
+            }
             if (eng == null) {
                 change { list -> list.filterNot { it.id == next.id } }
                 continue
             }
-            val job = scope.async { eng.run() }
-            running = job
-            runningId = next.id
+            // Paused (or asked again) while its engine was looked up: not this request any more. The
+            // check and the job's registration are one step against [remove], which then finds the job.
+            val job = synchronized(lock) {
+                if (items.value.none { it.token == next.token }) null
+                else scope.async(start = CoroutineStart.LAZY) { eng.run() }.also {
+                    running = it
+                    runningId = next.id
+                }
+            } ?: continue
             _current.value = next.id
+            job.start()
             val outcome = try {
                 job.await()
             } catch (e: CancellationException) {
@@ -184,16 +212,40 @@ class DownloadQueue(
             change { list -> list.filterNot { it == next } }
         }
         val left = items.value
+        // Waiting for the catalog's word: the runner tries again after a while (not at once, which
+        // would only find the same), or sooner when the app has the word ([kick]).
+        if (notYet && left.isNotEmpty()) return RunOutcome.RETRY
         if (left.isNotEmpty()) runner?.schedule(anyNetwork = left.any { !it.unmeteredOnly }, running = true)
         RunOutcome.DONE
     }
 
-    private fun change(transform: (List<Item>) -> List<Item>) {
-        val next = synchronized(lock) { transform(items.value).also { items.value = it } }
-        val f = file ?: return
+    /**
+     * The catalog's word on the shelf's recordings has come (the app judged them): recordings left
+     * queued for it run now rather than after the runner's wait. Nothing changes while a run is under way here.
+     */
+    fun kick() {
+        val left = items.value
+        if (left.isEmpty() || runningId != null) return
+        val r = runner
+        if (r != null) r.schedule(anyNetwork = left.any { !it.unmeteredOnly })
+        else scope.launch { runAll(retry = false) }
+    }
+
+    private fun change(transform: (List<Item>) -> List<Item>) = changeThen(transform) {}
+
+    /**
+     * [transform]s the queue in memory at once, writes the queue's file off the caller's thread,
+     * then calls [then] there. The file is written with the queue as it is when it is written (a
+     * later change writes it again), so after [then] is called it holds this change or a newer one.
+     */
+    private fun changeThen(transform: (List<Item>) -> List<Item>, then: () -> Unit) {
+        synchronized(lock) { items.value = transform(items.value) }
+        // Without a file (the tests), there is nothing to wait for.
+        val f = file ?: return then()
         scope.launch(Dispatchers.IO) {
             loaded.await()
-            synchronized(lock) { if (items.value == next) write(f, next) }
+            synchronized(lock) { write(f, items.value) }
+            then()
         }
     }
 

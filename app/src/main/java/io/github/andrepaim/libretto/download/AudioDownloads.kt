@@ -10,7 +10,6 @@ import io.github.andrepaim.libretto.data.WaitReason
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -205,6 +204,9 @@ class AudioDownloads(
     @Volatile private var known: RecordingSource? = null
     private val runLock = Mutex()
     private val answering = Mutex()
+
+    /** The mobile-data answers given, in order, for one coroutine on an IO thread to store ([answerMobileData]). */
+    private val answersGiven = kotlinx.coroutines.channels.Channel<Boolean>(kotlinx.coroutines.channels.Channel.UNLIMITED)
     private val failures = ConcurrentHashMap<Int, DownloadFailure>()
     @Volatile private var inProcess: Job? = null
 
@@ -224,6 +226,17 @@ class AudioDownloads(
             recording.complete(s)
             val look = look()
             publish { it.with(look).copy(mobileAllowed = allowed) }
+        }
+        scope.launch(Dispatchers.IO) {
+            for (allow in answersGiven) {
+                try {
+                    answer(allow)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Not stored, and so not used: the answer on the phone stays the one in force.
+                }
+            }
         }
         background?.let { bg ->
             scope.launch { bg.pending.collect { pending -> publish { it.copy(queued = pending && !it.running) } } }
@@ -258,8 +271,9 @@ class AudioDownloads(
      * download was asked for or is waiting, it is only kept, and starts none.
      */
     override fun answerMobileData(allow: Boolean) {
-        // Stored off the caller's thread (the screens call it on the main thread), in the order given.
-        scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { answer(allow) }
+        // Stored off the caller's thread (the screens call it on the main thread), in the order given:
+        // one coroutine, dispatched to an IO thread, takes the answers one after the other.
+        answersGiven.trySend(allow)
     }
 
     /**

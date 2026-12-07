@@ -64,7 +64,12 @@ class PlaybackService : MediaSessionService() {
             .build()
         val director = PlaybackDirector(exo, PlaybackHub.shared, scope).also { this.director = it }
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_book) })
-        val builder = MediaSession.Builder(this, SessionPlayer(exo, director)).setCallback(Callback(director))
+        // A Play from outside the app goes through the same position rules as the app's (issue #123).
+        val outside = {
+            runCatching { (application as LibrettoApplication).container as? DefaultAppContainer }.getOrNull()?.outsidePlay()
+                ?: io.github.andrepaim.libretto.data.PlayDecision.Here
+        }
+        val builder = MediaSession.Builder(this, SessionPlayer(exo, director, outside)).setCallback(Callback(director))
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             builder.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         }

@@ -138,7 +138,8 @@ internal class PlaybackDirector(
     fun update(given: Recording) {
         val rec = withMeasured(given)
         val old = recording
-        if (old == null || old.id != rec.id || old.files.size != rec.files.size || exo.mediaItemCount != rec.files.size) {
+        // A recording with no parts (a damaged shelf) has no current part to look at: it is loaded as such.
+        if (old == null || rec.files.isEmpty() || old.id != rec.id || old.files.size != rec.files.size || exo.mediaItemCount != rec.files.size) {
             load(rec, if (old == null) FilePoint(0, 0) else place)
             return
         }
@@ -740,7 +741,11 @@ internal class PlaybackDirector(
                 .setIsPlayable(true)
                 .setIsBrowsable(false)
                 .build()
-            return MediaItem.Builder().setMediaId("${rec.id}/$index").setUri(uri).setMediaMetadata(metadata).build()
+            val item = MediaItem.Builder().setMediaId("${rec.id}/$index").setUri(uri).setMediaMetadata(metadata)
+            // Other bytes at the same path are another item: with the same address and key the
+            // player would keep the file it has open (the old bytes) instead of opening it again.
+            (file.source as? PartSource.OnPhone)?.sha1?.let { item.setCustomCacheKey("$index-$it") }
+            return item.build()
         }
     }
 }

@@ -1,6 +1,7 @@
 package io.github.andrepaim.libretto.catalog
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -335,6 +336,68 @@ class AppCatalogTest {
         assertEquals("2026-11-30", keeper.installed()!!.catalogDate)
         assertEquals(1, keeper.dir.list()!!.count { it.endsWith(".lbcat") })
         assertFalse(File(tmp.root, "downloads").listFiles().orEmpty().any())
+    }
+
+    @Test fun aCatalogFoundDamagedWhileANewOneIsTakenInLeavesTheNewOneInUse() {
+        // Issue #127 (review round 2, area A, finding 14). The store of every recording is being
+        // taken in (the keeper's lock held) when a search finds the small catalog in use damaged.
+        // The damage handler waits for the keeper; once the take-in ends, the new store must be the
+        // catalog in use, in memory as on disk, whichever of the two publishes first.
+        val release = java.util.concurrent.CountDownLatch(1)
+        val copying = java.util.concurrent.CountDownLatch(1)
+        val made = store(full)
+        val assets = object : BundledCatalogs {
+            override fun open(name: String): InputStream? = when (name) {
+                BundledCatalogs.PREPARED -> prepared.inputStream()
+                BundledCatalogs.STORE_MANIFEST -> made.getValue(name).inputStream()
+                BundledCatalogs.STORE -> object : java.io.FilterInputStream(made.getValue(name).inputStream()) {
+                    var first = true
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        if (first) {
+                            first = false
+                            copying.countDown()
+                            release.await()
+                        }
+                        return super.read(b, off, len)
+                    }
+                }
+                else -> null
+            }
+        }
+        val keeper = keeper()
+        // Two threads for the app's IO: the damage handler and the take-in's end can run at once.
+        val threads = java.util.Collections.synchronizedList(mutableListOf<Thread>())
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2) { r -> Thread(r, "catalog-io").also { threads += it } } as java.util.concurrent.ThreadPoolExecutor
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        try {
+            val io = pool.asCoroutineDispatcher()
+            val app = AppCatalog(keeper, assets, scope, io = io, background = kotlinx.coroutines.Dispatchers.IO, report = { synchronized(reported) { reported += it } })
+            val started = app.start()
+            assertTrue("the store is being copied", copying.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val small = app.catalog.value!!
+            assertEquals(Selection.PREPARED, small.header.selection)
+            app.damaged(small, libretto.core.catalog.CompactCatalog.DamagedException("a word's list names a recording it does not hold"))
+            // The damage handler is waiting for the keeper.
+            waitFor { threads.any { it.state == Thread.State.BLOCKED } }
+            release.countDown()
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(10_000) { started.join() } }
+            waitFor { pool.activeCount == 0 }
+            assertEquals(Selection.ALL, keeper.installed()?.selection)
+            assertEquals(Selection.ALL, app.catalog.value?.header?.selection)
+        } finally {
+            release.countDown()
+            scope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+            pool.shutdown()
+        }
+    }
+
+    /** Waits, at most 5 s, for [done]. */
+    private fun waitFor(done: () -> Boolean) {
+        val until = System.currentTimeMillis() + 5_000
+        while (!done()) {
+            check(System.currentTimeMillis() < until) { "not done in 5 s" }
+            Thread.sleep(5)
+        }
     }
 
     @Test fun aCatalogInUseFoundDamagedIsReplacedByTheBuildsSmallCatalogAndReported() = runTest {

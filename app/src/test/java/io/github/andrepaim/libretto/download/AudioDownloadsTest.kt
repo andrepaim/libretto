@@ -86,8 +86,20 @@ class AudioDownloadsTest {
     private fun AudioDownloads.await(predicate: (DownloadState) -> Boolean): DownloadState =
         runBlocking { withTimeout(10_000) { state.first(predicate) } }
 
-    private fun AudioDownloads.settled(): BookDownload =
-        runBlocking { withTimeoutOrNull(10_000) { detail.first { !it.checking && !it.running } } } ?: error("not settled: ${detail.value}")
+    /**
+     * The detail once the files have been looked at and nothing runs, with the state, the parts and
+     * what is on the phone published for it too (they follow the detail, from another thread).
+     */
+    private fun AudioDownloads.settled(): BookDownload = runBlocking {
+        withTimeoutOrNull(10_000) {
+            while (true) {
+                val d = detail.value
+                if (!d.checking && !d.running && state.value == d.toState() && parts.value == d.parts && onPhone.value == d.onPhone) return@withTimeoutOrNull d
+                kotlinx.coroutines.delay(5)
+            }
+            @Suppress("UNREACHABLE_CODE") null
+        }
+    } ?: error("not settled: ${detail.value}")
 
     private fun paths() = archive.requests.map { it.path }
 
@@ -546,5 +558,69 @@ class AudioDownloadsTest {
         override fun cancel() {
             cancelled++
         }
+    }
+
+    @Test
+    fun `a part that cannot be read at start is a problem of that recording, not a crash`() {
+        // Review round 2, area A, finding 1. A finished part on the phone that the record does not
+        // vouch for is read again at start; here its read fails with an I/O error. In the app the
+        // engines' scope has no handler: an exception that leaves the start ends the process, and
+        // the shelf makes an engine for every recording at every launch.
+        AudioStore(root).file(pack, 0).apply { parentFile!!.mkdirs(); writeBytes(Fixtures.first) }
+        val crashed = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val told = Collections.synchronizedList(mutableListOf<String>())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> crashed.set(e) })
+            .also { scopes += it }
+        val d = AudioDownloads(
+            source = { RecordingSource.Ready(pack, RecordingList.parse(listJson())) },
+            store = AudioStore(root, hash = { throw java.io.IOException("I/O error") }, report = { told += it }),
+            transfer = FileTransfer(LibrettoHttp.client("test"), sleep = {}),
+            network = { network },
+            answers = MobileDataAnswers(answersFile),
+            scope = scope,
+        )
+        val deadline = System.currentTimeMillis() + 5_000
+        while (crashed.get() == null && d.detail.value.checking && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertEquals("nothing escapes to the process", null, crashed.get())
+        assertFalse("the files on the phone were looked at", d.detail.value.checking)
+        // Issue #114: the part counts as not on the phone (nothing plays or links it), the file stays, and the log says why.
+        assertEquals(FileState.NOT_DOWNLOADED, d.detail.value.files[0].state)
+        assertEquals(null, d.onPhone.value.getOrNull(0))
+        assertTrue(AudioStore(root).file(pack, 0).isFile)
+        assertTrue("told: $told", told.any { "could not be read" in it })
+    }
+
+    @Test
+    fun `the mobile-data answer is written off the caller's thread`() {
+        // Review round 2, area A, finding 15 (issue #49's fix). The coroutine starts undispatched on
+        // the caller's thread with Dispatchers.IO in its context, so withContext(Dispatchers.IO) does
+        // not leave that thread: the properties file is written by the caller (the main thread in the
+        // app). Here the answers' lock is held elsewhere, as a slow disk would hold the write.
+        val answers = MobileDataAnswers(answersFile)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+        val d = AudioDownloads(
+            source = { RecordingSource.Ready(pack, RecordingList.parse(listJson())) },
+            store = AudioStore(root),
+            transfer = FileTransfer(LibrettoHttp.client("test"), sleep = {}),
+            network = { network },
+            answers = answers,
+            scope = scope,
+        )
+        d.settled()
+        val held = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val holder = Thread { synchronized(answers) { held.countDown(); release.await() } }.apply { start() }
+        held.await()
+        val returned = java.util.concurrent.CountDownLatch(1)
+        val caller = Thread({ d.answerMobileData(allow = true); returned.countDown() }, "main").apply { start() }
+        try {
+            assertTrue("the caller waited for the write", returned.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            holder.join()
+            caller.join()
+        }
+        runBlocking { withTimeout(5_000) { d.detail.first { it.mobileAllowed } } }
+        assertEquals(MobileDataAnswer.ALLOWED, MobileDataAnswers(answersFile)["90001"])
     }
 }

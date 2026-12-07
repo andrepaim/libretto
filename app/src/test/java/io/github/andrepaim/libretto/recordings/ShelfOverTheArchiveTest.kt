@@ -79,8 +79,12 @@ class ShelfOverTheArchiveTest {
         assertArrayEquals(bytes, onPhone.readBytes())
         assertTrue(archive.requests.all { it.path!!.startsWith("/${r.id}/") })
         // The shelf on the phone describes the recording by itself, addresses included, with no catalog work id.
-        val shelf = File(tmp.root, "library/shelf.json").readText()
-        assertTrue(shelf.contains(archive.url("/${r.id}/${r.id}_1_64kb.mp3")))
+        // Written off the main thread after the change: waited for, not read at once.
+        val stored = File(tmp.root, "library/shelf.json")
+        val shelf = withTimeout(5_000) {
+            while (!stored.isFile || !stored.readText().contains(archive.url("/${r.id}/${r.id}_1_64kb.mp3"))) kotlinx.coroutines.delay(10)
+            stored.readText()
+        }
         assertTrue(!shelf.contains("w-usher"))
     }
 

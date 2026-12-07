@@ -650,7 +650,7 @@ A reader refuses a file where: `part`, `through_ms` or a time is not a whole num
 
 ## 18. Places on the phone: `files/places/`
 
-Not under `data/`: the place of each recording the person has opened (docs/position-rules.md, "What is stored"), one file per recording, `files/places/<librivox id>.json`, written by the app's `FilePositionStore` in the form of core's `PositionCodec`. Compact JSON, UTF-8, every field always written (null where empty), maps in a fixed order, so one Position always gives the same text. Read back all or nothing: a file that is damaged, of another version or not a position is refused with a reason and kept aside as `<id>.json.refused`.
+Not under `data/`: the place of each recording the person has opened (docs/position-rules.md, "What is stored"), one file per recording, `files/places/<librivox id>.json`, written by the app's `FilePositionStore` in the form of core's `PositionCodec`. Compact JSON, UTF-8, every field always written (null where empty), maps in a fixed order, so one Position always gives the same text. Read back all or nothing: a file that is damaged, of another version or not a position is refused with a reason and kept aside as `<id>.json.refused`. A file that cannot be read (an input or output error), or a refused one that cannot be moved aside, is kept as it is and never written over: the recording's place is not loaded, the file is read again with a growing wait, and once it reads, its place wins over anything saved meanwhile.
 
 Version 1: `{ "libretto_position": 1, "recording", "audio", "text", "last_set", "changed_at", "memory", "views", "lost_text" }`.
 
@@ -663,6 +663,21 @@ Version 1: `{ "libretto_position": 1, "recording", "audio", "text", "last_set", 
 | `changed_at` | When the audio or text place last changed (the caller's clock, milliseconds), or null |
 | `memory` | The last audio place of every other recording of the work played before, ordered by recording id |
 | `views` | `{ "edition" \| "transcript", "sentence", "at" }`: the view place of one edition (`{ "text_sha256", "importer" }`) or one transcript (`{ "recording", "file", "sha1" }`) |
+
+## 19. The catalog's word for downloads: `files/download-listing.txt`
+
+Not under `data/`: what the catalog of every recording last said of the recordings on the shelf (section 15, "Recordings that disappear"), kept by the app (`FileListingStore`, package `recordings`) for the download worker, which WorkManager may start in a process where no catalog is open. Written whenever the app works out which shelf recordings the catalog lists, and only when that catalog is the catalog of every recording and no take-in is under way; never under the small catalog of the prepared recordings, which lists every recording. Plain UTF-8 text, one line each, fields separated by a tab:
+
+```
+libretto_listing	1
+build	<this build: its version code, version name and install time>
+listed	<librivox id>
+unlisted	<librivox id>
+```
+
+The first two lines are always these; then one line per recording on the shelf when it was judged, `listed` or `unlisted`, by id. The file is written whole (a temporary file, synced, renamed over the old one). A reader takes it only when both first lines are exactly these (another build may carry another catalog) and every other line is one of the two kinds; otherwise it is as if there were none.
+
+**What the worker does with it.** A queued recording is downloaded only when its listing is known: in the app's own process from the catalog in use (waiting up to 30 seconds for it), else from this file. One the file says `unlisted` is taken out of the queue and nothing of it is fetched. One it does not name, or with no file (a first launch, a new build not yet opened), stays queued and nothing of it is fetched; the worker tries again later, and at once when the app has worked out the listing. The build's own prepared recording is described by the build, not the catalog, and is never held back.
 
 ## Commands
 

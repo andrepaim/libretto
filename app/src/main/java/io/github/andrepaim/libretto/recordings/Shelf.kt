@@ -72,8 +72,9 @@ class InMemoryShelfStore(initial: Shelf = Shelf()) : ShelfStore {
  * [io] (after [before], which the library uses to move alpha 2's files into place), written to
  * `<name>.tmp`, flushed and renamed over the old file in one step. A missing file is an empty
  * shelf. A file that cannot be used is moved aside to `<name>.refused`, [report] is told, and the
- * shelf starts empty. A file that cannot be read (an I/O error) is never written over: the shelf
- * stays not [loaded], changes wait, and it is read again, every [retryMs] at first, then less often.
+ * shelf starts empty. A file that cannot be read (an I/O error), or that cannot be moved aside,
+ * is never written over: the shelf stays not [loaded], changes wait, and it is read again, every
+ * [retryMs] at first, then less often.
  */
 class FileShelfStore(
     private val file: File,
@@ -155,8 +156,13 @@ class FileShelfStore(
         }
     }
 
-    private fun refuse(why: String): Shelf {
-        runCatching { Files.move(file.toPath(), File(file.parentFile, file.name + ".refused").toPath(), StandardCopyOption.REPLACE_EXISTING) }
+    /** Sets a shelf that cannot be used aside; one that cannot be moved aside is [Unreadable], and kept as it is. */
+    private fun refuse(why: String): Any {
+        try {
+            Files.move(file.toPath(), File(file.parentFile, file.name + ".refused").toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: IOException) {
+            return Unreadable("it could not be used: $why; and it could not be moved aside: ${e.message}")
+        }
         report("The stored shelf could not be used: $why. It is kept as ${file.name}.refused.")
         return Shelf()
     }

@@ -179,6 +179,81 @@ class PlaybackServiceTest {
         assertEquals(libretto.core.Notice.FileChanged(fromText = false), container.player.notice.value)
     }
 
+    /**
+     * Issue #123: a controller's Play (as the lock screen's, the notification's or a headset's) on a
+     * player that has the recording starts where the app's Play would. The place was saved 8 s into
+     * part 2 with other bytes than the pack's (P24): it starts again at 0, not at 8 s.
+     */
+    @Test fun aControllersPlayOnALoadedPlayerStartsWhereTheAppsPlayWould() = runBlocking {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val a = File(dir, "outside-1.wav").also { writeTone(it, 10_000, 440.0) }
+        val b = File(dir, "outside-2.wav").also { writeTone(it, 10_000, 660.0) }
+        val onPhone = io.github.andrepaim.libretto.TestContainers.tinyOnPhone
+        val saved = io.github.andrepaim.libretto.TestContainers.place(withText = false).copy(audio = libretto.core.AudioPlace("90001", 1, "0".repeat(40), 8_000))
+        val container = kotlinx.coroutines.withContext(Dispatchers.Main) {
+            io.github.andrepaim.libretto.TestContainers.install(io.github.andrepaim.libretto.TestContainers.tinyPack, position = saved, onPhone = onPhone)
+        }
+        withTimeout(30_000) { container.started.await() }
+        val rec = Recording(
+            "90001", "The Lantern", null,
+            listOf(
+                RecordingFile(a.path, "Part 1", onPhone[0].sha1, 10_000, linked = false, skips = emptyList()),
+                RecordingFile(b.path, "Part 2", onPhone[1].sha1, 10_000, linked = false, skips = emptyList()),
+            ),
+        )
+        val p = ServicePlayer(context, { rec }).also { player = it }
+        p.load(rec, libretto.core.AudioPlace("90001", 1, onPhone[1].sha1, 8_000))
+        withTimeout(60_000) { while (!hub.state.value.loaded || hub.state.value.fileIndex != 1 || hub.state.value.positionMs < 7_000) delay(50) }
+        val token = androidx.media3.session.SessionToken(context, android.content.ComponentName(context, PlaybackService::class.java))
+        val future = kotlinx.coroutines.withContext(Dispatchers.Main) { androidx.media3.session.MediaController.Builder(context, token).buildAsync() }
+        val controller = kotlinx.coroutines.withContext(Dispatchers.IO) { future.get() }
+        try {
+            kotlinx.coroutines.withContext(Dispatchers.Main) { controller.play() }
+            withTimeout(30_000) { while (!hub.state.value.isPlaying) delay(50) }
+            assertEquals(1, hub.state.value.fileIndex)
+            assertTrue("started again at 0, not at 8 s: ${hub.state.value.positionMs}", hub.state.value.positionMs < 5_000)
+            assertEquals(libretto.core.Notice.FileChanged(fromText = false), kotlinx.coroutines.withContext(Dispatchers.Main) { container.player.notice.value })
+        } finally {
+            kotlinx.coroutines.withContext(Dispatchers.Main) { controller.release() }
+        }
+    }
+
+    /**
+     * Issue #120: a changed part's file replaced at the same path by its verified download (one
+     * rename, as AudioStore.promote does) is opened again: the player does not go on with the bytes
+     * of the file it had open. The old file is 20 s long, its replacement 5 s.
+     */
+    @Test fun aFileReplacedAtTheSamePathIsOpenedAgain() = runBlocking(Dispatchers.Main) {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val part = File(dir, "replaced.wav").also { writeTone(it, 20_000, 440.0) }
+        val next = File(dir, "replaced-next.wav").also { writeTone(it, 3_000, 660.0) }
+        fun rec(sha: String, ms: Long, linked: Boolean) = Recording(
+            "replaced", "Replaced", null,
+            listOf(
+                RecordingFile(part.path, "Part 1", "1".repeat(40), ms, linked = linked, skips = emptyList(), pathSha1 = sha),
+                RecordingFile(next.path, "Part 2", "2".repeat(40), 3_000, linked = false, skips = emptyList()),
+            ),
+        )
+        val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+        val ownHub = PlaybackHub()
+        val director = PlaybackDirector(exo, ownHub, scope)
+        try {
+            director.load(rec("a".repeat(40), 20_000, linked = false), FilePoint(0, 1_000))
+            withTimeout(30_000) { while (exo.playbackState != androidx.media3.common.Player.STATE_READY) delay(50) }
+            assertTrue("the old file: ${exo.duration}", exo.duration in 19_000..21_000)
+            val download = File(dir, "replaced.wav.part").also { writeTone(it, 5_000, 880.0) }
+            java.nio.file.Files.move(download.toPath(), part.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            director.update(rec("b".repeat(40), 5_000, linked = true))
+            withTimeout(30_000) {
+                while (exo.playbackState != androidx.media3.common.Player.STATE_READY || exo.duration !in 4_000..6_000) delay(50)
+            }
+            assertEquals(0, exo.currentMediaItemIndex)
+        } finally {
+            director.release()
+            exo.release()
+        }
+    }
+
     /** Issue #54: the open recording removed, the player lets go of it, and its own play plays nothing. */
     @Test fun unloadingLeavesNothingToPlay() = runBlocking(Dispatchers.Main) {
         val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }

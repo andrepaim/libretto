@@ -196,7 +196,7 @@
     <!-- Home: a stored place that could not be used (data/FilePositionStore) -->
     <string name="trouble_title">Your saved place could not be read</string>
     <string name="trouble_refused">It was damaged, or written by another version of Libretto, so the book starts with no place. The file was kept aside.</string>
-    <string name="trouble_unreadable">This phone\'s storage could not be read, so the book starts with no place.</string>
+    <string name="trouble_unreadable">This phone\'s storage could not be read. Your place is kept as it is, and Libretto reads it again until it can.</string>
     <string name="trouble_not_saved_title">Your place could not be saved</string>
     <string name="trouble_not_saved">Libretto could not write your place to this phone. It is kept until the app closes.</string>
 

@@ -197,6 +197,33 @@ class BundledPackTest {
         assertEquals("Mr. Bennet’s Daughters", BundledPack.titleCase("MR. BENNET’S DAUGHTERS"))
     }
 
+    @Test fun aPartTheRecordingListsWithOtherBytesStreamsUnderTheListedChecksum() {
+        // Issue #124 (review round 2, area A, finding 11). The bundled recording.json lists other bytes for part 2
+        // than the pack was made from. A part not on the phone is streamed from the list's address,
+        // so the position rules must see the list's checksum for it (core's AudioFileState: "the one
+        // the catalog lists for a stream"); issue #7's rule then starts a text place in it at 0 ms
+        // rather than at the timing map's millisecond in other audio.
+        val listed = "b".repeat(40)
+        val recording = tinyRecording.replace("ad782ecdac770fc6eb9a62e44f90873fb97fb26b", listed)
+        val installed = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack, "recording.json" to recording))).installed!!
+        val rules = installed.rules(emptyList())
+        assertEquals(listed, rules.files[1].sha1)
+        val sentences = installed.edition!!.included.sentences.size
+        val s = (0 until sentences).first { installed.timeline.timeOf(it)?.let { t -> t.file == 1 && t.startMs > 0 } == true }
+        val place = libretto.core.Position(
+            recording = "90001", text = installed.edition!!.place(s),
+            lastSet = libretto.core.LastSet(libretto.core.Which.TEXT, libretto.core.SetBy.READING, 1), changedAt = 1,
+        )
+        val out = libretto.core.PositionRules.play(place, rules, 2, libretto.core.Playback(playing = false))
+        assertEquals(0L, (out.play as libretto.core.PlayCommand.PlayFrom).place.ms)
+        // The player's place in the stream is saved with the streamed bytes' checksum too; a part on
+        // the phone keeps the pack's (it is linked by it).
+        val streamed = io.github.andrepaim.libretto.playback.Recording.of(installed, emptyList()) { null }
+        assertEquals(listOf(installed.files[0].sha1, listed), streamed.files.map { it.sha1 })
+        val onPhone = listOf(null, libretto.core.LocalFile(installed.files[1].sha1, installed.files[1].sizeBytes))
+        assertEquals(installed.files[1].sha1, io.github.andrepaim.libretto.playback.Recording.of(installed, onPhone) { "/audio/$it.mp3" }.files[1].sha1)
+    }
+
     @Test fun authorsAreJoinedAsTheMockupsWriteThem() {
         assertEquals(null, BundledPack.authors(emptyList()))
         assertEquals("A", BundledPack.authors(listOf("A")))

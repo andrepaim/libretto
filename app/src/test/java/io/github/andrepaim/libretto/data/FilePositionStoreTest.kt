@@ -8,6 +8,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import libretto.core.AudioPlace
@@ -56,6 +57,49 @@ class FilePositionStoreTest {
         lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 1_000),
         changedAt = 1_000,
     )
+
+    @Test fun aPlaceThatCouldNotBeReadIsNotWrittenOver() = runBlocking {
+        // Issue #115 (review round 2, area A, finding 2). A read that fails (here: the file cannot
+        // be opened) must not let the next save replace the place that a second read recovers: the
+        // store stays not loaded, says so once, keeps saves from the file and reads it again.
+        file.writeText(PositionCodec.encode(place(42_000)))
+        val stored = file.readText()
+        assertTrue(file.setReadable(false))
+        val s = FilePositionStore(file, io, scope, report = { reports += it }, retryMs = 50)
+        try {
+            withTimeout(5_000) { s.trouble.first { it == PlaceTrouble.UNREADABLE } }
+            val saving = scope.launch { s.save(place(0)) }
+            withTimeout(5_000) { saving.join() }
+            assertFalse("not loaded while it cannot be read", s.loaded.value)
+            assertEquals("the file is as it was", stored.toByteArray().size.toLong(), file.length())
+            assertFalse("nothing was written beside it", folder.root.resolve("position.json.tmp").exists())
+        } finally {
+            file.setReadable(true)
+        }
+        withTimeout(5_000) { s.loaded.first { it } }
+        assertEquals("the stored place is the one in use", place(42_000), s.position.value)
+        assertEquals(stored, file.readText())
+        assertNull("nothing left to say", s.trouble.value)
+        assertEquals("told once that it could not be read", 1, reports.count { "could not be read (" in it })
+        // From now on saves are written as usual.
+        s.save(place(43_000))
+        assertEquals(PositionCodec.encode(place(43_000)), file.readText())
+    }
+
+    @Test fun aRefusedPlaceThatCannotBeSetAsideIsNotWrittenOver() = runBlocking {
+        // Issue #117: a place of another version is moved aside; when that move fails (a folder
+        // with something in it has the name), the file is kept as it is, as one that cannot be read.
+        val newer = PositionCodec.encode(place(42_000)).replace("\"libretto_position\":1", "\"libretto_position\":9").also { check(it != PositionCodec.encode(place(42_000))) }
+        file.writeText(newer)
+        folder.root.resolve("position.json.refused/something").apply { parentFile.mkdirs(); writeText("x") }
+        val s = FilePositionStore(file, io, scope, report = { reports += it }, retryMs = 50)
+        withTimeout(5_000) { s.trouble.first { it == PlaceTrouble.UNREADABLE } }
+        val saving = scope.launch { s.save(place(0)) }
+        withTimeout(5_000) { saving.join() }
+        assertFalse(s.loaded.value)
+        assertEquals(newer, file.readText())
+        assertTrue(reports.joinToString(), reports.none { "It is kept as" in it })
+    }
 
     @Test fun withoutAFileThereIsNoPlaceAndNothingToReport() {
         val s = opened()

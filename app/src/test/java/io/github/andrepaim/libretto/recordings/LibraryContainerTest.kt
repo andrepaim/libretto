@@ -70,6 +70,7 @@ class LibraryContainerTest {
         dir: File = tmp.root,
         wrap: (FakePlayer) -> io.github.andrepaim.libretto.playback.AudiobookPlayer = { it },
         catalog: io.github.andrepaim.libretto.library.Catalog? = null,
+        storedListing: ListingStore? = null,
     ): App {
         val source = BookSource.once(files, dispatcher)
         val made = HashMap<String, Downloads>()
@@ -83,6 +84,7 @@ class LibraryContainerTest {
             bundled = { source.load() },
             downloadsFor = { id, _ -> SimulatedDownloads(process).also { made[id] = it } },
             clock = { testScheduler.currentTime },
+            storedListing = storedListing,
         )
         val player = FakePlayer()
         val c = if (catalog == null) DefaultAppContainer(library, process, wrap(player), clock = { testScheduler.currentTime })
@@ -259,6 +261,37 @@ class LibraryContainerTest {
         state.value = state.value.copy(generation = 2)
         advanceUntilIdle()
         assertEquals(setOf("70001"), a.recordings.listing.value.unlisted)
+    }
+
+    @Test fun theListingIsKeptForTheWorkerOnlyFromTheSettledCatalogOfEveryRecording() = test.run {
+        // Issue #121: what the catalog of every recording says is kept for a worker started without
+        // the app; never what the small catalog says (it lists every recording), nor during a take-in.
+        val kept = java.util.Collections.synchronizedList(mutableListOf<Listing>())
+        val store = object : ListingStore {
+            override fun read(): Listing? = kept.lastOrNull()
+            override fun write(listing: Listing) { kept += listing }
+        }
+        val state = kotlinx.coroutines.flow.MutableStateFlow(
+            io.github.andrepaim.libretto.library.CatalogState(io.github.andrepaim.libretto.library.CatalogSource.Bundled, 1, 1, generation = 1),
+        )
+        val catalog = object : io.github.andrepaim.libretto.library.Catalog by io.github.andrepaim.libretto.fake.FakeCatalog(this) {
+            override val state = state
+            override suspend fun listed(recordingId: String) = state.value.source is io.github.andrepaim.libretto.library.CatalogSource.Bundled
+            override suspend fun recording(recordingId: String): RecordingInfo? = null
+        }
+        val a = app(process(), catalog = catalog, storedListing = store)
+        a.recordings.add(audioOnly)
+        advanceUntilIdle()
+        assertTrue("70001" in a.recordings.listing.value.judged)
+        // The full catalog arrives, being taken in: judged in memory, not kept yet.
+        state.value = state.value.copy(source = io.github.andrepaim.libretto.library.CatalogSource.Full("2026-11-30"), generation = 2, refresh = io.github.andrepaim.libretto.library.Refresh.Refreshing)
+        advanceUntilIdle()
+        assertEquals(setOf("70001"), a.recordings.listing.value.unlisted)
+        // Settled: kept.
+        state.value = state.value.copy(refresh = io.github.andrepaim.libretto.library.Refresh.Idle)
+        advanceUntilIdle()
+        val written = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5_000) { while (kept.isEmpty()) kotlinx.coroutines.delay(10); kept.toList() } }
+        assertEquals(listOf(Listing(setOf("90001", "70001"), setOf("70001"))), written)
     }
 
     @Test fun removingTheOpenRecordingLeavesNothingToPlayFromTheLockScreen() = test.run {
