@@ -7,7 +7,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -335,7 +334,6 @@ class CatalogKeeperTest {
         assertEquals("after the take-in the folder holds ${files(k)}", "2026-11-30", k.open()?.header?.catalogDate)
     }
 
-    @Ignore("issue pending: take-in keeps a catalog whose recording its own reader refuses as too large")
     @Test fun aCatalogWithARecordingTooLargeToOpenIsRefusedAndTheOldOneStays() {
         val k = keeper()
         k.takeIn(source(full))
@@ -346,6 +344,7 @@ class CatalogKeeperTest {
         val opened = (r as? TakeInResult.Taken)?.catalog
         val lookup = opened?.let { c -> runCatching { c.recording(1) }.exceptionOrNull() }
         assertFalse("taken in, and then opening recording 1 throws $lookup", r is TakeInResult.Taken)
+        assertEquals(listOf("too_large"), (r as TakeInResult.Refused).problems.map { it.code })
         assertEquals("2026-11-30", k.open()!!.header.catalogDate)
     }
 }

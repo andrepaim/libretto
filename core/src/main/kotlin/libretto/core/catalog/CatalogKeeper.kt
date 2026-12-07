@@ -227,7 +227,8 @@ class CatalogKeeper(val dir: File) {
                 return refused("damaged", "The store is not the one its manifest describes: it is damaged.")
             }
             val header = try {
-                CompactCatalog.open(incoming).use { it.header }
+                // Every record is inflated once, so that no store the reader would refuse is kept.
+                CompactCatalog.open(incoming).use { it.checkRecords(); it.header }
             } catch (e: IOException) {
                 incoming.delete()
                 return refused("damaged", "The store does not read: ${e.message}")
