@@ -507,13 +507,22 @@ class CompanionViewModel(
 
     /**
      * Starts a request: the book is paused first if it plays, then the feature is called (its limit
-     * is the place of that moment) and its answers are shown.
+     * is the place of that moment) and its answers are shown. When the player stores where its
+     * pause stopped a moment later (#160), the feature is called once that place is stored, or
+     * after [STOP_WAIT_MS]; leaving the answer meanwhile cancels it before anything is asked.
      */
     private fun run(answers: () -> Flow<Answer>, show: (Answer) -> Unit) {
         request?.cancel()
-        pause.hold()
-        val flow = answers()
-        request = viewModelScope.launch { flow.collect(show) }
+        val stopped = pause.hold(STOP_WAIT_MS)
+        if (stopped == null) {
+            val flow = answers()
+            request = viewModelScope.launch { flow.collect(show) }
+        } else {
+            request = viewModelScope.launch {
+                stopped()
+                answers().collect(show)
+            }
+        }
     }
 
     private fun stop() {
@@ -525,6 +534,9 @@ class CompanionViewModel(
     companion object {
         /** How long "Move my place here" waits for the place to be stored before asking again. */
         const val MOVE_WAIT_MS = 3_000L
+
+        /** How long a request waits for the place where the companion's pause stopped to be stored. */
+        const val STOP_WAIT_MS = 1_000L
     }
 }
 

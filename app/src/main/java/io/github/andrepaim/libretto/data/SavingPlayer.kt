@@ -71,7 +71,21 @@ class SavingPlayer(
 
     // ---------------------------------------------------------------- saving
 
+    private val _pausesKept = MutableStateFlow(0)
+
+    /**
+     * How many of this book's pause save points have been dealt with: when it goes up, the place
+     * the player stopped at is in [positions] (stored, or found already there). The companion waits
+     * for it after its pause, so that its limit is where the book stopped (#160).
+     */
+    val pausesKept: StateFlow<Int> = _pausesKept.asStateFlow()
+
     private fun keep(point: SavePoint) {
+        keepPoint(point)
+        if (point.reason == PlayerSaveReason.PAUSE && point.place.recording == books.rulesBook.value?.recording) _pausesKept.value += 1
+    }
+
+    private fun keepPoint(point: SavePoint) {
         val book = books.rulesBook.value ?: return
         if (point.place.recording != book.recording) return // not this book's (a test's tones, an old recording)
         val decided = ruled

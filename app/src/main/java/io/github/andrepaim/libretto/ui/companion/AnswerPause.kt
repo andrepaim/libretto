@@ -1,16 +1,19 @@
 package io.github.andrepaim.libretto.ui.companion
 
 import io.github.andrepaim.libretto.data.Player
+import io.github.andrepaim.libretto.data.SavingPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The book paused while the companion answers (the owner's decision of 3 December 2026).
  *
  * [hold] is called as a request starts, before the companion's feature is called: if the book is
- * playing it is paused at once, an ordinary [Player.pause] (a save point), so the answer's limit is
- * the place where it stopped. [release] is called when the person leaves the answer: the book plays
+ * playing it is paused at once, an ordinary [Player.pause] (a save point), and the feature waits
+ * until that place is stored, so the answer's limit is the place where it stopped. [release] is called when the person leaves the answer: the book plays
  * again through [Player.play], as any Play does, but only if it was this that paused it and the
  * person has not pressed Play since (the screen, the lock screen, a headset); a Pause after that
  * Play stands too. A chain of answers holds once and releases once.
@@ -39,8 +42,14 @@ internal class AnswerPause(
      */
     private var seenPaused = false
 
-    fun hold() {
-        val p = player() ?: return
+    /**
+     * Pauses the book if it plays. Returns what to wait for before the feature is called when the
+     * player stores the place it stopped at a moment later (the app's [SavingPlayer], whose pause
+     * the playback service carries out and reports back, #160): that place stored, or [waitMs]
+     * gone by. Null when there is nothing to wait for.
+     */
+    fun hold(waitMs: Long): (suspend () -> Unit)? {
+        val p = player() ?: return null
         if (watching == null) {
             watching = scope.launch {
                 p.state.collect { s ->
@@ -54,10 +63,14 @@ internal class AnswerPause(
             }
         }
         if (p.state.value.isPlaying) {
+            val kept = (p as? SavingPlayer)?.pausesKept
+            val before = kept?.value
             seenPaused = false
             p.pause()
             resume = true
+            if (kept != null && before != null) return { withTimeoutOrNull(waitMs) { kept.first { it > before } } }
         }
+        return null
     }
 
     fun release() {
