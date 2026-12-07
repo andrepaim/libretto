@@ -135,7 +135,8 @@ class TranscriptViewModel(
     /** Where the page's rows are made: off the main thread. */
     private val work: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
-    private data class Ui(val following: Boolean, val serial: Int, val menu: PhraseMenu?, val chip: TranscriptChip? = null, val undo: Undo? = null)
+    /** [undoFor]: the recording [undo] was made for; it is never applied to another (#156). */
+    private data class Ui(val following: Boolean, val serial: Int, val menu: PhraseMenu?, val chip: TranscriptChip? = null, val undo: Undo? = null, val undoFor: String? = null)
 
     private val ui = MutableStateFlow(Ui(followVoice.value, 0, null))
     private var chipTimer: Job? = null
@@ -192,6 +193,10 @@ class TranscriptViewModel(
     init {
         // "Follow the voice" changed in the text sheet.
         viewModelScope.launch { followVoice.collect { on -> ui.update { it.copy(following = on) } } }
+        // Another recording opened: the chip and the Undo of the one before go (#156).
+        viewModelScope.launch {
+            recording.collect { b -> ui.update { if (it.undoFor != null && it.undoFor != b?.librivoxId) it.copy(chip = null, undo = null, undoFor = null) else it } }
+        }
     }
 
     /** The page was opened: it follows the voice (if the setting says so) and goes to the phrase being spoken. */
@@ -218,11 +223,11 @@ class TranscriptViewModel(
         chipTimer?.cancel()
         val from = p.audio
         ui.update {
-            it.copy(following = followVoice.value || it.following, chip = TranscriptChip(from?.let { a -> a.file + 1 }, from?.ms, undo = o.undo != null), undo = o.undo)
+            it.copy(following = followVoice.value || it.following, chip = TranscriptChip(from?.let { a -> a.file + 1 }, from?.ms, undo = o.undo != null), undo = o.undo, undoFor = book.recording)
         }
         chipTimer = viewModelScope.launch {
             delay(Undo.SHOWN_MS)
-            ui.update { it.copy(chip = null, undo = null) }
+            ui.update { it.copy(chip = null, undo = null, undoFor = null) }
         }
     }
 
@@ -243,12 +248,15 @@ class TranscriptViewModel(
 
     /** P12: the chip's Undo puts the place, and playing or paused, back as they were before the tap. */
     fun undo() {
-        val u = ui.value.undo ?: return
+        val now = ui.value
+        val u = now.undo ?: return
         val book = rules() ?: return
+        chipTimer?.cancel()
+        ui.update { it.copy(chip = null, undo = null, undoFor = null) }
+        // Made for another recording than the one open now (#156): nothing to put back here.
+        if (now.undoFor != book.recording) return
         val p = current(book)
         val o = PositionRules.undo(p, u, wallClock())
-        chipTimer?.cancel()
-        ui.update { it.copy(chip = null, undo = null) }
         apply(o, p)
     }
 

@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -344,12 +345,15 @@ class TranscriptViewModelTest {
         readAlong = ReadAlong.AUDIO_ONLY, chapters = emptyList(),
     )
 
+    /** The page's state once [p] holds, waited for (at most 5 s). */
+    private fun TranscriptViewModel.awaitState(p: (TranscriptUiState) -> Boolean): TranscriptUiState =
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5_000) { state.first(p) } }
+
     /**
-     * Finding 2: the view model is the activity's, and its Undo is not tied to the recording that
-     * offered it. A tap in recording "2", then a switch to "3" and its transcript within the five
-     * seconds: Undo writes "2"'s old place into "3"'s place and seeks "3"'s player there.
+     * #156: the view model is the activity's, and its Undo belongs to the recording that offered
+     * it. A tap in recording "2", then a switch to "3" and its transcript within the five seconds:
+     * the chip is gone, and Undo does nothing to "3"'s place or player.
      */
-    @org.junit.Ignore("issue pending: Transcript Undo applies one recording's old place to another recording")
     @Test fun undoOfATapInOneRecordingLeavesAnotherRecordingAlone() {
         transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
         positions = InMemoryPositionStore(Position(recording = "2", audio = AudioPlace("2", 0, "a".repeat(40), 5_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0)))
@@ -362,10 +366,26 @@ class TranscriptViewModelTest {
         books.book.value = BookState.Ready(other)
         kotlinx.coroutines.runBlocking { positions.save(own) }
         vm.opened()
+        val shown = vm.awaitState { (it as? TranscriptUiState.Ready)?.recording == "3" } as TranscriptUiState.Ready
+        assertNull("no Undo of the first recording on the other one's page", shown.chip)
         vm.undo()
         assertEquals("the other recording's place is untouched", own, positions.position.value)
         assertEquals("its player stays where it was", 0 to 40_000L, player.state.value.fileIndex to player.state.value.positionMs)
-        assertNull("no Undo of the first recording on the other one's page", ready(vm).chip)
+    }
+
+    /** #156: an Undo kept while the page was briefly shown for another recording is not applied to it, even if the chip is still there. */
+    @Test fun undoChecksTheRecordingItWasMadeFor() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        positions = InMemoryPositionStore(Position(recording = "2", audio = AudioPlace("2", 0, "a".repeat(40), 5_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0)))
+        val vm = vm()
+        player.seekTo(0, 5_000)
+        vm.tap(PhraseRef(0, 3))
+        // The book repository says "3" while the undo is pressed (no collector has seen it yet).
+        val own = Position(recording = "3", audio = AudioPlace("3", 0, "c".repeat(40), 40_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0))
+        kotlinx.coroutines.runBlocking { positions.save(own) }
+        books.rulesBook.value = other.withoutTimings()
+        vm.undo()
+        assertEquals("the other recording's place is untouched", own, positions.position.value)
     }
 
     /**
