@@ -527,15 +527,25 @@ def test_the_command_line_builds_from_the_copy_in_the_data_directory(data, capsy
     assert cb.main(["validate", str(folder / "split" / "index.json")]) == 1
 
 
-@pytest.mark.xfail(reason="issue pending: Catalog builder deletes its input copy when --catalog is a path",
-                   strict=True)
-def test_a_catalog_given_as_a_path_is_refused_and_the_copy_is_left_as_it_was(data, capsys):
+@pytest.mark.parametrize("given", ["absolute", f"../catalog/{DATE}", f"{DATE}/", "latest"])
+def test_a_catalog_given_as_a_path_is_refused_and_the_copy_is_left_as_it_was(data, capsys, given):
     # A maintainer passes the copy's folder instead of its date: catalog_dir() and published_dir()
-    # both become that folder, and write() replaces it with the published set.
+    # would both become that folder, and write() would replace it with the published set (#129).
     copy = data / "catalog" / DATE
     before = {p.relative_to(copy): p.read_bytes() for p in copy.rglob("*") if p.is_file()}
-    assert cb.main(["build", "--catalog", str(copy)]) == 1
+    assert cb.main(["build", "--catalog", str(copy) if given == "absolute" else given]) == 1
+    assert "YYYY-MM-DD" in capsys.readouterr().err
     assert {p.relative_to(copy): p.read_bytes() for p in copy.rglob("*") if p.is_file()} == before
+    assert not (data / "published").exists()
+
+
+def test_the_builder_never_writes_into_or_around_the_copy_it_read(data):
+    copy = catalog.load(data / "catalog" / DATE)
+    result = cb.build(copy, cb.load_packs(data), corrections=NO_CORRECTIONS)
+    for target in (data / "catalog" / DATE, data / "catalog", data / "catalog" / DATE / "inside"):
+        with pytest.raises(cb.BuildError, match="catalog copy"):
+            cb.write(result, target, source=copy.folder)
+    assert catalog.load(data / "catalog" / DATE).records
 
 
 @pytest.mark.xfail(reason="issue pending: Catalog builder: the published folder is missing between its two renames",

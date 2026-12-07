@@ -1072,13 +1072,20 @@ def _text_reports(result: Build) -> dict[str, str]:
             "ranking.txt": "\n".join(ranking) + "\n", "rights.txt": "\n".join(rights) + "\n"}
 
 
-def write(result: Build, folder: Path) -> Path:
+def write(result: Build, folder: Path, source: Path | None = None) -> Path:
     """Write both shapes, the prepared catalog, the report and its text samples under `folder`.
 
     The whole set is written into `<folder>.building` first and only then put in place of `folder`
     (the old one is moved aside to `<folder>.previous` and removed), so a run stopped part-way never
-    leaves the files of two builds side by side: `folder` holds either the old build or the new one."""
+    leaves the files of two builds side by side: `folder` holds either the old build or the new one.
+    `source`, the catalog copy the build was read from, is never replaced: a `folder` that is that
+    copy, lies inside it or holds it is refused before anything is written."""
     folder = Path(folder)
+    if source is not None:
+        target, copy = folder.resolve(), Path(source).resolve()
+        if target == copy or copy in target.parents or target in copy.parents:
+            raise BuildError(f"refusing to write the published catalog to {folder}: that is, or holds, or lies inside "
+                             f"the catalog copy {source} it was built from")
     staging = folder.with_name(folder.name + ".building")
     previous = folder.with_name(folder.name + ".previous")
     if staging.exists():
@@ -1143,7 +1150,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m libretto_tools.catalog_build", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="what", required=True)
     b = sub.add_parser("build", help="build the published catalog from a catalog copy")
-    b.add_argument("--catalog", help="the copy's date (default: the latest)")
+    b.add_argument("--catalog", help="the copy's date, YYYY-MM-DD, never a path (default: the latest)")
     b.add_argument("--rights", choices=("none", "death-year"), default="none")
     b.add_argument("--term-years", type=int, default=TERM_YEARS)
     b.add_argument("--corrections", default=str(CORRECTIONS))
@@ -1160,11 +1167,14 @@ def main(argv: list[str] | None = None) -> int:
             print("valid" if not problems else f"{len(problems)} problems")
             return 0 if not problems else 1
         date = args.catalog or catalog.latest_date()
+        if not is_date(date):
+            # A path here would make the copy's folder and the published folder one and the same (#129).
+            raise BuildError(f"--catalog takes the copy's date, YYYY-MM-DD (as under data/catalog/), not {date!r}")
         copy = catalog.load(catalog.catalog_dir(date))
         previous = loads(Path(args.previous).read_bytes()) if args.previous else None
         result = build(copy, load_packs(), load_corrections(args.corrections), rights=args.rights,
                        term_years=args.term_years, previous=previous, allow_loss=args.allow_loss)
-        folder = write(result, published_dir(date))
+        folder = write(result, published_dir(date), source=copy.folder)
         print(_summary(result, folder))
     except (BuildError, catalog.CatalogError, pack_validate.PackJsonError) as error:
         print(f"error: {error}", file=sys.stderr)
