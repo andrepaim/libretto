@@ -2,7 +2,6 @@ package libretto.importer
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /** Survey fault I7: the two imports that failed. */
@@ -105,7 +104,6 @@ class SourceTest {
 
     // --- Codex review, round 2 (area D) ------------------------------------------------------
 
-    @Ignore("issue pending: a charset declaration that only mentions ASCII is read as Windows-1252")
     @Test
     fun aFileDeclaringAnotherCharacterSetWithANoteNamingAsciiIsRefused() {
         // The name declared is another character set's; "ASCII" or "Latin-1" is only in a note after it.
