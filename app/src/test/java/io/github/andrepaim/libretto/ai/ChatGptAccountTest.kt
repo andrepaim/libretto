@@ -84,7 +84,10 @@ class ChatGptAccountTest {
     private fun assertPortClosed(url: HttpUrl) {
         val until = System.nanoTime() + 2_000_000_000L
         while (System.nanoTime() < until) {
-            try { java.net.Socket("127.0.0.1", url.port).close(); Thread.sleep(20) } catch (_: java.net.ConnectException) { return }
+            try { java.net.Socket("127.0.0.1", url.port).close() } catch (_: java.net.ConnectException) { return } catch (_: java.net.SocketException) {
+                // A connection made while the listener is closing is reset; only a refused connection shows it closed.
+            }
+            Thread.sleep(20)
         }
         fail("The callback listener is still open")
     }
