@@ -179,6 +179,45 @@ class PlaybackServiceTest {
         assertEquals(libretto.core.Notice.FileChanged(fromText = false), container.player.notice.value)
     }
 
+    /**
+     * Issue #123: a controller's Play (as the lock screen's, the notification's or a headset's) on a
+     * player that has the recording starts where the app's Play would. The place was saved 8 s into
+     * part 2 with other bytes than the pack's (P24): it starts again at 0, not at 8 s.
+     */
+    @Test fun aControllersPlayOnALoadedPlayerStartsWhereTheAppsPlayWould() = runBlocking {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val a = File(dir, "outside-1.wav").also { writeTone(it, 10_000, 440.0) }
+        val b = File(dir, "outside-2.wav").also { writeTone(it, 10_000, 660.0) }
+        val onPhone = io.github.andrepaim.libretto.TestContainers.tinyOnPhone
+        val saved = io.github.andrepaim.libretto.TestContainers.place(withText = false).copy(audio = libretto.core.AudioPlace("90001", 1, "0".repeat(40), 8_000))
+        val container = kotlinx.coroutines.withContext(Dispatchers.Main) {
+            io.github.andrepaim.libretto.TestContainers.install(io.github.andrepaim.libretto.TestContainers.tinyPack, position = saved, onPhone = onPhone)
+        }
+        withTimeout(30_000) { container.started.await() }
+        val rec = Recording(
+            "90001", "The Lantern", null,
+            listOf(
+                RecordingFile(a.path, "Part 1", onPhone[0].sha1, 10_000, linked = false, skips = emptyList()),
+                RecordingFile(b.path, "Part 2", onPhone[1].sha1, 10_000, linked = false, skips = emptyList()),
+            ),
+        )
+        val p = ServicePlayer(context, { rec }).also { player = it }
+        p.load(rec, libretto.core.AudioPlace("90001", 1, onPhone[1].sha1, 8_000))
+        withTimeout(60_000) { while (!hub.state.value.loaded || hub.state.value.fileIndex != 1 || hub.state.value.positionMs < 7_000) delay(50) }
+        val token = androidx.media3.session.SessionToken(context, android.content.ComponentName(context, PlaybackService::class.java))
+        val future = kotlinx.coroutines.withContext(Dispatchers.Main) { androidx.media3.session.MediaController.Builder(context, token).buildAsync() }
+        val controller = kotlinx.coroutines.withContext(Dispatchers.IO) { future.get() }
+        try {
+            kotlinx.coroutines.withContext(Dispatchers.Main) { controller.play() }
+            withTimeout(30_000) { while (!hub.state.value.isPlaying) delay(50) }
+            assertEquals(1, hub.state.value.fileIndex)
+            assertTrue("started again at 0, not at 8 s: ${hub.state.value.positionMs}", hub.state.value.positionMs < 5_000)
+            assertEquals(libretto.core.Notice.FileChanged(fromText = false), kotlinx.coroutines.withContext(Dispatchers.Main) { container.player.notice.value })
+        } finally {
+            kotlinx.coroutines.withContext(Dispatchers.Main) { controller.release() }
+        }
+    }
+
     /** Issue #54: the open recording removed, the player lets go of it, and its own play plays nothing. */
     @Test fun unloadingLeavesNothingToPlay() = runBlocking(Dispatchers.Main) {
         val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }

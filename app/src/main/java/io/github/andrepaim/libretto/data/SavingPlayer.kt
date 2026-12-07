@@ -179,22 +179,46 @@ class SavingPlayer(
     // ---------------------------------------------------------------- Play and Resume
 
     override fun play() {
+        when (val d = decidePlay()) {
+            PlayDecision.AtEnd -> {
+                // The rules say nothing about a finished book; Media3 would restart the last part.
+                inner.skipToFile(0)
+                inner.play()
+            }
+            PlayDecision.Not -> Unit
+            PlayDecision.Here -> inner.play()
+            is PlayDecision.From -> {
+                inner.seekTo(d.at.file, d.at.ms)
+                inner.play()
+            }
+        }
+    }
+
+    /**
+     * A Play from outside the app (the notification, the lock screen, a headset, Bluetooth) on a
+     * player that has the recording: decided by the same rules as [play] (P17, P18, P24, P25), with
+     * the Position they decide stored and their notice shown; the player is not touched. The media
+     * session then plays [PlayDecision.Here], moves to [PlayDecision.From]'s place first, or plays
+     * nothing ([PlayDecision.Not], P18). At the end of the book it is [PlayDecision.Here]: the
+     * player itself starts the book again. Main thread.
+     */
+    fun outsidePlay(): PlayDecision = decidePlay().let { if (it == PlayDecision.AtEnd) PlayDecision.Here else it }
+
+    /** What Play does now, by the rules; stores what they decide and shows their notice. */
+    private fun decidePlay(): PlayDecision {
         val book = books.rulesBook.value
         val s = inner.state.value
-        if (book == null || !s.loaded) return inner.play()
+        if (book == null || !s.loaded) return PlayDecision.Here
         if (atEnd(s)) {
-            // The rules say nothing about a finished book; Media3 would restart the last part.
             _notice.value = null
             announced = null
-            inner.skipToFile(0)
-            inner.play()
-            return
+            return PlayDecision.AtEnd
         }
         // A move the caller has just decided with the rules (a tap on a sentence, Undo): play from there.
         if (ruled != null) {
             _notice.value = null
             announced = null
-            return inner.play()
+            return PlayDecision.Here
         }
         val stored = positions.position.value ?: Position()
         // P20 is applied by the player when it starts inside a checked skip, so not here.
@@ -205,19 +229,17 @@ class SavingPlayer(
         val target = (out.play as? PlayCommand.PlayFrom)?.place
         if (target == null) {
             // P18: nothing is read aloud after the place; nothing plays and no place changes.
-            if (out.notice is Notice.RecordingEndsBefore) return
+            if (out.notice is Notice.RecordingEndsBefore) return PlayDecision.Not
             // P3 without timings for the text place: this build has no section chooser; play where the player is.
-            return inner.play()
+            return PlayDecision.Here
         }
         val decided = stored.audio != null && out.position != stored
         if (decided) store(out.position) // P17, P24, P25
         // The rules kept the place the player itself saved: the player is there, or ahead by what is not saved yet.
         val keep = target == stored.audio && stored.audio == lastFromPlayer
-        if (!keep && (s.fileIndex != target.file || s.positionMs != target.ms)) {
-            if (decided) ruled = target
-            inner.seekTo(target.file, target.ms)
-        }
-        inner.play()
+        if (keep || (s.fileIndex == target.file && s.positionMs == target.ms)) return PlayDecision.Here
+        if (decided) ruled = target
+        return PlayDecision.From(io.github.andrepaim.libretto.playback.FilePoint(target.file, target.ms))
     }
 
     /**
@@ -330,4 +352,19 @@ class SavingPlayer(
         /** As the player's: how close to the last file's end counts as the end of the book. */
         const val END_SLACK_MS = 1_000L
     }
+}
+
+/** What a Play does, by the position rules ([SavingPlayer.outsidePlay]). */
+sealed interface PlayDecision {
+    /** Play from where the player is. */
+    data object Here : PlayDecision
+
+    /** Move to [at] first, then play. */
+    data class From(val at: io.github.andrepaim.libretto.playback.FilePoint) : PlayDecision
+
+    /** Play nothing (P18: nothing is read aloud after the place). */
+    data object Not : PlayDecision
+
+    /** At the end of the book: it starts again from its beginning. */
+    data object AtEnd : PlayDecision
 }

@@ -6,6 +6,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import io.github.andrepaim.libretto.data.PlayDecision
 
 /**
  * The player the media session exposes. Every player command from outside the service (the
@@ -15,8 +16,25 @@ import androidx.media3.exoplayer.ExoPlayer
  * chosen part has its opening notice skipped, and the speed stays between 0.5× and 3× with pitch kept.
  */
 @OptIn(UnstableApi::class)
-internal class SessionPlayer(private val exo: ExoPlayer, private val director: PlaybackDirector) : ForwardingPlayer(exo) {
+internal class SessionPlayer(
+    private val exo: ExoPlayer,
+    private val director: PlaybackDirector,
+    /**
+     * What a Play from outside the app does, by the same position rules as the app's Play (the
+     * app's own Play is a custom command and does not come here): the container's
+     * [io.github.andrepaim.libretto.DefaultAppContainer.outsidePlay]; as the player is, without one.
+     */
+    private val outsidePlay: () -> PlayDecision = { PlayDecision.Here },
+) : ForwardingPlayer(exo) {
     override fun play() {
+        // An empty playlist has nothing to decide about (the removed recording, issue #54).
+        if (exo.mediaItemCount > 0) {
+            when (val d = outsidePlay()) {
+                PlayDecision.Not -> return
+                is PlayDecision.From -> director.personSeek(d.at)
+                PlayDecision.Here, PlayDecision.AtEnd -> Unit
+            }
+        }
         if (director.readyToPlay()) super.play()
     }
 

@@ -218,6 +218,13 @@ class DefaultAppContainer(
      */
     fun resumePlace(): io.github.andrepaim.libretto.playback.FilePoint? = saving.resumePlace()
 
+    /**
+     * What a Play from outside the app (the lock screen, the notification, a headset) does on a
+     * player that has the recording ([SavingPlayer.outsidePlay]): through the same rules as the
+     * app's Play. Main thread.
+     */
+    fun outsidePlay(): io.github.andrepaim.libretto.data.PlayDecision = saving.outsidePlay()
+
     /** The id of the recording the player was last given, once it has it. */
     private val inPlayer = MutableStateFlow<String?>(null)
     private val containerScope = scope

@@ -343,6 +343,24 @@ class AppContainerTest {
         assertEquals(afterFirst, store.position.value)
     }
 
+    @Test fun aPlayFromOutsideTheAppOnALoadedPlayerGoesThroughTheRules() = scope.run {
+        // Issue #123: the lock screen's, the notification's or a headset's Play on a player that has
+        // the recording. The place was saved 42 s into part 2 with other bytes than the pack's (P24):
+        // it starts again at 0 of part 2, the place is stored so, and the notice says why.
+        val saved = Position(recording = "90001", audio = AudioPlace("90001", 1, "0".repeat(40), 42_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0), changedAt = 0)
+        val store = InMemoryPositionStore(saved)
+        val fake = FakePlayer()
+        val app = app(process(), fake, linked(), store)
+        assertEquals(42_000L, fake.state.value.positionMs)
+        assertEquals(io.github.andrepaim.libretto.data.PlayDecision.From(io.github.andrepaim.libretto.playback.FilePoint(1, 0)), app.outsidePlay())
+        advanceUntilIdle()
+        assertEquals(AudioPlace("90001", 1, sha1, 0), store.position.value?.audio)
+        assertEquals(Notice.FileChanged(fromText = false), app.player.notice.value)
+        // The player is not touched: the media session moves it.
+        assertEquals(42_000L, fake.state.value.positionMs)
+        assertFalse(fake.state.value.isPlaying)
+    }
+
     @Test fun aReadingPlaceWhoseQuoteIsGoneFromTheInstalledEditionGoesToItsChapterAndSaysSo() = scope.run {
         // P27 case 4, issue #51: the notice reaches the player's seam, where the screens read it.
         val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())
