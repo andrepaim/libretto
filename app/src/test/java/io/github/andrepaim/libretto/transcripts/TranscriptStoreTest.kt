@@ -130,7 +130,7 @@ class TranscriptStoreTest {
         assertTrue("the made part's bytes are unchanged", before.contentEquals(file.readBytes()))
     }
 
-    // Round 2, area C, finding 14. While one part cannot be read, every write of another part
+    // Issue #97. While one part cannot be read, every write of another part
     // reads the whole recording's folder again (and tries the unreadable file twice each time).
     @Test fun aCheckpointBesideAnUnreadablePartDoesNotReadTheRecordingAgain() = runBlocking {
         val s0 = store()

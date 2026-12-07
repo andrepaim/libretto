@@ -117,7 +117,7 @@ class LibraryAudioTest {
         scope.cancel()
     }
 
-    // Round 2, area C, finding 3: while a changed part's replacement downloads, AudioDownloads
+    // Issue #87: while a changed part's replacement downloads, AudioDownloads
     // marks it DOWNLOADING but keeps the changed file, which still plays; LibraryAudio then drops
     // the part's file, and the queue judges the old transcript against the catalog instead.
     @Test fun whileAChangedPartIsDownloadedAgainTheTranscriptOfOtherBytesStaysHidden() = runTest {
@@ -157,7 +157,7 @@ class LibraryAudioTest {
         scope.cancel()
     }
 
-    // Round 2, area C, finding 4: LibraryAudio reaches a recording's downloads through
+    // Issue #88: LibraryAudio reaches a recording's downloads through
     // RecordingLibrary.downloadsOf, which answers null for a recording the catalog no longer lists.
     @Test fun aRecordingTheCatalogNoLongerListsKeepsItsAudioOnThePhoneForTranscripts() = runTest {
         val d = StubDownloads()

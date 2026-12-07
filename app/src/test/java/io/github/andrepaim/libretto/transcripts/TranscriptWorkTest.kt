@@ -561,7 +561,7 @@ class TranscriptWorkTest {
         r.scope.cancel()
     }
 
-    // Round 2, area C, finding 12: the queue's check of the model fails once (a storage error), the
+    // Issue #96: the queue's check of the model fails once (a storage error), the
     // queue waits for a model, and the work's own second check finds it ready but does not wake it.
     @Test fun aModelThatPassesItsSecondCheckIsUsedAtOnce() = runTest {
         val r = rig(this)

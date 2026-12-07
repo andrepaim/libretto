@@ -269,7 +269,7 @@ class TranscriptQueueTest {
         watching.cancel()
     }
 
-    // Round 2, area C, finding 1: an I/O error reading the queue's file starts an empty queue, and
+    // Issue #85: an I/O error reading the queue's file starts an empty queue, and
     // the next change saved writes that queue over the file that could not be read.
     @Test fun aQueueFileThatCannotBeReadOnceIsNotOverwritten() = rigTest { rig ->
         rig.recording("90001", 2)
