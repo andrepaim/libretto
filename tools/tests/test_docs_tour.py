@@ -125,6 +125,45 @@ def test_the_capture_goes_on_on_a_libretto_avd_and_gives_back_the_settings_it_ch
     assert "-s emulator-5560 shell svc power stayon false" in calls
 
 
+REMOTE_SHELL_ADB = r"""#!/bin/bash
+# stand-in adb: the emulator's files are under ROOT; `push` copies, and `shell` joins its words with
+# spaces and hands the line to a shell, as adb does (run-as runs it in the app's folder)
+shift 2
+if [ "$1" = push ]; then mkdir -p "$(dirname "ROOT$3")"; cp "$2" "ROOT$3"; exit; fi
+[ "$1" = shell ] || exit 0
+shift
+line="$*"
+line=${line//\/data\/local\/tmp/ROOT\/data\/local\/tmp}
+prefix="run-as io.github.andrepaim.libretto "
+if [[ "$line" == "$prefix"* ]]; then mkdir -p "ROOT/app"; cd "ROOT/app" || exit 1; line=${line#"$prefix"}; fi
+exec sh -c "$line"
+"""
+
+
+@pytest.mark.xfail(reason="issue pending: Tour capture: file names reach the emulator's shell unquoted", strict=True)
+@pytest.mark.parametrize("name", ["part one.mp3", "o'clock.mp3"])
+def test_an_audio_file_whose_name_has_a_space_or_a_quote_is_placed_as_it_is(tmp_path, name):
+    root = tmp_path / "device"
+    adb = tmp_path / "adb"
+    adb.write_text(REMOTE_SHELL_ADB.replace("ROOT", str(root)))
+    adb.chmod(0o755)
+    source = tmp_path / name
+    source.write_bytes(b"audio")
+    docs_tour.place(docs_tour.Device(str(adb), "emulator-5560"), source, f"files/audio/11117/000-{name}")
+    assert (root / "app" / "files" / "audio" / "11117" / f"000-{name}").read_bytes() == b"audio"
+
+
+def test_a_plain_audio_file_name_is_placed_by_the_remote_shell_stand_in(tmp_path):
+    root = tmp_path / "device"
+    adb = tmp_path / "adb"
+    adb.write_text(REMOTE_SHELL_ADB.replace("ROOT", str(root)))
+    adb.chmod(0o755)
+    source = tmp_path / "part_01.mp3"
+    source.write_bytes(b"audio")
+    docs_tour.place(docs_tour.Device(str(adb), "emulator-5560"), source, "files/audio/11117/000-part_01.mp3")
+    assert (root / "app" / "files" / "audio" / "11117" / "000-part_01.mp3").read_bytes() == b"audio"
+
+
 def test_the_audio_goes_where_the_app_keeps_each_part(tmp_path):
     for name in ["crocodile_02_dostoyevsky_64kb.mp3", "crocodile_01_dostoyevsky_64kb.mp3", "crocodile_01_dostoyevsky_64kb.mp3.headers.json"]:
         (tmp_path / name).write_bytes(b"x")

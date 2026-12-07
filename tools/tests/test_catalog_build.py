@@ -527,6 +527,62 @@ def test_the_command_line_builds_from_the_copy_in_the_data_directory(data, capsy
     assert cb.main(["validate", str(folder / "split" / "index.json")]) == 1
 
 
+@pytest.mark.xfail(reason="issue pending: Catalog builder deletes its input copy when --catalog is a path",
+                   strict=True)
+def test_a_catalog_given_as_a_path_is_refused_and_the_copy_is_left_as_it_was(data, capsys):
+    # A maintainer passes the copy's folder instead of its date: catalog_dir() and published_dir()
+    # both become that folder, and write() replaces it with the published set.
+    copy = data / "catalog" / DATE
+    before = {p.relative_to(copy): p.read_bytes() for p in copy.rglob("*") if p.is_file()}
+    assert cb.main(["build", "--catalog", str(copy)]) == 1
+    assert {p.relative_to(copy): p.read_bytes() for p in copy.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.xfail(reason="issue pending: Catalog builder: the published folder is missing between its two renames",
+                   strict=True)
+def test_a_rebuild_stopped_between_its_two_renames_still_leaves_a_published_folder(data, monkeypatch):
+    folder = cb.write(build(data), data / "published" / DATE)
+    real = os.replace
+
+    def stopped_after_the_first_rename(src, dst):
+        if str(src).endswith(".building"):  # the old folder is already aside; the new one is not in place yet
+            raise KeyboardInterrupt
+        real(src, dst)
+
+    monkeypatch.setattr(cb.os, "replace", stopped_after_the_first_rename)
+    with pytest.raises(KeyboardInterrupt):
+        cb.write(build(data), folder)
+    assert (folder / "one-file" / "catalog.json").is_file()  # "folder holds either the old build or the new one"
+
+
+@pytest.mark.xfail(reason="issue pending: Death year of a decade range is read from its first decade", strict=True)
+@pytest.mark.parametrize("text,year", [("1940s–1960s", 1969), ("1940s-1960s", 1969), ("1940s or 1950", 1950)])
+def test_a_range_that_starts_with_a_decade_is_read_as_its_latest_year(text, year):
+    assert cb.death_year(text) == year
+
+
+@pytest.mark.xfail(reason="issue pending: Death year of a decade range is read from its first decade", strict=True)
+def test_a_decade_range_ending_inside_the_term_leaves_the_recording_out_under_the_death_year_rule(data):
+    records = books()
+    records[0]["authors"][0]["dod"] = "1940s–1960s"  # recording 1, otherwise kept by the rule
+    write_copy(data, records, items())
+    assert 1 not in by_id(build(data, rights="death-year").catalog)
+
+
+@pytest.mark.xfail(reason="issue pending: A superscript section number stops the catalog build and the fetch",
+                   strict=True)
+def test_a_section_number_that_is_a_digit_but_not_a_number_goes_last_without_stopping_the_build(data):
+    from libretto_tools import fetch
+
+    # "²".isdigit() is true and int("²") raises ValueError
+    sections = [{"section_number": "²", "title": "a"}, {"section_number": "1", "title": "b"}]
+    assert [s["title"] for s in fetch.section_order(sections)] == ["b", "a"]
+    records = books()
+    records[0]["sections"][0]["section_number"] = "²"
+    write_copy(data, records, items())
+    build(data)
+
+
 # --- the shared fixtures ----------------------------------------------------------------------------
 
 def test_the_fixtures_in_testdata_are_what_the_builder_makes_of_the_invented_copy(data):

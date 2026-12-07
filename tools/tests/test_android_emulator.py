@@ -100,6 +100,34 @@ def test_an_emulator_slow_to_answer_is_waited_for_not_refused(sdk):
     assert "adb -s emulator-5670 emu kill" in calls
 
 
+@pytest.mark.xfail(reason="issue pending: Emulator helper exits when adb fails to name a slow emulator", strict=True)
+def test_an_emulator_whose_console_is_not_up_yet_is_waited_for_when_adb_fails(sdk):
+    # The real adb exits 1 ("device 'emulator-5670' not found") while the emulator has not registered;
+    # the stand-in above answers nothing with exit 0. Here the first two name questions fail, the
+    # third names the AVD: no timed sleep involved.
+    adb = sdk / "sdk" / "platform-tools" / "adb"
+    adb.write_text(adb.read_text().replace(
+        '''  "emu avd name") [ -f "$running" ] &&''',
+        '''  "emu avd name") n=$(( $(cat "$STATE/asked" 2>/dev/null || echo 0) + 1 )); echo $n > "$STATE/asked"
+                  [ $n -ge 3 ] || exit 1
+                  [ -f "$running" ] &&'''))
+    result, calls = run(sdk, "avd 35; boot 35 5670; shut_down 35 5670")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "adb -s emulator-5670 emu kill" in calls
+
+
+@pytest.mark.xfail(reason="issue pending: Emulator helper: a stale started marker shuts down an emulator it did not start",
+                   strict=True)
+def test_a_marker_left_by_an_interrupted_run_does_not_shut_down_an_emulator_this_run_found_running(sdk):
+    (sdk / "out" / "logs" / "started-5670").write_text("Libretto_api35\n")  # left by a run stopped part-way
+    running(sdk, 5670, "Libretto_api35")  # started since by hand, e.g. for device tests
+    result, calls = run(sdk, "avd 35; boot 35 5670; shut_down 35 5670")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "leaving it running" in result.stdout
+    assert "adb -s emulator-5670 emu kill" not in calls
+    assert (sdk / "state" / "running-emulator-5670").exists()
+
+
 def test_a_missing_avd_is_created(sdk):
     result, _ = run(sdk, "avd 29")
     assert result.returncode == 0

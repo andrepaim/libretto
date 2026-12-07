@@ -242,6 +242,20 @@ def test_a_store_other_than_the_recorded_one_fails_even_with_a_matching_manifest
         rm.validate_data(apk(tmp_path / "a.apk", store=other, store_manifest=store_manifest), manifest())
 
 
+@pytest.mark.xfail(reason="issue pending: Release check does not read the catalog store manifest as the phone does",
+                   strict=True)
+@pytest.mark.parametrize("change", [
+    {"kind": "something-else"},  # BundledStore.readManifest: not a store's manifest
+    {"store_version": 2},  # CatalogKeeper.takeInStore: "this app reads version 1"
+    {"catalog": {"catalog_date": "2026-11-30", "recordings": 3}},  # header without selection: readHeader fails
+], ids=["kind", "store-version", "header"])
+def test_a_store_manifest_the_phone_refuses_fails_even_with_the_recorded_store(tmp_path, change):
+    sidecar = dict({"kind": "libretto-catalog-store", "store_version": 1, "bytes": len(STORE), "sha256": sha(STORE),
+                    "catalog": {"catalog_date": "2026-11-30", "selection": "all", "recordings": 3}}, **change)
+    with pytest.raises(ReleaseError):
+        rm.validate_data(apk(tmp_path / "a.apk", store_manifest=sidecar), manifest())
+
+
 def test_a_store_with_another_number_of_recordings_fails(tmp_path):
     with pytest.raises(ReleaseError, match="recordings"):
         rm.validate_data(apk(tmp_path / "a.apk"), dict(manifest(), catalogRecordings=4))

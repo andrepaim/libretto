@@ -112,6 +112,20 @@ def test_check_follows_redirects_asks_every_server_and_compares(data):
     assert all(h["User-Agent"] == fetch.USER_AGENT for _, _, h in heads.requests)
 
 
+@pytest.mark.xfail(reason="issue pending: Gutenberg host check misses an encoded host and Archive-check redirects",
+                   strict=True)
+@pytest.mark.parametrize("location", ["https://www.gutenberg.org/cache/epub/12/pg12.txt",
+                                      f"http://dn1.us.archive.org/0/items/{IA}/{NAME}"])
+def test_a_redirect_to_gutenberg_org_or_down_to_plain_http_is_not_followed(location):
+    # fetch.Http refuses both (fetch._refusal); the Archive check follows its redirects by hand.
+    heads = Heads({LV_URL: (302, {"Location": location})})
+    try:
+        archive_check.follow(heads, LV_URL)
+    except (archive_check.CheckError, fetch.FetchError):
+        pass
+    assert [u for _, u, _ in heads.requests] == [LV_URL]
+
+
 def test_check_reports_a_difference_between_servers_and_with_the_first_fetch(data):
     other = '"5e000000-edc200"'
     heads = Heads(table(dn2_etag=other))

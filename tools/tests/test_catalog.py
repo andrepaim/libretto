@@ -280,3 +280,32 @@ def test_a_foreign_404_is_retried_like_any_other_error(data):
     assert part["complete"] is True and part["records"] == 7
     assert [e["status"] for e in part["errors"]] == [404]
     assert [p["status"] for p in part["pages"]] == [200, 200, 200]
+
+
+def _as_the_old_copy_left_it(folder, kept_pages):
+    """A copy marked complete by the code before the service's end-of-list check: after `kept_pages`
+    good pages, a proxy's HTML 404 ended the listing and the copy was marked complete."""
+    manifest = json.loads((folder / "manifest.json").read_text())
+    part = manifest["librivox"]
+    pages = part["pages"][:kept_pages]
+    body = b"<html><body><h1>404 Not Found</h1>nginx</body></html>"
+    path = f"librivox/offset-{kept_pages * part['page_size']:06d}.json"
+    for page in part["pages"][kept_pages:]:
+        (folder / page["path"]).unlink()
+    (folder / path).write_bytes(body)
+    pages.append(dict(pages[-1], status=404, size=len(body), sha256=hashlib.sha256(body).hexdigest(), records=0,
+                      path=path))
+    part.update(pages=pages, complete=True, records=sum(p["records"] for p in pages))
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+@pytest.mark.xfail(reason="issue pending: Catalog copy marked complete before #20's fix is never rechecked", strict=True)
+def test_a_copy_ended_by_a_foreign_404_before_the_check_is_neither_loaded_nor_left_short(data):
+    books = [book(i) for i in range(1, 8)]
+    folder = catalog.copy_librivox("2026-11-30", http=CatalogHttp(books), page_size=3)
+    catalog.copy_downloads("2026-11-30", http=CatalogHttp(books, items(7)))
+    _as_the_old_copy_left_it(folder, kept_pages=1)
+    with pytest.raises(catalog.CatalogError):
+        catalog.load(folder)  # today: 3 of the 7 recordings, as if the listing had ended there
+    catalog.copy_librivox("2026-11-30", http=CatalogHttp(books), page_size=3)  # resumes at the bad page
+    assert len(catalog.load(folder).records) == 7

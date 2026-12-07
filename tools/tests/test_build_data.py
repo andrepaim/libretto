@@ -211,6 +211,63 @@ def test_a_pack_in_the_folder_of_another_recording_is_refused(tmp_path):
         build_data.make(pack, catalog, tmp_path / "out", tag="t")
 
 
+@pytest.mark.xfail(reason="issue pending: Build-data unpack trusts the manifest's pack and catalog paths", strict=True)
+@pytest.mark.parametrize("field,value", [
+    ("pack", "/elsewhere/recordings/11117/pack/11117.edition-pack.json"),
+    ("pack", "../elsewhere/11117.edition-pack.json"),
+    ("pack", "recordings/11117/pack/11117.edition-pack.json\nLIBRETTO_EXTRA=1"),
+    ("catalog", "/elsewhere/published/2026-11-30"),
+    ("catalog", "published/2026-11-30\rLIBRETTO_EXTRA=1"),
+])
+def test_unpack_refuses_a_pack_or_catalog_path_outside_the_verified_files_before_writing_the_env(
+        tmp_path, capsys, field, value):
+    manifest = make(tmp_path)
+    (tmp_path / "manifest.json").write_text(json.dumps(dict(manifest, **{field: value})))
+    env = tmp_path / "github_env"
+    assert build_data.main(["unpack", "--manifest", str(tmp_path / "manifest.json"), "--archive",
+                            str(tmp_path / "out" / manifest["asset"]), "--dest", str(tmp_path / "u"),
+                            "--github-env", str(env)]) == 1
+    assert not env.exists()
+
+
+def usable_recording(pack: dict, **changes) -> dict:
+    """A recording.json the phone can download from (RecordingList.parse): every file of the pack, in
+    order, with its address, size and SHA-1."""
+    files = [{"index": i, "name": f["name"], "url": f"https://www.archive.org/download/{IA}/{f['name']}",
+              "size": f["size"], "sha1": f["sha1"]} for i, f in enumerate(pack["recording"]["files"])]
+    return dict({"format": 1, "librivox_id": 11117, "ia_identifier": IA, "partial": False, "files": files}, **changes)
+
+
+def test_a_recording_json_the_phone_can_use_is_bundled(tmp_path):
+    pack, catalog = data_dir(tmp_path / "data")
+    (pack.parent.parent / "recording.json").write_text(json.dumps(usable_recording(json.loads(pack.read_text()))))
+    build_data.make(pack, catalog, tmp_path / "out", tag="t")
+
+
+def _partial(value):
+    return usable_recording(value, partial=True, files=usable_recording(value)["files"][:1])
+
+
+def _other_sha1(value):
+    files = usable_recording(value)["files"]
+    files[1] = dict(files[1], sha1="0" * 40)
+    return usable_recording(value, files=files)
+
+
+@pytest.mark.xfail(reason="issue pending: Build-data bundle accepts a recording.json the phone cannot use", strict=True)
+@pytest.mark.parametrize("recording", [
+    lambda value: {"id": 11117},  # the fixture's own: no librivox_id, no files
+    _partial,  # what `fetch recording --first-file` writes over the whole list
+    _other_sha1,  # the files of another fetch than the pack's
+], ids=["no-files", "partial", "other-sha1"])
+def test_a_recording_json_the_phone_cannot_use_or_that_does_not_fit_the_pack_is_refused(tmp_path, recording):
+    pack, catalog = data_dir(tmp_path / "data")
+    (pack.parent.parent / "recording.json").write_text(json.dumps(recording(json.loads(pack.read_text()))))
+    with pytest.raises(BuildDataError, match="recording.json"):
+        build_data.make(pack, catalog, tmp_path / "out", tag="t")
+    assert not (tmp_path / "out").exists()
+
+
 def test_the_committed_manifest_is_well_formed():
     manifest = json.loads((build_data.ROOT / "release" / "build-data.json").read_text())
     assert manifest["kind"] == "libretto-build-data"

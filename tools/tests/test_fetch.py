@@ -56,6 +56,18 @@ def test_parse_librivox_refuses_empty_or_inconsistent_responses():
         fetch.parse_librivox(broken)
 
 
+@pytest.mark.xfail(reason="issue pending: A superscript section number stops the catalog build and the fetch",
+                   strict=True)
+@pytest.mark.parametrize("number", [None, "x", "²"])
+def test_an_unreadable_section_number_is_read_or_refused_in_words_not_a_crash(number):
+    response = librivox_response()
+    response["books"][0]["sections"][0]["section_number"] = number
+    try:
+        fetch.parse_librivox(response)
+    except fetch.FetchError:
+        pass  # refused in the fetcher's own words is fine; a ValueError or TypeError is not
+
+
 def test_parse_librivox_says_so_when_a_section_has_no_audio_yet():
     # Recording 22985 (2026-11-30): a project still in progress lists its sections with listen_url null
     pending = librivox_response()
@@ -513,6 +525,24 @@ def test_a_redirect_elsewhere_is_followed_after_a_pause_and_the_serving_address_
     assert meta["url"] == f"http://127.0.0.1:{port}/one/1/12/12-0.txt"
     assert meta["served_by"] == f"http://localhost:{port}/moved/12-0.txt"
     assert 0.25 in slept  # the hop waited like a request of its own
+
+
+@pytest.mark.xfail(reason="issue pending: Gutenberg host check misses an encoded host and Archive-check redirects",
+                   strict=True)
+def test_a_mirror_redirect_to_an_encoded_spelling_of_gutenberg_org_is_not_followed(data, offline):
+    # urlparse() keeps "%67utenberg.org" as the host name; urllib.request.Request unquotes it to
+    # "gutenberg.org" before it connects.
+    server = _LocalMirrors({
+        "/one/1/12/12-0.txt": (302, {"Location": "http://www.%67utenberg.org:{port}/cache/epub/12/pg12.txt"}, b""),
+        "/cache/epub/12/pg12.txt": (200, {}, b"served by the host the tools must never ask"),
+        "/two/1/12/12-0.txt": (200, {}, FULL_TEXT),
+    })
+    try:
+        base = f"http://127.0.0.1:{server.port}"
+        fetch.fetch_text(12, http=fetch.Http(pause_s=0, timeout_s=10), mirrors=(base + "/one", base + "/two"))
+    finally:
+        server.close()
+    assert offline == [], f"requests went to {offline}"
 
 
 @pytest.mark.parametrize("url", ["https://www.gutenberg.org/ebooks/12", "http://gutenberg.org/x", "https://GUTENBERG.ORG./x"])
