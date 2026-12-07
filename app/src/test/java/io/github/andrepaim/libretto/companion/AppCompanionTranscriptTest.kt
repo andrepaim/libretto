@@ -303,4 +303,38 @@ class AppCompanionTranscriptTest {
         assertEquals("the edition's recording was never asked for a transcript", setOf(id), rig.asked.toSet())
         rig.close()
     }
+
+    /**
+     * "Who is this?" on the transcript page reads the name across the place: the last phrase heard
+     * ends "... was Alice", the next, not heard yet, begins "Li". The first answer sends only
+     * "Alice" (issue 64); "Ask more" then writes the whole selection into the question, and Send
+     * sends it as if the person had typed it.
+     */
+    @org.junit.Ignore("issue pending: Ask more puts the unheard words of a chosen name in the question")
+    @Test fun askMoreSendsNothingOfTheNameAfterThePlace() = runTest(dispatcher) {
+        val rig = Rig(this)
+        rig.audioOnly()
+        val phrases = listOf(
+            Phrase(0, 3_000, "Chapter one."),
+            Phrase(4_000, 7_000, "The guest at the door was Alice"),
+            Phrase(8_000, 11_000, "Li arrived with the post."),
+        )
+        val one = PartTranscript(id, 0, "road_1.mp3", AudioIdentity(5000L, sha1(0)), 11_000, SpeechModel("base", null), "en", null, 11_000, true, phrases)
+        rig.set(RecordingTranscript.of(id, 3, listOf(one)) { null })
+        // Heard up to just after "... was Alice", before "Li arrived ..." ended.
+        rig.place(heardAt(0, 7_500))
+        val vm = io.github.andrepaim.libretto.ui.companion.CompanionViewModel({ rig.companion })
+        vm.whoIsInPhrase(libretto.core.transcript.PhraseRef(0, 1), "Alice Li") {}
+        advanceUntilIdle()
+        val sheet = vm.state.value.sheet as io.github.andrepaim.libretto.ui.companion.CompanionSheet.WhoIs
+        assertTrue("the first answer came: ${sheet.answer}", sheet.answer is Answer.Done)
+        val unheard = Regex("\\bLi\\b")
+        assertFalse("the first request sent only what was heard", unheard.containsMatchIn(rig.requests().last().input))
+        vm.askMore()
+        vm.send()
+        advanceUntilIdle()
+        val sent = rig.requests().last().input
+        assertFalse("the question Ask more wrote sends the word not heard yet:\n$sent", unheard.containsMatchIn(sent))
+        rig.close()
+    }
 }

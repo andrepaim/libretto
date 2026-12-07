@@ -72,6 +72,25 @@ class CompanionFilesTest {
         assertEquals(1, files().stores().recaps.recaps(edition).size)
     }
 
+    /**
+     * A conversation of a later version cannot be read; it is set aside, but the move fails (here a
+     * folder with a file in it stands at `conversation.json.refused`). As for a file that cannot be
+     * read at all, nothing may be written over the only copy.
+     */
+    @org.junit.Ignore("issue pending: a refused file that cannot be set aside is written over")
+    @Test fun aRefusedFileThatCannotBeSetAsideIsNeverWrittenOver() = runTest(dispatcher) {
+        dir.mkdirs()
+        val newer = "{\"libretto_conversation\":99,\"turns\":[],\"from\":\"a later app\"}"
+        File(dir, "conversation.json").writeText(newer)
+        File(dir, "conversation.json.refused").mkdirs()
+        File(dir, "conversation.json.refused/keep").writeText("in the way")
+        val s = files().stores()
+        assertTrue(s.conversation.turns(edition).isEmpty())
+        s.conversation.add(Turn(edition, 9, "Who is Ann?", "The ferry keeper's niece.", 1_000))
+        advanceUntilIdle()
+        assertEquals("the only copy of the later conversation was written over", newer, File(dir, "conversation.json").readText())
+    }
+
     @Test fun aFileOfAnotherVersionOrKindIsEmptyToo() = runTest(dispatcher) {
         dir.mkdirs()
         File(dir, "recaps.json").writeText("{\"libretto_recaps\":99,\"recaps\":[]}")

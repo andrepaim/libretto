@@ -45,6 +45,26 @@ class RefreshTest {
             }
         }
     }
+    /**
+     * Libretto's (review round 2, area B): a refresh took the plan scope away and that token
+     * expired; the next refresh answers without a `scope`. The new token is returned by the call
+     * that refreshed and refused by the very next one, with nothing changed in between: an
+     * omitted scope must mean one thing.
+     */
+    @org.junit.Ignore("issue pending: a refresh that names no scope is judged two ways")
+    @Test fun `a refresh that names no scope is judged the same on that call and the next`() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"access_token":"new","refresh_token":"r2","expires_in":3600}"""))
+            var saved: String? = JSONObject(expired()).put("scope", "openid").toString()
+            val session = AuthSession({ saved }, { saved = it }, server.url("/"))
+            val refreshing = runCatching { session.accessToken() }
+            val next = runCatching { session.accessToken() }
+            assertEquals(1, server.requestCount)
+            assertEquals("the refreshing call gave ${refreshing.exceptionOrNull() ?: refreshing.getOrNull()}, the next ${next.exceptionOrNull() ?: next.getOrNull()}",
+                refreshing.isSuccess, next.isSuccess)
+        }
+    }
+
     @Test fun `temporary forbidden token response keeps stored credentials`() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(403))
