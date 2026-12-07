@@ -1,6 +1,7 @@
 package io.github.andrepaim.libretto.catalog
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -337,12 +338,11 @@ class AppCatalogTest {
         assertFalse(File(tmp.root, "downloads").listFiles().orEmpty().any())
     }
 
-    @org.junit.Ignore("issue pending: A catalog found damaged during a take-in can replace the new catalog in use")
     @Test fun aCatalogFoundDamagedWhileANewOneIsTakenInLeavesTheNewOneInUse() {
-        // Review round 2, area A, finding 14. The store of every recording is being taken in (the
-        // keeper's lock held for seconds) when a search finds the small catalog in use damaged. The
-        // damage handler waits for the keeper, whose setAside then answers false (the new store is
-        // in use by then); the answer is ignored and the fallback is published over the new store.
+        // Issue #127 (review round 2, area A, finding 14). The store of every recording is being
+        // taken in (the keeper's lock held) when a search finds the small catalog in use damaged.
+        // The damage handler waits for the keeper; once the take-in ends, the new store must be the
+        // catalog in use, in memory as on disk, whichever of the two publishes first.
         val release = java.util.concurrent.CountDownLatch(1)
         val copying = java.util.concurrent.CountDownLatch(1)
         val made = store(full)
@@ -365,23 +365,38 @@ class AppCatalogTest {
             }
         }
         val keeper = keeper()
-        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        // Two threads for the app's IO: the damage handler and the take-in's end can run at once.
+        val threads = java.util.Collections.synchronizedList(mutableListOf<Thread>())
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2) { r -> Thread(r, "catalog-io").also { threads += it } } as java.util.concurrent.ThreadPoolExecutor
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
         try {
-            val app = AppCatalog(keeper, assets, scope, report = { synchronized(reported) { reported += it } })
+            val io = pool.asCoroutineDispatcher()
+            val app = AppCatalog(keeper, assets, scope, io = io, background = kotlinx.coroutines.Dispatchers.IO, report = { synchronized(reported) { reported += it } })
             val started = app.start()
             assertTrue("the store is being copied", copying.await(5, java.util.concurrent.TimeUnit.SECONDS))
             val small = app.catalog.value!!
             assertEquals(Selection.PREPARED, small.header.selection)
             app.damaged(small, libretto.core.catalog.CompactCatalog.DamagedException("a word's list names a recording it does not hold"))
-            Thread.sleep(300) // the damage handler is now waiting for the keeper
+            // The damage handler is waiting for the keeper.
+            waitFor { threads.any { it.state == Thread.State.BLOCKED } }
             release.countDown()
-            kotlinx.coroutines.runBlocking { started.join() }
-            Thread.sleep(500) // and has gone on
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(10_000) { started.join() } }
+            waitFor { pool.activeCount == 0 }
             assertEquals(Selection.ALL, keeper.installed()?.selection)
             assertEquals(Selection.ALL, app.catalog.value?.header?.selection)
         } finally {
             release.countDown()
             scope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+            pool.shutdown()
+        }
+    }
+
+    /** Waits, at most 5 s, for [done]. */
+    private fun waitFor(done: () -> Boolean) {
+        val until = System.currentTimeMillis() + 5_000
+        while (!done()) {
+            check(System.currentTimeMillis() < until) { "not done in 5 s" }
+            Thread.sleep(5)
         }
     }
 

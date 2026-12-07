@@ -184,8 +184,13 @@ class AppCatalog(
         return RefreshResult.of(r)
     }
 
+    /**
+     * The catalog in use after a take-in. Published under the same lock as [damaged]'s fallback:
+     * a damage report that waited for the keeper while this take-in ran publishes first, and the
+     * catalog taken in is then the one in use, as on disk.
+     */
     private fun settle(r: TakeInResult): CatalogStatus = when (r) {
-        is TakeInResult.Taken -> { current.value = r.catalog; CatalogStatus.Ready }
+        is TakeInResult.Taken -> { synchronized(this) { current.value = r.catalog }; CatalogStatus.Ready }
         is TakeInResult.Unchanged -> CatalogStatus.Ready
         is TakeInResult.Refused -> CatalogStatus.Failed("The catalog was refused: ${r.problems.take(3).joinToString { it.message }}")
         is TakeInResult.Failed -> CatalogStatus.Failed(r.message)
