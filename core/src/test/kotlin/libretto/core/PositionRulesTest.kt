@@ -728,7 +728,6 @@ class PositionRulesTest {
         assertEquals(ResumeView.One(at(1, 8_000), t(6)), R.resumeView(o.position, book1()))
     }
 
-    @Ignore("issue pending: the Continue card joins an audio place and a text place that do not correspond")
     @Test
     fun P02_aMarkInAPartNotLinkedLeavesTwoPlaces() {
         // Paused in file 0, which is linked; sentence 6, timed in file 1 (not downloaded), marked.
@@ -738,6 +737,14 @@ class PositionRulesTest {
         assertEquals(t(6), marked.text)
         // t ≠ text(a): not one place (P1) but two, the text leading (P2).
         assertEquals(ResumeView.Two(Which.TEXT, at(0, 16_000), t(6)), R.resumeView(marked, book))
+        // The reader marks it with the margin bar, not as the sentence the player is paused on.
+        assertEquals(R.PlaceMark.MARGIN_BAR, R.placeMark(marked, book))
+        // A passage never read aloud marked in a linked part: the audio place is audio(t), the
+        // start of the next timed sentence (P13, P17); the two are still one place.
+        val never = R.markPlace(pos(at(0, 16_000), t(2)), book, 3, now, playing = false).position
+        assertEquals(at(0, 25_000), never.audio)
+        assertEquals(ResumeView.One(at(0, 25_000), t(3)), R.resumeView(never, book))
+        assertEquals(R.PlaceMark.LIT_SENTENCE, R.placeMark(never, book))
     }
 
     @Ignore("issue pending: Play replaces P23's changed-part notice with P21's waiting notice")

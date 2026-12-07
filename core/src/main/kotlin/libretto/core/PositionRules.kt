@@ -48,6 +48,19 @@ object PositionRules {
     /** The text place is in the edition this book's timing map is for. */
     private fun Book.mapsText(t: TextPlace?): Boolean = t != null && map != null && t.edition == map.edition
 
+    /**
+     * P1: the two places are one: the audio place is in a linked file, the text place is in the
+     * map's edition, and they correspond: t = text(a), or a = audio(t) (a passage never read aloud
+     * marked, P13, P17). A mark in a part not linked leaves an audio place elsewhere (P13): two places.
+     */
+    private fun Book.onePlace(a: AudioPlace?, t: TextPlace?): Boolean {
+        if (!linkedAudio(a) || !mapsText(t)) return false
+        val m = map!!
+        if (m.textAt(a!!.file, a.ms) == t!!.sentence) return true
+        val at = m.audioOf(t.sentence, ::linked) as? AudioOf.At ?: return false
+        return at.file == a.file && at.ms == a.ms
+    }
+
     private fun Book.textPlace(sentence: Int): TextPlace =
         edition?.place(sentence) ?: TextPlace(map!!.edition, sentence, Quote("", "", ""), null)
 
@@ -71,7 +84,7 @@ object PositionRules {
         val t = p.text
         return when {
             a != null && t != null ->
-                if (book.linkedAudio(a) && book.mapsText(t)) ResumeView.One(a, t)
+                if (book.onePlace(a, t)) ResumeView.One(a, t)
                 else ResumeView.Two(p.lastSet?.which ?: Which.AUDIO, a, t)
             a != null -> ResumeView.OnlyAudio(a)
             t != null -> ResumeView.OnlyText(t, playOpensChooser = !book.mapsText(t))
@@ -181,7 +194,7 @@ object PositionRules {
 
     /** P13, P29: how the reader marks the text place. */
     fun placeMark(p: Position, book: Book) =
-        if (book.linkedAudio(p.audio) && book.mapsText(p.text)) PlaceMark.LIT_SENTENCE else PlaceMark.MARGIN_BAR
+        if (book.onePlace(p.audio, p.text)) PlaceMark.LIT_SENTENCE else PlaceMark.MARGIN_BAR
 
     /**
      * P13: "Mark my place here" on [sentence], or "Move my place here" (then [sentence] is the reading line).
