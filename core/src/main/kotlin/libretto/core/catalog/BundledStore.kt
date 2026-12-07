@@ -28,9 +28,12 @@ object BundledStore {
     class Manifest(val storeVersion: Int, val bytes: Long, val sha256: String, val header: CatalogHeader)
 
     /** Reads and checks the catalog in [catalog] and writes [store] and [manifest]; on a refusal or a failure neither exists. */
-    fun make(catalog: InputStream, store: File, manifest: File): CatalogReadResult {
+    fun make(catalog: InputStream, store: File, manifest: File): CatalogReadResult = make(catalog, store, manifest, CompactCatalog.MAX_RECORD)
+
+    /** [make], with the writer's limit on one recording's JSON as [maxRecord] (a test makes a store the phone refuses). */
+    internal fun make(catalog: InputStream, store: File, manifest: File, maxRecord: Int): CatalogReadResult {
         manifest.delete()
-        val result = CompactCatalog.build(catalog, store)
+        val result = CompactCatalog.build(catalog, store, 20, maxRecord)
         if (result !is CatalogReadResult.Read) return result
         var ok = false
         try {

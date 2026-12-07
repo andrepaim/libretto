@@ -75,8 +75,12 @@ interface PartRecogniser {
     suspend fun recognise(request: RecognitionRequest, onWindow: suspend (RecognisedWindow) -> Unit, onProgress: (Long) -> Unit = {}): Long?
 }
 
-/** A part's finished, checked file on the phone, and what its bytes are. */
-data class AudioOnPhone(val file: File, val identity: AudioIdentity)
+/**
+ * A part's finished file on the phone, and what its bytes are. [recognisable] is false while it is
+ * being replaced (a changed file downloaded again, issue #87): it still plays and its bytes still
+ * judge its transcript, but it is not recognised, since other bytes are on their way.
+ */
+data class AudioOnPhone(val file: File, val identity: AudioIdentity, val recognisable: Boolean = true)
 
 /** The recordings' audio as the transcript queue sees it: in the app, the library's downloads ([LibraryAudio]). */
 interface TranscriptAudio {

@@ -716,9 +716,21 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
                 }
             }
         }
-        for (k in 0 until firstOfFile.size - 1) {
-            val (before, firstBefore) = firstOfFile[k]
-            val (after, firstAfter) = firstOfFile[k + 1]
+        // `timing.files` follows the recording's listening order, which is the order playback
+        // uses (Timeline places each entry by its file's name).
+        val listening = HashMap<String, Int>().also { m -> durations.keys.forEachIndexed { i, n -> m[n] = i } }
+        val timed = files.mapNotNull { it.name.str()?.takeIf { n -> n in listening } }.distinct()
+        for (k in 0 until timed.size - 1) {
+            if (listening[timed[k + 1]]!! < listening[timed[k]]!!) {
+                p("timing_file_order", "The timing lists audio file '${timed[k + 1]}' after '${timed[k]}', but the recording plays '${timed[k + 1]}' first: `timing.files` must be in the recording's listening order. $REBUILD")
+                break
+            }
+        }
+        // The text of the files, in listening order, must not go back.
+        val heard = firstOfFile.filter { it.first in listening }.sortedBy { listening[it.first]!! }
+        for (k in 0 until heard.size - 1) {
+            val (before, firstBefore) = heard[k]
+            val (after, firstAfter) = heard[k + 1]
             if (firstAfter < firstBefore) {
                 p("file_order", "The audio files are not in text order: '$after' comes after '$before' but its text (from sentence $firstAfter) comes before (from sentence $firstBefore). Put the files in listening order as the recording lists them, or reject the recording.")
             }

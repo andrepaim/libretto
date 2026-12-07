@@ -48,6 +48,7 @@ object StatusWords {
         StatusLine.WaitsForAudio -> w.get(R.string.transcript_waits_audio)
         StatusLine.WaitsForRoom -> w.get(R.string.transcript_waits_room)
         StatusLine.WaitsForTurn -> w.get(R.string.transcript_waits_turn)
+        StatusLine.Unreadable -> w.get(R.string.transcript_unreadable)
         is StatusLine.Making ->
             if (line.partCount > 1) w.get(R.string.transcript_making_part, partOf(line.part, line.partCount, w), line.percent)
             else w.get(R.string.transcript_making, line.percent)
@@ -112,6 +113,7 @@ object StatusWords {
                 if (gap.estimate != null) w.get(R.string.transcript_part_making_estimate, name, gap.percent, estimate(gap.estimate, w))
                 else w.get(R.string.transcript_part_making, name, gap.percent)
             is PartGap.Waits -> when {
+                gap.wait == Wait.UNREADABLE -> w.get(R.string.transcript_part_unreadable, name)
                 gap.percent > 0 -> w.get(R.string.transcript_part_waits, name, gap.percent)
                 gap.wait == Wait.MODEL -> w.get(R.string.transcript_part_waits_model, name)
                 gap.wait == Wait.STORAGE -> w.get(R.string.transcript_part_waits_room, name)

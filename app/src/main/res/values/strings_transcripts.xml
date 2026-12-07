@@ -35,6 +35,7 @@
     <string name="transcript_waits_audio">Transcript waits for the audio to download</string>
     <string name="transcript_waits_room">Transcript waits: the phone is full</string>
     <string name="transcript_waits_turn">Transcript waits for its turn</string>
+    <string name="transcript_unreadable">Transcript could not be read from the phone</string>
     <!-- A recording of one part -->
     <string name="transcript_making">Making the transcript · %1$d%%</string>
     <!-- %1$s is “Part 2 of 18”; the percent is of that part -->
@@ -99,6 +100,7 @@
     <string name="transcript_part_waits_model">%1$s · waits for the speech model</string>
     <string name="transcript_part_waits_room">%1$s · waits: the phone is full</string>
     <string name="transcript_part_waits_audio">%1$s · waits for its audio</string>
+    <string name="transcript_part_unreadable">%1$s · could not be read from the phone</string>
     <string name="transcript_part_stopped">%1$s · %2$d%% made, stopped</string>
     <string name="transcript_part_failed">%1$s · the transcript failed</string>
     <string name="transcript_part_other_audio">%1$s · made from other audio, so not shown</string>

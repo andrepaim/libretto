@@ -73,6 +73,7 @@ CODES = [
     ("out_of_order", r"^In '.*', sentence \S+ starts at .* sentences are out of time order"),
     ("overlap", r"^In '.*', sentence \S+ starts at .* sentence times overlap"),
     ("skip_overlap", r"^In '.*', skip \d+ \(.*\) overlaps sentence "),
+    ("timing_file_order", r"^The timing lists audio file '.*' after '.*', but the recording plays"),
     ("file_order", r"^The audio files are not in text order"),
     ("review_missing", r"^The `review` section is missing"),
     ("reviewed_flag", r"^`review\.reviewed` is "),
