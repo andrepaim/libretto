@@ -469,28 +469,41 @@ class TranscriptWorkTest {
         r.scope.cancel()
     }
 
-    // Round 2, area C, finding 10: the download's watch looks again only when the queue's list of
-    // recordings changes. Deleting the audio leaves the list as it is, and the notification's
-    // Cancel then finds no recording waiting for the model and does nothing.
-    @Ignore("issue pending: The model download's Cancel does nothing once the audio waiting for it is deleted")
-    @Test fun theNotificationsCancelStopsTheModelsDownloadAfterTheAudioWasDeleted() = runTest {
+    // Issue #94: the download's watch looked again only when the queue's list of recordings
+    // changed. Deleting the audio left the list as it was, so the model went on downloading for a
+    // recording that could not use it, and the notification's Cancel, finding no recording waiting
+    // for the model, did nothing.
+    @Test fun deletingTheAudioThatWaitedForTheModelStopsItsDownload() = runTest {
         val r = rig(this, modelOnPhone = false)
         r.recording("90001", 1)
+        val w = watch(r, "90001")
         r.queue.make("90001")
         advanceUntilIdle()
         val serving = launch { r.work.serve() }
         testScheduler.advanceTimeBy(150)
         testScheduler.runCurrent()
         assertTrue(r.work.download.value is ModelDownload.Running)
-        // The person deletes the book's audio, then presses Cancel on the download's notification.
+        // The person deletes the book's audio: nothing can use the model now.
+        val file = File(tmp.root, "audio/90001/0.mp3")
         r.audio.set("90001", 0, null)
-        testScheduler.runCurrent()
-        assertTrue(r.work.download.value is ModelDownload.Running)
-        r.work.cancelRunning()
         advanceUntilIdle()
+        assertTrue(serving.isCompleted)
+        assertEquals(ModelDownload.None, r.work.download.value)
         assertFalse("the download stopped, keeping its partial file", "tiny" in r.models.present)
         assertTrue((r.models.partial["tiny"] ?: 0) > 0)
-        serving.cancel()
+        // The notification's Cancel, pressed now, changes nothing; the recording waits for its audio.
+        r.work.cancelRunning()
+        advanceUntilIdle()
+        assertEquals(listOf("90001"), r.queue.queued.value)
+        assertEquals(WholeState.Queued(Wait.DOWNLOAD), r.made("90001").value.whole)
+        // The audio comes back: the download goes on from its partial file, and the transcript is made.
+        r.audio.set("90001", 0, AudioOnPhone(file, AudioIdentity(file.length(), null)))
+        advanceUntilIdle()
+        r.work.serve()
+        advanceUntilIdle()
+        assertTrue("tiny" in r.models.present)
+        assertEquals(WholeState.Done, r.made("90001").value.whole)
+        w.cancel()
         r.scope.cancel()
     }
 

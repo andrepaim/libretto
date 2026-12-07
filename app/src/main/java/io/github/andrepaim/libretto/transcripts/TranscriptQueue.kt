@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -410,6 +411,13 @@ class TranscriptQueue(
         val s = state.value
         s.queued.filter { r -> pick(s.copy(queued = listOf(r))) != null }.map { it.id }
     }
+
+    /**
+     * Whether [waitingForModel] has any recording, now and at every change of the queue: also when
+     * only the audio on the phone changed (issue #94).
+     */
+    val wantsModel: kotlinx.coroutines.flow.Flow<Boolean> =
+        state.map { s -> s.queued.any { r -> pick(s.copy(queued = listOf(r))) != null } }.distinctUntilChanged()
 
     /** The recording whose part is made next (or now), or null when none can be. */
     fun next(): String? = synchronized(lock) { state.value.let { s -> s.running?.recording ?: pick(s)?.recording } }

@@ -122,6 +122,9 @@ class TranscriptWork(
     private var starting = false
     private var held = false
 
+    /** The model's transfer under way, for the notification's Cancel. */
+    @Volatile private var fetching: kotlinx.coroutines.Job? = null
+
     private val _download = MutableStateFlow<ModelDownload>(ModelDownload.None)
     override val download: StateFlow<ModelDownload> = _download.asStateFlow()
     private val _models = MutableStateFlow(speech.models.map { ModelOnPhone(it, SpeechModelState.Absent) })
@@ -244,8 +247,9 @@ class TranscriptWork(
      */
     fun cancelRunning() {
         if (_download.value is ModelDownload.Running || _download.value is ModelDownload.Waiting) {
-            // The download watches for the last one leaving, and stops.
             queue.waitingForModel().forEach(queue::cancel)
+            // And the transfer itself, whatever waits for it (issue #94); its partial file is kept.
+            fetching?.cancel()
             return
         }
         val id = queue.running.value?.recording ?: queue.next() ?: return
@@ -299,8 +303,10 @@ class TranscriptWork(
         try {
             coroutineScope {
                 val job = async(io) { speech.download(model) { b -> _download.value = ModelDownload.Running(model, b) } }
-                // Nothing waits for it any more (every recording that needed it cancelled): stop, keeping the partial file.
-                val watch = launch { queue.queued.first { queue.waitingForModel().isEmpty() }; job.cancel() }
+                fetching = job
+                // Nothing waits for it any more (every recording that needed it cancelled, or its audio
+                // deleted): stop, keeping the partial file. Followed in the queue's state, not its list (issue #94).
+                val watch = launch { queue.wantsModel.first { !it }; job.cancel() }
                 // A transfer would go on over whatever network comes next (a broken connection is
                 // retried): it is stopped as soon as the network does not allow it (issue #79).
                 val network = launch {
@@ -311,6 +317,7 @@ class TranscriptWork(
                 try {
                     job.await()
                 } finally {
+                    fetching = null
                     watch.cancel()
                     network.cancel()
                 }
