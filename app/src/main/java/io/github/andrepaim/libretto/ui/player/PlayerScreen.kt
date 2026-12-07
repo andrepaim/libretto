@@ -143,7 +143,8 @@ fun PlayerScreen(
     val c = Libretto.colors
     var sheet by remember { mutableStateOf(false) }
     var partsOpen by remember { mutableStateOf(false) }
-    var confirmRemove by remember { mutableStateOf(false) }
+    // The recording Remove transcript was pressed for (#155): its confirmation is for that one only.
+    var confirmRemove by remember { mutableStateOf<String?>(null) }
     val ask = rememberNotificationAsk()
     Column(Modifier.fillMaxSize().background(c.bg).testTag("player")) {
         val ready = state as? PlayerUiState.Ready
@@ -160,7 +161,7 @@ fun PlayerScreen(
                     onMake = transcript?.takeIf { TranscriptAction.MAKE in actions || TranscriptAction.GO_ON in actions }?.let { t ->
                         { t.onAction(if (TranscriptAction.MAKE in actions) TranscriptAction.MAKE else TranscriptAction.GO_ON) }
                     },
-                    onRemove = transcript?.takeIf { TranscriptAction.REMOVE in actions }?.let { { confirmRemove = true } },
+                    onRemove = ready?.takeIf { transcript != null && TranscriptAction.REMOVE in actions }?.let { r -> { confirmRemove = r.book.librivoxId } },
                 )
             },
         )
@@ -245,17 +246,21 @@ fun PlayerScreen(
     val ready = state as? PlayerUiState.Ready
     if (sheet && ready != null) PlaybackSheet(ready, actions) { sheet = false }
     if (partsOpen && ready != null) PartsSheet(ready, transcript?.status?.parts, actions.onChoosePart) { partsOpen = false }
-    if (confirmRemove && transcript != null) {
+    // Another recording opened meanwhile (a switch that ends): the question was not about it, and is gone.
+    val shownId = ready?.book?.librivoxId
+    LaunchedEffect(shownId) { if (confirmRemove != null && confirmRemove != shownId) confirmRemove = null }
+    if (ready != null && transcript != null && removalAsked(confirmRemove, shownId)) {
         ConfirmDialog(
-            title = stringResource(R.string.transcript_remove_title),
+            title = stringResource(R.string.transcript_remove_title_of, ready.book.title),
             body = stringResource(io.github.andrepaim.libretto.ui.transcript.removeBody(transcript.canMakeAgain)),
             confirm = stringResource(R.string.transcript_remove),
             dismiss = stringResource(R.string.keep),
             onConfirm = {
-                confirmRemove = false
-                transcript.onAction(TranscriptAction.REMOVE)
+                // Only for the recording it was asked for, which is the one shown (removalAsked).
+                if (removalAsked(confirmRemove, shownId)) transcript.onAction(TranscriptAction.REMOVE)
+                confirmRemove = null
             },
-            onDismiss = { confirmRemove = false },
+            onDismiss = { confirmRemove = null },
         )
     }
 }
@@ -318,6 +323,12 @@ private fun Scrubber(state: PlayerUiState.Ready, onSeek: (Float) -> Unit) {
         }
     }
 }
+
+/**
+ * Remove transcript's confirmation is shown, and acts, only for the recording it was asked for
+ * ([asked]) while that recording is the one the player shows ([shown]) (#155).
+ */
+internal fun removalAsked(asked: String?, shown: String?): Boolean = asked != null && asked == shown
 
 /** The scrubber's remaining time: "−9:00"; none while the part's length is not known (#167). */
 internal fun remainingOf(positionMs: Long, partDurationMs: Long): String? = if (partDurationMs > 0) Format.remaining(partDurationMs - positionMs) else null

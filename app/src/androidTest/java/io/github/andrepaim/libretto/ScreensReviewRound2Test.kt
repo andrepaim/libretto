@@ -73,12 +73,10 @@ class ScreensReviewRound2Test {
     private val made = TranscriptStatus(StatusLine.Made, listOf(TranscriptAction.REMOVE), hasText = true)
 
     /**
-     * Finding 1: the player remembers only that Remove transcript was pressed
-     * (PlayerScreen.kt, `confirmRemove`), and the confirmation removes the transcript of whatever
-     * recording the player shows when it is confirmed. A switch that ends while the dialog is
-     * open turns it into a removal of the other recording's transcript.
+     * #155: the confirmation of Remove transcript names the recording it was asked for and is for
+     * that one only: a switch that ends while it is open takes it away, and nothing is removed.
+     * Before, it removed the transcript of whatever recording the player showed when confirmed.
      */
-    @Ignore("issue pending: Player's Remove transcript confirmation acts on whichever recording is open")
     @Test fun aRemovalConfirmedAfterASwitchNeverRemovesTheOtherRecordingsTranscript() {
         val shown = mutableStateOf(audioOnly("90101", "The First Book"))
         val removed = mutableListOf<String>()
@@ -92,13 +90,18 @@ class ScreensReviewRound2Test {
         }
         compose.onNodeWithTag("player-more").performClick()
         compose.onNodeWithTag("menu-remove-transcript").performClick()
-        compose.waitUntilAtLeastOneExists(hasText("Remove the transcript?"), 5_000)
+        compose.waitUntilAtLeastOneExists(hasText("Remove the transcript of “The First Book”?"), 5_000)
         // The switch to another recording, chosen a moment before, ends now.
         shown.value = audioOnly("90102", "The Second Book")
-        compose.waitForIdle()
+        compose.waitUntilDoesNotExist(hasText("Remove the transcript", substring = true), 5_000)
+        assertEquals("nothing removed", emptyList<String>(), removed)
+        // Asked again for the recording shown, it removes that one.
+        compose.onNodeWithTag("player-more").performClick()
+        compose.onNodeWithTag("menu-remove-transcript").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("Remove the transcript of “The Second Book”?"), 5_000)
         compose.onNodeWithText("Remove transcript").performClick()
-        compose.waitForIdle()
-        assertEquals("only the transcript the dialog was opened for, if any", emptyList<String>(), removed.filter { it != "90101" })
+        compose.waitUntil(5_000) { removed.isNotEmpty() }
+        assertEquals(listOf("90102"), removed)
     }
 
     /**

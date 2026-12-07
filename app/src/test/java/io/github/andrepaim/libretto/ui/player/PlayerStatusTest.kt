@@ -84,4 +84,13 @@ class PlayerStatusTest {
             kotlinx.coroutines.Dispatchers.resetMain()
         }
     }
+
+    /** #155: Remove transcript's confirmation is for the recording it was asked for, while the player shows it. */
+    @Test fun theRemovalIsForTheRecordingItWasAskedFor() {
+        assertTrue(removalAsked("90101", "90101"))
+        assertFalse("another recording shown since", removalAsked("90101", "90102"))
+        assertFalse("not asked", removalAsked(null, "90101"))
+        assertFalse("nothing shown", removalAsked("90101", null))
+        assertEquals("Remove the transcript of “The First Book”?", io.github.andrepaim.libretto.ui.transcript.XmlWords.get(io.github.andrepaim.libretto.R.string.transcript_remove_title_of, "The First Book"))
+    }
 }
