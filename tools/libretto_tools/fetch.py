@@ -17,6 +17,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -218,13 +219,24 @@ def split_listen_url(url: str) -> tuple[str, str]:
     return parts[2], parts[3]
 
 
+_SECTION_NUMBER = re.compile(r"[0-9]+")
+
+
+def section_number(section: dict) -> int | None:
+    """A section's `section_number` as a whole number: ASCII digits, spaces around them allowed; None
+    when there is none to read. (`str.isdigit` is not the test: it is true for `²`, which `int` refuses.)"""
+    value = section.get("section_number")
+    text = "" if value is None or isinstance(value, bool) else str(value).strip()
+    return int(text) if _SECTION_NUMBER.fullmatch(text) else None
+
+
 def section_order(sections: list) -> list:
     """A recording's sections in listening order, the one rule the fetcher and the catalog builder share:
     by `section_number`; sections with the same number keep LibriVox's order; sections without a
-    readable number come last, in LibriVox's order."""
+    readable number (`section_number`) come last, in LibriVox's order."""
     def key(section):
-        number = str(section.get("section_number") or "").strip()
-        return (0, int(number)) if number.isdigit() else (1, 0)
+        number = section_number(section)
+        return (0, number) if number is not None else (1, 0)
     return sorted(sections, key=key)
 
 
@@ -243,9 +255,15 @@ def parse_librivox(response: dict) -> dict:
     stated = int(stated) if str(stated or "").isdigit() else None
     files, identifiers = [], set()
     for index, section in enumerate(sections):
+        number = section_number(section)
+        if number is None:
+            # recording.json gives each file its section number as a whole number (docs/formats.md section 2)
+            raise FetchError(f"the section {section.get('title', '')!r} has no readable section number "
+                             f"(section_number is {section.get('section_number')!r}): the record cannot be put "
+                             "in listening order")
         if not section.get("listen_url"):
             # a project still in progress lists its sections before their audio exists (22985)
-            raise FetchError(f"section {section['section_number']} has no audio address (listen_url is "
+            raise FetchError(f"section {number} has no audio address (listen_url is "
                              f"{section.get('listen_url')!r}): the recording is not published yet")
         identifier, name = split_listen_url(section["listen_url"])
         identifiers.add(identifier)
@@ -253,7 +271,7 @@ def parse_librivox(response: dict) -> dict:
             "index": index,
             "name": name,
             "url": section["listen_url"],
-            "section_number": int(section["section_number"]),
+            "section_number": number,
             "section_title": section.get("title", ""),
             "readers": [r.get("display_name", "") for r in section.get("readers") or []],
             "playtime_s": int(section["playtime"]) if str(section.get("playtime", "")).isdigit() else None,

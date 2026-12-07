@@ -56,16 +56,27 @@ def test_parse_librivox_refuses_empty_or_inconsistent_responses():
         fetch.parse_librivox(broken)
 
 
-@pytest.mark.xfail(reason="issue pending: A superscript section number stops the catalog build and the fetch",
-                   strict=True)
-@pytest.mark.parametrize("number", [None, "x", "²"])
-def test_an_unreadable_section_number_is_read_or_refused_in_words_not_a_crash(number):
+@pytest.mark.parametrize("number", [None, "", "x", "²", "٣", "1.5", "-1"])
+def test_an_unreadable_section_number_is_refused_in_words_naming_the_section(number):
+    # recording.json's section_number is a whole number (docs/formats.md section 2), so the fetcher
+    # refuses a record it cannot give one, naming the section, instead of a ValueError or TypeError (#140).
     response = librivox_response()
     response["books"][0]["sections"][0]["section_number"] = number
-    try:
+    with pytest.raises(fetch.FetchError, match=r"Chapter Two.*no readable section number"):
         fetch.parse_librivox(response)
-    except fetch.FetchError:
-        pass  # refused in the fetcher's own words is fine; a ValueError or TypeError is not
+
+
+def test_a_missing_section_number_is_refused_in_words_too():
+    response = librivox_response()
+    del response["books"][0]["sections"][0]["section_number"]
+    with pytest.raises(fetch.FetchError, match="Chapter Two"):
+        fetch.parse_librivox(response)
+
+
+def test_a_section_number_with_spaces_around_it_is_read():
+    response = librivox_response()
+    response["books"][0]["sections"][0]["section_number"] = " 2 "
+    assert [f["section_number"] for f in fetch.parse_librivox(response)["files"]] == [1, 2]
 
 
 def test_parse_librivox_says_so_when_a_section_has_no_audio_yet():

@@ -579,18 +579,19 @@ def test_a_decade_range_ending_inside_the_term_leaves_the_recording_out_under_th
     assert 1 not in by_id(build(data, rights="death-year").catalog)
 
 
-@pytest.mark.xfail(reason="issue pending: A superscript section number stops the catalog build and the fetch",
-                   strict=True)
 def test_a_section_number_that_is_a_digit_but_not_a_number_goes_last_without_stopping_the_build(data):
     from libretto_tools import fetch
 
-    # "²".isdigit() is true and int("²") raises ValueError
-    sections = [{"section_number": "²", "title": "a"}, {"section_number": "1", "title": "b"}]
-    assert [s["title"] for s in fetch.section_order(sections)] == ["b", "a"]
+    # "²".isdigit() is true and int("²") raised ValueError, stopping the whole build (#140). The catalog's
+    # rule (docs/formats.md section 15) puts a section without a readable number last.
+    sections = [{"section_number": "²", "title": "a"}, {"section_number": "1", "title": "b"},
+                {"section_number": "٣", "title": "c"}, {"section_number": 2, "title": "d"}]
+    assert [s["title"] for s in fetch.section_order(sections)] == ["b", "d", "a", "c"]
     records = books()
-    records[0]["sections"][0]["section_number"] = "²"
+    records[0]["sections"][0]["section_number"] = "²"  # recording 1: sections ², 2, 3
     write_copy(data, records, items())
-    build(data)
+    one = by_id(build(data).catalog)[1]
+    assert [f["name"] for f in one["files"]] == ["file_02_64kb.mp3", "file_03_64kb.mp3", "file_01_64kb.mp3"]
 
 
 # --- the shared fixtures ----------------------------------------------------------------------------
