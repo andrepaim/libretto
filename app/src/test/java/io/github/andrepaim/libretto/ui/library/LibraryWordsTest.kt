@@ -75,14 +75,11 @@ class LibraryWordsTest {
         assertEquals("In German", name(ShelfKind.LANGUAGE, "German"))
     }
 
-    // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
-
     /**
-     * Finding 11: a part whose size the catalog does not give counts all its bytes on the phone as
-     * done (#58), while the total counts only the sizes known. The mobile-data question subtracts
-     * one from the other and quotes the result as a size: here, "download -5.0 MB now?".
+     * #164: a part whose size the catalog does not give counts all its bytes on the phone as done
+     * (#58), while the total counts only the sizes known, so the bytes left can come out at 0 or
+     * below. The mobile-data question then names no size.
      */
-    @org.junit.Ignore("issue pending: Mobile-data question can quote a negative or zero download size")
     @Test fun theMobileDataQuestionQuotesNoSizeItDoesNotKnow() {
         val d = io.github.andrepaim.libretto.download.BookDownload(
             files = listOf(
@@ -94,6 +91,11 @@ class LibraryWordsTest {
         )
         val asked = d.toState() as io.github.andrepaim.libretto.data.DownloadState.AskMobileData
         val line = LibraryWords.audioLine(AudioOnPhone.AskMobileData(asked.bytesLeft, asked.filesDone, asked.fileCount), d.bytesOnPhone)
-        org.junit.Assert.assertFalse(line, line.contains("-") || line.contains("−") || line.contains(" 0.0 MB"))
+        assertEquals("On mobile data: download the rest of this book now?", line)
+        // Nothing on the phone and no size known.
+        assertEquals("On mobile data: download this book now?", LibraryWords.audioLine(AudioOnPhone.AskMobileData(0, 0, 3), 0))
+        // A size known: as before.
+        assertEquals("On mobile data: download 41 MB now? · 2 of 12 parts downloaded", LibraryWords.audioLine(AudioOnPhone.AskMobileData(41_000_000, 2, 12), 9_000_000))
+        assertEquals("On mobile data: download the rest of this book now? · 2 of 12 parts downloaded", LibraryWords.audioLine(AudioOnPhone.AskMobileData(-1, 2, 12), 9_000_000))
     }
 }
