@@ -20,7 +20,9 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -143,16 +145,28 @@ class TranscriptStore(
     private fun readAll(recording: String): Read {
         val dir = dir(recording)
         if (!dir.exists()) return Read(emptyMap(), emptySet())
-        val listed = dir.listFiles()
+        val listed = dir.list()
         if (listed == null) {
             report("The transcripts of $recording could not be listed; they are tried again later.")
             return Read(emptyMap(), emptySet(), unlisted = true)
         }
-        val files = listed.filter { it.isFile && PART.matches(it.name) }
         val out = HashMap<Int, PartTranscript>()
         val unreadable = HashSet<Int>()
-        for (f in files.sortedBy { it.name }) {
-            val part = PART.matchEntire(f.name)!!.groupValues[1].toInt()
+        for (name in listed.filter { PART.matches(it) }.sorted()) {
+            val f = File(dir, name)
+            val part = PART.matchEntire(name)!!.groupValues[1].toInt()
+            // What the entry is, with an error when it cannot be looked at: File.isFile would say
+            // "not a file" then, and a made part would be taken as absent and written over (issue #86).
+            val regular = try {
+                Files.readAttributes(f.toPath(), BasicFileAttributes::class.java).isRegularFile
+            } catch (e: NoSuchFileException) {
+                false
+            } catch (e: IOException) {
+                report("The transcript $name of $recording could not be looked at (${e.message}); it is kept and tried again later.")
+                unreadable += part
+                continue
+            }
+            if (!regular) continue
             val why: String = try {
                 val bytes = try {
                     f.readBytes()

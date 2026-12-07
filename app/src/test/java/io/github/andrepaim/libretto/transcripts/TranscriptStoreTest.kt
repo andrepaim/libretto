@@ -103,10 +103,10 @@ class TranscriptStoreTest {
         assertTrue(before.contentEquals(file.readBytes()))
     }
 
-    // Round 2, area C, finding 2. The folder can be listed but its entries cannot be looked at
-    // (no search permission, or an I/O error on the entry's metadata): File.isFile is then false,
-    // which reads as "no file", and the recording counts as read with no transcript of that part.
-    @Ignore("issue pending: A part file that cannot be looked at is still taken as absent and written over")
+    // Issue #86. The folder can be listed but its entries cannot be looked at (no search
+    // permission, or an I/O error on the entry's metadata): File.isFile is then false, which read
+    // as "no file", and the made part was taken as absent and written over once the folder could be
+    // reached again. It is now unreadable, as a file that cannot be read is (issue #75).
     @Test fun aPartFileThatCannotBeLookedAtIsNotWrittenOver() = runBlocking {
         val a = t(0, 2_000, Phrase(0, 900, "One."))
         assertTrue(store().write(a))
@@ -118,12 +118,15 @@ class TranscriptStoreTest {
         try {
             assumeFalse("the test runs as a user who can look into any folder", file.isFile)
             assertTrue("the folder can still be listed", dir.list()!!.contains("part-000.json"))
-            s.load("90001")
+            assertNull(s.load("90001")[0])
+            assertTrue("taken as unreadable, not as absent", s.isUnreadable("90001", 0))
         } finally {
             dir.setExecutable(true, false)
         }
-        // The folder can be looked into again before the first window is written.
-        s.write(PartTranscript.begin("90001", 0, "0.mp3", AudioIdentity(10, "a".repeat(40)), SpeechModel("base", null), "en"))
+        // The folder can be looked into again: the queue's next look at the part (before it would
+        // write a first window) finds it made, and its bytes are unchanged.
+        assertEquals(a, s.get("90001", 0))
+        assertFalse(s.isUnreadable("90001", 0))
         assertTrue("the made part's bytes are unchanged", before.contentEquals(file.readBytes()))
     }
 
