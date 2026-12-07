@@ -559,14 +559,12 @@ class CompanionViewModelTest {
         assertTrue(page().turns.last().answer is Answer.Done)
     }
 
-    // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
-
     /**
-     * Finding 5: the place moves back before the question's place while its answer is still being
-     * written. The kept exchange is past the new place, so the conversation never has it; the page
-     * keeps showing it all the same, under the earlier limit, until the page is left.
+     * #158: the place moves back before the question's place while its answer is still being
+     * written. The kept exchange is past the new place, so the conversation never has it; the
+     * page hides it all the same, partial or done, by the limit it was asked at, and shows it
+     * again when the place is back there.
      */
-    @org.junit.Ignore("issue pending: Ask keeps showing an answer finished after the place moved back before it")
     @Test fun anAnswerFinishedAfterThePlaceMovedBackBeforeItLeavesThePage() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val limits = MutableStateFlow<Limit?>(place)
@@ -589,10 +587,28 @@ class CompanionViewModelTest {
         // The lock screen's back 15 s, again and again: the place is now before the question's.
         limits.value = Limit.TextPlace(20, "Chapter I", "Down the Rabbit-Hole")
         past.value = setOf("And the key?")
+        runCurrent()
+        assertEquals("the partial answer leaves at once", emptyList<String>(), (vm.state.value.page as CompanionPage.Ask).turns.map { it.question })
         settle()
         val page = vm.state.value.page as CompanionPage.Ask
         assertEquals(Limit.TextPlace(20, "Chapter I", "Down the Rabbit-Hole"), page.limit)
         assertEquals("nothing past the place is on the page", emptyList<String>(), page.turns.map { it.question })
+        // Back at the place it was asked at: there again, done.
+        limits.value = place
+        past.value = emptySet()
+        settle()
+        val again = (vm.state.value.page as CompanionPage.Ask).turns
+        assertEquals(listOf("And the key?"), again.map { it.question })
+        assertTrue(again.single().answer is Answer.Done)
+    }
+
+    /** #158: the order of limits, for the page: the text's by sentence, a transcript's by part and time. */
+    @Test fun limitsAreOrderedAlongTheBook() {
+        assertTrue(Limit.TextPlace(20, null, "").isBefore(Limit.TextPlace(40, null, "")))
+        assertTrue(!Limit.TextPlace(40, null, "").isBefore(Limit.TextPlace(40, "x", "y")))
+        assertTrue(Limit.Heard(1, 90_000).isBefore(Limit.Heard(2, 0)))
+        assertTrue(Limit.Heard(2, 10_000).isBefore(Limit.Heard(2, 20_000)))
+        assertTrue("different kinds: no order", !Limit.Heard(1, 0).isBefore(Limit.TextPlace(40, null, "")))
     }
 
     @get:org.junit.Rule val tmp = org.junit.rules.TemporaryFolder()
