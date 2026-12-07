@@ -26,7 +26,8 @@ import java.nio.ByteOrder
  * time asked for, and after any jump the decoder no longer removes the encoder's delay, so the
  * audio comes 88 ms early in whisper.cpp's sample MP3. The cost is decoding the part skipped, at
  * the decoder's speed (about 100 times real time on the emulator), only when resuming. A read
- * skips for at most [SKIP_SLICE_NS] and then returns 0, so a caller can stop between reads.
+ * skips for at most [DecodedSamples.SKIP_SLICE_NS] and then returns 0, so a caller can stop between
+ * reads; the reading rules, the stall check among them, are [DecodedSamples]'.
  */
 class MediaCodecAudio private constructor(private val file: File, startMs: Long) : SpeechAudio {
     private val extractor = MediaExtractor()
@@ -38,9 +39,14 @@ class MediaCodecAudio private constructor(private val file: File, startMs: Long)
     private var floatOutput = false
     private var inputDone = false
     private var outputDone = false
-    private var toSkip = startMs * SAMPLES_PER_MS
     private val info = MediaCodec.BufferInfo()
-    private var lastProgress = System.nanoTime()
+    private val samples = DecodedSamples(
+        object : DecoderSteps {
+            override fun step(): Boolean = this@MediaCodecAudio.step()
+            override val outputDone: Boolean get() = this@MediaCodecAudio.outputDone
+        },
+        queue, startMs,
+    )
 
     override var durationMs: Long? = null
         private set
@@ -70,33 +76,18 @@ class MediaCodecAudio private constructor(private val file: File, startMs: Long)
         started = true
     }
 
-    override fun read(into: FloatArray, offset: Int, length: Int): Int {
-        // A stall is measured while decoding only: the time the recogniser spent on a window
-        // between two reads (often more than the stall limit on a phone) is not the decoder's.
-        lastProgress = System.nanoTime()
-        val began = lastProgress
-        try {
-            while ((toSkip > 0 || queue.size < length) && !outputDone) {
-                step()
-                if (toSkip > 0) {
-                    toSkip -= queue.drop(toSkip)
-                    // Skipping to a resumed start can take many seconds: give the caller a moment to see a cancel.
-                    if (toSkip > 0 && System.nanoTime() - began > SKIP_SLICE_NS) return 0
-                }
-            }
-        } catch (e: SpeechFailure) {
-            throw e
-        } catch (e: Exception) {
-            throw SpeechFailure(SpeechFailure.Kind.AUDIO, "the audio could not be decoded: ${e.message}", e)
-        }
-        if (toSkip > 0) toSkip -= queue.drop(toSkip)
-        if (queue.size == 0 && outputDone) return -1
-        return queue.read(into, offset, length)
+    override fun read(into: FloatArray, offset: Int, length: Int): Int = try {
+        samples.read(into, offset, length)
+    } catch (e: SpeechFailure) {
+        throw e
+    } catch (e: Exception) {
+        throw SpeechFailure(SpeechFailure.Kind.AUDIO, "the audio could not be decoded: ${e.message}", e)
     }
 
-    private fun step() {
+    /** One step of the decoder: true when it took input or gave output. */
+    private fun step(): Boolean {
         val decoder = checkNotNull(codec)
-        if (System.nanoTime() - lastProgress > STALL_NS) throw SpeechFailure(SpeechFailure.Kind.AUDIO, "the audio decoder stopped making progress")
+        var moved = false
         if (!inputDone) {
             val index = decoder.dequeueInputBuffer(10_000)
             if (index >= 0) {
@@ -110,7 +101,7 @@ class MediaCodecAudio private constructor(private val file: File, startMs: Long)
                     decoder.queueInputBuffer(index, 0, count, extractor.sampleTime.coerceAtLeast(0), 0)
                     extractor.advance()
                 }
-                lastProgress = System.nanoTime()
+                moved = true
             }
         }
         val index = decoder.dequeueOutputBuffer(info, 10_000)
@@ -127,7 +118,7 @@ class MediaCodecAudio private constructor(private val file: File, startMs: Long)
                 converter = To16k(next.first, next.second)
                 converterFormat = next
             }
-            lastProgress = System.nanoTime()
+            moved = true
         } else if (index >= 0) {
             try {
                 if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
@@ -142,9 +133,10 @@ class MediaCodecAudio private constructor(private val file: File, startMs: Long)
             } finally {
                 decoder.releaseOutputBuffer(index, false)
             }
-            lastProgress = System.nanoTime()
+            moved = true
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
         }
+        return moved
     }
 
     private fun toPcm16(floats: ByteBuffer): ByteBuffer {
@@ -168,12 +160,6 @@ class MediaCodecAudio private constructor(private val file: File, startMs: Long)
     }
 
     companion object : SpeechAudioOpener {
-        private const val STALL_NS = 30_000_000_000L
-
-        /** The longest a read spends skipping to the start before it returns 0 (nothing yet). */
-        private const val SKIP_SLICE_NS = 200_000_000L
-        private const val SAMPLES_PER_MS = 16L
-
         override fun open(file: File, startMs: Long): SpeechAudio {
             val audio = MediaCodecAudio(file, startMs)
             try {

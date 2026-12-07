@@ -119,6 +119,9 @@ class ShelfOverTheArchiveTest {
         assertEquals("nothing more is fetched", asked, archive.requests.size)
         assertTrue("the part under way was not finished", d.detail.value.files[1].state != io.github.andrepaim.libretto.data.PartStatus.VERIFIED)
         assertEquals("the queue would drop it", null, recordings.downloadsOf("70011"))
+        // What is on the phone can still be looked at, for its transcripts (issue #88); nothing more is fetched through it.
+        assertTrue(recordings.downloadsOnPhone("70011") === d)
+        assertEquals(null, recordings.downloadsOnPhone("not on the shelf"))
         // What is on the phone stays, and still plays.
         assertTrue(d.onPhone.value[0] != null)
         assertEquals(store.file(d.detail.value.let { _ -> io.github.andrepaim.libretto.download.DownloadTarget.of(r) }, 0).path, d.pathOf(0))

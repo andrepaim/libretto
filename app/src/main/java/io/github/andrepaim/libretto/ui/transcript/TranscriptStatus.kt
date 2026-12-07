@@ -52,6 +52,9 @@ sealed interface StatusLine {
     data object WaitsForRoom : StatusLine
     data object WaitsForTurn : StatusLine
 
+    /** A part's transcript on the phone could not be read; Try again reads it again. */
+    data object Unreadable : StatusLine
+
     /** Part [part] (from 0) of [partCount] is being recognised, [percent] of it so far. */
     data class Making(val part: Int, val partCount: Int, val percent: Int) : StatusLine
     data class Stopped(val percent: Int) : StatusLine
@@ -144,6 +147,7 @@ data class TranscriptStatus(
                     Wait.DOWNLOAD -> s(StatusLine.WaitsForAudio, TranscriptAction.CANCEL)
                     Wait.STORAGE -> s(StatusLine.WaitsForRoom, TranscriptAction.TRY_AGAIN, TranscriptAction.CANCEL)
                     Wait.TURN -> s(StatusLine.WaitsForTurn, TranscriptAction.CANCEL)
+                    Wait.UNREADABLE -> s(StatusLine.Unreadable, TranscriptAction.TRY_AGAIN, TranscriptAction.CANCEL)
                 }
                 is WholeState.Running -> {
                     val part = percentOf(p.parts.getOrNull(w.part) ?: PartState.None())

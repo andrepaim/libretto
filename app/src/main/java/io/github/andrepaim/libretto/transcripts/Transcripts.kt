@@ -58,6 +58,9 @@ enum class Wait {
 
     /** The phone had no room for the transcript. */
     STORAGE,
+
+    /** Its transcript is on the phone but could not be read; it is not made again over it. "Try again" reads it again. */
+    UNREADABLE,
 }
 
 /** One part's transcript, as the screens show it. [percent] is how much of the part is recognised, 0 to 100. */
@@ -117,6 +120,11 @@ data class TranscriptProgress(
     val estimateMs: Long? = null,
     /** Per part, whether some of its text is on the phone (its windows kept), so it can be read now; empty when not known. */
     val readable: List<Boolean> = emptyList(),
+    /**
+     * Some part has a finished file on the phone that the player plays, checked or changed since
+     * (issue #93): a transcript can be made from it without a download.
+     */
+    val audioOnPhone: Boolean = false,
 ) {
     /** Some of part [part]'s text is on the phone: from [readable], or, when that is not known, from how far it is made. */
     fun canRead(part: Int): Boolean = readable.getOrNull(part) ?: when (val s = parts.getOrNull(part)) {
@@ -142,8 +150,8 @@ data class TranscriptProgress(
          * usable transcripts ([transcript]), which parts are on the phone ([onPhone]), its place in
          * the queue ([queued], null when not asked for), the part being recognised and how far it
          * has got ([running]: part and milliseconds), what the queue waits for ([blocked]), the
-         * part listened to ([listening], when this recording is open in the player) and the
-         * recogniser's [pace] in this run.
+         * part listened to ([listening], when this recording is open in the player), the
+         * recogniser's [pace] in this run, and the parts whose transcript could not be read ([unreadable]).
          */
         fun of(
             recording: String,
@@ -155,6 +163,7 @@ data class TranscriptProgress(
             blocked: Wait?,
             listening: Int? = null,
             pace: Pace = Pace.NONE,
+            unreadable: (Int) -> Boolean = { false },
         ): TranscriptProgress {
             val parts = info?.parts.orEmpty()
             var totalMs = 0L
@@ -178,7 +187,9 @@ data class TranscriptProgress(
                     t?.complete == true -> PartState.Done
                     running?.first == i -> PartState.Running(percent)
                     queued != null && failure != null -> PartState.Failed(failure, percent)
-                    queued != null && onPhone.getOrNull(i) == null -> PartState.Queued(Wait.DOWNLOAD, percent)
+                    // Passed over by the queue, not waiting for a turn (issue #92).
+                    queued != null && unreadable(i) -> PartState.Queued(Wait.UNREADABLE, percent)
+                    queued != null && onPhone.getOrNull(i)?.recognisable != true -> PartState.Queued(Wait.DOWNLOAD, percent)
                     queued != null -> PartState.Queued(blocked ?: Wait.TURN, percent)
                     t != null && (t.throughMs > 0 || t.phrases.isNotEmpty()) -> PartState.Partly(percent)
                     else -> PartState.None(otherAudio = transcript?.coverage(i) == Coverage.OtherAudio)
@@ -206,10 +217,11 @@ data class TranscriptProgress(
                 listening = listening?.takeIf { it in parts.indices },
                 estimateMs = leftMs?.let(pace::workFor),
                 readable = parts.indices.map { i -> transcript?.part(i)?.let { it.complete || it.phrases.isNotEmpty() } == true },
+                audioOnPhone = onPhone.any { it != null },
             )
         }
 
         /** The wait a recording shows, from the parts': the first of these any part has. */
-        private val WAIT_ORDER = listOf(Wait.TURN, Wait.MODEL, Wait.STORAGE, Wait.DOWNLOAD)
+        private val WAIT_ORDER = listOf(Wait.TURN, Wait.MODEL, Wait.STORAGE, Wait.UNREADABLE, Wait.DOWNLOAD)
     }
 }
