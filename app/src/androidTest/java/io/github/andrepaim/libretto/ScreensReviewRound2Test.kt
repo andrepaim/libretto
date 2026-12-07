@@ -5,11 +5,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -97,7 +98,8 @@ class ScreensReviewRound2Test {
         compose.onNodeWithTag("player-more").performClick()
         compose.onNodeWithTag("menu-remove-transcript").performClick()
         compose.waitUntilAtLeastOneExists(hasText("Remove the transcript of “The Second Book”?"), 5_000)
-        compose.onNodeWithText("Remove transcript").performClick()
+        // The dialog's button: the player's own status line also offers Remove transcript.
+        compose.onNode(hasText("Remove transcript") and hasAnyAncestor(isDialog())).performClick()
         compose.waitUntil(5_000) { removed.isNotEmpty() }
         assertEquals(listOf("90102"), removed)
     }
