@@ -686,7 +686,6 @@ class PositionRulesTest {
         assertEquals("jumped to sentence ${o.position.text?.sentence}", Notice.EditionUpdatedPlaceLost(legacy), o.notice)
     }
 
-    @Ignore("issue pending: reopening a book undoes P28's exact audio place (P26 on every open)")
     @Test
     fun P26_theSameTimingMapAppliedAgainLeavesAnAgreeingAudioPlaceAlone() {
         // The case of P28_placesThatAlreadyAgreeAreLeftAlone: paused at 8 s inside sentence 6

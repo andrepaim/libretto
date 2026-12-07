@@ -226,7 +226,7 @@ The transcript place is never stored on its own. A transcript is made from the a
 
 **Given** a Position, and a new version of the timing map for the same recording and the same edition is installed.
 **When** the Position is next used.
-**Then** if last set is audio, the audio place stays and the text place is text(*a*) under the new map; if last set is text, the text place stays and the audio place is audio(*t*) under the new map.
+**Then** if last set is audio, the audio place stays and the text place is text(*a*) under the new map; if last set is text, the text place stays and the audio place is audio(*t*) under the new map, unless it already lies inside *t* under the new map (*t* = text(*a*)): then it stays, as in P28. So applying the same map again changes nothing.
 **Screen**: nothing is announced.
 
 ### P27. The edition is updated
