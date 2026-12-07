@@ -273,11 +273,13 @@ class TranscriptViewModel(
     /** Does what [o] asks of the player, and stores its Position. */
     private fun apply(o: Outcome, before: Position) {
         // The seek is the rule's: its save point stores nothing over the Position stored here.
+        // Play and Pause are sent whatever the state says now: the service carries commands out in
+        // order, a moment later, so a Play or a Pause on its way is not in the state yet (#163).
         when (val c = o.play) {
-            is PlayCommand.PlayFrom -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (!player.state.value.isPlaying) player.play() }
-            is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (player.state.value.isPlaying) player.pause() }
+            is PlayCommand.PlayFrom -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); player.play() }
+            is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); player.pause() }
             // P12: undone back to no audio place, as it was paused.
-            PlayCommand.Pause -> if (player.state.value.isPlaying) player.pause()
+            PlayCommand.Pause -> player.pause()
             else -> Unit
         }
         if (o.position != before) viewModelScope.launch { positions.save(o.position) }

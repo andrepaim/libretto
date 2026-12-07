@@ -292,9 +292,10 @@ class ReaderViewModel(
         // The seek below is the rule's: its save point stores nothing over the Position stored here.
         when (val c = o.play) {
             is PlayCommand.PlayFrom -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); player.play() }
-            is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (playing) player.pause() }
+            // Pause whatever the state says now: a Play on its way to the service is not in it yet (#163).
+            is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); player.pause() }
             is PlayCommand.SkipTo -> { player.willMoveTo(c.to); player.seekTo(c.to.file, c.to.ms) }
-            PlayCommand.Pause -> if (playing) player.pause() // P12: undone back to no audio place
+            PlayCommand.Pause -> player.pause() // P12: undone back to no audio place
             is PlayCommand.ToDownloadedFile, null -> Unit
         }
         if (o.position != before) viewModelScope.launch { positions.save(o.position) }

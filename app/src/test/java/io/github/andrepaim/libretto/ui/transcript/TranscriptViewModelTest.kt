@@ -422,11 +422,10 @@ class TranscriptViewModelTest {
     }
 
     /**
-     * Finding 10: Undo back to no audio place asks for a pause only if the state already says
-     * playing. Pressed before the service has carried out the tap's Play, it sends nothing, and the
-     * Play that follows starts the book.
+     * #163: Undo back to no audio place pauses even when it is pressed before the service has
+     * carried out the tap's Play (the state does not say playing yet): its Pause comes after the
+     * Play, in order, and the book ends paused.
      */
-    @org.junit.Ignore("issue pending: Undo right after a phrase tap can leave the book playing")
     @Test fun undoBeforeTheServiceHasPlayedStillEndsPaused() {
         transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
         val service = Queued(player)
@@ -435,5 +434,32 @@ class TranscriptViewModelTest {
         vm.undo()
         service.drain()
         assertFalse("P12: undone to no audio place, paused", player.state.value.isPlaying)
+    }
+
+    /** #163: the same with a place stored before the tap: Undo goes back there, paused, whatever the state said when it was pressed. */
+    @Test fun undoBeforeTheServiceHasPlayedGoesBackPaused() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        positions = InMemoryPositionStore(Position(recording = "2", audio = AudioPlace("2", 0, "a".repeat(40), 5_000), lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 0)))
+        player.seekTo(0, 5_000)
+        val service = Queued(player)
+        val vm = TranscriptViewModel(transcripts, books, service, follow, positions, wallClock = { wall }, work = main).also { v -> screen.launch { v.state.collect {} } }
+        vm.tap(PhraseRef(0, 3))
+        vm.undo()
+        service.drain()
+        assertFalse("paused, as before the tap", player.state.value.isPlaying)
+        assertEquals(0 to 5_000L, player.state.value.fileIndex to player.state.value.positionMs)
+    }
+
+    /** #163: a tap pressed while the service has not yet carried out a pause still plays from the phrase (P7). */
+    @Test fun aTapWhileAPauseIsOnItsWayStillPlays() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        player.play()
+        val service = Queued(player)
+        val vm = TranscriptViewModel(transcripts, books, service, follow, positions, wallClock = { wall }, work = main).also { v -> screen.launch { v.state.collect {} } }
+        service.pause() // the lock screen's pause, not carried out yet
+        vm.tap(PhraseRef(0, 3))
+        service.drain()
+        assertTrue("P7: plays from the phrase", player.state.value.isPlaying)
+        assertEquals(12_000L, player.state.value.positionMs)
     }
 }
