@@ -35,11 +35,15 @@ sealed interface OnPhone {
  * catalog knows no checksum, the one recorded when the file was downloaded. The layout is the
  * same as alpha 2's, so the audio it downloaded is found where it is.
  *
+ * A finished file that cannot be read (an I/O error while its checksum is made) counts as not on
+ * the phone: it is neither played nor linked, it is kept as it is, and [report] is told.
+ *
  * Not safe for two writers at once; [AudioDownloads] runs one download at a time.
  */
 class AudioStore(
     val root: File,
     private val hash: (File) -> Checksums.Digest = { f -> f.inputStream().buffered().use { Checksums.digest(it) } },
+    private val report: (String) -> Unit = {},
 ) {
     private data class Record(val sha1: String, val size: Long, val modified: Long)
 
@@ -79,7 +83,13 @@ class AudioStore(
                     val name = f.name
                     val before = records[name]
                     val known = before?.takeIf { it.size == f.length() && it.modified == f.lastModified() }
-                    val local = known?.let { LocalFile(it.sha1, it.size) } ?: LocalFile.of(hash(f))
+                    val local = known?.let { LocalFile(it.sha1, it.size) } ?: try {
+                        LocalFile.of(hash(f))
+                    } catch (e: IOException) {
+                        // Never a crash (this runs at every start, for every recording on the shelf).
+                        report("Part ${i + 1} of recording ${t.recording} (${f.name}) could not be read (${e.message}); it counts as not on the phone.")
+                        return@map OnPhone.Absent
+                    }
                     // Without a checksum from elsewhere, the one recorded at download is the reference.
                     val fit = t.files[i].check(local, recorded = before?.sha1)
                     if (known == null && (fit.linked || t.files[i].sha1 != null)) {

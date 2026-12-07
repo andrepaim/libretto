@@ -37,7 +37,7 @@ class AppLibrary private constructor(app: Context) {
     private val files: File = app.filesDir
     private val report: (String) -> Unit = { Log.w("Libretto", it) }
     private val book = AppBook.source(app)
-    val store = AudioStore(File(files, "audio"))
+    val store = AudioStore(File(files, "audio"), report = report)
     private val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "unknown"
     private val transfer = FileTransfer(LibrettoHttp.client(version))
     private val answers = MobileDataAnswers(File(files, "download-answers.properties"))

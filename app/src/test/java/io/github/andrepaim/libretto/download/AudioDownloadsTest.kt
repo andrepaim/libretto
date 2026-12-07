@@ -548,7 +548,6 @@ class AudioDownloadsTest {
         }
     }
 
-    @org.junit.Ignore("issue pending: An audio part that cannot be read at start crashes the app at every launch")
     @Test
     fun `a part that cannot be read at start is a problem of that recording, not a crash`() {
         // Review round 2, area A, finding 1. A finished part on the phone that the record does not
@@ -557,11 +556,12 @@ class AudioDownloadsTest {
         // the shelf makes an engine for every recording at every launch.
         AudioStore(root).file(pack, 0).apply { parentFile!!.mkdirs(); writeBytes(Fixtures.first) }
         val crashed = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val told = Collections.synchronizedList(mutableListOf<String>())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> crashed.set(e) })
             .also { scopes += it }
         val d = AudioDownloads(
             source = { RecordingSource.Ready(pack, RecordingList.parse(listJson())) },
-            store = AudioStore(root) { throw java.io.IOException("I/O error") },
+            store = AudioStore(root, hash = { throw java.io.IOException("I/O error") }, report = { told += it }),
             transfer = FileTransfer(LibrettoHttp.client("test"), sleep = {}),
             network = { network },
             answers = MobileDataAnswers(answersFile),
@@ -571,6 +571,11 @@ class AudioDownloadsTest {
         while (crashed.get() == null && d.detail.value.checking && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertEquals("nothing escapes to the process", null, crashed.get())
         assertFalse("the files on the phone were looked at", d.detail.value.checking)
+        // Issue #114: the part counts as not on the phone (nothing plays or links it), the file stays, and the log says why.
+        assertEquals(FileState.NOT_DOWNLOADED, d.detail.value.files[0].state)
+        assertEquals(null, d.onPhone.value.getOrNull(0))
+        assertTrue(AudioStore(root).file(pack, 0).isFile)
+        assertTrue("told: $told", told.any { "could not be read" in it })
     }
 
     @org.junit.Ignore("issue pending: The mobile-data answer is still written on the caller's (main) thread")
