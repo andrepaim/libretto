@@ -33,7 +33,10 @@ and each file's size and SHA-256. Nothing is written to data/ or the repository.
 release APK's store is checked against (`release_metadata --build-data`). Run it after `make`, on a
 release APK built from the bundle, and again whenever core's store format changes.
 
-`unpack` checks the archive's size and SHA-256 against the committed manifest, refuses any member
+`unpack` first checks the manifest's two paths: the pack must be one of the listed files, in
+recordings/<id>/pack/, and the catalog published/<catalogDate>, the folder of the two listed catalog
+files, each a plain relative path without a control character. It then checks the archive's size
+and SHA-256 against the committed manifest, refuses any member
 that is not one of the listed regular files, writes them into a new folder, checks each file and
 prints (and with `--github-env` appends) `LIBRETTO_PACK=...` and `LIBRETTO_CATALOG=...`. Anything
 that does not verify fails, so a release build never goes on without its data.
@@ -47,6 +50,7 @@ import json
 import re
 import sys
 import tarfile
+import unicodedata
 from pathlib import Path, PurePosixPath
 
 from . import pack_validate
@@ -68,8 +72,17 @@ def _digest(path: Path) -> str:
     return h.hexdigest()
 
 
+def _control(text: str) -> bool:
+    """Whether `text` holds a control character or a line or paragraph separator: what would break a line
+    of $GITHUB_ENV, which `unpack` writes these names into."""
+    return any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in text)
+
+
 def _sources(pack: Path, catalog: Path) -> tuple[dict[str, Path], str, str, str]:
     pack, catalog = pack.resolve(), catalog.resolve()
+    for name in (pack.name, pack.parent.parent.name, catalog.name):
+        if _control(name):
+            raise BuildDataError(f"the name {name!r} holds a control character; rename it before bundling")
     if not pack.is_file() or not pack.name.endswith(PACK_SUFFIX):
         raise BuildDataError(f"the pack must be a *{PACK_SUFFIX} file: {pack}")
     if pack.parent.name != "pack":
@@ -215,7 +228,36 @@ def make(pack: Path, catalog: Path, output_dir: Path, tag: str) -> dict:
             "files": listed}
 
 
+def _plain_relative(path) -> bool:
+    """A relative POSIX path with no empty, `.` or `..` part, no backslash and no control character."""
+    if not isinstance(path, str) or not path or path.startswith("/") or "\\" in path or _control(path):
+        return False
+    return all(part not in ("", ".", "..") for part in path.split("/"))
+
+
+def _check_paths(manifest: dict) -> None:
+    """The two paths `unpack` hands to the build name verified files of the bundle and nothing else: the
+    pack is one of the listed files, in recordings/<id>/pack/, and the catalog is published/<catalogDate>,
+    the folder of the two listed catalog files. Each is a plain relative path without a control character,
+    so it can neither leave the unpacked folder nor add a line to $GITHUB_ENV."""
+    expected = manifest["files"]
+    pack, catalog, date = manifest.get("pack"), manifest.get("catalog"), manifest.get("catalogDate")
+    for field, path in (("pack", pack), ("catalog", catalog)):
+        if not _plain_relative(path):
+            raise BuildDataError(f"the manifest's {field} {path!r} is not a plain relative path inside the bundle")
+    parts = pack.split("/")
+    if (pack not in expected or len(parts) != 4 or parts[0] != "recordings" or parts[2] != "pack"
+            or not pack.endswith(PACK_SUFFIX)):
+        raise BuildDataError(f"the manifest's pack {pack!r} is not a pack the bundle lists, "
+                             f"recordings/<id>/pack/<name>{PACK_SUFFIX}")
+    if (not isinstance(date, str) or catalog != f"published/{date}"
+            or any(f"{catalog}/{shape}/catalog.json" not in expected for shape in ("one-file", "prepared"))):
+        raise BuildDataError(f"the manifest's catalog {catalog!r} is not the folder of the catalog files the bundle "
+                             "lists, published/<catalogDate>")
+
+
 def unpack(manifest: dict, archive: Path, dest: Path) -> tuple[Path, Path]:
+    _check_paths(manifest)
     if not archive.is_file():
         raise BuildDataError(f"the build-data archive is missing: {archive}")
     if archive.stat().st_size != manifest["size"]:

@@ -144,9 +144,12 @@ def test_unpack_refuses_an_archive_whose_members_are_not_the_listed_files(tmp_pa
     data = tar_of(entries)
     archive = tmp_path / "bad.tar.gz"
     archive.write_bytes(data)
+    listed = {name: {"size": 13, "sha256": hashlib.sha256(b'{"id": 11117}').hexdigest()} for name in (
+        "recordings/11117/recording.json", "recordings/11117/pack/11117.edition-pack.json",
+        "published/2026-11-30/one-file/catalog.json", "published/2026-11-30/prepared/catalog.json")}
     manifest = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
                 "pack": "recordings/11117/pack/11117.edition-pack.json", "catalog": "published/2026-11-30",
-                "files": {"recordings/11117/recording.json": {"size": 13, "sha256": hashlib.sha256(b'{"id": 11117}').hexdigest()}}}
+                "catalogDate": "2026-11-30", "files": listed}
     with pytest.raises(BuildDataError, match=message):
         build_data.unpack(manifest, archive, tmp_path / "u")
 
@@ -220,14 +223,23 @@ def test_a_pack_in_the_folder_of_another_recording_is_refused(tmp_path):
         build_data.make(pack, catalog, tmp_path / "out", tag="t")
 
 
-@pytest.mark.xfail(reason="issue pending: Build-data unpack trusts the manifest's pack and catalog paths", strict=True)
 @pytest.mark.parametrize("field,value", [
     ("pack", "/elsewhere/recordings/11117/pack/11117.edition-pack.json"),
     ("pack", "../elsewhere/11117.edition-pack.json"),
+    ("pack", "recordings/11117/pack/../pack/11117.edition-pack.json"),
     ("pack", "recordings/11117/pack/11117.edition-pack.json\nLIBRETTO_EXTRA=1"),
+    ("pack", "recordings/11117/pack/11117.edition-pack.json\t"),
+    ("pack", "recordings/11117/recording.json"),  # verified, but not a pack
+    ("pack", "recordings/11117/pack/other.edition-pack.json"),  # a pack, but not in the bundle
+    ("pack", None),
     ("catalog", "/elsewhere/published/2026-11-30"),
     ("catalog", "published/2026-11-30\rLIBRETTO_EXTRA=1"),
-])
+    ("catalog", "published/2026-11-30/"),
+    ("catalog", "published/2026-12-01"),  # not the folder of the verified catalog files
+    ("catalog", "published"),
+], ids=["pack-absolute", "pack-parent", "pack-parent-inside", "pack-lf", "pack-tab", "pack-not-a-pack",
+        "pack-not-listed", "pack-null", "catalog-absolute", "catalog-cr", "catalog-slash", "catalog-other-date",
+        "catalog-parent"])
 def test_unpack_refuses_a_pack_or_catalog_path_outside_the_verified_files_before_writing_the_env(
         tmp_path, capsys, field, value):
     manifest = make(tmp_path)
@@ -236,7 +248,18 @@ def test_unpack_refuses_a_pack_or_catalog_path_outside_the_verified_files_before
     assert build_data.main(["unpack", "--manifest", str(tmp_path / "manifest.json"), "--archive",
                             str(tmp_path / "out" / manifest["asset"]), "--dest", str(tmp_path / "u"),
                             "--github-env", str(env)]) == 1
+    assert "error:" in capsys.readouterr().err
     assert not env.exists()
+    assert not (tmp_path / "u").exists()  # refused before anything is unpacked
+
+
+@pytest.mark.parametrize("name", ["11117\n.edition-pack.json", "11117\r.edition-pack.json", "1\x1b.edition-pack.json"])
+def test_make_refuses_a_pack_name_with_a_control_character(tmp_path, name):
+    pack, catalog = data_dir(tmp_path / "data")
+    odd = pack.with_name(name)
+    pack.rename(odd)
+    with pytest.raises(BuildDataError, match="control character"):
+        build_data.make(odd, catalog, tmp_path / "out", tag="t")
 
 
 def test_a_recording_json_the_phone_can_use_is_bundled(tmp_path):
@@ -304,6 +327,7 @@ def test_the_committed_manifest_is_well_formed():
     assert manifest["catalog"] + "/one-file/catalog.json" in manifest["files"]
     assert manifest["catalog"] + "/prepared/catalog.json" in manifest["files"]
     assert len(manifest["catalogStoreSha256"]) == 64 and manifest["catalogRecordings"] > 0
+    build_data._check_paths(manifest)  # what unpack hands to the release build passes its own check
 
 
 # --- the catalog store's reference: recorded from a release build ---
