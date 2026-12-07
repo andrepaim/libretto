@@ -22,13 +22,22 @@ def prepared_entry(id=11117, ia=IA, names=NAMES, read_along=True):
             "offers": {"read_along": read_along, "transcript": False, "text": False}}
 
 
+def usable_recording(pack: dict, **changes) -> dict:
+    """A recording.json the phone can download from (RecordingList.parse) that fits `pack`: every file of
+    the pack, in order, with its address, size and SHA-1."""
+    files = [{"index": i, "name": f["name"], "url": f"https://www.archive.org/download/{IA}/{f['name']}",
+              "size": f["size"], "sha1": f["sha1"]} for i, f in enumerate(pack["recording"]["files"])]
+    return dict({"format": 1, "librivox_id": 11117, "ia_identifier": IA, "partial": False, "files": files}, **changes)
+
+
 def data_dir(root):
     """A made-up data/ layout: one valid pack with its recording.json, one published catalog folder whose
     prepared catalog lists that recording."""
     rec = root / "recordings" / "11117"
     (rec / "pack").mkdir(parents=True)
-    (rec / "recording.json").write_text('{"id": 11117}')
-    (rec / "pack" / "11117.edition-pack.json").write_text(json.dumps(pack_for(11117, IA, NAMES)))
+    pack = pack_for(11117, IA, NAMES)
+    (rec / "recording.json").write_text(json.dumps(usable_recording(pack)))
+    (rec / "pack" / "11117.edition-pack.json").write_text(json.dumps(pack))
     (rec / "audio").mkdir()
     (rec / "audio" / "part1.mp3").write_bytes(b"not taken")
     pub = root / "published" / "2026-11-30"
@@ -96,7 +105,7 @@ def test_unpack_verifies_and_gives_the_two_paths(tmp_path):
     pack, catalog = build_data.unpack(manifest, tmp_path / "out" / manifest["asset"], tmp_path / "unpacked")
     assert pack == (tmp_path / "unpacked/recordings/11117/pack/11117.edition-pack.json").resolve()
     assert catalog == (tmp_path / "unpacked/published/2026-11-30").resolve()
-    assert (pack.parent.parent / "recording.json").read_text() == '{"id": 11117}'
+    assert json.loads((pack.parent.parent / "recording.json").read_text())["librivox_id"] == 11117
     assert (catalog / "prepared/catalog.json").is_file()
 
 
@@ -230,42 +239,61 @@ def test_unpack_refuses_a_pack_or_catalog_path_outside_the_verified_files_before
     assert not env.exists()
 
 
-def usable_recording(pack: dict, **changes) -> dict:
-    """A recording.json the phone can download from (RecordingList.parse): every file of the pack, in
-    order, with its address, size and SHA-1."""
-    files = [{"index": i, "name": f["name"], "url": f"https://www.archive.org/download/{IA}/{f['name']}",
-              "size": f["size"], "sha1": f["sha1"]} for i, f in enumerate(pack["recording"]["files"])]
-    return dict({"format": 1, "librivox_id": 11117, "ia_identifier": IA, "partial": False, "files": files}, **changes)
-
-
 def test_a_recording_json_the_phone_can_use_is_bundled(tmp_path):
     pack, catalog = data_dir(tmp_path / "data")
-    (pack.parent.parent / "recording.json").write_text(json.dumps(usable_recording(json.loads(pack.read_text()))))
+    value = json.loads(pack.read_text())
+    (pack.parent.parent / "recording.json").write_text(json.dumps(usable_recording(value, librivox_id="11117")))
     build_data.make(pack, catalog, tmp_path / "out", tag="t")
 
 
-def _partial(value):
-    return usable_recording(value, partial=True, files=usable_recording(value)["files"][:1])
+def _files(value):
+    return usable_recording(value)["files"]
 
 
-def _other_sha1(value):
-    files = usable_recording(value)["files"]
-    files[1] = dict(files[1], sha1="0" * 40)
+def _with_file(value, i, **changes):
+    files = _files(value)
+    files[i] = dict(files[i], **changes)
     return usable_recording(value, files=files)
 
 
-@pytest.mark.xfail(reason="issue pending: Build-data bundle accepts a recording.json the phone cannot use", strict=True)
-@pytest.mark.parametrize("recording", [
-    lambda value: {"id": 11117},  # the fixture's own: no librivox_id, no files
-    _partial,  # what `fetch recording --first-file` writes over the whole list
-    _other_sha1,  # the files of another fetch than the pack's
-], ids=["no-files", "partial", "other-sha1"])
-def test_a_recording_json_the_phone_cannot_use_or_that_does_not_fit_the_pack_is_refused(tmp_path, recording):
+@pytest.mark.parametrize("recording,message", [
+    (lambda v: {"id": 11117}, "librivox_id"),  # the old fixture: no librivox_id, no files
+    (lambda v: [], "not a JSON object"),
+    (lambda v: usable_recording(v, librivox_id=16158), "16158"),
+    (lambda v: usable_recording(v, librivox_id=" "), "librivox_id"),
+    (lambda v: usable_recording(v, files=[]), "no audio files"),
+    (lambda v: usable_recording(v, files=None), "list of files"),
+    # what `fetch recording --first-file` writes over the whole list
+    (lambda v: usable_recording(v, partial=True, files=_files(v)[:1]), "partial"),
+    (lambda v: usable_recording(v, files=_files(v)[:2]), "2 files"),
+    (lambda v: usable_recording(v, files=list(reversed(_files(v)))), "not the pack's"),
+    (lambda v: _with_file(v, 1, sha1="0" * 40), "not the pack's"),  # the files of another fetch
+    (lambda v: _with_file(v, 1, size=1), "not the pack's"),
+    (lambda v: _with_file(v, 1, sha1="abc"), "SHA-1"),
+    (lambda v: _with_file(v, 1, size=0), "size"),
+    (lambda v: _with_file(v, 1, size=1.5), "size"),
+    (lambda v: _with_file(v, 1, url="ftp://x/y"), "web address"),
+    (lambda v: _with_file(v, 1, url=None), "web address"),
+    (lambda v: _with_file(v, 1, name=""), "no name"),
+    (lambda v: usable_recording(v, files=[*_files(v)[:2], "x"]), "not an object"),
+], ids=["no-files", "not-an-object", "other-recording", "blank-id", "empty-list", "no-list", "partial",
+        "one-short", "out-of-order", "other-sha1", "other-size", "bad-sha1", "size-zero", "size-float",
+        "ftp-url", "no-url", "no-name", "file-not-an-object"])
+def test_a_recording_json_the_phone_cannot_use_or_that_does_not_fit_the_pack_is_refused(tmp_path, recording,
+                                                                                       message):
     pack, catalog = data_dir(tmp_path / "data")
     (pack.parent.parent / "recording.json").write_text(json.dumps(recording(json.loads(pack.read_text()))))
-    with pytest.raises(BuildDataError, match="recording.json"):
+    with pytest.raises(BuildDataError, match="recording.json") as refused:
         build_data.make(pack, catalog, tmp_path / "out", tag="t")
+    assert message in str(refused.value)
     assert not (tmp_path / "out").exists()
+
+
+def test_a_recording_json_that_is_not_json_is_refused(tmp_path):
+    pack, catalog = data_dir(tmp_path / "data")
+    (pack.parent.parent / "recording.json").write_text("{not json")
+    with pytest.raises(BuildDataError, match="recording.json is not JSON"):
+        build_data.make(pack, catalog, tmp_path / "out", tag="t")
 
 
 def test_the_committed_manifest_is_well_formed():

@@ -18,7 +18,10 @@ it expects, into one `.tar.gz`:
 Before packing, `make` refuses a pack that fails the publication check (`pack_validate`, the same
 check the catalog builder and the app make, so an unreviewed pack is refused) or that the prepared
 catalog does not offer: its recording must be listed there with read-along, the same Archive item and
-the same files in order. So a bundle never carries a book its catalog left out.
+the same files in order. So a bundle never carries a book its catalog left out. It also refuses a
+`recording.json` the phone could not download the book from: one it cannot read (RecordingList.parse
+in the app: a partial fetch, no files, a file without an address, size or SHA-1) or whose files are
+not the pack's, by name, size and SHA-1 in order.
 
 The same inputs give the same bytes (sorted members, no times, owners or modes from the disk, gzip
 without a name or time). It prints the manifest that is committed as `release/build-data.json`:
@@ -41,6 +44,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import re
 import sys
 import tarfile
 from pathlib import Path, PurePosixPath
@@ -79,7 +83,7 @@ def _sources(pack: Path, catalog: Path) -> tuple[dict[str, Path], str, str, str]
         raise BuildDataError(f"the catalog folder lacks one-file/catalog.json: {catalog}")
     if not prepared.is_file():
         raise BuildDataError(f"the catalog folder lacks prepared/catalog.json: {catalog}")
-    _check_pack(pack, prepared)
+    _check_recording(recording, _check_pack(pack, prepared))
     rec = f"recordings/{recording_dir.name}"
     date = catalog.name
     files = {
@@ -121,6 +125,73 @@ def _check_pack(pack: Path, prepared: Path) -> None:
     names = [f.get("name") for f in entry.get("files") or [] if isinstance(f, dict)]
     if entry.get("ia_identifier") != recording["ia_identifier"] or names != [f["name"] for f in recording["files"]]:
         raise BuildDataError(f"the pack's files are not the prepared catalog's files for recording {rid}")
+    return value
+
+
+_SHA1 = re.compile(r"[0-9a-f]{40}")
+
+
+def _text(value) -> str | None:
+    """A string that is not blank, as the phone reads one (RecordingList's `text()`), else None."""
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _check_recording(path: Path, pack: dict) -> None:
+    """recording.json read as the phone reads it (RecordingList.parse in the app) and fitted to the pack
+    as the phone fits it (core's Fit.recording): not a partial fetch, the pack's recording, and every
+    file of the pack in order with its address, size and SHA-1. The phone takes the parts' addresses from
+    this file only, so a list it refuses, or one that does not fit, leaves the prepared book without audio."""
+    where = f"the pack's recording.json ({path})"
+    try:
+        root = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError) as error:
+        raise BuildDataError(f"{where}: recording.json is not JSON ({error})") from None
+    if not isinstance(root, dict):
+        raise BuildDataError(f"{where}: recording.json is not a JSON object")
+    if root.get("partial") is True:
+        raise BuildDataError(f"{where}: recording.json lists a partial fetch, not the whole recording "
+                             "(fetch the recording again without --first-file)")
+    rid = root.get("librivox_id")
+    rid = str(rid) if _whole(rid) else _text(rid)
+    if rid is None:
+        raise BuildDataError(f"{where}: recording.json is incomplete: it has no librivox_id")
+    wanted = pack["recording"]
+    if rid != str(wanted["librivox_id"]):
+        raise BuildDataError(f"{where}: recording.json is of recording {rid}, the pack of {wanted['librivox_id']}")
+    files = root.get("files")
+    if not isinstance(files, list):
+        raise BuildDataError(f"{where}: recording.json is incomplete: it has no list of files")
+    if not files:
+        raise BuildDataError(f"{where}: recording.json lists no audio files")
+    listed = []
+    for i, f in enumerate(files):
+        if not isinstance(f, dict):
+            raise BuildDataError(f"{where}: file {i} of recording.json is not an object")
+        name = _text(f.get("name"))
+        if name is None:
+            raise BuildDataError(f"{where}: file {i} of recording.json has no name")
+        url = _text(f.get("url"))
+        if url is None or not url.startswith(("https://", "http://")):
+            raise BuildDataError(f"{where}: {name} in recording.json has no web address")
+        size = f.get("size")
+        if not _whole(size) or size <= 0:
+            raise BuildDataError(f"{where}: {name} in recording.json has no size")
+        sha1 = _text(f.get("sha1"))
+        sha1 = sha1.lower() if sha1 else None
+        if sha1 is None or not _SHA1.fullmatch(sha1):
+            raise BuildDataError(f"{where}: {name} in recording.json has no SHA-1")
+        listed.append((name, size, sha1))
+    expected = [(f["name"], f["size"], f["sha1"]) for f in wanted["files"]]
+    if len(listed) != len(expected):
+        raise BuildDataError(f"{where}: recording.json lists {len(listed)} files, the pack {len(expected)}")
+    if listed != expected:
+        differ = [listed[i][0] for i in range(len(listed)) if listed[i] != expected[i]]
+        raise BuildDataError(f"{where}: recording.json's files are not the pack's (name, size and SHA-1, in "
+                             f"order): {', '.join(differ)}")
 
 
 def make(pack: Path, catalog: Path, output_dir: Path, tag: str) -> dict:
