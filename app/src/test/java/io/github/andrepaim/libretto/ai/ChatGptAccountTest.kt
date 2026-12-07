@@ -104,6 +104,8 @@ class ChatGptAccountTest {
         val saved = JSONObject(vault.read()!!)
         assertEquals("account", saved.getString("subject"))
         assertEquals("issued", saved.getString("client_id"))
+        // The scope granted is kept, for a refresh that names none (issue 153).
+        assertEquals("chatgpt.tokens.use.direct", saved.getString("granted_scope"))
     }
 
     @Test fun `the browser can request the callback again while the app waits to finish`() = runBlocking {
