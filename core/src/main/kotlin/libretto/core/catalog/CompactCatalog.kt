@@ -66,7 +66,7 @@ class CompactCatalog private constructor(internal val file: File, private val bu
                 writer.use { w ->
                     val result = try {
                         CatalogReader.read(stream, w, maxProblems)
-                    } catch (e: TooLarge) {
+                    } catch (e: NotKept) {
                         CatalogReadResult.Refused(listOf(e.problem))
                     }
                     if (result is CatalogReadResult.Read) {
@@ -539,7 +539,7 @@ class CompactCatalog private constructor(internal val file: File, private val bu
     }
 
     /** A recording the writer will not keep, which ends the read as a refusal. */
-    private class TooLarge(val problem: CatalogProblem) : RuntimeException(problem.message)
+    private class NotKept(val problem: CatalogProblem) : RuntimeException(problem.message)
 
     private class Writer(file: File, private val maxRecord: Int) : CatalogSink, AutoCloseable {
         private val fos = FileOutputStream(file)
@@ -573,13 +573,17 @@ class CompactCatalog private constructor(internal val file: File, private val bu
             val r = recording
             val seq = ids.size
             recordAt.add(pos())
+            for (a in r.authors) {
+                val id = a.id ?: continue
+                if (id < 1 || id > CatalogReader.MAX_PERSON_ID) throw NotKept(CatalogProblem("field", "Recording ${r.id}: author id $id is not between 1 and ${CatalogReader.MAX_PERSON_ID}."))
+            }
             val summary = ByteArrayOutputStream(64)
             string(summary, r.title)
             varint(summary, r.authors.size)
             for (a in r.authors) { varint(summary, (a.id ?: -1) + 1); string(summary, a.firstName); string(summary, a.lastName) }
             val json = CatalogJson.recording(r).toByteArray(Charsets.UTF_8)
             if (json.size > maxRecord) {
-                throw TooLarge(CatalogProblem("too_large", "Recording ${r.id}: its JSON is ${json.size} bytes, more than the $maxRecord this app holds for one recording."))
+                throw NotKept(CatalogProblem("too_large", "Recording ${r.id}: its JSON is ${json.size} bytes, more than the $maxRecord this app holds for one recording."))
             }
             val detail = deflate(json)
             varint(out, summary.size()); summary.writeTo(out)

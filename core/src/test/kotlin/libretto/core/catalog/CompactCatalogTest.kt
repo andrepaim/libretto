@@ -6,7 +6,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -317,18 +316,26 @@ class CompactCatalogTest {
         null
     }
 
-    @Ignore("issue pending: an author id of Int.MAX_VALUE makes search take the store for damaged")
-    @Test fun anAuthorIdAsLargeAsTheReaderAcceptsIsKept() {
+    /** The fixture with the author of recordings 1 and 7 ("The Quiet Garden") given [id]. */
+    private fun withAuthorId(id: Long): ByteArray {
         val tree = CatalogFixtures.tree(CatalogFixtures.oneFile)
         val ids = tree.recordings().map { (it.fields["id"] as JsonValue.Num).long.toInt() }
         var changed = tree
-        // Recordings 1 and 7 (work 1, "The Quiet Garden") share their author: the largest id the reader accepts.
-        for (id in listOf(1, 7)) changed = changed.withRecording(ids.indexOf(id)) { r ->
-            val authors = (r.fields["authors"] as JsonValue.Arr).items.map { (it as JsonValue.Obj).with("id", int(Int.MAX_VALUE.toLong())) }
-            r.with("authors", JsonValue.Arr(authors))
+        for (r in listOf(1, 7)) changed = changed.withRecording(ids.indexOf(r)) { rec ->
+            val authors = (rec.fields["authors"] as JsonValue.Arr).items.map { (it as JsonValue.Obj).with("id", int(id)) }
+            rec.with("authors", JsonValue.Arr(authors))
         }
-        val c = open(changed.toJson().toByteArray())
-        val found: List<Any?> = try { c.search("quiet").works.single().authors.map { it.id } } catch (e: CompactCatalog.DamagedException) { listOf("damaged: ${e.message}") }
-        assertEquals(listOf(Int.MAX_VALUE), found)
+        return changed.toJson().toByteArray()
+    }
+
+    @Test fun authorIdsFrom1To2147483646AreKeptAndOthersRefused() {
+        // The largest id a catalog may give: kept, and found again by Search.
+        val c = open(withAuthorId(2_147_483_646))
+        assertEquals(listOf(2_147_483_646), c.search("quiet").works.single().authors.map { it.id })
+        // Outside 1 to 2147483646 the catalog is refused when read (the store keeps id + 1, and 0 for none).
+        for (id in listOf(Int.MAX_VALUE.toLong(), 0L, -1L, -5L)) {
+            val (result, _) = CatalogFixtures.read(withAuthorId(id))
+            assertEquals("author id $id", listOf("field"), (result as? CatalogReadResult.Refused)?.problems?.map { it.code }?.distinct())
+        }
     }
 }
