@@ -131,7 +131,14 @@ class WorkerListingTest {
             places = FilePositionStores(File(tmp.root, "places"), Dispatchers.IO, scope, report = {}),
             packs = PackSource { null },
             bundled = { BookState.NoBook },
-            downloadsFor = { _, _ -> error("no engine is made") },
+            // The shelf makes an engine for every recording; this one is never run.
+            downloadsFor = { _, _ ->
+                object : io.github.andrepaim.libretto.data.Downloads {
+                    override val state = kotlinx.coroutines.flow.MutableStateFlow<io.github.andrepaim.libretto.data.DownloadState>(io.github.andrepaim.libretto.data.DownloadState.NotDownloaded)
+                    override val onPhone = kotlinx.coroutines.flow.MutableStateFlow<List<libretto.core.LocalFile?>>(emptyList())
+                    override fun start(files: List<io.github.andrepaim.libretto.data.AudioFile>) = Unit
+                }
+            },
             judgeWaitMs = 100,
         )
         recordings.judging = true
