@@ -131,6 +131,7 @@ REMOTE_SHELL_ADB = r"""#!/bin/bash
 shift 2
 if [ "$1" = push ]; then mkdir -p "$(dirname "ROOT$3")"; cp "$2" "ROOT$3"; exit; fi
 [ "$1" = shell ] || exit 0
+mkdir -p ROOT && cd ROOT || exit 1
 shift
 line="$*"
 line=${line//\/data\/local\/tmp/ROOT\/data\/local\/tmp}
@@ -140,8 +141,7 @@ exec sh -c "$line"
 """
 
 
-@pytest.mark.xfail(reason="issue pending: Tour capture: file names reach the emulator's shell unquoted", strict=True)
-@pytest.mark.parametrize("name", ["part one.mp3", "o'clock.mp3"])
+@pytest.mark.parametrize("name", ["part one.mp3", "o'clock.mp3", "a;touch PWNED.mp3", "$(touch PWNED).mp3", "a&b.mp3"])
 def test_an_audio_file_whose_name_has_a_space_or_a_quote_is_placed_as_it_is(tmp_path, name):
     root = tmp_path / "device"
     adb = tmp_path / "adb"
@@ -151,6 +151,7 @@ def test_an_audio_file_whose_name_has_a_space_or_a_quote_is_placed_as_it_is(tmp_
     source.write_bytes(b"audio")
     docs_tour.place(docs_tour.Device(str(adb), "emulator-5560"), source, f"files/audio/11117/000-{name}")
     assert (root / "app" / "files" / "audio" / "11117" / f"000-{name}").read_bytes() == b"audio"
+    assert not list(tmp_path.rglob("PWNED*"))  # nothing in a name runs as a command (#130)
 
 
 def test_a_plain_audio_file_name_is_placed_by_the_remote_shell_stand_in(tmp_path):
