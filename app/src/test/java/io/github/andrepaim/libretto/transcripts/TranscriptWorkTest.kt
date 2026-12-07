@@ -418,7 +418,7 @@ class TranscriptWorkTest {
         // The model downloads, but reading it back for its SHA-256 fails: PhoneSpeechModels.download
         // then throws the IOException itself (see PhoneSpeechModelsTest), not a SpeechModelFailure.
         val models = object : SpeechModels by r.models {
-            override suspend fun download(model: SpeechModel, progress: (Long) -> Unit): File = throw IOException("I/O error")
+            override suspend fun download(model: SpeechModel, mayGoOn: () -> Boolean, progress: (Long) -> Unit): File = throw IOException("I/O error")
         }
         val work = TranscriptWork(scope, models, r.settings, { r.net.value }, r.net, { true }, File(tmp.root, "transcripts"), io = dispatcher, compute = dispatcher)
         val queue = TranscriptQueue(File(tmp.root, "other/queue.json"), TranscriptStore(File(tmp.root, "other"), dispatcher), r.audio, r.recogniser, work.gate, scope, dispatcher, work)
@@ -439,11 +439,10 @@ class TranscriptWorkTest {
         r.scope.cancel()
     }
 
-    // Round 2, area C, finding 6: the model's download relies on the network callback alone;
-    // FileTransfer's retry after a broken connection asks nothing (PhoneSpeechModels passes no
-    // mayGoOn). Here the callback never comes (its registration failed): the fake's download goes
-    // on whatever the network, as FileTransfer's retry does.
-    @Ignore("issue pending: A Wi-Fi-only model download can go on over mobile data when no network callback comes")
+    // Issue #90: the model's download relied on the network callback alone; FileTransfer's retry
+    // after a broken connection asked nothing (PhoneSpeechModels passed no mayGoOn). Here the
+    // callback never comes (its registration failed); the fake asks mayGoOn at each step, as
+    // FileTransfer does before each retry.
     @Test fun aModelDownloadWithNoNetworkCallbackStillStopsOnMobileData() = runTest {
         val r = rig(this, modelOnPhone = false)
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -464,6 +463,8 @@ class TranscriptWorkTest {
         now = mobile
         advanceUntilIdle()
         assertFalse("the model is not fetched over mobile data", "tiny" in r.models.present)
+        assertEquals(ModelDownload.Waiting(SpeechModel.TINY, forWifi = true), work.download.value)
+        assertTrue("the partial file is kept", (r.models.partial["tiny"] ?: 0) > 0)
         serving.cancel()
         scope.cancel()
         r.scope.cancel()

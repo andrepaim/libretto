@@ -131,6 +131,19 @@ class PhoneSpeechModelsTest {
     }
 
     @Test
+    fun `a broken connection is not tried again on a network the model may not use`() = runBlocking {
+        // Issue #90: the retry asks the network rule itself, whatever the network callback says.
+        server.dropOnce += "/models/ggml-tiny.bin"
+        val m = models()
+        fails(SpeechModelFailure.Kind.NETWORK) { m.download(model, mayGoOn = { false }) }
+        assertEquals("no retry on that network", 1, server.requests.size)
+        assertTrue("the partial file is kept", m.state(model) is SpeechModelState.Partial)
+        // Back on a network it may use: it goes on from the partial file.
+        assertArrayEquals(bytes, m.download(model, mayGoOn = { true }).readBytes())
+        assertTrue(server.requests.last().getHeader("Range")!!.startsWith("bytes="))
+    }
+
+    @Test
     fun `a download stopped half-way is kept and resumed by a later start`() = runBlocking {
         server.slow += "/models/ggml-tiny.bin"
         val first = models()

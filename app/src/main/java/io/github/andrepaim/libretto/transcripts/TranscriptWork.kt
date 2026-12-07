@@ -302,7 +302,10 @@ class TranscriptWork(
         val offNetwork = java.util.concurrent.atomic.AtomicBoolean(false)
         try {
             coroutineScope {
-                val job = async(io) { speech.download(model) { b -> _download.value = ModelDownload.Running(model, b) } }
+                // Each retry of a broken connection asks the rule too: the callback below may not come (issue #90).
+                val job = async(io) {
+                    speech.download(model, mayGoOn = { decide(network()) == NetworkDecision.GO }) { b -> _download.value = ModelDownload.Running(model, b) }
+                }
                 fetching = job
                 // Nothing waits for it any more (every recording that needed it cancelled, or its audio
                 // deleted): stop, keeping the partial file. Followed in the queue's state, not its list (issue #94).
