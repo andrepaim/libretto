@@ -126,6 +126,9 @@ def display_title(sort_title: str, address: str, archive_title: str | None = Non
 _OPEN_ENDED = re.compile(r"\b(?:after|post|aft|since|living|alive|present|or later|and later)\b|\d\s*\+|>")
 
 
+_YEARS = re.compile(r"(?P<century>\d+)\s*(?:st|nd|rd|th)\s*cen|\b(?P<decade>\d+?)(?P<zeros>0{1,2})'?s\b|(?P<year>\d+)")
+
+
 def death_year(text) -> int | None:
     """The latest year a LibriVox death year allows, BCE negative; None for none, `fl.`, or a date with
     no latest year (`after 1940`, `1940 or later`, `1940+`, `living`). A decade or a century written
@@ -136,18 +139,24 @@ def death_year(text) -> int | None:
     if _OPEN_ENDED.search(t):
         return None
     bce = bool(re.search(r"\bb\.?\s*c", t))
-    century = re.search(r"(\d+)\s*(?:st|nd|rd|th)\s*cen", t)
-    if century:
-        n = int(century.group(1))
-        return -((n - 1) * 100 + 1) if bce else n * 100
-    if not bce:
-        plural = re.search(r"\b(\d+?)(0{1,2})'?s\b", t)
-        if plural:  # 1940s -> 1949, 1800s -> 1899
-            return int(plural.group(1) + plural.group(2)) + 10 ** len(plural.group(2)) - 1
-    numbers = [int(x) for x in re.findall(r"\d+", t)]
-    if not numbers:
-        return None
-    return -min(numbers) if bce else max(numbers)
+    if bce:
+        century = re.search(r"(\d+)\s*(?:st|nd|rd|th)\s*cen", t)
+        if century:
+            return -((int(century.group(1)) - 1) * 100 + 1)
+        numbers = [int(x) for x in re.findall(r"\d+", t)]
+        return -min(numbers) if numbers else None
+    # Every year the text names, each read as the latest it allows (a century its last year, 12th cen
+    # 1200; a decade its last year, 1940s 1949), and of those the latest: a range ends where its last
+    # part ends, whatever form each part takes (1940s–1960s 1969, not 1949; #135).
+    latest = []
+    for m in _YEARS.finditer(t):
+        if m.group("century"):
+            latest.append(int(m.group("century")) * 100)
+        elif m.group("decade"):
+            latest.append(int(m.group("decade") + m.group("zeros")) + 10 ** len(m.group("zeros")) - 1)
+        else:
+            latest.append(int(m.group("year")))
+    return max(latest) if latest else None
 
 
 class _Text(HTMLParser):

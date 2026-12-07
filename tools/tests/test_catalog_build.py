@@ -565,13 +565,14 @@ def test_a_rebuild_stopped_between_its_two_renames_still_leaves_a_published_fold
     assert (folder / "one-file" / "catalog.json").is_file()  # "folder holds either the old build or the new one"
 
 
-@pytest.mark.xfail(reason="issue pending: Death year of a decade range is read from its first decade", strict=True)
-@pytest.mark.parametrize("text,year", [("1940s–1960s", 1969), ("1940s-1960s", 1969), ("1940s or 1950", 1950)])
+@pytest.mark.parametrize("text,year", [("1940s–1960s", 1969), ("1940s-1960s", 1969), ("1940s or 1950", 1950),
+                                       ("1950 or 1940s", 1950), ("1890s-1910", 1910), ("1930s/1940s", 1949),
+                                       ("c. 1920s – 1930s", 1939), ("19th cen - 1905", 1905),
+                                       ("1880-1890s", 1899)])
 def test_a_range_that_starts_with_a_decade_is_read_as_its_latest_year(text, year):
-    assert cb.death_year(text) == year
+    assert cb.death_year(text) == year  # #135
 
 
-@pytest.mark.xfail(reason="issue pending: Death year of a decade range is read from its first decade", strict=True)
 def test_a_decade_range_ending_inside_the_term_leaves_the_recording_out_under_the_death_year_rule(data):
     records = books()
     records[0]["authors"][0]["dod"] = "1940s–1960s"  # recording 1, otherwise kept by the rule
