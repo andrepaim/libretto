@@ -641,7 +641,7 @@ class PositionRulesTest {
 
     // --- Codex review, round 2 (area D) ------------------------------------------------------
 
-    @Ignore("issue pending: a reordered file list resumes in another part at the old millisecond (P25)")
+    @Ignore("#100, left open for the owner: P25 needs the identity of each file kept with the audio place (a new stored-position version)")
     @Test
     fun P25_aFileListWithAPartInsertedBeforeThePlaceIsNoticed() {
         // An audio-only recording streamed with no known checksums: the listener is 12 minutes
