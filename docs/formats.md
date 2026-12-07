@@ -648,7 +648,7 @@ A reader refuses a file where: `part`, `through_ms` or a time is not a whole num
 
 ## 18. Places on the phone: `files/places/`
 
-Not under `data/`: the place of each recording the person has opened (docs/position-rules.md, "What is stored"), one file per recording, `files/places/<librivox id>.json`, written by the app's `FilePositionStore` in the form of core's `PositionCodec`. Compact JSON, UTF-8, every field always written (null where empty), maps in a fixed order, so one Position always gives the same text. Read back all or nothing: a file that is damaged, of another version or not a position is refused with a reason and kept aside as `<id>.json.refused`.
+Not under `data/`: the place of each recording the person has opened (docs/position-rules.md, "What is stored"), one file per recording, `files/places/<librivox id>.json`, written by the app's `FilePositionStore` in the form of core's `PositionCodec`. Compact JSON, UTF-8, every field always written (null where empty), maps in a fixed order, so one Position always gives the same text. Read back all or nothing: a file that is damaged, of another version or not a position is refused with a reason and kept aside as `<id>.json.refused`. A file that cannot be read (an input or output error), or a refused one that cannot be moved aside, is kept as it is and never written over: the recording's place is not loaded, the file is read again with a growing wait, and once it reads, its place wins over anything saved meanwhile.
 
 Version 1: `{ "libretto_position": 1, "recording", "audio", "text", "last_set", "changed_at", "memory", "views", "lost_text" }`.
 
