@@ -72,6 +72,22 @@ class SourceTest {
     }
 
     @Test
+    fun aDeclarationOnALineEndingInCarriageReturnIsReadAsTheSameName() {
+        // Gutenberg 21040 has Windows line endings: its declaration line is "ASCII\r". The name
+        // must be read without the line's end, as the other lines of the header are.
+        for (declared in listOf("ASCII", "ISO-8859-1", "Windows-1252")) {
+            val lf = latin1File(declared)
+            val crlf = ByteArray(lf.size + lf.count { it == '\n'.code.toByte() }).also { out ->
+                var j = 0
+                for (b in lf) { if (b == '\n'.code.toByte()) out[j++] = '\r'.code.toByte(); out[j++] = b }
+            }
+            val e = Importer.import(crlf, "u")
+            Fixtures.checkInvariants(e, crlf)
+            assertTrue(declared, e.text.contains("By José Medeiros e Albuquerque, “the Brazilian Poe”."))
+        }
+    }
+
+    @Test
     fun aFileThatIsNotUtf8IsStillRefusedWhenItDeclaresUtf8OrNothing() {
         for (declared in listOf(null, "UTF-8")) {
             val error = runCatching { Importer.import(latin1File(declared), "u") }.exceptionOrNull()

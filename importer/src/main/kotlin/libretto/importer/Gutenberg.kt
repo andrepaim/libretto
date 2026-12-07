@@ -75,7 +75,10 @@ internal object Gutenberg {
 
     /** The value of the header's `Character set encoding:` line, looked for before the start marker. */
     private fun declaredEncoding(text: String): String? {
-        for (line in splitLines(text)) {
+        for (raw in splitLines(text)) {
+            // Lines end in "\n"; a file with Windows line endings leaves a "\r" here, which is not
+            // part of the name (the comparison is exact since #112).
+            val line = if (raw.endsWith('\r')) raw.substring(0, raw.length - 1) else raw
             val t = collapse(Chars.trim(line))
             if (isStart(t) || isOldStart(t)) return null
             val u = Chars.asciiUpper(t)
