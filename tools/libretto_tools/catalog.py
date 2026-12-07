@@ -16,7 +16,9 @@ translators and the Archive link; `fields=` can only remove fields from that ans
 recordings a request, in its own order (project id, ascending), with a pause between requests and the
 tools' User-Agent. A page with fewer records than asked for, or the service's "could not be found"
 answer (HTTP 404 with a JSON `error` saying so), ends the listing; any other 404 is retried like any
-other error and, if it persists, leaves the copy incomplete for the next run. An answer already on disk and in the manifest is never asked for again, so
+other error and, if it persists, leaves the copy incomplete for the next run. A copy marked complete
+on a 404 of another kind (as copies made before that rule were) is treated as incomplete from that
+page: `load` refuses it and the next copy run resumes there. An answer already on disk and in the manifest is never asked for again, so
 an interrupted copy resumes where it stopped. A copy is read only through `load`, which checks every
 file against the SHA-256 the manifest states and refuses an incomplete copy.
 """
@@ -129,6 +131,16 @@ def end_of_list(body: bytes) -> bool:
     return isinstance(error, str) and "could not be found" in error.lower()
 
 
+def _rests_on(folder: Path, pages: list[dict], index: int) -> bool:
+    """Whether the listing can rest on page `index`: an answer of 200, or, as its last page only, the
+    service's own end of the list. A copy made before that rule (#20) may have been marked complete on
+    a proxy's or web server's 404; such a page is where the listing really stopped (#134)."""
+    entry = pages[index]
+    if entry["status"] == 200:
+        return True
+    return index == len(pages) - 1 and end_of_list((folder / entry["path"]).read_bytes())
+
+
 def _ask(http, url: str, part: dict, retries: int, backoff_s: float, log, sleep,
          final_404=lambda body: False) -> tuple[dict, bytes]:
     """One request, retried on an answer other than 200 or a 404 that `final_404` accepts. Returns the
@@ -165,15 +177,19 @@ def copy_librivox(date: str, http=None, page_size: int = PAGE_SIZE, pause_s: flo
     part = manifest.setdefault("librivox", {"page_size": page_size, "complete": False, "records": 0, "pages": []})
     if part["page_size"] != page_size:
         raise CatalogError(f"this copy was made with page size {part['page_size']}, not {page_size}")
-    if part["complete"] and all(_kept(folder, p) for p in part["pages"]):
-        log(f"complete: {part['records']} records in {len(part['pages'])} requests")
-        return folder
-    # Keep the pages that are on disk and intact, in order; ask again from the first one that is not.
+    # Keep the pages that are on disk and intact, in order, up to one the listing cannot rest on (a
+    # non-200 answer that is not the service's end of the list); ask again from the first that is not.
     good = []
-    for entry in part["pages"]:
-        if not _kept(folder, entry):
+    for index, entry in enumerate(part["pages"]):
+        if not _kept(folder, entry) or not _rests_on(folder, part["pages"], index):
             break
         good.append(entry)
+    if part["complete"] and len(good) == len(part["pages"]):
+        log(f"complete: {part['records']} records in {len(part['pages'])} requests")
+        return folder
+    if part["complete"]:
+        log(f"marked complete, but {part['pages'][len(good)]['path']} is missing, changed or not the service's "
+            "end of the list: resuming there")
     part["pages"], part["complete"] = good, False
     # The pause is kept here, after the whole answer has been read and stored.
     http = http or fetch.Http(pause_s=0, timeout_s=300.0)
@@ -364,8 +380,15 @@ def load(folder: Path | str) -> CatalogCopy:
         return data
 
     records, raws, last = [], [], None
-    for entry in manifest["librivox"]["pages"]:
+    pages = manifest["librivox"]["pages"]
+    for index, entry in enumerate(pages):
         data = body(entry)
+        if not _rests_on(folder, pages, index):
+            raise CatalogError(
+                f"{entry['path']} is an HTTP {entry['status']} answer that is not the catalog service's end of the "
+                f"list, so the listing stopped short there (a copy made before that check); run "
+                f"`catalog librivox --date {manifest.get('date')} --page-size {manifest['librivox'].get('page_size')}` "
+                "again to resume from it")
         if entry["status"] != 200:
             continue
         for raw in json.loads(data)["books"]:
