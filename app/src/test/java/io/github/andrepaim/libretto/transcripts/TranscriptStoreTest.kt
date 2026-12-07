@@ -132,7 +132,6 @@ class TranscriptStoreTest {
 
     // Round 2, area C, finding 14. While one part cannot be read, every write of another part
     // reads the whole recording's folder again (and tries the unreadable file twice each time).
-    @Ignore("issue pending: One unreadable part makes every checkpoint reread the whole recording")
     @Test fun aCheckpointBesideAnUnreadablePartDoesNotReadTheRecordingAgain() = runBlocking {
         val s0 = store()
         assertTrue(s0.write(t(0, 2_000, Phrase(0, 900, "One."))))
@@ -150,6 +149,20 @@ class TranscriptStoreTest {
                 assertTrue(s.write(part))
             }
             assertEquals("the folder is not read again at each checkpoint: $reports", 0, reports.count { "could not be read" in it })
+            // A healthy part that cannot be read now is not read again by a load either: it is known.
+            val one = File(tmp.root, "transcripts/90001/part-001.json")
+            one.setReadable(false)
+            try {
+                s.load("90001")
+                assertFalse(s.isUnreadable("90001", 1))
+            } finally {
+                one.setReadable(true)
+            }
+            // Once part 0 can be read, the next load reads it, and nothing written since is lost.
+            file.setReadable(true)
+            val all = s.load("90001")
+            assertEquals(setOf(0, 1, 2), all.keys)
+            assertEquals(part, all[2])
         } finally {
             file.setReadable(true)
         }

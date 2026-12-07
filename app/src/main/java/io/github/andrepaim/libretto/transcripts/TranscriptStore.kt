@@ -68,16 +68,31 @@ class TranscriptStore(
 
     fun file(recording: String, part: Int): File = File(dir(recording), name(part))
 
-    /** Recording [recording]'s transcripts, by part, read on first use (and again while some could not be read). */
+    /**
+     * Recording [recording]'s transcripts, by part, read on first use. While some could not be
+     * read, each call reads those again (only those), and the whole folder when it could not be listed.
+     */
     suspend fun load(recording: String): Map<Int, PartTranscript> {
         val s = slot(recording)
         s.parts.value?.takeIf { s.unreadable.isEmpty() && !s.unlisted }?.let { return it }
-        return s.lock.withLock { loadLocked(recording, s) }
+        return s.lock.withLock { loadLocked(recording, s, retry = true) }
     }
 
-    private suspend fun loadLocked(recording: String, s: Slot): Map<Int, PartTranscript> {
+    /**
+     * What is known of [recording], read first when nothing is. With [retry], the parts that could
+     * not be read are read again; a write does not ask that, so a part that cannot be read does not
+     * make every checkpoint of its siblings read the recording again (issue #97).
+     */
+    private suspend fun loadLocked(recording: String, s: Slot, retry: Boolean): Map<Int, PartTranscript> {
         val known = s.parts.value
-        if (known != null && s.unreadable.isEmpty() && !s.unlisted) return known
+        if (known != null && !s.unlisted) {
+            if (!retry || s.unreadable.isEmpty()) return known
+            val again = withContext(io) { readParts(recording, s.unreadable) }
+            val parts = again.parts + known
+            s.unreadable = again.unreadable
+            s.parts.value = parts
+            return parts
+        }
         val read = withContext(io) { readAll(recording) }
         // Parts written since (none can be, while one is unreadable) are kept over what was read.
         val parts = read.parts + (known ?: emptyMap())
@@ -117,7 +132,7 @@ class TranscriptStore(
     suspend fun write(t: PartTranscript, still: () -> Boolean = { true }): Boolean {
         val s = slot(t.recording)
         return s.lock.withLock {
-            val before = loadLocked(t.recording, s)
+            val before = loadLocked(t.recording, s, retry = false)
             if (!still()) return@withLock false
             if (s.unlisted || t.part in s.unreadable) return@withLock false
             val text = TranscriptJson.encode(t)
@@ -153,51 +168,62 @@ class TranscriptStore(
         val out = HashMap<Int, PartTranscript>()
         val unreadable = HashSet<Int>()
         for (name in listed.filter { PART.matches(it) }.sorted()) {
-            val f = File(dir, name)
-            val part = PART.matchEntire(name)!!.groupValues[1].toInt()
-            // What the entry is, with an error when it cannot be looked at: File.isFile would say
-            // "not a file" then, and a made part would be taken as absent and written over (issue #86).
-            val regular = try {
-                Files.readAttributes(f.toPath(), BasicFileAttributes::class.java).isRegularFile
-            } catch (e: NoSuchFileException) {
-                false
-            } catch (e: IOException) {
-                report("The transcript $name of $recording could not be looked at (${e.message}); it is kept and tried again later.")
-                unreadable += part
-                continue
-            }
-            if (!regular) continue
-            val why: String = try {
-                val bytes = try {
-                    f.readBytes()
-                } catch (e: IOException) {
-                    f.readBytes() // once more: the error may have passed
-                }
-                val text = Charsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes)).toString()
-                when (val d = TranscriptJson.decode(text)) {
-                    is TranscriptJson.Decoded.Refused -> d.message.removeSuffix(".")
-                    is TranscriptJson.Decoded.Ok -> {
-                        val t = d.transcript
-                        if (t.recording == recording && t.part == part) {
-                            out[part] = t
-                            continue
-                        }
-                        "it belongs to part ${t.part} of ${t.recording}"
-                    }
-                }
-            } catch (e: CharacterCodingException) {
-                "it is not UTF-8 text"
-            } catch (e: IOException) {
-                report("The transcript ${f.name} of $recording could not be read (${e.message}); it is kept and tried again later.")
-                unreadable += part
-                continue
-            }
-            setAside(f, recording, why)
+            readPart(recording, File(dir, name), PART.matchEntire(name)!!.groupValues[1].toInt(), out, unreadable)
         }
         return Read(out, unreadable)
+    }
+
+    /** Parts [parts] of [recording] only, read again (their files may have gone meanwhile). */
+    private fun readParts(recording: String, parts: Set<Int>): Read {
+        val out = HashMap<Int, PartTranscript>()
+        val unreadable = HashSet<Int>()
+        for (part in parts.sorted()) readPart(recording, file(recording, part), part, out, unreadable)
+        return Read(out, unreadable)
+    }
+
+    /** Reads part [part]'s file [f] into [out], or into [unreadable] when it cannot be read; sets a bad file aside. */
+    private fun readPart(recording: String, f: File, part: Int, out: MutableMap<Int, PartTranscript>, unreadable: MutableSet<Int>) {
+        // What the entry is, with an error when it cannot be looked at: File.isFile would say
+        // "not a file" then, and a made part would be taken as absent and written over (issue #86).
+        val regular = try {
+            Files.readAttributes(f.toPath(), BasicFileAttributes::class.java).isRegularFile
+        } catch (e: NoSuchFileException) {
+            false
+        } catch (e: IOException) {
+            report("The transcript ${f.name} of $recording could not be looked at (${e.message}); it is kept and tried again later.")
+            unreadable += part
+            return
+        }
+        if (!regular) return
+        val why: String = try {
+            val bytes = try {
+                f.readBytes()
+            } catch (e: IOException) {
+                f.readBytes() // once more: the error may have passed
+            }
+            val text = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)).toString()
+            when (val d = TranscriptJson.decode(text)) {
+                is TranscriptJson.Decoded.Refused -> d.message.removeSuffix(".")
+                is TranscriptJson.Decoded.Ok -> {
+                    val t = d.transcript
+                    if (t.recording == recording && t.part == part) {
+                        out[part] = t
+                        return
+                    }
+                    "it belongs to part ${t.part} of ${t.recording}"
+                }
+            }
+        } catch (e: CharacterCodingException) {
+            "it is not UTF-8 text"
+        } catch (e: IOException) {
+            report("The transcript ${f.name} of $recording could not be read (${e.message}); it is kept and tried again later.")
+            unreadable += part
+            return
+        }
+        setAside(f, recording, why)
     }
 
     private fun setAside(f: File, recording: String, why: String) {
