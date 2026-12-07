@@ -349,9 +349,25 @@ def test_validator_refuses_audio_files_out_of_text_order(inputs):
 
 
 def test_validator_reports_the_order_even_for_a_pack_for_inspection(good):
+    # Listened to as b.mp3 then a.mp3, in both lists: the text goes back.
+    for files in (good["recording"]["files"], good["timing"]["files"]):
+        files[0], files[1] = files[1], files[0]
+    problems = refused(good, "text order", allow_unreviewed=True)
+    assert any("'a.mp3' comes after 'b.mp3'" in p for p in problems)
+
+
+def test_the_timing_must_list_its_files_in_the_recordings_order(good):
+    # The recording plays a.mp3 first; the timing lists b.mp3 first. The app places each entry by
+    # its name, so the text order is fine, but the pack is not as `pack build` writes it.
     files = good["timing"]["files"]
     files[0], files[1] = files[1], files[0]
-    problems = refused(good, "text order", allow_unreviewed=True)
+    problems = refused(good, "listening order", allow_unreviewed=True)
+    assert not any("text order" in p for p in problems)
+    # The other way round, the text goes back in listening order: both are reported.
+    files[0], files[1] = files[1], files[0]
+    rec = good["recording"]["files"]
+    rec[0], rec[1] = rec[1], rec[0]
+    problems = refused(good, "listening order", allow_unreviewed=True)
     assert any("'a.mp3' comes after 'b.mp3'" in p for p in problems)
 
 

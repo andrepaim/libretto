@@ -51,6 +51,9 @@ class StatusWordsTest {
         assertEquals("Downloading the speech model · 39 MB of 78 MB", head(model, ModelDownload.Running(SpeechModel.TINY, SpeechModel.TINY.bytes / 2)))
         val turn = progress(WholeState.Queued(Wait.TURN), rest(18))
         assertEquals("Transcript waits for its turn", head(turn))
+        // A made part that could not be read (issue #92): said so, not "its turn".
+        val unreadable = progress(WholeState.Queued(Wait.UNREADABLE), rest(18, PartState.Queued(Wait.UNREADABLE, 0)))
+        assertEquals("Transcript could not be read from the phone", head(unreadable))
         // Waiting with parts made: how many, and that the one listened to can be read.
         val after = progress(WholeState.Queued(Wait.TURN), listOf(PartState.Done, PartState.Done) + rest(16), listening = 1)
         assertEquals("Part 2 can be read now · 2 of 18 parts ready", countLine(after))
@@ -137,6 +140,7 @@ class StatusWordsTest {
         assertEquals("Part 4 · waits for its turn", StatusWords.gap(3, PartGap.Waits(0, Wait.TURN), XmlWords))
         assertEquals("Part 4 · waits for the speech model", StatusWords.gap(3, PartGap.Waits(0, Wait.MODEL), XmlWords))
         assertEquals("Part 4 · waits: the phone is full", StatusWords.gap(3, PartGap.Waits(0, Wait.STORAGE), XmlWords))
+        assertEquals("Part 4 · could not be read from the phone", StatusWords.gap(3, PartGap.Waits(0, Wait.UNREADABLE), XmlWords))
         assertEquals("Part 4 · waiting, 30% made", StatusWords.gap(3, PartGap.Waits(30, Wait.TURN), XmlWords))
         assertEquals("Part 5 · waits for its audio", StatusWords.gap(4, PartGap.WaitsForAudio, XmlWords))
         assertEquals("Part 6 · 30% made, stopped", StatusWords.gap(5, PartGap.Stopped(30), XmlWords))

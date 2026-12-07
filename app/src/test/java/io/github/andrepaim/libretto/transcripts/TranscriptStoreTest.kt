@@ -13,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -100,6 +101,71 @@ class TranscriptStoreTest {
             file.setReadable(true)
         }
         assertTrue(before.contentEquals(file.readBytes()))
+    }
+
+    // Issue #86. The folder can be listed but its entries cannot be looked at (no search
+    // permission, or an I/O error on the entry's metadata): File.isFile is then false, which read
+    // as "no file", and the made part was taken as absent and written over once the folder could be
+    // reached again. It is now unreadable, as a file that cannot be read is (issue #75).
+    @Test fun aPartFileThatCannotBeLookedAtIsNotWrittenOver() = runBlocking {
+        val a = t(0, 2_000, Phrase(0, 900, "One."))
+        assertTrue(store().write(a))
+        val dir = File(tmp.root, "transcripts/90001")
+        val file = File(dir, "part-000.json")
+        val before = file.readBytes()
+        val s = store()
+        dir.setExecutable(false, false)
+        try {
+            assumeFalse("the test runs as a user who can look into any folder", file.isFile)
+            assertTrue("the folder can still be listed", dir.list()!!.contains("part-000.json"))
+            assertNull(s.load("90001")[0])
+            assertTrue("taken as unreadable, not as absent", s.isUnreadable("90001", 0))
+        } finally {
+            dir.setExecutable(true, false)
+        }
+        // The folder can be looked into again: the queue's next look at the part (before it would
+        // write a first window) finds it made, and its bytes are unchanged.
+        assertEquals(a, s.get("90001", 0))
+        assertFalse(s.isUnreadable("90001", 0))
+        assertTrue("the made part's bytes are unchanged", before.contentEquals(file.readBytes()))
+    }
+
+    // Issue #97. While one part cannot be read, every write of another part
+    // reads the whole recording's folder again (and tries the unreadable file twice each time).
+    @Test fun aCheckpointBesideAnUnreadablePartDoesNotReadTheRecordingAgain() = runBlocking {
+        val s0 = store()
+        assertTrue(s0.write(t(0, 2_000, Phrase(0, 900, "One."))))
+        assertTrue(s0.write(t(1, 2_000, Phrase(0, 900, "Two."))))
+        val file = File(tmp.root, "transcripts/90001/part-000.json")
+        file.setReadable(false)
+        try {
+            assumeFalse("the test runs as a user who can read any file", file.canRead())
+            val s = store()
+            s.load("90001")
+            reports.clear()
+            var part = t(2, 1_000, Phrase(0, 500, "Three."))
+            for (window in 2..5) {
+                part = part.withWindow(listOf(Phrase(window * 1_000L - 500, window * 1_000L - 100, "More $window.")), window * 1_000L)
+                assertTrue(s.write(part))
+            }
+            assertEquals("the folder is not read again at each checkpoint: $reports", 0, reports.count { "could not be read" in it })
+            // A healthy part that cannot be read now is not read again by a load either: it is known.
+            val one = File(tmp.root, "transcripts/90001/part-001.json")
+            one.setReadable(false)
+            try {
+                s.load("90001")
+                assertFalse(s.isUnreadable("90001", 1))
+            } finally {
+                one.setReadable(true)
+            }
+            // Once part 0 can be read, the next load reads it, and nothing written since is lost.
+            file.setReadable(true)
+            val all = s.load("90001")
+            assertEquals(setOf(0, 1, 2), all.keys)
+            assertEquals(part, all[2])
+        } finally {
+            file.setReadable(true)
+        }
     }
 
     @Test fun aWriteThatFailsChangesNothing() = runBlocking {

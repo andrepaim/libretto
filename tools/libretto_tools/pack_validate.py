@@ -466,7 +466,23 @@ def _check_timing(timing, durations, sentence_count, included, problems: list[st
                         f"{where} ({start} ms to {end} ms) overlaps sentence {sid} ({s_start} ms to {s_end} ms): "
                         "a listener would miss book text. Do not confirm this skip, or fix the timing."
                     )
-    for (before, first_before), (after, first_after) in zip(first_of_file, first_of_file[1:]):
+    # `timing.files` follows the recording's listening order, which is the order playback uses
+    # (the app places each entry by its file's name).
+    listening = {name: i for i, name in enumerate(durations)}
+    timed = list(dict.fromkeys(
+        entry["name"] for entry in files
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"] in listening
+    ))
+    for earlier, later in zip(timed, timed[1:]):
+        if listening[later] < listening[earlier]:
+            problems.append(
+                f"The timing lists audio file '{later}' after '{earlier}', but the recording plays '{later}' "
+                f"first: `timing.files` must be in the recording's listening order. {_REBUILD}"
+            )
+            break
+    # The text of the files, in listening order, must not go back.
+    heard = sorted((item for item in first_of_file if item[0] in listening), key=lambda item: listening[item[0]])
+    for (before, first_before), (after, first_after) in zip(heard, heard[1:]):
         if first_after < first_before:
             problems.append(
                 f"The audio files are not in text order: '{after}' comes after '{before}' but its text "

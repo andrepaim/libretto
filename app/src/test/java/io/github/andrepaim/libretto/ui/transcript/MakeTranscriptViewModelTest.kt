@@ -30,6 +30,17 @@ class MakeTranscriptViewModelTest {
         assertEquals(emptyList<String>(), transcripts.asked)
     }
 
+    @Test fun aChangedFileOnThePhoneIsAudioEnoughThoughTheDownloadDoesNotCountIt() {
+        // Issue #93: the download's state counts only checked files; the transcript's status knows
+        // the files the player plays, a changed one among them.
+        val vm = vm(FakeSpeechSetup(chosen = SpeechModel.TINY))
+        transcripts.set(TranscriptProgress("2", known = true, audioOnPhone = true))
+        vm.make("2", audioReady = false)
+        assertNull(vm.ask.value)
+        assertEquals(listOf("make 2"), transcripts.asked)
+        assertEquals(emptyList<String>(), downloads)
+    }
+
     @Test fun theFirstTimeTheSheetOffersTheModelsThenMakes() {
         val speech = FakeSpeechSetup()
         val vm = vm(speech)

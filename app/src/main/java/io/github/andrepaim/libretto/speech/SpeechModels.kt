@@ -98,9 +98,11 @@ interface SpeechModels {
      * Downloads [model], continuing a partial download left by an earlier attempt (even after the
      * app was killed). [progress] gets the bytes on the phone. Returns the checked file; throws
      * [SpeechModelFailure]; cancelling stops the transfer and keeps the partial file. A model that
-     * is already present is not fetched again.
+     * is already present is not fetched again. Before a broken connection is tried again, [mayGoOn]
+     * is asked whether the network the phone has now may be used; if not, it throws
+     * [SpeechModelFailure] ([SpeechModelFailure.Kind.NETWORK]) and keeps the partial file (issue #90).
      */
-    suspend fun download(model: SpeechModel, progress: (Long) -> Unit = {}): File
+    suspend fun download(model: SpeechModel, mayGoOn: () -> Boolean = { true }, progress: (Long) -> Unit = {}): File
 
     /**
      * Copies [source] in as [model], checked like a download (how the emulator and the device tests

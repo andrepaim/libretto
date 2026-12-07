@@ -85,22 +85,25 @@ internal object Gutenberg {
     }
 
     /**
-     * The declared name is ASCII, ISO-646, ISO-8859-1 (Latin-1) or Windows-1252: one of these names,
-     * whole, so that ISO-8859-15, Latin-10 or another part whose name begins the same way is not
-     * taken for it (those are refused).
+     * The names of ASCII, ISO-646-US, ISO-8859-1 (Latin-1) and Windows-1252 a header may declare,
+     * in capitals with single spaces. Any other name, ISO-8859-15 or Latin-10 included, is refused.
+     */
+    private val windows1252Names = setOf(
+        "ASCII", "US-ASCII", "US ASCII", "ISO-646", "ISO-646-US", "ISO646-US",
+        "ISO-8859-1", "ISO8859-1", "ISO 8859-1", "ISO-LATIN-1", "ISO LATIN-1", "ISO LATIN 1", "LATIN-1", "LATIN1", "LATIN 1",
+        "WINDOWS-1252", "WINDOWS 1252", "CP1252", "CP-1252",
+    )
+
+    /**
+     * Whether the declared character set is read as Windows-1252: its name, what comes before a
+     * note (`(`, `;` or `,`), is one of [windows1252Names]. A note is not read, so a declaration
+     * like `Shift_JIS (ASCII compatible)` is refused.
      */
     private fun readAsWindows1252(declared: String): Boolean {
         val u = Chars.asciiUpper(declared)
-        if (u.contains("UTF")) return false
-        fun digit(i: Int) = i in u.indices && u[i] in '0'..'9'
-        for (name in listOf("ASCII", "ISO-646", "8859-1", "LATIN-1", "LATIN1", "1252")) {
-            var at = u.indexOf(name)
-            while (at >= 0) {
-                if (!digit(at - 1) && !digit(at + name.length)) return true
-                at = u.indexOf(name, at + 1)
-            }
-        }
-        return false
+        val cut = u.indexOfFirst { it == '(' || it == ';' || it == ',' }
+        val name = collapse(Chars.trim(if (cut >= 0) u.substring(0, cut) else u))
+        return name in windows1252Names
     }
 
     fun splitLines(text: String): List<String> {

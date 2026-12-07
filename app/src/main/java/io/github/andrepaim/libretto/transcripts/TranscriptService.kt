@@ -58,11 +58,78 @@ import java.util.concurrent.TimeUnit
  * 15 forbids these types from a boot receiver): the queue is kept on the phone and goes on the
  * next time the app, or the service for another reason, starts.
  */
+/**
+ * The service's loop, apart from Android, on the thread that delivers its starts: runs [serve],
+ * then stops the service with the id of the last start delivered ([lastStart]; [stop] is
+ * `stopSelfResult`).
+ *
+ * - A start delivered while a pass ran found this loop running and launched none: it is served by
+ *   one more pass here. Stopping with its id instead would end the service with that start never
+ *   served, and the work would wait for a service that never comes (issue #89).
+ * - A start Android accepted but has not delivered yet makes [stop] return false; its delivery
+ *   then finds this loop ended and launches another. Serving again here would keep this thread
+ *   from ever delivering it (issue #76).
+ */
+internal suspend fun serveUntilStopped(serve: suspend () -> Unit, lastStart: () -> Int, stop: (Int) -> Boolean) {
+    while (true) {
+        val seen = lastStart()
+        serve()
+        if (lastStart() != seen) continue
+        stop(seen)
+        return
+    }
+}
+
+/**
+ * The service's foreground type as the work's phase changes, apart from Android: which type was
+ * [granted], and what to do at each update of the notification ([next]).
+ *
+ * When Android refuses a change of type (on Android 15, a type whose six hours in a day are used
+ * up), the service stays in the foreground under the type it has and the work goes on (Android
+ * does not stop it); the change is not asked again at every update, only after another type was
+ * granted, and the refusal is logged once ([refused]). The notification still shows the phase
+ * (issue #95).
+ */
+internal class ForegroundTypes(private val sdk: Int) {
+    enum class Step {
+        /** Ask Android for the phase's type (startForeground), with the phase's notification. */
+        PROMOTE,
+
+        /** Only update the notification. */
+        NOTIFY,
+    }
+
+    /** [log]: the first refusal of that type since a grant. [stayInForeground]: the service has a type already, and goes on under it. */
+    data class Refusal(val log: Boolean, val stayInForeground: Boolean)
+
+    /** The type Android granted last; 0 before any. */
+    var granted = 0
+        private set
+    private var refused = 0
+
+    /** At an update for [phase]: promote when its type is neither the one granted nor one refused since. */
+    fun next(phase: WorkPhase): Step {
+        val t = TranscriptService.typeFor(phase, sdk)
+        return if (t != granted && t != refused) Step.PROMOTE else Step.NOTIFY
+    }
+
+    fun granted(type: Int) {
+        granted = type
+        refused = 0
+    }
+
+    fun refused(type: Int): Refusal {
+        val first = refused != type
+        refused = type
+        return Refusal(log = first, stayInForeground = granted != 0)
+    }
+}
+
 class TranscriptService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var loop: Job? = null
     private var lastStart = 0
-    private var type = 0
+    private val types = ForegroundTypes(Build.VERSION.SDK_INT)
     private var wakeLock: PowerManager.WakeLock? = null
     private val transcripts get() = AppTranscripts.get(applicationContext)
 
@@ -90,36 +157,41 @@ class TranscriptService : Service() {
         wakeLock = lock
         val notifier = scope.launch {
             work.phase.collectLatest { phase ->
-                // The type follows the work: a transfer while the model downloads, processing otherwise.
-                if (typeFor(phase) != type) foreground(phase) else notify(phase)
+                // The type follows the work: a transfer while the model downloads, processing otherwise
+                // (a change Android refused is not asked again at every update: issue #95).
+                when (types.next(phase)) {
+                    ForegroundTypes.Step.PROMOTE -> foreground(phase)
+                    ForegroundTypes.Step.NOTIFY -> notify(phase)
+                }
                 delay(1_000) // at most one update a second
             }
         }
         try {
             // On TranscriptWork's own threads: this one stays free for Android's calls.
-            work.serve()
-            // A start that came meanwhile overtakes the stop. Its onStartCommand, still to come on
-            // this thread, finds this loop ended and serves again: serving again here would keep
-            // this thread from ever getting to it (issue #76).
-            stopSelfResult(lastStart)
+            serveUntilStopped({ work.serve() }, { lastStart }, ::stopSelfResult)
         } finally {
             notifier.cancel()
             if (lock.isHeld) lock.release()
         }
     }
 
-    /** Puts the service in the foreground for [phase]: false when Android refused. */
+    /**
+     * Puts the service in the foreground for [phase]: false when Android refused and it is not in
+     * the foreground at all. Refused a change of type, it stays under the type it has, and the
+     * notification shows [phase] all the same (issue #95).
+     */
     private fun foreground(phase: WorkPhase): Boolean {
         val t = typeFor(phase)
         return try {
             // The platform's own overload: older AndroidX Core leaves out the API 35 mediaProcessing bit.
             startForeground(NOTIFICATION, notification(phase), t)
-            type = t
+            types.granted(t)
             true
         } catch (e: RuntimeException) {
-            Log.w(AppTranscripts.TAG, "The transcript service could not be put in the foreground (${e.javaClass.simpleName}: ${e.message})")
-            // Already in the foreground with another type: it stays as it is.
-            type != 0
+            val refusal = types.refused(t)
+            if (refusal.log) Log.w(AppTranscripts.TAG, "The transcript service could not be put in the foreground as type $t (${e.javaClass.simpleName}: ${e.message})")
+            if (refusal.stayInForeground) notify(phase)
+            refusal.stayInForeground
         }
     }
 

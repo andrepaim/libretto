@@ -26,7 +26,8 @@ import java.io.File
  * shelf, and its parts whose finished file is on the phone, as the player plays them: checked
  * ([PartStatus.VERIFIED]) or changed since ([PartStatus.CHANGED]), with the checksum and size of
  * the bytes there. A transcript of other bytes is then not used for the part, which is made again
- * from these when the recording is asked for. A part still downloading has no file here.
+ * from these when the recording is asked for. A part still downloading has no file here, unless it
+ * is a finished file being replaced: that one is offered, not to be recognised.
  */
 class LibraryAudio(
     private val shelf: StateFlow<List<ShelfItem>>,
@@ -53,8 +54,10 @@ class LibraryAudio(
         emitAll(
             combine(d.onPhone, d.parts) { local, parts ->
                 local.mapIndexed { i, l ->
-                    if (l == null || parts.getOrNull(i)?.status !in PLAYED) null
-                    else d.pathOf(i)?.let { AudioOnPhone(File(it), AudioIdentity(l.size, l.sha1)) }
+                    // Any finished file: also a changed one whose replacement is downloading, which
+                    // still plays; its bytes, not the catalog's, judge the transcript (issue #87).
+                    if (l == null) null
+                    else d.pathOf(i)?.let { AudioOnPhone(File(it), AudioIdentity(l.size, l.sha1), recognisable = parts.getOrNull(i)?.status in PLAYED) }
                 }
             }.distinctUntilChanged(),
         )
@@ -69,7 +72,8 @@ class LibraryAudio(
          */
         private val PLAYED = setOf(PartStatus.VERIFIED, PartStatus.CHANGED)
 
-        fun of(library: RecordingLibrary) = LibraryAudio(library.shelf, library.loaded, library::downloadsOf)
+        /** Over [library]'s downloads as they are on the phone, also of a recording the catalog no longer lists (issue #88). */
+        fun of(library: RecordingLibrary) = LibraryAudio(library.shelf, library.loaded, library::downloadsOnPhone)
     }
 }
 

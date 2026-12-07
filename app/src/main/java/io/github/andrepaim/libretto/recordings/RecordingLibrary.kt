@@ -272,6 +272,18 @@ class RecordingLibrary(
         return if (id in known.unlisted) null else engine(id)
     }
 
+    /**
+     * The downloads of shelf recording [id] whatever the catalog says of it, to look at what is on
+     * the phone (the transcripts of a recording no longer listed, issue #88); null when it is not on
+     * the shelf. Nothing is fetched through it for an unlisted recording: [startDownload] and
+     * [listing] refuse that, as for [downloadsOf].
+     */
+    suspend fun downloadsOnPhone(id: String): Downloads? {
+        shelfStore.loaded.first { it }
+        if (shelfStore.shelf.value[id] == null) return null
+        return engine(id)
+    }
+
     // ------------------------------------------------------------------ the shelf
 
     override val shelf: StateFlow<List<ShelfItem>> = combine(shelfStore.shelf, open, ::Pair).flatMapLatest { (s, openId) ->

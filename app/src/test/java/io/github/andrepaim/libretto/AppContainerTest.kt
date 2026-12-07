@@ -359,16 +359,25 @@ class AppContainerTest {
 
     @Test fun aReadingPlaceUnderACorrectedTimingMapGetsTheAudioPlaceTheNewMapGivesWithoutANotice() = scope.run {
         // P26, issue #51: the text place was set last; the audio place it was given came from an
-        // earlier map (here: a place the new map does not give the sentence).
+        // earlier map (here: a place the new map gives another sentence of the same file; one
+        // inside sentence 7 itself would already agree with it and stay, issue #103).
         val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())
         val book = probe.books.rulesBook.value!!
         val expected = libretto.core.PositionRules.markPlace(Position(recording = "90001"), book, 7, 5, playing = false).position.audio!!
-        val old = AudioPlace("90001", expected.file, expected.sha1, expected.ms + 1_234)
+        val map = book.map!!
+        val elsewhere = (0 until 1_000).first { it != 7 && map.isTimed(it) && map.timeOf(it)!!.file == expected.file }
+        val old = AudioPlace("90001", expected.file, expected.sha1, map.timeOf(elsewhere)!!.startMs)
         val store = InMemoryPositionStore(Position(recording = "90001", audio = old, text = book.edition!!.place(7), lastSet = LastSet(Which.TEXT, SetBy.READING, 1), changedAt = 1))
         val app = app(process(), FakePlayer(), linked(), store)
         assertEquals(expected, store.position.value?.audio)
         assertEquals(7, store.position.value?.text?.sentence)
         assertNull(app.player.notice.value)
+        // Issue #103: an audio place inside sentence 7 (P28 keeps one) survives the next opening.
+        val seven = map.timeOf(7)!!
+        val inside = AudioPlace("90001", seven.file, expected.sha1, (seven.startMs + seven.endMs) / 2)
+        val kept = InMemoryPositionStore(Position(recording = "90001", audio = inside, text = book.edition!!.place(7), lastSet = LastSet(Which.TEXT, SetBy.READING, 1), changedAt = 1))
+        app(process(), FakePlayer(), linked(), kept)
+        assertEquals(inside, kept.position.value?.audio)
     }
 
     @Test fun aReadingPlaceThatCannotBeFoundInTheInstalledEditionIsKeptForTheScreenAndSaysSo() = scope.run {
