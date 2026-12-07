@@ -496,7 +496,6 @@ class TranscriptWorkTest {
 
     // Round 2, area C, finding 12: the queue's check of the model fails once (a storage error), the
     // queue waits for a model, and the work's own second check finds it ready but does not wake it.
-    @Ignore("issue pending: A model ready at the second check leaves the queue waiting for a model")
     @Test fun aModelThatPassesItsSecondCheckIsUsedAtOnce() = runTest {
         val r = rig(this)
         val dispatcher = StandardTestDispatcher(testScheduler)

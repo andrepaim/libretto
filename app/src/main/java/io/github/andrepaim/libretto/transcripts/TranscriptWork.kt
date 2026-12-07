@@ -266,7 +266,10 @@ class TranscriptWork(
         }
         try {
             if (withContext(io) { speech.ready(model) } != null) {
+                // The queue's own check failed a moment ago (a passing read error) and it waits for a
+                // model: it is ready, so the queue goes on, in this same serve (issue #96).
                 _download.value = ModelDownload.None
+                queue.wake()
                 return
             }
             val failed = _download.value as? ModelDownload.Failed
