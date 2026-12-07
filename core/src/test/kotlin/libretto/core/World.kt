@@ -36,7 +36,7 @@ object World {
     )
     private val TITLES = listOf("Chapter I", "Chapter II", "Chapter III")
 
-    fun edition(version: EditionVersion, blocks: List<Triple<BlockKind, Int?, List<String>>>, titles: List<String>): EditionText {
+    fun edition(version: EditionVersion, blocks: List<Triple<BlockKind, Int?, List<String>>>, titles: List<String>, levels: List<Int> = titles.map { 1 }): EditionText {
         val text = StringBuilder()
         val bIds = ArrayList<Int>(); val bStarts = ArrayList<Int>(); val bEnds = ArrayList<Int>(); val bCh = ArrayList<Int>(); val bKinds = ArrayList<BlockKind>()
         val sIds = ArrayList<Int>(); val sStarts = ArrayList<Int>(); val sEnds = ArrayList<Int>(); val sBlocks = ArrayList<Int>()
@@ -51,7 +51,7 @@ object World {
         }
         val chapters = titles.mapIndexed { c, title ->
             val own = blocks.indices.filter { blocks[it].second == c }
-            Chapter(c, title, bStarts[own.first()], bEnds[own.last()], 1)
+            Chapter(c, title, bStarts[own.first()], bEnds[own.last()], levels[c])
         }
         val body = text.toString()
         val included = IncludedText(
@@ -66,11 +66,11 @@ object World {
     val textE2: EditionText = edition(E2, listOf(Triple(BlockKind.OTHER, null, listOf("A note on the text."))) + BLOCKS, TITLES)
 
     /** E with sentence 6 reworded, so its quote is found nowhere; [titles] may rename the chapters. */
-    fun reworded(version: EditionVersion, titles: List<String> = TITLES): EditionText =
-        edition(version, BLOCKS.map { b -> b.copy(third = b.third.map { it.replace("Curiouser and curiouser, cried Alice", "How very odd, said Alice") }) }, titles)
+    fun reworded(version: EditionVersion, titles: List<String> = TITLES, levels: List<Int> = titles.map { 1 }): EditionText =
+        edition(version, BLOCKS.map { b -> b.copy(third = b.third.map { it.replace("Curiouser and curiouser, cried Alice", "How very odd, said Alice") }) }, titles, levels)
 
     /** E's text under another [version], with chapters titled [titles]. */
-    fun retitled(version: EditionVersion, titles: List<String>): EditionText = edition(version, BLOCKS, titles)
+    fun retitled(version: EditionVersion, titles: List<String>, levels: List<Int> = titles.map { 1 }): EditionText = edition(version, BLOCKS, titles, levels)
 
     val E3 = EditionVersion("3".repeat(64), "0.3.0")
     val E4 = EditionVersion("4".repeat(64), "0.3.0")

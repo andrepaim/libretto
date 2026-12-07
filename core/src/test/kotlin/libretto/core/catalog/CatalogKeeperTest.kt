@@ -6,6 +6,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -312,5 +314,39 @@ class CatalogKeeperTest {
         assertTrue(k.setAside(keeper().open()!!))
         assertEquals(listOf(CatalogKeeper.REFUSED), files(k))
         assertEquals(Selection.PREPARED, CompactCatalog.open(java.io.File(k.dir, CatalogKeeper.REFUSED)).header.selection)
+    }
+
+    // --- Codex review, round 2 (area D) ------------------------------------------------------
+
+    @Ignore("issue pending: a take-in while current cannot be read deletes the catalog in use")
+    @Test fun aPointerThatCannotBeReadForAMomentDoesNotCostTheCatalogInUse() {
+        val k = keeper()
+        k.takeIn(source(full))
+        val pointer = File(k.dir, "current")
+        // Reading `current` fails (an I/O error) while the folder can still be written.
+        assertTrue(pointer.setReadable(false))
+        try {
+            assumeFalse("the tests run with permission to read anything", pointer.canRead())
+            val damaged = withDate(full, "2027-02-01").let { it.copyOf(it.size / 2) }
+            assertTrue(k.takeIn(source(damaged)) !is TakeInResult.Taken)
+        } finally {
+            pointer.setReadable(true)
+        }
+        // The pointer reads again: the catalog it names must still be there.
+        assertEquals("after the take-in the folder holds ${files(k)}", "2026-11-30", k.open()?.header?.catalogDate)
+    }
+
+    @Ignore("issue pending: take-in keeps a catalog whose recording its own reader refuses as too large")
+    @Test fun aCatalogWithARecordingTooLargeToOpenIsRefusedAndTheOldOneStays() {
+        val k = keeper()
+        k.takeIn(source(full))
+        // A newer catalog whose first recording's JSON is over 8 MiB (it deflates to a few KB).
+        val huge = CatalogFixtures.tree(CatalogFixtures.oneFile).with("catalog_date", str("2027-02-01"))
+            .withRecording(0) { it.with("description", str("word ".repeat(1_800_000))) }.toJson().toByteArray()
+        val r = k.takeIn(source(huge))
+        val opened = (r as? TakeInResult.Taken)?.catalog
+        val lookup = opened?.let { c -> runCatching { c.recording(1) }.exceptionOrNull() }
+        assertFalse("taken in, and then opening recording 1 throws $lookup", r is TakeInResult.Taken)
+        assertEquals("2026-11-30", k.open()!!.header.catalogDate)
     }
 }

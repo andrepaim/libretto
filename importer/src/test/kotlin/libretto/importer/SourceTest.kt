@@ -2,6 +2,7 @@ package libretto.importer
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /** Survey fault I7: the two imports that failed. */
@@ -100,5 +101,21 @@ class SourceTest {
         bytes[at] = 0x81.toByte()
         val error = runCatching { Importer.import(bytes, "u") }.exceptionOrNull()
         assertTrue("$error", error is ImportException)
+    }
+
+    // --- Codex review, round 2 (area D) ------------------------------------------------------
+
+    @Ignore("issue pending: a charset declaration that only mentions ASCII is read as Windows-1252")
+    @Test
+    fun aFileDeclaringAnotherCharacterSetWithANoteNamingAsciiIsRefused() {
+        // The name declared is another character set's; "ASCII" or "Latin-1" is only in a note after it.
+        for (declared in listOf("Shift_JIS (ASCII compatible)", "ISO-8859-7 (Greek; ASCII in the lower half)", "Windows-1250 (like Latin-1)")) {
+            val error = runCatching { Importer.import(latin1File(declared), "u") }.exceptionOrNull()
+            assertTrue("$declared: read as Windows-1252, $error", error is ImportException)
+        }
+        // The documented names, with a note after them, still are read.
+        for (declared in listOf("ISO-8859-1 (Latin-1)", "ISO-646-US (US-ASCII)")) {
+            assertTrue(declared, Importer.import(latin1File(declared), "u").checks.any { it.sign == "source_not_utf8" })
+        }
     }
 }

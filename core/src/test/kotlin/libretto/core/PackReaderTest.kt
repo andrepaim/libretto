@@ -5,7 +5,10 @@ import java.io.InputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
+import libretto.core.catalog.toJson
+import libretto.core.catalog.with
 
 class PackReaderTest {
     @Test
@@ -235,5 +238,22 @@ class PackReaderTest {
                 assertEquals("[$from, $to)", expected, o.of(from, to).toList())
             }
         }
+    }
+
+    // --- Codex review, round 2 (area D) ------------------------------------------------------
+
+    @Ignore("issue pending: pack validation checks file order in timing order, not listening order")
+    @Test
+    fun filesWhoseListeningOrderGoesBackInTheTextAreRefused() {
+        // The valid vector with the recording's two first files swapped: it is listened to as
+        // b.mp3 (sentences 8 to 12) and then a.mp3 (sentences 4 to 6), while `timing.files`
+        // still lists a.mp3 first. Timeline places each timing entry by its file's name.
+        val tree = JsonReader.fromString(Fixtures.packFile("valid").readText()).readValue() as JsonValue.Obj
+        val recording = tree.fields["recording"] as JsonValue.Obj
+        val files = (recording.fields["files"] as JsonValue.Arr).items
+        val swapped = tree.with("recording", recording.with("files", JsonValue.Arr(listOf(files[1], files[0], files[2]))))
+        val r = PackReader.read(swapped.toJson())
+        val codes = (r as? PackResult.Refused)?.problems?.map { it.code }
+        assertTrue("accepted, or refused for other reasons: $r", codes != null && "file_order" in codes)
     }
 }

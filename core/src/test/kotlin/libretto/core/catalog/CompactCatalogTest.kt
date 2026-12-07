@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -285,5 +286,36 @@ class CompactCatalogTest {
         changed = changed.withRecording(ids.indexOf(2)) { it.with("title", str("The Zebra Tale")) }
         val c = open(changed.toJson().toByteArray())
         assertEquals(listOf(6, 2), c.leads("zebra"))
+    }
+
+    // --- Codex review, round 2 (area D) ------------------------------------------------------
+
+    @Ignore("issue pending: a damaged record offset returns another recording without a word")
+    @Test fun aRecordOffsetDamagedToItsNeighboursIsRefusedNotReadAsTheNeighbour() {
+        val (file, buf) = storeOfTheFixture()
+        // Section 0: n, then n each of ids, ranks, works, seconds, languages, flags, then n + 1
+        // record offsets. The second recording's offset damaged to equal the first's.
+        val n = buf.getInt(buf.section(0))
+        val recordAt = buf.section(0) + 4 + 6 * 4 * n
+        buf.putInt(recordAt + 4, buf.getInt(recordAt))
+        file.writeBytes(buf.array())
+        val c = CompactCatalog.open(file).also { opened += it }
+        val wrong = try { "it returned recording ${c.recording(2)?.id}" } catch (e: CompactCatalog.DamagedException) { null }
+        assertNull("looking up recording 2: $wrong", wrong)
+    }
+
+    @Ignore("issue pending: an author id of Int.MAX_VALUE makes search take the store for damaged")
+    @Test fun anAuthorIdAsLargeAsTheReaderAcceptsIsKept() {
+        val tree = CatalogFixtures.tree(CatalogFixtures.oneFile)
+        val ids = tree.recordings().map { (it.fields["id"] as JsonValue.Num).long.toInt() }
+        var changed = tree
+        // Recordings 1 and 7 (work 1, "The Quiet Garden") share their author: the largest id the reader accepts.
+        for (id in listOf(1, 7)) changed = changed.withRecording(ids.indexOf(id)) { r ->
+            val authors = (r.fields["authors"] as JsonValue.Arr).items.map { (it as JsonValue.Obj).with("id", int(Int.MAX_VALUE.toLong())) }
+            r.with("authors", JsonValue.Arr(authors))
+        }
+        val c = open(changed.toJson().toByteArray())
+        val found: List<Any?> = try { c.search("quiet").works.single().authors.map { it.id } } catch (e: CompactCatalog.DamagedException) { listOf("damaged: ${e.message}") }
+        assertEquals(listOf(Int.MAX_VALUE), found)
     }
 }

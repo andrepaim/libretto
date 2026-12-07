@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -636,5 +637,120 @@ class PositionRulesTest {
         val added = World.reworded(EditionVersion("7".repeat(64), "0.3.0"), listOf("Preface", "Chapter I", "Chapter II"))
         val p2 = Position("100", null, World.textE.place(6), LastSet(Which.TEXT, SetBy.READING, 0), 0)
         assertEquals(9, R.editionUpdated(p2, Book("100", book1().files, null, added), now).position.text?.sentence)
+    }
+
+    // --- Codex review, round 2 (area D) ------------------------------------------------------
+
+    @Ignore("issue pending: a reordered file list resumes in another part at the old millisecond (P25)")
+    @Test
+    fun P25_aFileListWithAPartInsertedBeforeThePlaceIsNoticed() {
+        // An audio-only recording streamed with no known checksums: the listener is 12 minutes
+        // into the third part ("c"). A newer list inserts a missing part before it, so index 2 is
+        // now the former second part ("b").
+        val before = Book("500", List(3) { AudioFileState(null, false) })
+        val p = Position("500", AudioPlace("500", 2, "", 720_000), null, LastSet(Which.AUDIO, SetBy.LISTENING, 0), 0)
+        assertEquals(PlayCommand.PlayFrom(AudioPlace("500", 2, "", 720_000)), R.play(p, before, now, paused).play)
+        val inserted = Book("500", List(4) { AudioFileState(null, false) })
+        val o = R.play(p, inserted, now, paused)
+        // P25: "its file list has changed": the first file at 0 ms, and the screen says so.
+        assertEquals(Notice.RecordingChanged(fromText = false), o.notice)
+        assertEquals(PlayCommand.PlayFrom(AudioPlace("500", 0, "", 0)), o.play)
+    }
+
+    @Ignore("issue pending: a chapter whose heading level changed is not found by P27 step 4")
+    @Test
+    fun P27_step4FindsAChapterOfTheSameNumberAndTitleWhoseLevelChanged() {
+        val titles = listOf("Chapter I", "Chapter II", "Chapter III")
+        // E: "Chapter II" a level-2 heading. E′: sentence 6 reworded (its quote is found nowhere),
+        // and the importer now makes "Chapter II" a level-1 heading, at the same number.
+        val before = World.retitled(EditionVersion("5".repeat(64), "0.3.0"), titles, levels = listOf(1, 2, 1))
+        val after = World.reworded(EditionVersion("6".repeat(64), "0.3.0"), titles, levels = listOf(1, 1, 1))
+        assertEquals(ChapterRef("Chapter II", 2, 1), before.place(6).chapter)
+        val p = Position("100", null, before.place(6), LastSet(Which.TEXT, SetBy.READING, 0), 0)
+        val o = R.editionUpdated(p, Book("100", book1().files, null, after), now)
+        // Step 4: the chapter of that number in E′ has that title.
+        assertEquals("the place was lost: ${o.notice}", 5, o.position.text?.sentence)
+        assertEquals(Notice.EditionUpdatedToChapter(ChapterRef("Chapter II", 2, 1)), o.notice)
+    }
+
+    @Ignore("issue pending: a chapter whose heading level changed is not found by P27 step 4")
+    @Test
+    fun P27_step4ByTitleAloneNeedsATitleOnlyOneChapterHas() {
+        // A place stored before chapters had numbers, in a level-2 "Chapter II". E′ has two
+        // chapters titled "Chapter II", at levels 1 and 2: "a title that only one chapter of E′
+        // has" does not apply, so the place is not found (step 5).
+        val after = World.reworded(EditionVersion("6".repeat(64), "0.3.0"), listOf("Chapter I", "Chapter II", "Chapter II"), levels = listOf(1, 1, 2))
+        val legacy = World.textE.place(6).copy(chapter = ChapterRef("Chapter II", 2))
+        val p = Position("100", null, legacy, LastSet(Which.TEXT, SetBy.READING, 0), 0)
+        val o = R.editionUpdated(p, Book("100", book1().files, null, after), now)
+        assertEquals("jumped to sentence ${o.position.text?.sentence}", Notice.EditionUpdatedPlaceLost(legacy), o.notice)
+    }
+
+    @Ignore("issue pending: reopening a book undoes P28's exact audio place (P26 on every open)")
+    @Test
+    fun P26_theSameTimingMapAppliedAgainLeavesAnAgreeingAudioPlaceAlone() {
+        // The case of P28_placesThatAlreadyAgreeAreLeftAlone: paused at 8 s inside sentence 6
+        // (5 s to 12 s), sentence 6 marked, file 1 checked since. P28 leaves the 8 s alone.
+        val p = pos(at(1, 8_000), t(6), Which.TEXT, SetBy.READING)
+        val checked = R.becameConvertible(p, book1(), now).position
+        assertEquals(at(1, 8_000), checked.audio)
+        // The app opens the book again, with the same build and so the same map, and applies
+        // P26 because the text was set last (AppContainer.updatedFor): the 8 s must survive.
+        val reopened = R.timingMapUpdated(checked, book1(), now + 1).position
+        assertEquals(at(1, 8_000), reopened.audio)
+    }
+
+    @Ignore("issue pending: P22 carries a millisecond across two known-different checksums")
+    @Test
+    fun P22_aDownloadOfOtherBytesThanTheStreamDoesNotTakeItsMillisecond() {
+        // File 1 streamed while the recording listed it with other bytes than the timing map's
+        // ("e…"); 18 s in. Its download then arrives with the map's checksum and is linked.
+        val other = "e".repeat(40)
+        val streaming = book1(downloaded = setOf(0), sha = mapOf(1 to other))
+        val p = R.listen(pos(at(0, 16_000), t(6)), streaming, 1, 18_000, now, playing).position
+        assertEquals(AudioPlace("100", 1, other, 18_000), p.audio)
+        val o = R.downloadChecked(p, book1(), 1, now + 1, playing = true)
+        // P24: the millisecond of other bytes is not used; with a text place, audio(t).
+        assertEquals(at(1, 5_000), o.position.audio)
+    }
+
+    @Ignore("issue pending: a paused stream of unknown checksum is never linked when its download is checked")
+    @Test
+    fun P22_P28_aPausedStreamOfUnknownChecksumBecomesLinkedWhenItsDownloadIsChecked() {
+        // File 1 streamed with no known checksum, paused at 8 s (inside sentence 6).
+        val streaming = Book("100", listOf(book1().files[0], AudioFileState(null, false)), World.r1, World.textE)
+        val p = R.listen(pos(at(0, 16_000), t(2)), streaming, 1, 8_000, now, paused, R.ListenEvent.PAUSE).position
+        assertEquals(AudioPlace("100", 1, "", 8_000), p.audio)
+        // Its download finishes with the map's checksum while paused.
+        val o = R.downloadChecked(p, book1(), 1, now + 1, playing = false)
+        assertEquals(at(1, 8_000), o.position.audio)
+        assertEquals(t(6), o.position.text)
+        assertEquals(ResumeView.One(at(1, 8_000), t(6)), R.resumeView(o.position, book1()))
+    }
+
+    @Ignore("issue pending: the Continue card joins an audio place and a text place that do not correspond")
+    @Test
+    fun P02_aMarkInAPartNotLinkedLeavesTwoPlaces() {
+        // Paused in file 0, which is linked; sentence 6, timed in file 1 (not downloaded), marked.
+        val book = book1(downloaded = setOf(0))
+        val marked = R.markPlace(pos(at(0, 16_000), t(2)), book, 6, now, playing = false).position
+        assertEquals(at(0, 16_000), marked.audio) // P13: audio(s) is not in a linked file
+        assertEquals(t(6), marked.text)
+        // t ≠ text(a): not one place (P1) but two, the text leading (P2).
+        assertEquals(ResumeView.Two(Which.TEXT, at(0, 16_000), t(6)), R.resumeView(marked, book))
+    }
+
+    @Ignore("issue pending: Play replaces P23's changed-part notice with P21's waiting notice")
+    @Test
+    fun P23_playKeepsSayingThatAPartListedWithOtherBytesChanged() {
+        val other = "f".repeat(40)
+        val r2 = Book("200", listOf(AudioFileState("c".repeat(40), true), AudioFileState(other, false)), World.r2, World.textE)
+        val switched = R.switchRecording(pos(at(0, 16_000), t(6)), r2, now)
+        assertEquals(Notice.PartChanged(1), switched.notice)
+        // Play from there: downloading these bytes cannot turn read-along on, so P21's
+        // "Read-along starts when this part has downloaded" is not true.
+        val played = R.play(switched.position, r2, now + 1, paused)
+        assertEquals(PlayCommand.PlayFrom(AudioPlace("200", 1, other, 0)), played.play)
+        assertEquals(Notice.PartChanged(1), played.notice)
     }
 }

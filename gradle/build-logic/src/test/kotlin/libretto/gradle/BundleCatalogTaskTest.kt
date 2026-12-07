@@ -5,6 +5,7 @@ import org.gradle.testkit.runner.TaskOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -186,5 +187,17 @@ class BundleCatalogTaskTest {
         // The small catalog named alone is checked too.
         val alone = runner("-PlibrettoCatalog=${File(published, "prepared/catalog.json").absolutePath}").buildAndFail()
         assertTrue(alone.output, alone.output.contains("ids: the ids are not in order"))
+    }
+
+    // --- Codex review, round 2 (area D) ------------------------------------------------------
+
+    @Ignore("issue pending: a published folder with two full catalogs passes the build check")
+    @Test fun aPublishedFolderWhosePreparedCatalogIsAFullOneFailsTheBuild() {
+        // A packaging mistake: the catalog of every recording copied to both places.
+        withTool()
+        File(published, "prepared/catalog.json").writeText(catalog("all"))
+        val result = runner("-PlibrettoCatalog=${published.absolutePath}").run()
+        assertTrue("the build bundled ${out.list()?.sorted()}", result.task(":bundleCatalog")?.outcome == TaskOutcome.FAILED)
+        assertTrue(result.output, result.output.contains("prepared/catalog.json"))
     }
 }
