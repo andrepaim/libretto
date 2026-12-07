@@ -6,7 +6,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -96,7 +95,6 @@ class DownloadQueue(
     private val lock = Any()
     @Volatile private var running: Deferred<RunOutcome>? = null
     @Volatile private var runningId: String? = null
-    @Volatile private var inProcess: Job? = null
 
     init {
         scope.launch(Dispatchers.IO) {
@@ -130,7 +128,9 @@ class DownloadQueue(
         val r = runner
         if (r == null) {
             change { list -> if (list.any { it.id == id }) list.map { if (it.id == id) item else it } else list + item }
-            if (inProcess?.isActive != true) inProcess = scope.launch { runAll(retry = false) }
+            // Always a run of its own: one already under way may be past its last look at the queue.
+            // Runs take turns (runLock); one that finds nothing to do ends at once.
+            scope.launch { runAll(retry = false) }
             return
         }
         // The runner keeps its work across a restart, so it is given the request only once the
@@ -228,7 +228,7 @@ class DownloadQueue(
         if (left.isEmpty() || runningId != null) return
         val r = runner
         if (r != null) r.schedule(anyNetwork = left.any { !it.unmeteredOnly })
-        else if (inProcess?.isActive != true) inProcess = scope.launch { runAll(retry = false) }
+        else scope.launch { runAll(retry = false) }
     }
 
     private fun change(transform: (List<Item>) -> List<Item>) = changeThen(transform) {}
@@ -240,10 +240,11 @@ class DownloadQueue(
      */
     private fun changeThen(transform: (List<Item>) -> List<Item>, then: () -> Unit) {
         synchronized(lock) { items.value = transform(items.value) }
-        val f = file
+        // Without a file (the tests), there is nothing to wait for.
+        val f = file ?: return then()
         scope.launch(Dispatchers.IO) {
             loaded.await()
-            if (f != null) synchronized(lock) { write(f, items.value) }
+            synchronized(lock) { write(f, items.value) }
             then()
         }
     }
