@@ -151,28 +151,42 @@ class CatalogKeeperTest {
         val k = keeper()
         k.takeIn(source(full))
         val newer = withDate(full, "2027-01-15")
+        val seconds = java.util.concurrent.TimeUnit.SECONDS
         val reading = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
-        val slow = Thread {
-            k.takeIn {
-                object : InputStream() {
-                    val inner = newer.inputStream()
-                    var n = 0
-                    override fun read(): Int {
-                        if (n++ == 2000) { reading.countDown(); release.await() }
-                        return inner.read()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            // The take-in holds the keeper's lock while it waits; never for more than 10 s.
+            val slow = pool.submit<TakeInResult> {
+                k.takeIn {
+                    object : InputStream() {
+                        val inner = newer.inputStream()
+                        var n = 0
+                        override fun read(): Int {
+                            if (n++ == 2000) { reading.countDown(); release.await(10, seconds) }
+                            return inner.read()
+                        }
                     }
                 }
             }
+            assertTrue("the take-in did not start reading", reading.await(10, seconds))
+            // Opened on a thread of its own and waited for with a limit: an open that waits for
+            // the lock fails here, it does not hang the test.
+            val opening = pool.submit<String?> { k.open()?.header?.catalogDate }
+            val opened = try {
+                opening.get(2, seconds)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                null.also { org.junit.Assert.fail("open waited for the take-in") }
+            }
+            assertEquals("2026-11-30", opened)
+            release.countDown()
+            assertTrue("${slow.get(10, seconds)}", slow.get() is TakeInResult.Taken)
+            assertEquals("2027-01-15", k.open()!!.header.catalogDate)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+            pool.awaitTermination(10, seconds)
         }
-        slow.start()
-        assertTrue(reading.await(10, java.util.concurrent.TimeUnit.SECONDS))
-        val t = System.nanoTime()
-        assertEquals("2026-11-30", k.open()!!.header.catalogDate)
-        assertTrue("open waited for the take-in", System.nanoTime() - t < 2_000_000_000L)
-        release.countDown()
-        slow.join(10_000)
-        assertEquals("2027-01-15", k.open()!!.header.catalogDate)
     }
 
     @Test fun aRecordingTheNewCatalogLacksIsNotInIt() {
