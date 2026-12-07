@@ -222,7 +222,6 @@ class DownloadQueueTest {
         assertEquals("requests the runner was given that the queue's file does not hold", 0, lost)
     }
 
-    @org.junit.Ignore("issue pending: Pausing a download while the queue looks it up does not stop it")
     @Test fun aRecordingPausedWhileTheRunLooksItUpIsNotDownloaded() {
         // Review round 2, area A, finding 13. The run takes the first item, then waits for its
         // engine (in the app, up to 30 s for the catalog's word). A pause then takes the item out,

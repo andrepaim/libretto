@@ -3,6 +3,7 @@ package io.github.andrepaim.libretto.download
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -138,6 +139,7 @@ class DownloadQueue(
 
     private fun remove(id: String) {
         change { list -> list.filterNot { it.id == id } }
+        // After the change: a run that registers its job does so only while the item is still queued.
         if (runningId == id) running?.cancel()
         if (items.value.isEmpty() && runningId == null) runner?.cancel()
     }
@@ -171,10 +173,17 @@ class DownloadQueue(
                 change { list -> list.filterNot { it.id == next.id } }
                 continue
             }
-            val job = scope.async { eng.run() }
-            running = job
-            runningId = next.id
+            // Paused (or asked again) while its engine was looked up: not this request any more. The
+            // check and the job's registration are one step against [remove], which then finds the job.
+            val job = synchronized(lock) {
+                if (items.value.none { it.token == next.token }) null
+                else scope.async(start = CoroutineStart.LAZY) { eng.run() }.also {
+                    running = it
+                    runningId = next.id
+                }
+            } ?: continue
             _current.value = next.id
+            job.start()
             val outcome = try {
                 job.await()
             } catch (e: CancellationException) {
