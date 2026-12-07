@@ -50,11 +50,13 @@ class MakeTranscriptViewModel(
     /**
      * "Make transcript" on recording [id]: [audioReady] when some of its audio is on the phone or
      * downloading ([TranscriptStatus.audioReady]); [focus], the part to start with (null: the
-     * queue's choice: the part listened to, or of the place).
+     * queue's choice: the part listened to, or of the place). A file on the phone that changed
+     * since it was checked is audio too, as the transcript's status knows (issue #93), though the
+     * download's state does not count it.
      */
     fun make(id: String, audioReady: Boolean, focus: Int? = null) {
         when {
-            !audioReady -> _ask.value = MakeAsk.NeedsAudio(id)
+            !audioReady && !transcripts.status(id).value.audioOnPhone -> _ask.value = MakeAsk.NeedsAudio(id)
             speech.chosen.value == null -> sheet(id, focus)
             else -> transcripts.make(id, focus)
         }

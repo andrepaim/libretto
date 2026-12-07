@@ -120,6 +120,11 @@ data class TranscriptProgress(
     val estimateMs: Long? = null,
     /** Per part, whether some of its text is on the phone (its windows kept), so it can be read now; empty when not known. */
     val readable: List<Boolean> = emptyList(),
+    /**
+     * Some part has a finished file on the phone that the player plays, checked or changed since
+     * (issue #93): a transcript can be made from it without a download.
+     */
+    val audioOnPhone: Boolean = false,
 ) {
     /** Some of part [part]'s text is on the phone: from [readable], or, when that is not known, from how far it is made. */
     fun canRead(part: Int): Boolean = readable.getOrNull(part) ?: when (val s = parts.getOrNull(part)) {
@@ -212,6 +217,7 @@ data class TranscriptProgress(
                 listening = listening?.takeIf { it in parts.indices },
                 estimateMs = leftMs?.let(pace::workFor),
                 readable = parts.indices.map { i -> transcript?.part(i)?.let { it.complete || it.phrases.isNotEmpty() } == true },
+                audioOnPhone = onPhone.any { it != null },
             )
         }
 

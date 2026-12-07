@@ -185,21 +185,42 @@ class LibraryAudioTest {
         scope.cancel()
     }
 
-    // Round 2, area C, finding 9: the queue makes a transcript from a changed part (#72), but
-    // "Make transcript" asks first whether audio is on the phone, from a download state that
-    // counts only checked parts; a book whose only file on the phone is changed has none.
-    @Ignore("issue pending: Make transcript asks for a download when the only file on the phone is changed")
-    @Test fun aBookWhoseOnlyFileOnThePhoneIsChangedHasAudioToMakeATranscriptFrom() {
+    // Issue #93: the queue makes a transcript from a changed part (#72), but "Make transcript"
+    // asked first whether audio was on the phone, from a download state that counts only checked
+    // parts; a book whose only file on the phone is changed had none, and the person was asked to
+    // download it. The transcript's own status knows the files the player plays.
+    @Test fun makeTranscriptOfABookWhoseOnlyFileOnThePhoneIsChangedAsksForNoDownload() = runTest {
         val detail = io.github.andrepaim.libretto.download.BookDownload(
             files = listOf(io.github.andrepaim.libretto.download.FileDownload(0, "0.mp3", 100, 100, PartStatus.CHANGED)),
             checking = false,
             onPhone = listOf(LocalFile("b".repeat(40), 100)),
         )
         val state = detail.toState()
-        assertEquals(
-            "the player plays the changed file, and the queue would make its transcript: $state",
-            true, io.github.andrepaim.libretto.ui.transcript.TranscriptStatus.audioReady(state),
+        val one = info.copy(parts = info.parts.take(1))
+        val d = StubDownloads()
+        d.onPhone.value = listOf(LocalFile("b".repeat(40), 100))
+        d.parts.value = listOf(PartDownload(0, 100, 100, PartStatus.CHANGED))
+        val shelf = ShelfItem(one, 0, null, false, state, 100, Progress(0, 0), open = false)
+        val audio = LibraryAudio(MutableStateFlow(listOf(shelf)), MutableStateFlow(true)) { id -> if (id == "90001") d else null }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val recogniser = FakePartRecogniser({ 10_000 })
+        val queue = TranscriptQueue(null, TranscriptStore(File(tmp.root, "transcripts"), dispatcher), audio, recogniser, FakeModelGate(), scope, dispatcher)
+        val downloads = ArrayList<String>()
+        val make = io.github.andrepaim.libretto.ui.transcript.MakeTranscriptViewModel(
+            queue, io.github.andrepaim.libretto.fake.FakeSpeechSetup(chosen = io.github.andrepaim.libretto.speech.SpeechModel.TINY), { downloads += it },
         )
+        // The player's page shows the transcript's status, and offers Make transcript.
+        val watching = scope.launch { make.status("90001").collect {} }
+        advanceUntilIdle()
+        make.make("90001", audioReady = io.github.andrepaim.libretto.ui.transcript.TranscriptStatus.audioReady(state))
+        advanceUntilIdle()
+        assertNull("no question about downloading", make.ask.value)
+        assertEquals(emptyList<String>(), downloads)
+        assertEquals(listOf("90001"), queue.queued.value)
+        assertEquals("made from the bytes the player plays", listOf(0), recogniser.requests.map { it.audio.nameWithoutExtension.toInt() })
+        watching.cancel()
+        scope.cancel()
     }
 
     @Test fun thePlaceOfARecordingGivesItsPart() = runTest {
