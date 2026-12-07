@@ -56,15 +56,25 @@ class BookSoFar private constructor(
         /** When each row's phrase ends, in its part. */
         val rowEndMs: LongArray,
         val missing: List<MissingPart>,
+        /** What the requests call each part in [missing]: its title only once heard. */
+        val sentNames: Map<Int, String>,
     )
 
     companion object {
         /** Words of the opening shown in the limit's label. */
         const val LABEL_WORDS = 6
 
-        /** A part's name in the requests: "Part 2 (Chapter Two)", or "Part 2" when it has no title. */
+        /** A part's name in the requests: "Part 2 (Chapter Two)", or "Part 2" when it has no title (or none heard yet). */
         fun partName(part: Int, title: String?): String =
             if (title.isNullOrBlank()) "Part ${part + 1}" else "Part ${part + 1} (${title.trim()})"
+
+        /** Whether the words of [title] are in [heard], one after another, in order. */
+        internal fun heardInOrder(title: String, heard: String): Boolean {
+            val t = Norm.words(title)
+            if (t.isEmpty()) return false
+            val h = Norm.words(heard)
+            return (0..h.size - t.size).any { i -> t.indices.all { h[i + it] == t[it] } }
+        }
 
         /**
          * The recording's [transcript] cut at [place], the place heard (a part and a time in it):
@@ -83,6 +93,18 @@ class BookSoFar private constructor(
                 rows += Row(PhraseIds.of(sp.part, i), t, sp.phrases[i].startMs, sp.phrases[i].endMs)
             }
             if (rows.isEmpty()) return null
+            // A part's title (the catalog's, not heard) is sent only once it is heard: for a part
+            // before the place's, which is heard through; for the place's own part, once its
+            // words, in order, are in the phrases heard there.
+            val sentTitles = HashMap<Int, String?>()
+            fun sentTitle(p: Int): String? = sentTitles.getOrPut(p) {
+                val title = partTitle(p)?.takeIf { it.isNotBlank() }
+                when {
+                    title == null || p > place.part -> null
+                    p < place.part -> title
+                    else -> title.takeIf { heardInOrder(it, rows.filter { r -> PhraseIds.part(r.id) == p }.joinToString(" ") { r -> r.text }) }
+                }
+            }
             val n = rows.size
             val ids = IntArray(n)
             val starts = IntArray(n)
@@ -98,7 +120,7 @@ class BookSoFar private constructor(
                     val prev = rows[k - 1]
                     val prevPart = PhraseIds.part(prev.id)
                     if (part != prevPart) {
-                        sections += Section(sections.size, partName(prevPart, partTitle(prevPart)), ids[from], ids[k - 1])
+                        sections += Section(sections.size, partName(prevPart, sentTitle(prevPart)), ids[from], ids[k - 1])
                         from = k
                     }
                     sb.append(if (part != prevPart) "\n\n" else if (r.startMs - prev.endMs > PARAGRAPH_GAP_MS) "\n" else " ")
@@ -111,7 +133,7 @@ class BookSoFar private constructor(
                 sectionIndex[k] = sections.size
             }
             val lastPart = PhraseIds.part(ids[n - 1])
-            sections += Section(sections.size, partName(lastPart, partTitle(lastPart)), ids[from], ids[n - 1])
+            sections += Section(sections.size, partName(lastPart, sentTitle(lastPart)), ids[from], ids[n - 1])
             val text = sb.toString()
             val parts = soFar.parts.map { it.part }.toSet().associateWith { transcript.part(it)!! }
             val from0 = FromTranscript(
@@ -121,6 +143,7 @@ class BookSoFar private constructor(
                 heardCount = soFar.parts.associate { it.part to it.phrases.size },
                 rowEndMs = rowEnd,
                 missing = soFar.missing.map { MissingPart(it.part, partTitle(it.part), it.coverage) },
+                sentNames = soFar.missing.associate { it.part to partName(it.part, sentTitle(it.part)) },
             )
             val label = LimitLabel(partTitle(lastPart)?.takeIf { it.isNotBlank() }?.trim() ?: "Part ${lastPart + 1}", opening(text, starts[n - 1], ends[n - 1]))
             return BookSoFar(null, null, text, ids, starts, ends, sectionIndex, sections, label, from0)
@@ -268,6 +291,9 @@ class BookSoFar private constructor(
      */
     val missing: List<MissingPart> get() = heardFrom?.missing.orEmpty()
 
+    /** What the requests call missing part [part]: "Part 3", with its title only once that is heard (P36). */
+    internal fun sentName(part: Int): String = heardFrom?.sentNames?.get(part) ?: partName(part, null)
+
     /** For a transcript: where what is sent ends, the end of the last phrase in, in that part's audio. */
     private val stop: TranscriptStop? by lazy {
         val t = heardFrom ?: return@lazy null
@@ -394,7 +420,7 @@ class BookSoFar private constructor(
      */
     private fun fingerprint(from: Int, to: Int): String = fingerprints.getOrPut((from.toLong() shl 32) or (to.toLong() and 0xffffffffL)) {
         val t = heardFrom!!
-        val sb = StringBuilder("libretto transcript recap 1\nrecording ").append(escape(t.recording)).append('\n')
+        val sb = StringBuilder("libretto transcript recap 2\nrecording ").append(escape(t.recording)).append('\n')
         var part = -1
         for (k in row(from)..row(to)) {
             val p = PhraseIds.part(ids[k])

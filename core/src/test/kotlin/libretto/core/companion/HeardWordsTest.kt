@@ -25,7 +25,6 @@ class HeardWordsTest {
      * "flood" is first heard there. Before that, neither the heading of the part's text nor the
      * notice of a part with no transcript may name it.
      */
-    @Ignore("issue pending: a part's catalog title is sent before it is heard")
     @Test fun thePartTitleIsNotSentBeforeItIsHeard() {
         val title = LanternFerry.titles[2]
         assertTrue(title.endsWith("The Flood"))
@@ -42,6 +41,14 @@ class HeardWordsTest {
         val sent = (heading.calls.map { "in the heading of the part's text" to it.input } + notice.calls.map { "in the notice of a part with no transcript" to it.input })
             .filter { it.second.contains("flood", ignoreCase = true) }
         assertTrue("a part title not yet heard was sent: " + sent.joinToString("\n\n") { "${it.first}:\n${it.second.lines().filter { l -> l.contains("Flood") }.joinToString("\n")}" }, sent.isEmpty())
+        // The part is named by its number; the parts before it, heard through, by their titles.
+        assertTrue(heading.calls.last().input, heading.calls.last().input.contains("== The text of Part 3, from its start"))
+        assertTrue(notice.calls.last().input, notice.calls.last().input.contains("Part 3: no transcript yet."))
+        assertTrue(heading.calls.last().input, heading.calls.last().input.contains("Part 2 (Chapter Two: The Toll)"))
+        // Once the reader has said it, the title is the part's name.
+        val after = Recorder(emptyList())
+        runSync { driver(after).storySoFar(LanternFerry.cut(LanternFerry.transcript(), 2, LanternFerry.end(4))) }
+        assertTrue(after.calls.last().input, after.calls.last().input.contains("== The text of Part 3 (Chapter Three: The Flood), from its start"))
     }
 
     /**
