@@ -177,12 +177,10 @@ class ShelfViewModelsTest {
     // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
 
     /**
-     * Finding 12: the switcher looks the open recording's work up only when the open recording
-     * changes. At a start with a recording already open, the catalog in use is not open yet
-     * (PhoneCatalog answers nothing until it is); when it arrives, nothing looks again, and Switch
-     * recording stays out of the menu.
+     * #165: at a start with a recording already open, the catalog in use may not be open yet
+     * (PhoneCatalog answers nothing until it is). When it arrives, the switcher looks the open
+     * recording's work up again, and Switch recording is offered.
      */
-    @org.junit.Ignore("issue pending: Switch recording stays hidden when the catalog opens after the recording")
     @Test fun switchIsOfferedOnceTheCatalogArrivesAfterTheRecordingWasOpened() = runTest {
         val (base, library) = setUp()
         val inUse = kotlinx.coroutines.flow.MutableStateFlow(false)

@@ -17,7 +17,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -45,8 +48,12 @@ data class SwitchSheet(val options: List<SwitchOption>, val chooser: StartChoose
 class SwitchRecordingViewModel(private val catalog: Catalog, private val library: Library) : ViewModel() {
     private val sheet = MutableStateFlow<SwitchSheet?>(null)
 
-    /** The work of the recording open now, as the catalog has it; null when none is open or the catalog lacks it. */
-    private val work: StateFlow<WorkDetail?> = library.opened
+    /**
+     * The work of the recording open now, as the catalog in use has it; null when none is open or
+     * the catalog lacks it. Looked up again when another catalog is put in use (#165): at a start,
+     * the recording may be open before the catalog is.
+     */
+    private val work: StateFlow<WorkDetail?> = combine(library.opened, catalog.state.map { it.generation to it.source }.distinctUntilChanged()) { id, _ -> id }
         .mapLatest { id -> id?.let { catalog.workOf(it) } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
