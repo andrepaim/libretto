@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.setMain
 import libretto.core.companion.ConversationJson
 import libretto.core.companion.Turn
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -112,7 +113,6 @@ class SignInAndOutEdgesTest {
      * signed in and the features are still offered. A question asked then is answered and its turn
      * is kept, on the disk, after the sign-out has finished.
      */
-    @Ignore("issue pending: an answer started while Sign out is under way is kept after it")
     @Test fun aQuestionAskedWhileSignOutIsUnderWayIsNotKept() = runTest(dispatcher) {
         val rig = rig(FakeAccount(AiAccount.SignedIn(FakeAccount.MODELS)))
         val app = rig.process()
@@ -124,8 +124,14 @@ class SignInAndOutEdgesTest {
         val late = app.companion.ask(privateQuestion).states().last()
         advanceUntilIdle()
         assertTrue("signed out", rig.account.state.value is AiAccount.SignedOut)
-        val file = File(rig.recordingDir, "conversation.json").readText()
+        val file = File(rig.recordingDir, "conversation.json").takeIf { it.exists() }?.readText().orEmpty()
         assertFalse("a question asked as Sign out was pressed ($late) is kept after sign-out:\n$file", file.contains(privateQuestion))
+        assertEquals("nothing is asked while Sign out is under way", Answer.Failed(Problem.NeedsReconnecting), late)
+        assertFalse("nothing was sent", rig.requests.any { it.input.contains(privateQuestion) })
+        // Once signed out, a sign-in brings the companion back.
+        app.companion.signIn { }
+        advanceUntilIdle()
+        assertTrue(app.companion.ask("Who keeps the inn now?").states().last() is Answer.Done)
     }
 
     // --- finding 5: sign-out leaves conversations on the disk ------------------------------------

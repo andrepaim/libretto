@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import libretto.core.EditionVersion
 import libretto.core.JsonWriter
 import libretto.core.Position
@@ -109,6 +110,15 @@ class AppCompanion(
 
     /** Cancel was pressed during the sign-in, which the account reports as declined. */
     private val cancelled = MutableStateFlow(false)
+
+    /**
+     * Sign out was pressed and the account is not signed out yet: the companion shows it signed
+     * out, refuses every request, and keeps no turn ([signOut]).
+     */
+    private val signingOut = MutableStateFlow(false)
+
+    /** The account as the companion uses it: signed out from the moment Sign out is pressed. */
+    private val accountNow = combine(account.state, signingOut) { a, out -> if (out && a is AiAccount.SignedIn) AiAccount.SignedOut() else a }
     private val declined: StateFlow<Boolean> get() = settings.companionNotNow
     private val turns = MutableStateFlow<List<Turn>>(emptyList())
 
@@ -156,7 +166,7 @@ class AppCompanion(
         .stateIn(scope, SharingStarted.Eagerly, limitNow(positions.position.value, books.rulesBook.value, transcript.value, books.book.value))
 
     override val state: StateFlow<CompanionState> =
-        combine(limit, account.state, cancelled, declined, books.book) { l, a, c, d, b -> stateOf(l, a, c, d, b) }
+        combine(limit, accountNow, cancelled, declined, books.book) { l, a, c, d, b -> stateOf(l, a, c, d, b) }
             .stateIn(scope, SharingStarted.Eagerly, stateOf(limit.value, account.state.value, cancelled.value, declined.value, books.book.value))
 
     private fun stateOf(l: Pair<Limit?, NoPlace>, a: AiAccount, cancelled: Boolean, declined: Boolean, b: BookState) = CompanionState(
@@ -250,17 +260,28 @@ class AppCompanion(
     /**
      * Signs out of ChatGPT on this phone and forgets every recording's conversation, owner record
      * and set-aside copy included ([CompanionFiles.forgetConversation]); the recaps stay (they hold
-     * only the book). The answers under way end at once and keep nothing ([session]); the account
-     * is signed out once the conversations are forgotten. A forgetting that could not finish is
+     * only the book). The answers under way end at once and keep nothing ([session]); from the
+     * moment it is pressed the companion shows the account signed out and asks nothing
+     * ([signingOut]) until the account is. The account is signed out once the conversations are
+     * forgotten. A forgetting that could not finish is
      * finished at the next start, before the conversation is read, so it is never offered back.
      */
     override fun signOut() {
-        synchronized(sessionLock) { session.value++ }
+        synchronized(sessionLock) {
+            session.value++
+            signingOut.value = true
+        }
         scope.launch {
             try {
                 forgetConversations()
             } finally {
                 account.signOut()
+                // Nothing is asked until the account is signed out: then a new session begins.
+                withTimeoutOrNull(SIGN_OUT_WAIT_MS) { account.state.first { it !is AiAccount.SignedIn } }
+                synchronized(sessionLock) {
+                    session.value++
+                    signingOut.value = false
+                }
             }
         }
     }
@@ -286,7 +307,7 @@ class AppCompanion(
         private val at: Long,
         private val owner: ConversationOwner?,
     ) : ConversationStore by inner {
-        override fun add(turn: Turn) = synchronized(sessionLock) { if (session.value == at) inner.addFor(owner, turn) }
+        override fun add(turn: Turn) = synchronized(sessionLock) { if (session.value == at && !signingOut.value) inner.addFor(owner, turn) }
     }
 
     /** The session ended while an answer was under way. */
@@ -418,8 +439,9 @@ class AppCompanion(
         val id = rules?.recording
         return channelFlow {
             send(Answer.Waiting)
-            val at = session.value
-            if (account.state.value !is AiAccount.SignedIn) return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
+            val (at, out) = synchronized(sessionLock) { session.value to signingOut.value }
+            // While Sign out is under way nothing is asked: the account is as good as signed out.
+            if (out || account.state.value !is AiAccount.SignedIn) return@channelFlow send(Answer.Failed(Problem.NeedsReconnecting))
             val book = (placeNow(position, rules, heardSoFar, bookNow) as? Place.On)?.book ?: return@channelFlow send(Answer.Failed(Problem.Failed))
             val stores = files.of(id ?: return@channelFlow send(Answer.Failed(Problem.Failed))).stores()
             // Whose conversation it is, before anything of it is sent.
@@ -509,6 +531,9 @@ class AppCompanion(
 
     companion object {
         const val REPORT_VERSION = 1
+
+        /** How long a sign-out waits for the account to be signed out before the companion takes requests again. */
+        const val SIGN_OUT_WAIT_MS = 10_000L
 
         private val NO_TRANSCRIPT: StateFlow<RecordingTranscript?> = MutableStateFlow<RecordingTranscript?>(null).asStateFlow()
 
