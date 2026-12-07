@@ -58,6 +58,28 @@ import java.util.concurrent.TimeUnit
  * 15 forbids these types from a boot receiver): the queue is kept on the phone and goes on the
  * next time the app, or the service for another reason, starts.
  */
+/**
+ * The service's loop, apart from Android, on the thread that delivers its starts: runs [serve],
+ * then stops the service with the id of the last start delivered ([lastStart]; [stop] is
+ * `stopSelfResult`).
+ *
+ * - A start delivered while a pass ran found this loop running and launched none: it is served by
+ *   one more pass here. Stopping with its id instead would end the service with that start never
+ *   served, and the work would wait for a service that never comes (issue #89).
+ * - A start Android accepted but has not delivered yet makes [stop] return false; its delivery
+ *   then finds this loop ended and launches another. Serving again here would keep this thread
+ *   from ever delivering it (issue #76).
+ */
+internal suspend fun serveUntilStopped(serve: suspend () -> Unit, lastStart: () -> Int, stop: (Int) -> Boolean) {
+    while (true) {
+        val seen = lastStart()
+        serve()
+        if (lastStart() != seen) continue
+        stop(seen)
+        return
+    }
+}
+
 class TranscriptService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var loop: Job? = null
@@ -97,11 +119,7 @@ class TranscriptService : Service() {
         }
         try {
             // On TranscriptWork's own threads: this one stays free for Android's calls.
-            work.serve()
-            // A start that came meanwhile overtakes the stop. Its onStartCommand, still to come on
-            // this thread, finds this loop ended and serves again: serving again here would keep
-            // this thread from ever getting to it (issue #76).
-            stopSelfResult(lastStart)
+            serveUntilStopped({ work.serve() }, { lastStart }, ::stopSelfResult)
         } finally {
             notifier.cancel()
             if (lock.isHeld) lock.release()

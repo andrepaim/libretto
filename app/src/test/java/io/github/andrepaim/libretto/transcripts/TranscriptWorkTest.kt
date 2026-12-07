@@ -135,6 +135,59 @@ class TranscriptWorkTest {
         r.scope.cancel()
     }
 
+    // Issue #89. The service's loop over the real work, its starts delivered by the test as
+    // Android would deliver them on the service's thread.
+    @Test fun aStartDeliveredAsTheServicesLoopEndsIsServedByIt() = runTest {
+        val r = rig(this)
+        r.recording("90001", 1)
+        r.recording("90002", 1)
+        val w1 = watch(r, "90001")
+        val w2 = watch(r, "90002")
+        r.queue.make("90001")
+        advanceUntilIdle()
+        assertEquals(1, r.starts)
+        var lastStart = 1 // the first start, delivered: its onStartCommand launched the loop
+        val stops = ArrayList<Int>()
+        // The loop's continuation after its first pass, on the service's thread, comes late.
+        val late = CompletableDeferred<Unit>()
+        var passes = 0
+        val loop = launch {
+            serveUntilStopped({ r.work.serve(); if (passes++ == 0) late.await() }, { lastStart }, { id -> stops += id; true })
+        }
+        advanceUntilIdle()
+        assertEquals(WholeState.Done, r.made("90001").value.whole)
+        assertFalse(r.work.isServing)
+        // Work arrives as the first pass ends: the work asks Android for a start, and Android
+        // delivers it (onStartCommand) before the loop's continuation: the loop is still active,
+        // so the delivery launches none.
+        r.queue.make("90002")
+        advanceUntilIdle()
+        assertEquals(2, r.starts)
+        lastStart = 2
+        late.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(loop.isCompleted)
+        assertEquals("the start delivered meanwhile is served, then the service stops", WholeState.Done, r.made("90002").value.whole)
+        assertEquals(listOf(2), stops)
+        // And later work starts the service again: nothing is left thinking a start is under way.
+        r.recording("90003", 1)
+        r.queue.make("90003")
+        advanceUntilIdle()
+        assertEquals(3, r.starts)
+        w1.cancel()
+        w2.cancel()
+        r.scope.cancel()
+    }
+
+    @Test fun aLoopWithNoStartDeliveredMeanwhileStopsAfterOnePass() = runTest {
+        var passes = 0
+        val stops = ArrayList<Int>()
+        serveUntilStopped({ passes++ }, { 7 }, { id -> stops += id; false })
+        assertEquals(1, passes)
+        // stopSelfResult false (a start still to come): the loop ends all the same, for that start's delivery to serve.
+        assertEquals(listOf(7), stops)
+    }
+
     @Test fun aRefusedStartIsServedInThisProcess() = runTest {
         val r = rig(this, startsAllowed = false)
         r.recording("90001", 1)
