@@ -5,7 +5,6 @@ import java.io.InputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import libretto.core.catalog.toJson
 import libretto.core.catalog.with
@@ -242,7 +241,6 @@ class PackReaderTest {
 
     // --- Codex review, round 2 (area D) ------------------------------------------------------
 
-    @Ignore("issue pending: pack validation checks file order in timing order, not listening order")
     @Test
     fun filesWhoseListeningOrderGoesBackInTheTextAreRefused() {
         // The valid vector with the recording's two first files swapped: it is listened to as
@@ -254,6 +252,7 @@ class PackReaderTest {
         val swapped = tree.with("recording", recording.with("files", JsonValue.Arr(listOf(files[1], files[0], files[2]))))
         val r = PackReader.read(swapped.toJson())
         val codes = (r as? PackResult.Refused)?.problems?.map { it.code }
-        assertTrue("accepted, or refused for other reasons: $r", codes != null && "file_order" in codes)
+        // Both: the timing does not follow the recording's order, and the text goes back in it.
+        assertEquals("accepted, or refused for other reasons: $r", listOf("file_order", "timing_file_order"), codes?.sorted())
     }
 }
