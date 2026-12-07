@@ -642,6 +642,12 @@ def build(copy: catalog.CatalogCopy, packs: dict | None = None, corrections: dic
            "rights": rule if rights == "death-year" else {"rule": "none"},
            "left_out": {"no_audio": no_audio, "rights": len(everything) - len(kept)},
            "recordings": kept}
+    # The builder never writes what the validator, and so the phone, refuses: an author id the store
+    # cannot keep (#109), a recording too large for the store (#102), or any other fault of the input.
+    refused = validate(cat)
+    if refused:
+        shown = "; ".join(refused[:20]) + (f"; and {len(refused) - 20} more" if len(refused) > 20 else "")
+        raise BuildError(f"the catalog copy {copy.date} gives a catalog the phone would refuse: {shown}")
     report: dict = {"catalog_date": copy.date, "copy_sha256": copy.manifest_sha256}
     if previous is not None:
         before = {r["id"] for r in previous.get("recordings", [])}
@@ -769,11 +775,16 @@ def _is_str(v) -> bool:
     return isinstance(v, str)
 
 
+MAX_PERSON_ID = 2_147_483_646  # core's CatalogReader: 2^31 - 2
+
+
 def _check_person(p, where: str, problems: list[str]) -> None:
     if not isinstance(p, dict):
         problems.append(f"{where}: not an object")
         return
-    if not (p.get("id") is None or _is_int(p.get("id"))) or "id" not in p:
+    # 1 to 2147483646 or null: the phone's store keeps it as id + 1, 0 for none, in a signed 32-bit
+    # number, and core refuses anything else (`field`, #109).
+    if "id" not in p or not (p["id"] is None or (_is_int(p["id"]) and 1 <= p["id"] <= MAX_PERSON_ID)):
         problems.append(f"{where}.id")
     for k in ("first_name", "last_name"):
         if not _is_str(p.get(k)):

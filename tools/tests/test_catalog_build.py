@@ -418,6 +418,42 @@ def test_validate_refuses_what_the_format_forbids(data):
     assert cb.validate_bytes(b"\xff")
 
 
+@pytest.mark.parametrize("bad", [0, -1, 2147483647, 2**40, True, 1.0, "7"])
+@pytest.mark.parametrize("people", ["authors", "translators"])
+def test_an_author_or_translator_id_outside_1_to_2147483646_is_refused_in_both_shapes(data, people, bad):
+    # #109: the phone's store keeps the id as id + 1 (0 for none) in a signed 32-bit number, and core
+    # refuses such an id as a `field` problem; the validator must refuse it too.
+    cat = json.loads(cb.dumps(build(data).catalog))
+    with_people = next(r for r in cat["recordings"] if r[people])
+    with_people[people][0]["id"] = bad
+    where = f"recording {with_people['id']}.{people}[0].id"
+    assert where in cb.validate(cat)
+    index, details = cb.split(cat)
+    assert where in cb.validate(index, details)
+
+
+@pytest.mark.parametrize("good", [None, 1, 2147483646])
+def test_an_author_id_from_1_to_2147483646_or_null_is_valid(data, good):
+    cat = json.loads(cb.dumps(build(data).catalog))
+    cat["recordings"][0]["authors"][0]["id"] = good
+    assert cb.validate(cat) == []
+
+
+@pytest.mark.parametrize("bad", ["0", "-5", "2147483647", "99999999999"])
+def test_the_builder_refuses_a_copy_with_an_author_or_translator_id_the_phone_cannot_keep(data, bad):
+    records = books()
+    records[0]["authors"][0]["id"] = bad
+    write_copy(data, records, items())
+    with pytest.raises(cb.BuildError, match=r"recording 1\.authors\[0\]\.id"):
+        build(data)
+    records = books()
+    with_translator = next(b for b in records if b["translators"])
+    with_translator["translators"][0]["id"] = bad
+    write_copy(data, records, items())
+    with pytest.raises(cb.BuildError, match=r"translators\[0\]\.id"):
+        build(data)
+
+
 @pytest.mark.parametrize("date", ["2026-12-01\n", "2026-12-1", "2026/12/01", "26-12-01", "2026-12-01 ", "",
                                   "２０２６-12-01", "2026-12-01T00:00Z"])
 def test_a_catalog_date_that_is_not_yyyy_mm_dd_in_ascii_digits_is_refused(data, date):
