@@ -217,28 +217,59 @@ class AppCompanion(
      * - with no turns, the conversation is empty, no cut needed;
      * - while the conversation is shown, every change of the place is followed (a cut each time);
      * - while it is not shown, the book is cut only when the turns themselves change (read at
-     *   first, an answer kept, a check done), never when the place moves; the place is caught up
+     *   first, an answer kept, a check done), never when the place moves: then only what may lie
+     *   past the new place is taken out, from the limit alone ([notPast]); the place is caught up
      *   the moment the page shows it again.
      */
     private suspend fun sortTurns(i: TalkInput) {
         if (!i.checked) {
             if (sortedFor != i.recording) {
                 shownTalk.value = emptyList()
+                sortedTurns = emptyList()
                 sortedFor = i.recording
             }
             sortedFrom = null
             return
         }
         sortedFor = i.recording
-        if (i.turns.isEmpty()) { shownTalk.value = emptyList(); sortedFrom = i.turns; return }
-        if (!i.shown && i.turns === sortedFrom) return
+        if (i.turns.isEmpty()) { shownTalk.value = emptyList(); sortedFrom = i.turns; sortedTurns = emptyList(); return }
+        if (!i.shown && i.turns === sortedFrom) {
+            // The place moved while nobody shows the conversation: what may now lie past it
+            // leaves at once, worked out from the limit alone (no cut), so the page never opens
+            // on it; the rest is sorted again when the page shows it.
+            val l = withContext(compute) { limitNow(i.where.position, i.where.rules, i.where.transcript, i.where.book).first }
+            val kept = sortedTurns.filter { notPast(it, l, i.where.rules) }
+            if (kept.size != sortedTurns.size) {
+                sortedTurns = kept
+                shownTalk.value = kept.map(::exchangeOf)
+            }
+            return
+        }
         val sorted = withContext(compute) {
             val w = i.where
             val book = (placeNow(w.position, w.rules, w.transcript, w.book) as? Place.On)?.book
-            book?.let { b -> i.turns.filter { b.mayUse(it) }.map { Exchange(it.question, it.answer, refOf(it)) } }.orEmpty()
+            book?.let { b -> i.turns.filter { b.mayUse(it) } }.orEmpty()
         }
-        shownTalk.value = sorted
+        shownTalk.value = sorted.map(::exchangeOf)
+        sortedTurns = sorted
         sortedFrom = i.turns
+    }
+
+    /** The turns [shownTalk] shows. */
+    private var sortedTurns: List<Turn> = emptyList()
+
+    private fun exchangeOf(t: Turn) = Exchange(t.question, t.answer, refOf(t))
+
+    /**
+     * Whether turn [t] stops at or before limit [l] (no later than the place), from the limit
+     * alone: of the edition read, at or before its sentence; or of this recording's transcript, in
+     * an earlier part or no later in the same one. Coarser than [BookSoFar.mayUse], never looser
+     * about the place.
+     */
+    private fun notPast(t: Turn, l: Limit?, rules: RulesBook?): Boolean = when (l) {
+        is Limit.TextPlace -> t.edition != null && t.edition == rules?.edition?.version && t.limit <= l.sentence
+        is Limit.Heard -> t.transcript?.let { s -> s.recording == rules?.recording && (s.part < l.part - 1 || (s.part == l.part - 1 && s.ms <= l.ms)) } ?: false
+        null -> false
     }
 
     /** The open recording, whose files the companion uses. */

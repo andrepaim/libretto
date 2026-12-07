@@ -239,7 +239,6 @@ class SignInAndOutEdgesTest {
      * A question asked in chapter V; the Ask page closed; the place goes back to chapter I. When
      * the page opens again, its first state must not hold the chapter V exchange.
      */
-    @Ignore("issue pending: reopening Ask after going back shows later answers for a moment")
     @Test fun reopeningAskAfterGoingBackNeverShowsALaterExchange() = runTest(dispatcher) {
         val rig = rig(FakeAccount(AiAccount.SignedIn(FakeAccount.MODELS)))
         val app = rig.process()
