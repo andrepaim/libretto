@@ -232,7 +232,10 @@ private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: 
                 note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(top = 6.dp)) }
                 row.entry?.let { e -> AudioLine(e.audio, e.bytesOnPhone, text = LibraryWords.audioLine(e)) }
                 if (transcript != null && transcripts != null) {
-                    TranscriptLine(transcript, { a -> transcripts.act(row.recording.id, a, TranscriptStatus.audioReady(row.entry)) }, Modifier.testTag("transcript-${row.recording.id}"))
+                    TranscriptLine(
+                        transcript, { a -> transcripts.act(row.recording.id, a, TranscriptStatus.audioReady(row.entry)) }, Modifier.testTag("transcript-${row.recording.id}"),
+                        canMakeAgain = TranscriptStatus.canMakeAgain(row.entry),
+                    )
                 }
             }
         }

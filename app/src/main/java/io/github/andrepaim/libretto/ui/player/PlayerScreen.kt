@@ -94,6 +94,8 @@ class PlayerTranscript(
     val onOpen: () -> Unit,
     val onAction: (TranscriptAction) -> Unit,
     val onCompanion: (() -> Unit)? = null,
+    /** A transcript removed now can be made again (TranscriptStatus.canMakeAgain): Remove's confirmation says so. */
+    val canMakeAgain: Boolean = true,
 )
 
 /** What the player screen can ask for besides its transport row. */
@@ -246,7 +248,7 @@ fun PlayerScreen(
     if (confirmRemove && transcript != null) {
         ConfirmDialog(
             title = stringResource(R.string.transcript_remove_title),
-            body = stringResource(R.string.transcript_remove_body),
+            body = stringResource(io.github.andrepaim.libretto.ui.transcript.removeBody(transcript.canMakeAgain)),
             confirm = stringResource(R.string.transcript_remove),
             dismiss = stringResource(R.string.keep),
             onConfirm = {
@@ -276,7 +278,7 @@ private fun TranscriptActions(t: PlayerTranscript, status: TranscriptStatus) {
             ActionButton(stringResource(R.string.transcript_open), R.drawable.ic_wave, ActionKind.Filled, t.onOpen, Modifier.weight(1f).testTag("player-transcript"))
             if (t.onCompanion != null && status.hasText) CompanionSpark(t.onCompanion, tonal = true)
         }
-        TranscriptLine(status, t.onAction, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp))
+        TranscriptLine(status, t.onAction, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp), canMakeAgain = t.canMakeAgain)
     } else {
         Text(
             stringResource(R.string.transcript_player_none),

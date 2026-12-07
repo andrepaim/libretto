@@ -92,6 +92,9 @@ fun actionWords(action: TranscriptAction): String = stringResource(
     },
 )
 
+/** Remove transcript's confirmation: it promises another transcript only where one can be made (#157). */
+fun removeBody(canMakeAgain: Boolean): Int = if (canMakeAgain) R.string.transcript_remove_body else R.string.transcript_remove_body_unlisted
+
 /**
  * A recording's transcript line: the wave, the words, a progress while it is made or its model
  * downloads, and (with [actions]) what can be done, Stop and Remove asking first. Under the
@@ -108,6 +111,8 @@ fun TranscriptLine(
     leaveOut: Set<TranscriptAction> = emptySet(),
     /** The part being made's title and estimate (the book page, the player); a list of books leaves them out. */
     detailed: Boolean = true,
+    /** A transcript removed now can be made again ([TranscriptStatus.canMakeAgain]): Remove's confirmation says so. */
+    canMakeAgain: Boolean = true,
 ) {
     val c = Libretto.colors
     val color = when (status.line) {
@@ -149,7 +154,7 @@ fun TranscriptLine(
     val remove = asked == TranscriptAction.REMOVE
     ConfirmDialog(
         title = stringResource(if (remove) R.string.transcript_remove_title else R.string.transcript_cancel_title),
-        body = stringResource(if (remove) R.string.transcript_remove_body else R.string.transcript_cancel_body),
+        body = stringResource(if (remove) removeBody(canMakeAgain) else R.string.transcript_cancel_body),
         confirm = stringResource(if (remove) R.string.transcript_remove else R.string.transcript_stop_it),
         dismiss = stringResource(R.string.keep),
         onConfirm = {

@@ -178,6 +178,13 @@ data class TranscriptStatus(
             is AudioOnPhone.Failed -> a.partsDone > 0
         }
 
+        /**
+         * Whether a transcript of [entry] removed now can be made again (#157): its missing parts
+         * can still be downloaded (it streams: listed, every address known), or all of it is on
+         * the phone. True for a recording not on the shelf, which nothing says otherwise of.
+         */
+        fun canMakeAgain(entry: ShelfEntry?): Boolean = entry == null || entry.canStream || entry.audio == AudioOnPhone.Downloaded
+
         /** The same for the open recording, from its download. */
         fun audioReady(download: DownloadState): Boolean = when (download) {
             DownloadState.Downloaded, is DownloadState.Downloading, is DownloadState.Waiting -> true
