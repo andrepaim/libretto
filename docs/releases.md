@@ -7,7 +7,8 @@ The version is `librettoVersionName` and `librettoVersionCode` in `gradle.proper
 ## The policy
 
 - A release is cut when there is a build worth installing. Merging to `main` publishes nothing; only a version tag does.
-- Every release has a new, higher version code. A code is never reused, even when a tag failed and published nothing. The pipeline enforces it: the code must be higher than the one in `gradle.properties` at every other `v*` tag.
+- Every release has a new, higher version code. A code is never reused, even when a tag failed and published nothing. The pipeline enforces it: the code must be higher than the one in `gradle.properties` at every other `v*` tag, checked when the run starts and again just before signing, against every tag pushed by then.
+- Tags are published one at a time, in the order they were pushed: every run of the release workflow is in one concurrency group (`publish-alpha`), so a second tag's run waits until the first has finished, and a slower run can never publish a lower version code after a higher one. GitHub keeps only one waiting run per group: a third tag pushed while one run is going and another is waiting cancels the waiting one. Rerunning that cancelled run later fails the version-code check if a higher tag has been published since, which is the policy; tag a new, higher version instead.
 - A published release is never changed and its tag never moved. A mistake is fixed by the next version.
 - The pipeline publishes nothing below the floor in `release/release.json` (`minimumVersionCode`, today 5). Alphas 1 to 4 were debug builds made by hand on the owner's machine and installed over USB; their tags (`v0.1.0-alpha.1` to `v0.1.0-alpha.4`) mark the commits they were built from and have no pipeline release.
 - Installing on the owner's phone is the owner's step, or an agent's only when the owner asks, each time.

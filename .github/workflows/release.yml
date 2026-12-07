@@ -8,7 +8,7 @@
 #    publish nothing) and is above the code at every other v* tag (fetch-depth 0 brings the tags),
 #    and the notes name the version.
 # 2. validation: the whole CI, plus the unsigned release APK built with the verified build data.
-# 3. publish (environment alpha-release): align, sign with the alpha key from the environment's
+# 3. publish (environment alpha-release; fetch-depth 0, so the version-code check sees every tag): align, sign with the alpha key from the environment's
 #    secrets, check the certificate against the one pinned in release/release.json, package the
 #    corresponding source, and publish a prerelease. A rerun resumes a draft; it never changes a
 #    published release.
@@ -21,8 +21,11 @@ on:
 permissions:
   contents: read
 
+# One group for every tag: releases run one at a time, in the order their tags were pushed, so a slower
+# run can never publish a lower version code after a higher one. GitHub keeps one waiting run per
+# group: a third tag pushed while one runs and another waits cancels the waiting one (docs/releases.md).
 concurrency:
-  group: publish-${{ github.ref }}
+  group: publish-alpha
   cancel-in-progress: false
 
 jobs:
@@ -64,6 +67,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Every tag, so the version-code check below sees the tags pushed since the source job ran.
+          fetch-depth: 0
           persist-credentials: false
           submodules: recursive
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0

@@ -3,8 +3,6 @@ use no YAML library; the workflow cannot run here). docs/releases.md describes t
 import re
 from pathlib import Path
 
-import pytest
-
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 RELEASE = (WORKFLOWS / "release.yml").read_text()
 
@@ -25,7 +23,6 @@ def test_every_route_publishes_a_prerelease():
     assert all("--prerelease" in line for line in publish.splitlines() if "gh release create" in line)
 
 
-@pytest.mark.xfail(reason="issue pending: #137", strict=True)
 def test_publications_run_one_at_a_time_in_one_group_for_every_tag():
     # #137: a group per tag let a slower run for a lower version code publish after a higher one.
     m = re.search(r"^concurrency:\n  group: (.+)\n  cancel-in-progress: (\w+)", RELEASE, re.M)
@@ -35,7 +32,6 @@ def test_publications_run_one_at_a_time_in_one_group_for_every_tag():
     assert cancel == "false"  # a queued tag waits; it is never cancelled
 
 
-@pytest.mark.xfail(reason="issue pending: #137", strict=True)
 def test_the_publish_job_checks_the_version_code_against_every_tag():
     # #137: a shallow checkout has no other tag, so the publish-time history check saw none.
     publish = job(RELEASE, "publish")
