@@ -114,11 +114,22 @@ def forbidden_host(host: str | None) -> bool:
     return host == "gutenberg.org" or host.endswith(".gutenberg.org")
 
 
-def _refusal(url: str, previous: str | None = None) -> str | None:
-    """Why the client must not ask `url` (reached by a redirect from `previous`), or None."""
+_PLAIN_HOST = re.compile(r"[A-Za-z0-9.:-]*")
+
+
+def refusal(url: str, previous: str | None = None) -> str | None:
+    """Why the tools must not ask `url` (reached by a redirect from `previous`), or None. Every client of
+    the tools asks this before each request and each redirect.
+
+    The host is judged as written only when that is how the transport will read it: urllib.request
+    unquotes `%67utenberg.org` to `gutenberg.org` before it connects, and the IDNA codec reads `。` as a
+    dot, so a host name with an escape or a character outside plain ASCII letters, digits, dots, hyphens
+    (and an IPv6 address's colons) is refused."""
     target = urlparse(url)
     if target.scheme not in ("http", "https"):
         return f"only http and https are followed, not {url}"
+    if not _PLAIN_HOST.fullmatch(target.hostname or ""):
+        return f"the host name of {url} is written with escapes or characters outside plain ASCII"
     if forbidden_host(target.hostname):
         return f"{target.hostname} is gutenberg.org itself, which the tools never ask"
     if previous and urlparse(previous).scheme == "https" and target.scheme == "http":
@@ -133,7 +144,7 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         self.client = client
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        why = _refusal(newurl, req.full_url)
+        why = refusal(newurl, req.full_url)
         if why:
             fp.close()
             raise RedirectRefused(f"redirect from {req.full_url} refused: {why}")
@@ -159,7 +170,7 @@ class Http:
         self._opener = urllib.request.build_opener(_CheckedRedirects(self))
 
     def open(self, url: str, headers: dict[str, str] | None = None) -> _Response:
-        why = _refusal(url)
+        why = refusal(url)
         if why:
             raise RedirectRefused(f"refused: {why}")
         wait = self._last + self.pause_s - time.monotonic()

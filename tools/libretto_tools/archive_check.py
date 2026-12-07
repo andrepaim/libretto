@@ -62,6 +62,9 @@ class HeadClient:
         self._opener = urllib.request.build_opener(_NoRedirect)
 
     def request(self, method: str, url: str, headers: dict | None = None) -> tuple[int, dict, bytes]:
+        why = fetch.refusal(url)  # the tools' one rule: never gutenberg.org, only http and https
+        if why:
+            raise fetch.RedirectRefused(f"refused: {why}")
         wait = self._last + self.pause_s - time.monotonic()
         if wait > 0:
             time.sleep(wait)
@@ -105,13 +108,19 @@ def probe(client, url: str) -> dict:
 
 
 def follow(client, url: str) -> dict:
-    """Follow redirects by hand from `url`; the last answer is the storage server's."""
+    """Follow redirects by hand from `url`; the last answer is the storage server's. Each hop is checked
+    as `fetch.Http` checks its redirects (`fetch.refusal`): never to gutenberg.org, only to http or
+    https, never from https down to http; a hop that fails it stops the check before it is asked."""
     hops = []
     for _ in range(MAX_HOPS):
         answer = probe(client, url)
         hops.append({k: answer[k] for k in ("url", "status", "location")})
         if 300 <= answer["status"] < 400 and answer["location"]:
-            url = urljoin(url, answer["location"])
+            target = urljoin(url, answer["location"])
+            why = fetch.refusal(target, url)
+            if why:
+                raise CheckError(f"redirect from {url} refused: {why}")
+            url = target
             continue
         break
     else:

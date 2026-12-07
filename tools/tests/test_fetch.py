@@ -538,8 +538,17 @@ def test_a_redirect_elsewhere_is_followed_after_a_pause_and_the_serving_address_
     assert 0.25 in slept  # the hop waited like a request of its own
 
 
-@pytest.mark.xfail(reason="issue pending: Gutenberg host check misses an encoded host and Archive-check redirects",
-                   strict=True)
+@pytest.mark.parametrize("url", ["https://%67utenberg.org/x", "https://www.%47UTENBERG.org/x",
+                                 "https://www.gutenberg。org/x", "https://www.gutenberg%2Eorg/x",
+                                 "https://xn--gutenberg-é.org/x"])
+def test_a_host_name_written_in_escapes_or_outside_ascii_is_refused_before_any_request(url, offline):
+    # urllib.request unquotes the host before it connects, and the IDNA codec turns U+3002 into a dot,
+    # so the check must not judge a spelling the transport reads otherwise (#142).
+    with pytest.raises(fetch.RedirectRefused):
+        fetch.Http(pause_s=0).open(url)
+    assert offline == []
+
+
 def test_a_mirror_redirect_to_an_encoded_spelling_of_gutenberg_org_is_not_followed(data, offline):
     # urlparse() keeps "%67utenberg.org" as the host name; urllib.request.Request unquotes it to
     # "gutenberg.org" before it connects.
