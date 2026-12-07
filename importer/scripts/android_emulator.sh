@@ -26,7 +26,9 @@ avd() {  # create the AVD Libretto_api$1 if it does not exist
 }
 
 avd_name() {  # avd_name <serial>: the AVD the emulator on that serial runs, or nothing
-    "$ADB" -s "$1" emu avd name 2>/dev/null | tr -d '\r' | head -1
+    # adb fails ("device not found") until a starting emulator has registered: that is no answer yet,
+    # not an error, so the pipeline (under the callers' pipefail and errexit) never fails.
+    "$ADB" -s "$1" emu avd name 2>/dev/null | tr -d '\r' | head -1 || true
 }
 
 # Without acceleration the framework never finishes booting (on android-29 system_server keeps
