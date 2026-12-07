@@ -197,29 +197,38 @@ class DownloadQueueTest {
         assertTrue((stopped as DownloadState.Partly).bytesDone > 2_000)
     }
 
-    @org.junit.Ignore("issue pending: A download request can reach WorkManager before the queue's file holds it")
     @Test fun aRequestTheRunnerWasGivenIsInTheQueuesFileWhenTheProcessDies() {
-        // Review round 2, area A, finding 6. The runner (WorkManager, which keeps its work across a
-        // restart) is asked to run before the queue's file has the request: the file is written in
-        // a coroutine of its own. A process that dies in between leaves a worker that finds nothing.
-        // theQueueSurvivesARestart below waits only for the list in memory, so it races the same write.
+        // Issue #119 (review round 2, area A, finding 6). The runner (WorkManager, which keeps its
+        // work across a restart) must never have a request the queue's file does not hold: a process
+        // that dies in between would leave a worker that finds nothing. The process is killed at
+        // once, many times, at whatever point the request has reached.
         var lost = 0
         repeat(30) {
             val file = File(tmp.newFolder(), "download-queue.txt")
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            var scheduled = false
+            val scheduled = java.util.concurrent.atomic.AtomicBoolean(false)
             val runner = object : QueueRunner {
-                override fun schedule(anyNetwork: Boolean, running: Boolean) { scheduled = true }
+                override fun schedule(anyNetwork: Boolean, running: Boolean) = scheduled.set(true)
                 override fun cancel() = Unit
             }
             val queue = DownloadQueue(file, scope, { network }, runner) { null }
             queue.backgroundFor("70001").schedule(unmeteredOnly = false)
-            assertTrue(scheduled)
             scope.cancel() // the process dies
             runBlocking { scope.coroutineContext[kotlinx.coroutines.Job]!!.join() }
-            if (!file.isFile || "70001" !in file.readText()) lost++
+            if (scheduled.get() && (!file.isFile || "70001" !in file.readText())) lost++
         }
         assertEquals("requests the runner was given that the queue's file does not hold", 0, lost)
+        // And without a kill, the runner is given it, once it is in the file.
+        val file = File(tmp.newFolder(), "download-queue.txt")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+        val inFile = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val runner = object : QueueRunner {
+            override fun schedule(anyNetwork: Boolean, running: Boolean) = inFile.set(file.takeIf { it.isFile }?.readText() ?: "")
+            override fun cancel() = Unit
+        }
+        DownloadQueue(file, scope, { network }, runner) { null }.backgroundFor("70001").schedule(unmeteredOnly = false)
+        runBlocking { withTimeout(5_000) { while (inFile.get() == null) kotlinx.coroutines.delay(5) } }
+        assertEquals("70001\tany\n", inFile.get())
     }
 
     @Test fun aRecordingPausedWhileTheRunLooksItUpIsNotDownloaded() {
@@ -267,7 +276,9 @@ class DownloadQueueTest {
         val one = r.add("1")
         one.await { it != DownloadState.Checking }
         one.start(emptyList())
-        runBlocking { withTimeout(5_000) { r.queue.queued.first { it == listOf("70001") } } }
+        // The process dies once the request is in the queue's file (what a restart reads), not before.
+        val file = File(tmp.root, "download-queue.txt")
+        runBlocking { withTimeout(5_000) { while (!file.isFile || "70001" !in file.readText()) kotlinx.coroutines.delay(5) } }
         scopes.forEach { it.cancel() }
 
         network = NetworkAccess(blocked = false, metered = false)

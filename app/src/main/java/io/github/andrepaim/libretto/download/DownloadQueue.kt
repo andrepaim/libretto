@@ -127,13 +127,17 @@ class DownloadQueue(
 
     private fun enqueue(id: String, unmeteredOnly: Boolean) {
         val item = Item(id, unmeteredOnly, tokens.incrementAndGet())
-        change { list -> if (list.any { it.id == id }) list.map { if (it.id == id) item else it } else list + item }
         val r = runner
-        if (r != null) {
+        if (r == null) {
+            change { list -> if (list.any { it.id == id }) list.map { if (it.id == id) item else it } else list + item }
+            if (inProcess?.isActive != true) inProcess = scope.launch { runAll(retry = false) }
+            return
+        }
+        // The runner keeps its work across a restart, so it is given the request only once the
+        // queue's file holds it: a worker started after the process died finds what it was asked for.
+        changeThen(transform = { list -> if (list.any { it.id == id }) list.map { if (it.id == id) item else it } else list + item }) {
             // A run under way takes the new recording in its turn.
-            if (runningId == null) r.schedule(anyNetwork = items.value.any { !it.unmeteredOnly })
-        } else if (inProcess?.isActive != true) {
-            inProcess = scope.launch { runAll(retry = false) }
+            if (runningId == null && items.value.any { it.token == item.token }) r.schedule(anyNetwork = items.value.any { !it.unmeteredOnly })
         }
     }
 
@@ -227,12 +231,20 @@ class DownloadQueue(
         else if (inProcess?.isActive != true) inProcess = scope.launch { runAll(retry = false) }
     }
 
-    private fun change(transform: (List<Item>) -> List<Item>) {
-        val next = synchronized(lock) { transform(items.value).also { items.value = it } }
-        val f = file ?: return
+    private fun change(transform: (List<Item>) -> List<Item>) = changeThen(transform) {}
+
+    /**
+     * [transform]s the queue in memory at once, writes the queue's file off the caller's thread,
+     * then calls [then] there. The file is written with the queue as it is when it is written (a
+     * later change writes it again), so after [then] is called it holds this change or a newer one.
+     */
+    private fun changeThen(transform: (List<Item>) -> List<Item>, then: () -> Unit) {
+        synchronized(lock) { items.value = transform(items.value) }
+        val f = file
         scope.launch(Dispatchers.IO) {
             loaded.await()
-            synchronized(lock) { if (items.value == next) write(f, next) }
+            if (f != null) synchronized(lock) { write(f, items.value) }
+            then()
         }
     }
 
