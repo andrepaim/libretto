@@ -117,6 +117,82 @@ class LibraryAudioTest {
         scope.cancel()
     }
 
+    // Round 2, area C, finding 3: while a changed part's replacement downloads, AudioDownloads
+    // marks it DOWNLOADING but keeps the changed file, which still plays; LibraryAudio then drops
+    // the part's file, and the queue judges the old transcript against the catalog instead.
+    @Ignore("issue pending: While a changed part is downloaded again, the transcript of other bytes is shown")
+    @Test fun whileAChangedPartIsDownloadedAgainTheTranscriptOfOtherBytesStaysHidden() = runTest {
+        val catalog = "a".repeat(40)
+        val changed = "b".repeat(40)
+        val known = info.copy(parts = info.parts.mapIndexed { i, p -> if (i == 0) p.copy(sizeBytes = 100, sha1 = catalog) else p })
+        val d = StubDownloads()
+        d.onPhone.value = listOf(LocalFile(changed, 100), null, null)
+        // The replacement is under way; the changed file stays, and plays, until it is verified.
+        d.parts.value = listOf(PartDownload(0, 100, 0, PartStatus.DOWNLOADING), PartDownload(1, 100, 0, PartStatus.NOT_DOWNLOADED), PartDownload(2, 100, 0, PartStatus.NOT_DOWNLOADED))
+        val shelf = ShelfItem(known, 0, null, false, DownloadState.NotDownloaded, 0, Progress(0, 0), open = false)
+        val audio = LibraryAudio(MutableStateFlow(listOf(shelf)), MutableStateFlow(true)) { id -> if (id == "90001") d else null }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val store = TranscriptStore(File(tmp.root, "transcripts"), dispatcher)
+        store.write(
+            PartTranscript.begin("90001", 0, "0.mp3", AudioIdentity(100, catalog), SpeechModel("tiny", null), "en")
+                .withWindow(listOf(Phrase(0, 1_000, "Words of the catalog's bytes.")), 10_000, 10_000).finished(10_000),
+        )
+        val queue = TranscriptQueue(null, store, audio, FakePartRecogniser({ 10_000 }), FakeModelGate(), scope, dispatcher)
+        val t = queue.transcript("90001")
+        val watching = scope.launch { t.collect {} }
+        advanceUntilIdle()
+        assertNull("the player plays the changed bytes: no transcript of other bytes is used", t.value!!.part(0))
+        watching.cancel()
+        scope.cancel()
+    }
+
+    // Round 2, area C, finding 4: LibraryAudio reaches a recording's downloads through
+    // RecordingLibrary.downloadsOf, which answers null for a recording the catalog no longer lists.
+    @Ignore("issue pending: A recording the catalog no longer lists has no audio on the phone for transcripts")
+    @Test fun aRecordingTheCatalogNoLongerListsKeepsItsAudioOnThePhoneForTranscripts() = runTest {
+        val d = StubDownloads()
+        d.onPhone.value = listOf(LocalFile("a".repeat(40), 100), null, null)
+        d.parts.value = listOf(PartDownload(0, 100, 100, PartStatus.VERIFIED), PartDownload(1, 100, 0, PartStatus.NOT_DOWNLOADED), PartDownload(2, 100, 0, PartStatus.NOT_DOWNLOADED))
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val library = io.github.andrepaim.libretto.recordings.RecordingLibrary(
+            scope = scope,
+            shelfStore = io.github.andrepaim.libretto.recordings.InMemoryShelfStore(
+                io.github.andrepaim.libretto.recordings.Shelf(listOf(io.github.andrepaim.libretto.recordings.StoredRecording(info, addedAt = 1))),
+            ),
+            places = io.github.andrepaim.libretto.recordings.InMemoryPositionStores(),
+            packs = io.github.andrepaim.libretto.recordings.PackSource { null },
+            bundled = { io.github.andrepaim.libretto.data.BookState.NoBook },
+            downloadsFor = { _, _ -> d },
+        )
+        advanceUntilIdle()
+        val audio = LibraryAudio.of(library)
+        val listed = AudioOnPhone(File("/audio/90001/0.mp3"), AudioIdentity(100, "a".repeat(40)))
+        library.listing.value = io.github.andrepaim.libretto.recordings.Listing(setOf("90001"))
+        assertEquals(listOf(listed, null, null), audio.onPhone("90001").first())
+        // The catalog no longer lists it: what is on the phone still plays, and is still there for its transcript.
+        library.listing.value = io.github.andrepaim.libretto.recordings.Listing(setOf("90001"), setOf("90001"))
+        assertEquals(listOf(listed, null, null), audio.onPhone("90001").first())
+        scope.cancel()
+    }
+
+    // Round 2, area C, finding 9: the queue makes a transcript from a changed part (#72), but
+    // "Make transcript" asks first whether audio is on the phone, from a download state that
+    // counts only checked parts; a book whose only file on the phone is changed has none.
+    @Ignore("issue pending: Make transcript asks for a download when the only file on the phone is changed")
+    @Test fun aBookWhoseOnlyFileOnThePhoneIsChangedHasAudioToMakeATranscriptFrom() {
+        val detail = io.github.andrepaim.libretto.download.BookDownload(
+            files = listOf(io.github.andrepaim.libretto.download.FileDownload(0, "0.mp3", 100, 100, PartStatus.CHANGED)),
+            checking = false,
+            onPhone = listOf(LocalFile("b".repeat(40), 100)),
+        )
+        val state = detail.toState()
+        assertEquals(
+            "the player plays the changed file, and the queue would make its transcript: $state",
+            true, io.github.andrepaim.libretto.ui.transcript.TranscriptStatus.audioReady(state),
+        )
+    }
+
     @Test fun thePlaceOfARecordingGivesItsPart() = runTest {
         val place = Position(recording = "90001", audio = AudioPlace("90001", 2, "", 5_000))
         val audio = LibraryAudio(MutableStateFlow(listOf(item(place))), MutableStateFlow(true)) { null }

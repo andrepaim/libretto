@@ -439,6 +439,93 @@ class TranscriptWorkTest {
         r.scope.cancel()
     }
 
+    // Round 2, area C, finding 6: the model's download relies on the network callback alone;
+    // FileTransfer's retry after a broken connection asks nothing (PhoneSpeechModels passes no
+    // mayGoOn). Here the callback never comes (its registration failed): the fake's download goes
+    // on whatever the network, as FileTransfer's retry does.
+    @Ignore("issue pending: A Wi-Fi-only model download can go on over mobile data when no network callback comes")
+    @Test fun aModelDownloadWithNoNetworkCallbackStillStopsOnMobileData() = runTest {
+        val r = rig(this, modelOnPhone = false)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        var now: NetworkAccess? = wifi
+        val silent = kotlinx.coroutines.flow.flow<NetworkAccess?> { kotlinx.coroutines.awaitCancellation() }
+        val work = TranscriptWork(scope, r.models, r.settings, { now }, silent, { true }, File(tmp.root, "transcripts"), io = dispatcher, compute = dispatcher)
+        val queue = TranscriptQueue(File(tmp.root, "other/queue.json"), TranscriptStore(File(tmp.root, "other"), dispatcher), r.audio, r.recogniser, work.gate, scope, dispatcher, work)
+        work.attach(queue)
+        r.recording("90001", 1)
+        queue.make("90001")
+        advanceUntilIdle()
+        val serving = launch { work.serve() }
+        testScheduler.advanceTimeBy(150)
+        testScheduler.runCurrent()
+        assertTrue(work.download.value is ModelDownload.Running)
+        // Wi-Fi goes; the phone is on mobile data, which the model may not use.
+        now = mobile
+        advanceUntilIdle()
+        assertFalse("the model is not fetched over mobile data", "tiny" in r.models.present)
+        serving.cancel()
+        scope.cancel()
+        r.scope.cancel()
+    }
+
+    // Round 2, area C, finding 10: the download's watch looks again only when the queue's list of
+    // recordings changes. Deleting the audio leaves the list as it is, and the notification's
+    // Cancel then finds no recording waiting for the model and does nothing.
+    @Ignore("issue pending: The model download's Cancel does nothing once the audio waiting for it is deleted")
+    @Test fun theNotificationsCancelStopsTheModelsDownloadAfterTheAudioWasDeleted() = runTest {
+        val r = rig(this, modelOnPhone = false)
+        r.recording("90001", 1)
+        r.queue.make("90001")
+        advanceUntilIdle()
+        val serving = launch { r.work.serve() }
+        testScheduler.advanceTimeBy(150)
+        testScheduler.runCurrent()
+        assertTrue(r.work.download.value is ModelDownload.Running)
+        // The person deletes the book's audio, then presses Cancel on the download's notification.
+        r.audio.set("90001", 0, null)
+        testScheduler.runCurrent()
+        assertTrue(r.work.download.value is ModelDownload.Running)
+        r.work.cancelRunning()
+        advanceUntilIdle()
+        assertFalse("the download stopped, keeping its partial file", "tiny" in r.models.present)
+        assertTrue((r.models.partial["tiny"] ?: 0) > 0)
+        serving.cancel()
+        r.scope.cancel()
+    }
+
+    // Round 2, area C, finding 12: the queue's check of the model fails once (a storage error), the
+    // queue waits for a model, and the work's own second check finds it ready but does not wake it.
+    @Ignore("issue pending: A model ready at the second check leaves the queue waiting for a model")
+    @Test fun aModelThatPassesItsSecondCheckIsUsedAtOnce() = runTest {
+        val r = rig(this)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        var checks = 0
+        val models = object : SpeechModels by r.models {
+            override suspend fun ready(model: SpeechModel): File? {
+                if (checks++ == 0) throw SpeechModelFailure(SpeechModelFailure.Kind.STORAGE, "the model's file could not be read for its check: I/O error")
+                return r.models.ready(model)
+            }
+        }
+        val work = TranscriptWork(scope, models, r.settings, { r.net.value }, r.net, { true }, File(tmp.root, "transcripts"), io = dispatcher, compute = dispatcher)
+        val queue = TranscriptQueue(File(tmp.root, "other/queue.json"), TranscriptStore(File(tmp.root, "other"), dispatcher), r.audio, r.recogniser, work.gate, scope, dispatcher, work)
+        work.attach(queue)
+        r.recording("90001", 1)
+        val status = queue.status("90001")
+        val w = launch { status.collect {} }
+        queue.make("90001")
+        advanceUntilIdle()
+        work.serve()
+        advanceUntilIdle()
+        assertTrue("the model was checked again and found ready", checks >= 2)
+        assertEquals(ModelDownload.None, work.download.value)
+        assertEquals("the transcript is made by the same service run", WholeState.Done, status.value.whole)
+        w.cancel()
+        scope.cancel()
+        r.scope.cancel()
+    }
+
     @Test fun serveDoesNotRecogniseOrKeepWindowsOnTheThreadThatCallsIt() = runBlocking {
         // TranscriptService calls serve() on Dispatchers.Main.immediate: here a thread named "main".
         val main = Executors.newSingleThreadExecutor { Thread(it, "main") }.asCoroutineDispatcher()
