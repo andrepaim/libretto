@@ -159,7 +159,6 @@ class LibraryAudioTest {
 
     // Round 2, area C, finding 4: LibraryAudio reaches a recording's downloads through
     // RecordingLibrary.downloadsOf, which answers null for a recording the catalog no longer lists.
-    @Ignore("issue pending: A recording the catalog no longer lists has no audio on the phone for transcripts")
     @Test fun aRecordingTheCatalogNoLongerListsKeepsItsAudioOnThePhoneForTranscripts() = runTest {
         val d = StubDownloads()
         d.onPhone.value = listOf(LocalFile("a".repeat(40), 100), null, null)

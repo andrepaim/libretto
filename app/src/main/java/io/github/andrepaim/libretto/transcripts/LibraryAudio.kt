@@ -72,7 +72,8 @@ class LibraryAudio(
          */
         private val PLAYED = setOf(PartStatus.VERIFIED, PartStatus.CHANGED)
 
-        fun of(library: RecordingLibrary) = LibraryAudio(library.shelf, library.loaded, library::downloadsOf)
+        /** Over [library]'s downloads as they are on the phone, also of a recording the catalog no longer lists (issue #88). */
+        fun of(library: RecordingLibrary) = LibraryAudio(library.shelf, library.loaded, library::downloadsOnPhone)
     }
 }
 
