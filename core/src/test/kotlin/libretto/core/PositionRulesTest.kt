@@ -657,7 +657,6 @@ class PositionRulesTest {
         assertEquals(PlayCommand.PlayFrom(AudioPlace("500", 0, "", 0)), o.play)
     }
 
-    @Ignore("issue pending: a chapter whose heading level changed is not found by P27 step 4")
     @Test
     fun P27_step4FindsAChapterOfTheSameNumberAndTitleWhoseLevelChanged() {
         val titles = listOf("Chapter I", "Chapter II", "Chapter III")
@@ -673,17 +672,25 @@ class PositionRulesTest {
         assertEquals(Notice.EditionUpdatedToChapter(ChapterRef("Chapter II", 2, 1)), o.notice)
     }
 
-    @Ignore("issue pending: a chapter whose heading level changed is not found by P27 step 4")
     @Test
-    fun P27_step4ByTitleAloneNeedsATitleOnlyOneChapterHas() {
-        // A place stored before chapters had numbers, in a level-2 "Chapter II". E′ has two
-        // chapters titled "Chapter II", at levels 1 and 2: "a title that only one chapter of E′
-        // has" does not apply, so the place is not found (step 5).
-        val after = World.reworded(EditionVersion("6".repeat(64), "0.3.0"), listOf("Chapter I", "Chapter II", "Chapter II"), levels = listOf(1, 1, 2))
+    fun P27_step4ByTitleAloneTheLevelOnlyBreaksATie() {
+        // A place stored before chapters had numbers, in a level-2 "Chapter II".
         val legacy = World.textE.place(6).copy(chapter = ChapterRef("Chapter II", 2))
         val p = Position("100", null, legacy, LastSet(Which.TEXT, SetBy.READING, 0), 0)
-        val o = R.editionUpdated(p, Book("100", book1().files, null, after), now)
-        assertEquals("jumped to sentence ${o.position.text?.sentence}", Notice.EditionUpdatedPlaceLost(legacy), o.notice)
+        fun after(titles: List<String>, levels: List<Int>) =
+            Book("100", book1().files, null, World.reworded(EditionVersion("6".repeat(64), "0.3.0"), titles, levels))
+        // The one chapter of that title, now a level-1 heading: found by its title.
+        assertEquals(5, R.editionUpdated(p, after(listOf("Chapter I", "Chapter II", "Chapter III"), listOf(1, 1, 1)), now).position.text?.sentence)
+        // Two chapters of that title, at levels 1 and 2: the level breaks the tie.
+        val tie = R.editionUpdated(p, after(listOf("Chapter I", "Chapter II", "Chapter II"), listOf(1, 1, 2)), now)
+        assertEquals(9, tie.position.text?.sentence)
+        assertEquals(Notice.EditionUpdatedToChapter(ChapterRef("Chapter II", 2)), tie.notice)
+        // Two of that title and level: nothing decides, the place is not found (step 5).
+        val none = R.editionUpdated(p, after(listOf("Chapter I", "Chapter II", "Chapter II"), listOf(1, 2, 2)), now)
+        assertEquals("jumped to sentence ${none.position.text?.sentence}", Notice.EditionUpdatedPlaceLost(legacy), none.notice)
+        // With a number that names a chapter of another title in E′, the same.
+        val numbered = p.copy(text = legacy.copy(chapter = ChapterRef("Chapter II", 2, 1)))
+        assertEquals(9, R.editionUpdated(numbered, after(listOf("Chapter II", "Preface", "Chapter II"), listOf(1, 1, 2)), now).position.text?.sentence)
     }
 
     @Test
