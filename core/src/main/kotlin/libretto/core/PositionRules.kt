@@ -48,6 +48,19 @@ object PositionRules {
     /** The text place is in the edition this book's timing map is for. */
     private fun Book.mapsText(t: TextPlace?): Boolean = t != null && map != null && t.edition == map.edition
 
+    /**
+     * P1: the two places are one: the audio place is in a linked file, the text place is in the
+     * map's edition, and they correspond: t = text(a), or a = audio(t) (a passage never read aloud
+     * marked, P13, P17). A mark in a part not linked leaves an audio place elsewhere (P13): two places.
+     */
+    private fun Book.onePlace(a: AudioPlace?, t: TextPlace?): Boolean {
+        if (!linkedAudio(a) || !mapsText(t)) return false
+        val m = map!!
+        if (m.textAt(a!!.file, a.ms) == t!!.sentence) return true
+        val at = m.audioOf(t.sentence, ::linked) as? AudioOf.At ?: return false
+        return at.file == a.file && at.ms == a.ms
+    }
+
     private fun Book.textPlace(sentence: Int): TextPlace =
         edition?.place(sentence) ?: TextPlace(map!!.edition, sentence, Quote("", "", ""), null)
 
@@ -71,7 +84,7 @@ object PositionRules {
         val t = p.text
         return when {
             a != null && t != null ->
-                if (book.linkedAudio(a) && book.mapsText(t)) ResumeView.One(a, t)
+                if (book.onePlace(a, t)) ResumeView.One(a, t)
                 else ResumeView.Two(p.lastSet?.which ?: Which.AUDIO, a, t)
             a != null -> ResumeView.OnlyAudio(a)
             t != null -> ResumeView.OnlyText(t, playOpensChooser = !book.mapsText(t))
@@ -181,7 +194,7 @@ object PositionRules {
 
     /** P13, P29: how the reader marks the text place. */
     fun placeMark(p: Position, book: Book) =
-        if (book.linkedAudio(p.audio) && book.mapsText(p.text)) PlaceMark.LIT_SENTENCE else PlaceMark.MARGIN_BAR
+        if (book.onePlace(p.audio, p.text)) PlaceMark.LIT_SENTENCE else PlaceMark.MARGIN_BAR
 
     /**
      * P13: "Mark my place here" on [sentence], or "Move my place here" (then [sentence] is the reading line).
@@ -210,7 +223,7 @@ object PositionRules {
     fun readerOpens(p: Position, book: Book, playing: Boolean, lit: Int?, waitingFor: Int? = null): ReaderTarget {
         if (playing && lit != null) return ReaderTarget(lit, backToPlace = false, offerMoveHere = false)
         val m = book.map
-        if (waitingFor != null && m != null && !book.linked(waitingFor) && m.hasTiming(waitingFor)) {
+        if (waitingFor != null && m != null && !book.linked(waitingFor) && m.hasTiming(waitingFor) && !book.listedOtherThanMap(waitingFor)) {
             m.firstSentenceOf(waitingFor)?.let { return ReaderTarget(it, backToPlace = false, offerMoveHere = false) }
         }
         val edition = book.edition
@@ -294,7 +307,9 @@ object PositionRules {
             }
         }
         if (notice == null && m != null && !book.linked(start.file) && m.hasTiming(start.file)) {
-            notice = Notice.WaitingForDownload(start.file, m.firstSentenceOf(start.file)) // P21
+            // P23 for a part listed with other bytes than the map's: its download cannot turn read-along on.
+            notice = if (book.listedOtherThanMap(start.file)) Notice.PartChanged(start.file)
+            else Notice.WaitingForDownload(start.file, m.firstSentenceOf(start.file)) // P21
         }
         return Outcome(q, play, Follow.ON, notice)
     }
@@ -322,14 +337,26 @@ object PositionRules {
     /**
      * P22, P23: the download of [file] finished and its checksum was compared; [book] is the book
      * as it is now. A match links the file (P22): while it plays, playback moves to the local
-     * file at the same millisecond. A mismatch changes nothing (P23).
+     * file at the same millisecond. A mismatch changes nothing (P23). A place in this part set in
+     * bytes of another known checksum is not carried at its millisecond (P24). A place in this part set
+     * while its stream's checksum was not known is in the bytes just checked (the stream and the
+     * download are one address, P22): it takes their checksum at the same millisecond.
      */
-    fun downloadChecked(p: Position, book: Book, file: Int, now: Long, playing: Boolean): Outcome {
+    fun downloadChecked(stored: Position, book: Book, file: Int, now: Long, playing: Boolean): Outcome {
         val m = book.map
-        if (m == null || file >= m.fileCount || book.sha1Of(file) != m.sha1Of(file)) return Outcome(p, notice = Notice.PartChanged(file))
-        if (!book.linked(file)) return Outcome(p)
+        if (m == null || file >= m.fileCount || book.sha1Of(file) != m.sha1Of(file)) return Outcome(stored, notice = Notice.PartChanged(file))
+        if (!book.linked(file)) return Outcome(stored)
+        val here = stored.audio?.takeIf { it.recording == book.recording && it.file == file }
+        if (here != null && here.sha1.isNotEmpty() && here.sha1 != book.sha1Of(file)) {
+            // P24: the place was set in other bytes (a stream listed with another checksum); its
+            // millisecond is not carried into this file. The player goes to the place P24 gives.
+            val changed = audioFileChanged(stored, book, now)
+            val place = changed.position.audio!!
+            return changed.copy(play = if (playing) PlayCommand.PlayFrom(place) else PlayCommand.Load(place))
+        }
+        val p = if (here != null && here.sha1.isEmpty()) stored.copy(audio = here.copy(sha1 = book.sha1Of(file)!!)) else stored
         val a = p.audio
-        if (playing && a != null && a.recording == book.recording && a.file == file) {
+        if (playing && here != null && a != null) {
             val place = book.place(file, a.ms)
             val q = p.changed(place, book.textOf(place) ?: p.text, LastSet(Which.AUDIO, SetBy.LISTENING, now), now)
             return Outcome(q, PlayCommand.ToDownloadedFile(place), notice = Notice.ReadAlongOn)
@@ -380,9 +407,9 @@ object PositionRules {
             }
             Which.TEXT -> {
                 if (!book.mapsText(t)) return Outcome(p)
-                // P28 is for t ≠ text(a): an audio place inside t itself already agrees with it.
-                // P26 (announce = false) moves the audio place to audio(t) under the new map anyway.
-                if (announce && book.linkedAudio(a) && book.map.textAt(a!!.file, a.ms) == t!!.sentence) return Outcome(p)
+                // P26 and P28 are for t ≠ text(a): an audio place inside t itself (under this map)
+                // already agrees with it, and stays where it is.
+                if (book.linkedAudio(a) && book.map.textAt(a!!.file, a.ms) == t!!.sentence) return Outcome(p)
                 val newA = book.audioOf(t!!) ?: return Outcome(p)
                 if (newA == a) return Outcome(p)
                 Outcome(p.changed(newA, t, p.lastSet, now), notice = if (announce && a != null) Notice.AlsoHad(readUpTo = null, listenedUpTo = a) else null)

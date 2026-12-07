@@ -80,7 +80,7 @@ class PhoneSpeechModels(
         return SpeechModelState.Present(f)
     }
 
-    override suspend fun download(model: SpeechModel, progress: (Long) -> Unit): File = lock.withLock {
+    override suspend fun download(model: SpeechModel, mayGoOn: () -> Boolean, progress: (Long) -> Unit): File = lock.withLock {
         val i = index(model)
         when (val s = state(model)) {
             is SpeechModelState.Present -> return@withLock s.file
@@ -88,9 +88,12 @@ class PhoneSpeechModels(
             else -> Unit
         }
         val local = try {
-            transfer.fetch(target, i, store, progress)
+            // The retry after a broken connection asks the network rule itself (issue #90).
+            transfer.fetch(target, i, store, progress, mayGoOn)
         } catch (e: DownloadFailure) {
             throw failure(e)
+        } catch (e: io.github.andrepaim.libretto.download.NetworkWithheld) {
+            throw SpeechModelFailure(SpeechModelFailure.Kind.NETWORK, "the network the phone has now may not be used for the model", e)
         }
         withContext(Dispatchers.IO) {
             val f = file(model)

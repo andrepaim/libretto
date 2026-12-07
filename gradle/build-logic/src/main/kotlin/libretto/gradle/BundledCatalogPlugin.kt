@@ -136,7 +136,15 @@ abstract class BundleCatalogTask : DefaultTask() {
             if (missing.isNotEmpty()) throw GradleException("$path is a published folder without ${missing.joinToString(" and ")}: it must hold both catalogs. Name one catalog file to bundle that one alone.")
         }
         for (file in files) {
-            val target = when (selectionOf(file)) {
+            val selection = selectionOf(file)
+            if (source.isDirectory) {
+                // In a published folder each place holds its own catalog: a copy of one in the
+                // other's place would leave the build without that one.
+                val name = file.relativeTo(source).invariantSeparatorsPath
+                val expected = if (name == BundledCatalogPlugin.SELECTIONS[0]) "all" else "prepared"
+                if (selection != expected) throw GradleException("$path is a published folder whose $name declares the selection \"$selection\": it must hold the catalog of selection \"$expected\".")
+            }
+            val target = when (selection) {
                 "all" -> "all.json"
                 "prepared" -> "prepared.json"
                 else -> throw GradleException("$file is not a published catalog: its selection is neither \"all\" nor \"prepared\".")

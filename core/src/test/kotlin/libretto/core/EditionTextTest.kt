@@ -39,7 +39,8 @@ class EditionTextTest {
     fun chaptersAndTheFirstHeading() {
         assertEquals(ChapterRef("Chapter II", 1, 1), e.chapterOf(6))
         assertEquals(5, e.chapterStart(ChapterRef("Chapter II", 1)))
-        assertNull(e.chapterStart(ChapterRef("Chapter II", 2)))
+        // The level is not part of the match (P27 step 4): only a tie-break between chapters of one title.
+        assertEquals(5, e.chapterStart(ChapterRef("Chapter II", 2)))
         assertNull(e.chapterStart(ChapterRef("Chapter IV", 1)))
         assertEquals(0, e.firstHeading())
         assertEquals(1, World.textE2.firstHeading())

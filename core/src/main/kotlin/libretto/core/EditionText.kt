@@ -95,12 +95,15 @@ class EditionText(val version: EditionVersion, val included: IncludedText) {
 
     /**
      * The first sentence of [chapter] (P9, P27 step 4): the chapter of its number, when that one has
-     * its title (and level); else the one chapter of its title, if exactly one chapter has it.
+     * its title; else the one chapter of its title, if exactly one chapter has it; else, of the
+     * chapters of its title, the one of its heading level, if exactly one has it. The level is
+     * never required: an importer may give a chapter another level.
      */
     fun chapterStart(chapter: ChapterRef): Int? {
-        fun fits(c: Chapter) = c.title == chapter.title && (chapter.level == null || c.level == chapter.level)
-        val c = chapter.number?.let { included.chapter(it) }?.takeIf(::fits)
-            ?: included.chapters.filter(::fits).singleOrNull()
+        val titled = included.chapters.filter { it.title == chapter.title }
+        val c = chapter.number?.let { included.chapter(it) }?.takeIf { it.title == chapter.title }
+            ?: titled.singleOrNull()
+            ?: chapter.level?.let { level -> titled.singleOrNull { it.level == level } }
             ?: return null
         return (0 until sentences.size).firstOrNull { sentences.start(it) >= c.start && sentences.start(it) < c.end }?.let { sentences.id(it) }
     }

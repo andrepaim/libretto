@@ -103,7 +103,7 @@ class FakeSpeechModels(
         else -> SpeechModelState.Absent
     }
 
-    override suspend fun download(model: SpeechModel, progress: (Long) -> Unit): File {
+    override suspend fun download(model: SpeechModel, mayGoOn: () -> Boolean, progress: (Long) -> Unit): File {
         downloads += model.id
         if (model.id in present && model.id !in damaged) return file(model)
         damaged -= model.id
@@ -111,6 +111,8 @@ class FakeSpeechModels(
         while (bytes < model.bytes) {
             if (stepDelayMs > 0) delay(stepDelayMs)
             failure?.let { throw SpeechModelFailure(it, "the fake download was told to fail") }
+            // Each step stands for a connection that may break and be tried again: the real retry asks first.
+            if (!mayGoOn()) throw SpeechModelFailure(SpeechModelFailure.Kind.NETWORK, "the fake download's network may not be used now")
             bytes = minOf(model.bytes, bytes + stepBytes)
             partial[model.id] = bytes
             progress(bytes)

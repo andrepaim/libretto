@@ -269,6 +269,105 @@ class TranscriptQueueTest {
         watching.cancel()
     }
 
+    // Issue #85: an I/O error reading the queue's file starts an empty queue, and
+    // the next change saved writes that queue over the file that could not be read.
+    @Test fun aQueueFileThatCannotBeReadOnceIsNotOverwritten() = rigTest { rig ->
+        rig.recording("90001", 2)
+        rig.recording("90002", 1)
+        rig.recording("90003", 1)
+        val first = rig.start()
+        first.queue.make("90001", focus = 1)
+        first.queue.make("90002")
+        advanceUntilIdle()
+        val file = File(tmp.root, "transcripts/${TranscriptQueue.QUEUE_FILE}")
+        assertTrue(file.isFile)
+        // The next process cannot read the queue's file when it starts (a passing storage error).
+        file.setReadable(false)
+        val second = try {
+            assumeFalse("the test runs as a user who can read any file", file.canRead())
+            rig.start().also { advanceUntilIdle() }
+        } finally {
+            file.setReadable(true)
+        }
+        // The storage is well again; the person asks for one more transcript.
+        second.queue.make("90003")
+        advanceUntilIdle()
+        val kept = (libretto.core.transcript.TranscriptQueueJson.decode(file.readText()) as libretto.core.transcript.TranscriptQueueJson.Decoded.Ok).recordings
+        assertEquals("the recordings queued before are kept: $kept", listOf("90001", "90002", "90003"), kept.map { it.id })
+        assertEquals(1, kept.first().focus)
+    }
+
+    @Test fun aRecordingCancelledWhileTheQueueFileCouldNotBeReadStaysCancelled() = rigTest { rig ->
+        rig.recording("90001", 1)
+        rig.recording("90002", 1)
+        rig.recording("90003", 1)
+        val first = rig.start()
+        first.queue.make("90001")
+        first.queue.make("90002")
+        advanceUntilIdle()
+        val file = File(tmp.root, "transcripts/${TranscriptQueue.QUEUE_FILE}")
+        file.setReadable(false)
+        val second = try {
+            assumeFalse("the test runs as a user who can read any file", file.canRead())
+            rig.start().also { p ->
+                advanceUntilIdle()
+                // Cancelled while the file still cannot be read: nothing is written, and it is remembered.
+                p.queue.cancel("90002")
+                advanceUntilIdle()
+            }
+        } finally {
+            file.setReadable(true)
+        }
+        second.queue.make("90003")
+        advanceUntilIdle()
+        val kept = (libretto.core.transcript.TranscriptQueueJson.decode(file.readText()) as libretto.core.transcript.TranscriptQueueJson.Decoded.Ok).recordings
+        assertEquals(listOf("90001", "90003"), kept.map { it.id })
+        assertEquals(listOf("90001", "90003"), second.queue.queued.value)
+    }
+
+    // Issue #92: a part whose made transcript cannot be read is passed over; the screens showed it
+    // as queued and "waiting for its turn", with Cancel as the only action.
+    @Test fun aPartThatCannotBeReadIsShownWithTryAgain() = rigTest { rig ->
+        rig.recording("90001", 1)
+        val first = rig.start()
+        first.queue.make("90001")
+        advanceUntilIdle()
+        val file = first.store.file("90001", 0)
+        file.setReadable(false)
+        try {
+            assumeFalse("the test runs as a user who can read any file", file.canRead())
+            val second = rig.start()
+            second.recogniser.gate = { _, _ -> CompletableDeferred<Unit>().await() }
+            val status = second.queue.status("90001")
+            val watching = second.scope.launch { status.collect {} }
+            advanceUntilIdle()
+            assertEquals(emptyList<String>(), second.recogniser.asked())
+            fun shown() = io.github.andrepaim.libretto.ui.transcript.TranscriptStatus.of(
+                status.value, ModelDownload.None, io.github.andrepaim.libretto.speech.SpeechModel.TINY,
+            )!!
+            assertEquals(listOf(PartState.Queued(Wait.UNREADABLE, 0)), status.value.parts)
+            assertEquals(io.github.andrepaim.libretto.ui.transcript.StatusLine.Unreadable, shown().line)
+            assertEquals(
+                listOf(io.github.andrepaim.libretto.ui.transcript.TranscriptAction.TRY_AGAIN, io.github.andrepaim.libretto.ui.transcript.TranscriptAction.CANCEL),
+                shown().actions,
+            )
+            // Still unreadable: Try again keeps it so.
+            second.queue.retry("90001")
+            advanceUntilIdle()
+            assertEquals(io.github.andrepaim.libretto.ui.transcript.StatusLine.Unreadable, shown().line)
+            // The storage is well again, the screen still open: its Try again reads the part, nothing is heard again.
+            file.setReadable(true)
+            second.queue.retry("90001")
+            advanceUntilIdle()
+            assertEquals(WholeState.Done, status.value.whole)
+            assertEquals(io.github.andrepaim.libretto.ui.transcript.StatusLine.Made, shown().line)
+            assertEquals(emptyList<String>(), second.recogniser.asked())
+            watching.cancel()
+        } finally {
+            file.setReadable(true)
+        }
+    }
+
     // Issue #80, left open: the queue learns which parts are made by reading their files whole. Not
     // reading them at start needs a small per-recording summary file (a change to formats.md
     // section 17) or a reader of a file's head that relies on the order of its keys.

@@ -445,6 +445,12 @@
    "file_order"
   ]
  },
+ "timing-files-not-in-recording-order": {
+  "allow_unreviewed": false,
+  "problems": [
+   "timing_file_order"
+  ]
+ },
  "review-missing": {
   "allow_unreviewed": false,
   "problems": [

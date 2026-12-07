@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -127,9 +128,18 @@ class TranscriptQueue(
         scope.launch { state.collect { s -> out.value = s.queued.map { it.id } } }
     }
 
+    /**
+     * The queue's file was there but could not be read at start (under [lock]): nothing is written
+     * over it until it has been read ([reread]), and what was asked meanwhile is added to it (issue #85).
+     */
+    private var unread = false
+
+    /** Recordings cancelled or removed while the file was [unread]: not taken back from it. Under [lock]. */
+    private val dropped = HashSet<String>()
+
     init {
         scope.launch {
-            val stored = withContext(io) { read() }
+            val stored = withContext(io) { read() } ?: emptyList<QueuedRecording>().also { synchronized(lock) { unread = true } }
             change { s ->
                 // The part being listened to, when it was heard before the file was read.
                 val listened = stored.map { r -> s.listening?.takeIf { it.first == r.id }?.let { r.copy(focus = it.second) } ?: r }
@@ -159,6 +169,7 @@ class TranscriptQueue(
             val listen = state.value.listening
             val f = focus ?: listen?.takeIf { it.first == id }?.second ?: audio.placePart(id) ?: 0
             if (store.cached(id) != null) store.load(id) // tries again what could not be read
+            synchronized(lock) { dropped -= id }
             change(persist = true) { s ->
                 val had = s.queued.firstOrNull { it.id == id }
                 val q = if (had == null) s.queued + QueuedRecording(id, f)
@@ -172,6 +183,7 @@ class TranscriptQueue(
     override fun cancel(id: String) {
         scope.launch {
             loaded.await()
+            synchronized(lock) { if (unread) dropped += id }
             change(persist = true) { s -> s.copy(queued = s.queued.filterNot { it.id == id }) }
             unwatch(id)
         }
@@ -189,6 +201,7 @@ class TranscriptQueue(
     override fun remove(id: String) {
         scope.launch {
             loaded.await()
+            synchronized(lock) { if (unread) dropped += id }
             change(persist = true) { s -> s.copy(queued = s.queued.filterNot { it.id == id }) }
             unwatch(id)
             // A window under way is not written once the recording has left the queue ([wanted]),
@@ -204,7 +217,10 @@ class TranscriptQueue(
         }
     }
 
-    override fun wake() = change { it.copy(blocked = null) }
+    override fun wake() {
+        change { it.copy(blocked = null) }
+        if (synchronized(lock) { unread }) reread()
+    }
 
     private val statuses = ConcurrentHashMap<String, StateFlow<TranscriptProgress>>()
     private val transcripts = ConcurrentHashMap<String, StateFlow<RecordingTranscript?>>()
@@ -213,13 +229,13 @@ class TranscriptQueue(
         flow {
             val first = audio.recording(id)
             emitAll(
-                combine(store.observe(id), audio.onPhone(id), state) { found, phone, s ->
+                combine(store.observe(id), audio.onPhone(id), state, store.unread(id)) { found, phone, s, unread ->
                     // Watched before it was on the shelf (the book page): once queued, what the queue knows of it.
                     val (info, onPhone) = latest(id, first, phone, s)
                     val t = info?.let { usable(id, it, found, onPhone) }
                     val running = s.running?.takeIf { it.recording == id }?.let { it.part to s.runningMs }
                     val listening = s.listening?.takeIf { it.first == id }?.second
-                    TranscriptProgress.of(id, info, t, onPhone, s.queued.firstOrNull { it.id == id }, running, s.blocked, listening, s.pace)
+                    TranscriptProgress.of(id, info, t, onPhone, s.queued.firstOrNull { it.id == id }, running, s.blocked, listening, s.pace, unread::contains)
                 },
             )
         }.distinctUntilChanged().stateIn(scope, SharingStarted.WhileSubscribed(5_000), TranscriptProgress(id))
@@ -299,7 +315,7 @@ class TranscriptQueue(
     private suspend fun runPart(task: TranscriptTask, model: ReadyModel) {
         val known = state.value.known[task.recording] ?: return
         val info = audio.recording(task.recording) ?: known.info ?: return
-        val onPhone = known.onPhone.getOrNull(task.part) ?: return
+        val onPhone = known.onPhone.getOrNull(task.part)?.takeIf { it.recognisable } ?: return
         val part = info.parts.getOrNull(task.part)
         if (part == null) {
             fail(task, FailReason.RECOGNISER, "The recording has no part ${task.part + 1} any more.", null)
@@ -396,13 +412,20 @@ class TranscriptQueue(
         s.queued.filter { r -> pick(s.copy(queued = listOf(r))) != null }.map { it.id }
     }
 
+    /**
+     * Whether [waitingForModel] has any recording, now and at every change of the queue: also when
+     * only the audio on the phone changed (issue #94).
+     */
+    val wantsModel: kotlinx.coroutines.flow.Flow<Boolean> =
+        state.map { s -> s.queued.any { r -> pick(s.copy(queued = listOf(r))) != null } }.distinctUntilChanged()
+
     /** The recording whose part is made next (or now), or null when none can be. */
     fun next(): String? = synchronized(lock) { state.value.let { s -> s.running?.recording ?: pick(s)?.recording } }
 
     /** The next task in [s], from what is known of the queued recordings. */
     private fun pick(s: State): TranscriptTask? =
         QueueOrder.next(s.queued, s.listening?.first, { id -> s.known[id]?.info?.parts?.size }) { r, p ->
-            val onPhone = s.known[r.id]?.onPhone?.getOrNull(p) ?: return@next false
+            val onPhone = s.known[r.id]?.onPhone?.getOrNull(p)?.takeIf { it.recognisable } ?: return@next false
             // A part whose transcript is on the phone but could not be read is not made again ("Try again" reads it).
             if (store.isUnreadable(r.id, p)) return@next false
             val t = store.cached(r.id)?.get(p)
@@ -417,6 +440,7 @@ class TranscriptQueue(
         var wake = false
         var stop: Deferred<*>? = null
         var write = false
+        var again = false
         synchronized(lock) {
             val before = state.value
             val n = transform(before)
@@ -427,11 +451,16 @@ class TranscriptQueue(
             // Handed to the writer under the lock, so in the order of the changes: the writer
             // always ends with the newest (issue #74).
             if (persist && n.queued != before.queued && loaded.isCompleted && file != null) {
-                pendingSave.set(Snapshot(++revision, n.queued))
-                write = true
+                // Never over a file that could not be read: it is read first, and this change joins it (issue #85).
+                if (unread) again = true
+                else {
+                    pendingSave.set(Snapshot(++revision, n.queued))
+                    write = true
+                }
             }
         }
         if (write) save()
+        if (again) reread()
         stop?.cancel()
         if (wake) {
             val r = runner
@@ -462,14 +491,15 @@ class TranscriptQueue(
 
     // --- the queue's file ------------------------------------------------------------------------
 
-    private fun read(): List<QueuedRecording> {
+    /** The queue in [file]: empty when there is none or it was refused; null when it is there but could not be read. */
+    private fun read(): List<QueuedRecording>? {
         val f = file ?: return emptyList()
-        if (!f.isFile) return emptyList()
+        if (!f.exists()) return emptyList()
         val text = try {
             f.readText(Charsets.UTF_8)
         } catch (e: IOException) {
-            report("The queue of transcripts could not be read (${e.message}); it starts empty.")
-            return emptyList()
+            report("The queue of transcripts could not be read (${e.message}); it is kept, and read again before anything is saved.")
+            return null
         }
         return when (val d = TranscriptQueueJson.decode(text)) {
             is TranscriptQueueJson.Decoded.Ok -> d.recordings
@@ -477,6 +507,35 @@ class TranscriptQueue(
                 runCatching { Files.move(f.toPath(), File(f.path + ".refused").toPath(), StandardCopyOption.REPLACE_EXISTING) }
                 report("The queue of transcripts could not be used: ${d.message} It starts empty.")
                 emptyList()
+            }
+        }
+    }
+
+    /**
+     * Reads the queue's file again when it could not be read at start; once it can, its recordings
+     * join the queue (before those asked for since, which win where both have one; not those
+     * cancelled or removed meanwhile), and the queue is saved again.
+     */
+    private fun reread() {
+        scope.launch(io) {
+            saveLock.withLock {
+                if (!synchronized(lock) { unread }) return@withLock
+                val stored = read() ?: return@withLock
+                val gone = synchronized(lock) {
+                    unread = false
+                    dropped.toSet().also { dropped.clear() }
+                }
+                val kept = stored.filterNot { it.id in gone }
+                change { s ->
+                    val now = s.queued.associateBy { it.id }
+                    val listened = kept.map { r -> s.listening?.takeIf { it.first == r.id }?.let { r.copy(focus = it.second) } ?: r }
+                    val ids = kept.map { it.id }.toSet()
+                    s.copy(queued = listened.map { now[it.id] ?: it } + s.queued.filterNot { it.id in ids })
+                }
+                // Saved even when nothing changed in memory: the changes made meanwhile were not.
+                synchronized(lock) { pendingSave.set(Snapshot(++revision, state.value.queued)) }
+                save()
+                for (r in kept) watch(r.id)
             }
         }
     }
