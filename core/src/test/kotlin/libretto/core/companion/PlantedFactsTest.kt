@@ -178,6 +178,27 @@ class PlantedFactsTest {
         assertEquals(listOf(chapterOne, chapterFive, chapterTwo), talk.turns(SaltRoad.edition.version).map { it.limit })
     }
 
+    /**
+     * A turn kept by a build from before the rules of what is sent were recorded (a file of
+     * version 3) may hold, in its answer, a fact from after its place (as a subtitle once was):
+     * it is never sent again. Turns kept by this build, read back from their file, are (#150).
+     */
+    @Test fun aTurnKeptBeforeTheRulesWereRecordedSendsNothingOfItsAnswer() {
+        val chapterOne = SaltRoad.chapterSentences("CHAPTER I. The Ferry").last()
+        val chapterTwo = SaltRoad.chapterSentences("CHAPTER II. The Inn at the Crossing").last()
+        val later = SaltRoad.laterThan(chapterTwo).first()
+        val old = Turn(SaltRoad.edition.version, chapterOne, "What is coming?", "Soon, $later.", 1)
+        val mine = Turn(SaltRoad.edition.version, chapterOne, "What did Quenneth find on the bench?", "A compass.", 2)
+        val v3 = ConversationJson.encode(listOf(old)).replace("\"libretto_conversation\":4", "\"libretto_conversation\":3").replace(Regex(",\"rules\":\\d+"), "")
+        val read = (ConversationJson.decode(v3) as ConversationJson.Decoded.Ok).turns +
+            (ConversationJson.decode(ConversationJson.encode(listOf(mine))) as ConversationJson.Decoded.Ok).turns
+        val rec = Recorder(words)
+        val question = "Who keeps the inn?"
+        runSync { driver(rec, InMemoryRecapStore(), InMemoryConversationStore(read)).ask(SaltRoad.cut(chapterTwo), question) }
+        assertNothingLater(rec, chapterTwo, listOf(question), "Ask, with a turn kept before the rules were recorded")
+        assertTrue("the turn kept by this build is used", rec.calls.last().input.contains(mine.question))
+    }
+
     @Test fun aSecondRecapAtTheSamePlaceSendsNoChapterRequestsAgain() {
         val recaps = InMemoryRecapStore()
         val place = SaltRoad.chapterSentences("CHAPTER IV. The Ring")[2]

@@ -34,6 +34,10 @@ class TranscriptPlantedFactsTest {
             for (u in userText) input = input.replace(u, "")
             val sent = (call.instructions + "\n" + input).lowercase()
             for (word in later) if (sent.contains(word)) fail("$what at part $part, $ms ms: request $n holds the later fact '$word':\n${call.input}")
+            // A part's catalog title is read aloud at its phrase 4: not sent before that is heard (#147).
+            for ((p, title) in LanternFerry.titles.withIndex()) {
+                if (!LanternFerry.heard(p, 4, part, ms) && call.input.contains(title)) fail("$what at part $part, $ms ms: request $n holds part ${p + 1}'s title, not heard yet:\n${call.input}")
+            }
         }
     }
 
