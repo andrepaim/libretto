@@ -197,6 +197,71 @@ class DownloadQueueTest {
         assertTrue((stopped as DownloadState.Partly).bytesDone > 2_000)
     }
 
+    @org.junit.Ignore("issue pending: A download request can reach WorkManager before the queue's file holds it")
+    @Test fun aRequestTheRunnerWasGivenIsInTheQueuesFileWhenTheProcessDies() {
+        // Review round 2, area A, finding 6. The runner (WorkManager, which keeps its work across a
+        // restart) is asked to run before the queue's file has the request: the file is written in
+        // a coroutine of its own. A process that dies in between leaves a worker that finds nothing.
+        // theQueueSurvivesARestart below waits only for the list in memory, so it races the same write.
+        var lost = 0
+        repeat(30) {
+            val file = File(tmp.newFolder(), "download-queue.txt")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            var scheduled = false
+            val runner = object : QueueRunner {
+                override fun schedule(anyNetwork: Boolean, running: Boolean) { scheduled = true }
+                override fun cancel() = Unit
+            }
+            val queue = DownloadQueue(file, scope, { network }, runner) { null }
+            queue.backgroundFor("70001").schedule(unmeteredOnly = false)
+            assertTrue(scheduled)
+            scope.cancel() // the process dies
+            runBlocking { scope.coroutineContext[kotlinx.coroutines.Job]!!.join() }
+            if (!file.isFile || "70001" !in file.readText()) lost++
+        }
+        assertEquals("requests the runner was given that the queue's file does not hold", 0, lost)
+    }
+
+    @org.junit.Ignore("issue pending: Pausing a download while the queue looks it up does not stop it")
+    @Test fun aRecordingPausedWhileTheRunLooksItUpIsNotDownloaded() {
+        // Review round 2, area A, finding 13. The run takes the first item, then waits for its
+        // engine (in the app, up to 30 s for the catalog's word). A pause then takes the item out,
+        // but nothing is running to cancel; with another recording queued, the run goes on and
+        // downloads the paused one when the lookup returns.
+        val lookingUp = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+        val engines = ConcurrentHashMap<String, AudioDownloads>()
+        val queue = DownloadQueue(null, scope, { network }, runner = null) { id ->
+            if (id == "70001") {
+                lookingUp.complete(Unit)
+                gate.await()
+            }
+            engines[id]
+        }
+        fun add(id: String) = AudioDownloads(
+            source = { RecordingSource.of(info(id)) },
+            store = AudioStore(File(tmp.root, "audio")),
+            transfer = FileTransfer(LibrettoHttp.client("test"), sleep = {}),
+            network = { network },
+            answers = MobileDataAnswers(File(tmp.root, "answers.properties")),
+            scope = scope,
+            background = queue.backgroundFor("7000$id"),
+        ).also { engines["7000$id"] = it }
+        val one = add("1")
+        val two = add("2")
+        listOf(one, two).forEach { it.await { s -> s != DownloadState.Checking } }
+        one.start(emptyList())
+        two.start(emptyList())
+        runBlocking { withTimeout(5_000) { lookingUp.await() } }
+        one.pause()
+        gate.complete(Unit)
+        two.await { it == DownloadState.Downloaded }
+        runBlocking { withTimeout(5_000) { queue.queued.first { it.isEmpty() } } }
+        val paths = archive.requests.map { it.path!! }
+        assertTrue("the paused recording was downloaded: $paths", paths.none { it.startsWith("/1-") })
+    }
+
     @Test fun theQueueSurvivesARestart() {
         network = null
         val r = Rig()

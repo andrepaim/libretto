@@ -322,6 +322,28 @@ class AppContainerTest {
         assertNull("P27 cases 1 to 3 announce nothing", app.player.notice.value)
     }
 
+    @org.junit.Ignore("issue pending: Reopening after an edition update moves the audio place P27 kept")
+    @Test fun reopeningTheSameBuildChangesNeitherPlaceTheEditionUpdateLeft() = scope.run {
+        // Review round 2, area A, finding 12. P27 carries a text place set last into the installed
+        // edition and leaves the audio place where it is. At the next opening the text place is of
+        // the installed edition, so P26 is applied (every time, whether the map changed or not) and
+        // moves the audio place to the text place's sentence: the second opening of the same build
+        // changes what the first left, with nothing read or played in between.
+        val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())
+        val book = probe.books.rulesBook.value!!
+        val edition = book.edition!!
+        val audioOf7 = libretto.core.PositionRules.markPlace(Position(recording = "90001"), book, 7, 5, playing = false).position.audio!!
+        val listening = AudioPlace("90001", audioOf7.file, audioOf7.sha1, audioOf7.ms + 1_234)
+        val older = edition.place(7).copy(edition = libretto.core.EditionVersion("0".repeat(64), "0.0.1"))
+        val store = InMemoryPositionStore(Position(recording = "90001", audio = listening, text = older, lastSet = LastSet(Which.TEXT, SetBy.READING, 1), changedAt = 1))
+        val first = process()
+        app(first, FakePlayer(), linked(), store)
+        val afterFirst = store.position.value
+        first.cancel()
+        app(process(), FakePlayer(), linked(), store)
+        assertEquals(afterFirst, store.position.value)
+    }
+
     @Test fun aReadingPlaceWhoseQuoteIsGoneFromTheInstalledEditionGoesToItsChapterAndSaysSo() = scope.run {
         // P27 case 4, issue #51: the notice reaches the player's seam, where the screens read it.
         val probe = app(process(), FakePlayer(), linked(), InMemoryPositionStore())

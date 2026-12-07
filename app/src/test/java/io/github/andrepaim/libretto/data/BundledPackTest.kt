@@ -197,6 +197,28 @@ class BundledPackTest {
         assertEquals("Mr. Bennet’s Daughters", BundledPack.titleCase("MR. BENNET’S DAUGHTERS"))
     }
 
+    @org.junit.Ignore("issue pending: A prepared part's stream is given the pack's checksum, not the listed one")
+    @Test fun aPartTheRecordingListsWithOtherBytesStreamsUnderTheListedChecksum() {
+        // Review round 2, area A, finding 11. The bundled recording.json lists other bytes for part 2
+        // than the pack was made from. A part not on the phone is streamed from the list's address,
+        // so the position rules must see the list's checksum for it (core's AudioFileState: "the one
+        // the catalog lists for a stream"); issue #7's rule then starts a text place in it at 0 ms
+        // rather than at the timing map's millisecond in other audio.
+        val listed = "b".repeat(40)
+        val recording = tinyRecording.replace("ad782ecdac770fc6eb9a62e44f90873fb97fb26b", listed)
+        val installed = ready(BundledPack.load(assets("90001.edition-pack.json" to tinyPack, "recording.json" to recording))).installed!!
+        val rules = installed.rules(emptyList())
+        assertEquals(listed, rules.files[1].sha1)
+        val sentences = installed.edition!!.included.sentences.size
+        val s = (0 until sentences).first { installed.timeline.timeOf(it)?.let { t -> t.file == 1 && t.startMs > 0 } == true }
+        val place = libretto.core.Position(
+            recording = "90001", text = installed.edition!!.place(s),
+            lastSet = libretto.core.LastSet(libretto.core.Which.TEXT, libretto.core.SetBy.READING, 1), changedAt = 1,
+        )
+        val out = libretto.core.PositionRules.play(place, rules, 2, libretto.core.Playback(playing = false))
+        assertEquals(0L, (out.play as libretto.core.PlayCommand.PlayFrom).place.ms)
+    }
+
     @Test fun authorsAreJoinedAsTheMockupsWriteThem() {
         assertEquals(null, BundledPack.authors(emptyList()))
         assertEquals("A", BundledPack.authors(listOf("A")))

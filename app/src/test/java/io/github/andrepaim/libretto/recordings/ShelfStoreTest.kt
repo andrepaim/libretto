@@ -103,6 +103,25 @@ class ShelfStoreTest {
         assertEquals(setOf("70001", "90001", "90002"), store(file).read().entries.map { it.id }.toSet())
     }
 
+    @org.junit.Ignore("issue pending: A shelf that cannot be set aside is written over and lost")
+    @Test fun aShelfThatCannotBeSetAsideIsNotWrittenOver() {
+        // Review round 2, area A, finding 4. A shelf of a newer version (a downgrade) is refused and
+        // moved to shelf.json.refused; here that move fails (a folder with something in it has the
+        // name). The failure is ignored, the report says it was kept, the shelf starts empty, and
+        // the library's first change (the build's recording put on the shelf) writes over the file.
+        val file = File(tmp.root, "library/shelf.json")
+        file.parentFile!!.mkdirs()
+        val newer = ShelfCodec.encode(shelf).replace("\"libretto_shelf\":1", "\"libretto_shelf\":2")
+        file.writeText(newer)
+        File(file.parentFile, "shelf.json.refused/something").apply { parentFile!!.mkdirs(); writeText("x") }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+        val s = FileShelfStore(file, Dispatchers.IO, scope, report = {})
+        val change = scope.launch { s.update { it.with(StoredRecording(prepared.copy(id = "90002"), addedAt = 99)) } }
+        runBlocking { kotlinx.coroutines.withTimeoutOrNull(2_000) { change.join() } }
+        val kept = tmp.root.walkTopDown().filter { it.isFile }.any { it.readText() == newer }
+        assertTrue("the stored shelf survives somewhere", kept)
+    }
+
     @Test fun anotherVersionIsRefused() {
         val text = ShelfCodec.encode(shelf).replace("\"libretto_shelf\":1", "\"libretto_shelf\":2")
         assertTrue(ShelfCodec.decode(text) is ShelfCodec.Decoded.Refused)

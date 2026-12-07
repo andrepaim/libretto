@@ -8,6 +8,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import libretto.core.AudioPlace
@@ -56,6 +57,27 @@ class FilePositionStoreTest {
         lastSet = LastSet(Which.AUDIO, SetBy.LISTENING, 1_000),
         changedAt = 1_000,
     )
+
+    @org.junit.Ignore("issue pending: A saved place that could not be read is written over by the next save")
+    @Test fun aPlaceThatCouldNotBeReadIsNotWrittenOver() = runBlocking {
+        // Review round 2, area A, finding 2. A read that fails (here: the file cannot be opened)
+        // starts the app with no place; the first save (Play at the start of the book) then
+        // replaces the file, and the place that could have been read again is gone. The shelf
+        // (issue #44), the companion's files and the transcripts are never written over this way.
+        file.writeText(PositionCodec.encode(place(42_000)))
+        val stored = file.readText()
+        assertTrue(file.setReadable(false))
+        try {
+            val s = store()
+            kotlinx.coroutines.withTimeoutOrNull(2_000) { s.loaded.first { it } }
+            val saving = scope.launch { s.save(place(0)) }
+            kotlinx.coroutines.withTimeoutOrNull(2_000) { saving.join() }
+        } finally {
+            file.setReadable(true)
+        }
+        val kept = folder.root.walkTopDown().filter { it.isFile }.any { it.readText() == stored }
+        assertTrue("the stored place survives somewhere", kept)
+    }
 
     @Test fun withoutAFileThereIsNoPlaceAndNothingToReport() {
         val s = opened()

@@ -547,4 +547,62 @@ class AudioDownloadsTest {
             cancelled++
         }
     }
+
+    @org.junit.Ignore("issue pending: An audio part that cannot be read at start crashes the app at every launch")
+    @Test
+    fun `a part that cannot be read at start is a problem of that recording, not a crash`() {
+        // Review round 2, area A, finding 1. A finished part on the phone that the record does not
+        // vouch for is read again at start; here its read fails with an I/O error. In the app the
+        // engines' scope has no handler: an exception that leaves the start ends the process, and
+        // the shelf makes an engine for every recording at every launch.
+        AudioStore(root).file(pack, 0).apply { parentFile!!.mkdirs(); writeBytes(Fixtures.first) }
+        val crashed = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> crashed.set(e) })
+            .also { scopes += it }
+        val d = AudioDownloads(
+            source = { RecordingSource.Ready(pack, RecordingList.parse(listJson())) },
+            store = AudioStore(root) { throw java.io.IOException("I/O error") },
+            transfer = FileTransfer(LibrettoHttp.client("test"), sleep = {}),
+            network = { network },
+            answers = MobileDataAnswers(answersFile),
+            scope = scope,
+        )
+        val deadline = System.currentTimeMillis() + 5_000
+        while (crashed.get() == null && d.detail.value.checking && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertEquals("nothing escapes to the process", null, crashed.get())
+        assertFalse("the files on the phone were looked at", d.detail.value.checking)
+    }
+
+    @org.junit.Ignore("issue pending: The mobile-data answer is still written on the caller's (main) thread")
+    @Test
+    fun `the mobile-data answer is written off the caller's thread`() {
+        // Review round 2, area A, finding 15 (issue #49's fix). The coroutine starts undispatched on
+        // the caller's thread with Dispatchers.IO in its context, so withContext(Dispatchers.IO) does
+        // not leave that thread: the properties file is written by the caller (the main thread in the
+        // app). Here the answers' lock is held elsewhere, as a slow disk would hold the write.
+        val answers = MobileDataAnswers(answersFile)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+        val d = AudioDownloads(
+            source = { RecordingSource.Ready(pack, RecordingList.parse(listJson())) },
+            store = AudioStore(root),
+            transfer = FileTransfer(LibrettoHttp.client("test"), sleep = {}),
+            network = { network },
+            answers = answers,
+            scope = scope,
+        )
+        d.settled()
+        val held = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val holder = Thread { synchronized(answers) { held.countDown(); release.await() } }.apply { start() }
+        held.await()
+        val returned = java.util.concurrent.CountDownLatch(1)
+        val caller = Thread({ d.answerMobileData(allow = true); returned.countDown() }, "main").apply { start() }
+        try {
+            assertTrue("the caller waited for the write", returned.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            holder.join()
+            caller.join()
+        }
+    }
 }

@@ -337,6 +337,54 @@ class AppCatalogTest {
         assertFalse(File(tmp.root, "downloads").listFiles().orEmpty().any())
     }
 
+    @org.junit.Ignore("issue pending: A catalog found damaged during a take-in can replace the new catalog in use")
+    @Test fun aCatalogFoundDamagedWhileANewOneIsTakenInLeavesTheNewOneInUse() {
+        // Review round 2, area A, finding 14. The store of every recording is being taken in (the
+        // keeper's lock held for seconds) when a search finds the small catalog in use damaged. The
+        // damage handler waits for the keeper, whose setAside then answers false (the new store is
+        // in use by then); the answer is ignored and the fallback is published over the new store.
+        val release = java.util.concurrent.CountDownLatch(1)
+        val copying = java.util.concurrent.CountDownLatch(1)
+        val made = store(full)
+        val assets = object : BundledCatalogs {
+            override fun open(name: String): InputStream? = when (name) {
+                BundledCatalogs.PREPARED -> prepared.inputStream()
+                BundledCatalogs.STORE_MANIFEST -> made.getValue(name).inputStream()
+                BundledCatalogs.STORE -> object : java.io.FilterInputStream(made.getValue(name).inputStream()) {
+                    var first = true
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        if (first) {
+                            first = false
+                            copying.countDown()
+                            release.await()
+                        }
+                        return super.read(b, off, len)
+                    }
+                }
+                else -> null
+            }
+        }
+        val keeper = keeper()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        try {
+            val app = AppCatalog(keeper, assets, scope, report = { synchronized(reported) { reported += it } })
+            val started = app.start()
+            assertTrue("the store is being copied", copying.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val small = app.catalog.value!!
+            assertEquals(Selection.PREPARED, small.header.selection)
+            app.damaged(small, libretto.core.catalog.CompactCatalog.DamagedException("a word's list names a recording it does not hold"))
+            Thread.sleep(300) // the damage handler is now waiting for the keeper
+            release.countDown()
+            kotlinx.coroutines.runBlocking { started.join() }
+            Thread.sleep(500) // and has gone on
+            assertEquals(Selection.ALL, keeper.installed()?.selection)
+            assertEquals(Selection.ALL, app.catalog.value?.header?.selection)
+        } finally {
+            release.countDown()
+            scope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+        }
+    }
+
     @Test fun aCatalogInUseFoundDamagedIsReplacedByTheBuildsSmallCatalogAndReported() = runTest {
         // Issue #2 (core): the screens' catalog tells AppCatalog, which stops using it.
         val app = app(Assets(mapOf(BundledCatalogs.PREPARED to prepared, BundledCatalogs.ALL to full)))
