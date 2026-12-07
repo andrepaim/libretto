@@ -127,8 +127,34 @@ def test_an_emulator_that_never_answers_is_refused_after_the_bounded_wait(sdk):
     assert not (sdk / "out" / "logs" / "started-5670").exists()
 
 
-@pytest.mark.xfail(reason="issue pending: Emulator helper: a stale started marker shuts down an emulator it did not start",
-                   strict=True)
+def test_a_comparison_that_fails_still_shuts_down_the_emulator_it_started(sdk):
+    # #136: under set -e a failing run_on skipped shut_down, leaving the emulator up and its marker behind.
+    result, calls = run(sdk, "failing() { echo \"ran on $1 $2\"; return 3; }; on_emulator 35 5670 failing")
+    assert result.returncode == 3
+    assert "ran on 35 5670" in result.stdout
+    assert "adb -s emulator-5670 emu kill" in calls
+    assert not (sdk / "out" / "logs" / "started-5670").exists()
+
+
+def test_a_comparison_that_fails_on_an_emulator_found_running_gives_it_back_its_framework(sdk):
+    running(sdk, 5670, "Libretto_api35")
+    result, calls = run(sdk, "failing() { return 3; }; on_emulator 35 5670 failing")
+    assert result.returncode == 3
+    assert "adb -s emulator-5670 emu kill" not in calls and "adb -s emulator-5670 shell start" in calls
+
+
+def test_an_emulator_refused_at_boot_is_neither_shut_down_nor_restarted(sdk):
+    running(sdk, 5670, "DistillPod_api35")
+    result, calls = run(sdk, "fine() { echo ran; }; on_emulator 35 5670 fine")
+    assert result.returncode != 0 and "ran" not in result.stdout
+    assert [c for c in calls if " get-state" not in c and " emu avd name" not in c] == []
+
+
+def test_the_comparison_runs_each_level_through_on_emulator():
+    compare = (SCRIPT.parent / "android_compare.sh").read_text()
+    assert "on_emulator \"$1\" \"$2\" run_on" in compare
+
+
 def test_a_marker_left_by_an_interrupted_run_does_not_shut_down_an_emulator_this_run_found_running(sdk):
     (sdk / "out" / "logs" / "started-5670").write_text("Libretto_api35\n")  # left by a run stopped part-way
     running(sdk, 5670, "Libretto_api35")  # started since by hand, e.g. for device tests

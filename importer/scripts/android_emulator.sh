@@ -45,6 +45,8 @@ boot() {  # boot() <api> <port>: start the emulator unless it already runs, wait
             return 1
         fi
         say "$want is already running on port $port; using it and leaving it running"
+        # Not started by this run: a marker left by an interrupted one must not make shut_down kill it.
+        rm -f "$OUT/logs/started-$port"
     else
         say "booting $want on port $port"
         nohup "$SDK/emulator/emulator" -avd "$want" -port "$port" -no-window -no-audio -no-snapshot \
@@ -76,6 +78,18 @@ boot() {  # boot() <api> <port>: start the emulator unless it already runs, wait
     "$ADB" -s "$serial" wait-for-device
     "$ADB" -s "$serial" shell stop
     say "$want: framework stopped"
+}
+
+on_emulator() {  # on_emulator <api> <port> <command>: avd, boot, then `<command> <api> <port>`, then shut_down
+    # shut_down runs on the way out whatever the command did (an EXIT trap: the command may fail under
+    # errexit), but only once boot() has accepted the emulator: one it refused is left untouched.
+    # Run it in a subshell of its own (android_compare.sh runs each level in the background).
+    local api=$1 port=$2
+    shift 2
+    avd "$api"
+    boot "$api" "$port"
+    trap "shut_down $api $port" EXIT
+    "$@" "$api" "$port"
 }
 
 shut_down() {  # shut_down <api> <port>: stop the emulator only if boot() started it
