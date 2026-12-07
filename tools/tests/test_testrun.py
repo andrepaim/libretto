@@ -7,12 +7,14 @@ the stand-in programs of ``testrun_standin``, through the web server, from a "tr
 from __future__ import annotations
 
 import json
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 import support_catalog
-from libretto_tools import catalog, match, testrun, testrun_standin, web_labels
+from libretto_tools import catalog, match, testrun, testrun_standin, web_check, web_labels
 from libretto_tools.score_rule import Thresholds
 from support_web import small_book
 
@@ -118,6 +120,43 @@ def truth_timing(data: Path, librivox_id) -> dict:
             "edition": {"text_sha256": edition["text_sha256"], "importer": edition["importer"], "gutenberg_id": 777},
             "recording": {"librivox_id": int(librivox_id)}, "files": files, "unread": [], "accepted": True,
             "reasons": [], "warnings": [], "order": {"in_text_order": True, "text_order": [], "problems": []}}
+
+
+class SteadyClock:
+    """The time of day that never goes back: the wall clock read once, plus the monotonic time since.
+    The procedure compares stamps (a check must begin after the run was fixed, labels after the seal),
+    and a host whose wall clock is set back while a test runs (WSL2 resyncs it by seconds) made a
+    check begun after the fix look begun before it."""
+
+    def __init__(self):
+        self.start, self.base = time.monotonic(), datetime.now(timezone.utc)
+
+    def now(self, tz=None):
+        moment = self.base + timedelta(seconds=time.monotonic() - self.start)
+        return moment.astimezone(tz) if tz is not None else moment.replace(tzinfo=None)
+
+
+@pytest.fixture(autouse=True)
+def steady_clock(monkeypatch):
+    """Every stamp of the procedure, the check page's and the labels page's (in the same process, through
+    the stand-ins' server thread) from one SteadyClock."""
+    clock = SteadyClock()
+
+    class SteadyDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.now(tz)
+
+    monkeypatch.setattr(testrun, "datetime", SteadyDatetime)
+    monkeypatch.setattr(web_check, "datetime", SteadyDatetime)
+    monkeypatch.setattr(web_labels, "datetime", SteadyDatetime)
+    return clock
+
+
+def test_the_steady_clock_never_goes_back_and_follows_the_wall_clock(steady_clock):
+    stamps = [testrun._now() for _ in range(200)]
+    assert stamps == sorted(stamps)
+    assert abs((steady_clock.now(timezone.utc) - datetime.now(timezone.utc)).total_seconds()) < 3600
 
 
 @pytest.fixture
