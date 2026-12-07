@@ -357,6 +357,40 @@ class PlaybackServiceTest {
     }
 
     /**
+     * A part waited for arrives while the player is at it, with the service's own sources: the
+     * player opens the part's file, not the placeholder's silence. Media3 keeps a media source
+     * that says it can take the new item (replaceMediaItem), and silence said so of any item, so
+     * the part played as silence of its given length: a stream found on the emulator
+     * (SearchToStreamDeviceTest) played 45 minutes of silence with nothing asked of the archive.
+     */
+    @Test fun aPartWaitedForOpensItsFileNotThePlaceholdersSilence() = runBlocking(Dispatchers.Main) {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val arrived = File(dir, "arrived.wav").also { it.delete() }
+        // The length given (the catalog's) is not the file's: the player's length tells which it opened.
+        val recording = Recording(
+            id = "arrives-test", title = "One Tone", author = null,
+            files = listOf(RecordingFile(null, "Part 1", "1".repeat(40), 20_000, linked = false, skips = emptyList())),
+        )
+        val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context, PartSources.of(context)).build()
+        val ownHub = PlaybackHub()
+        val director = PlaybackDirector(exo, ownHub, scope)
+        try {
+            director.load(recording, FilePoint(0, 0))
+            director.play()
+            delay(500)
+            assertEquals(PlaybackIssue.FileMissing(0, playsWhenDownloaded = true), ownHub.issue.value)
+            writeTone(arrived, 5_000, 440.0)
+            director.update(recording.copy(files = listOf(recording.files[0].copy(path = arrived.path))))
+            withTimeout(30_000) { while (exo.playbackState != androidx.media3.common.Player.STATE_READY) delay(50) }
+            assertEquals(null, exo.playerError)
+            assertTrue("the file's length, not the placeholder's: ${exo.duration}", exo.duration in 4_000..6_000)
+        } finally {
+            director.release()
+            exo.release()
+        }
+    }
+
+    /**
      * Playback runs on into a part that is not on the phone: the part playing is heard to its end,
      * the next one's placeholder is never opened (no error, none logged), and the player waits at
      * the start of the missing part for its download (P21, P22).

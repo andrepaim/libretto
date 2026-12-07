@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.SilenceMediaSource
+import androidx.media3.exoplayer.source.WrappingMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
 
@@ -22,6 +23,11 @@ import androidx.media3.extractor.mp3.Mp3Extractor
  * there: a "Playback error" near the end of the part before it, or a player stuck buffering in the
  * part's last seconds. So a placeholder is silence of the part's length, which opens at once and
  * never fails.
+ *
+ * The silence is for its placeholder only. When the part arrives (its file checked, or a stream
+ * allowed) the director replaces the media item, and Media3 keeps a source that says it can take
+ * the new item instead of making one; Media3's silence says so of any item, so the part played as
+ * silence of its given length. [Placeholder] takes only the same placeholder again.
  */
 @OptIn(UnstableApi::class)
 internal class PartSources(
@@ -30,7 +36,7 @@ internal class PartSources(
 ) : MediaSource.Factory by files {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         MissingPart.durationMsOf(mediaItem)?.let { ms ->
-            return SilenceMediaSource(ms.coerceAtLeast(1) * 1_000).apply { updateMediaItem(mediaItem) }
+            return Placeholder(SilenceMediaSource(ms.coerceAtLeast(1) * 1_000).apply { updateMediaItem(mediaItem) }, ms)
         }
         val scheme = mediaItem.localConfiguration?.uri?.scheme?.lowercase()
         return if (scheme == "http" || scheme == "https") streams.createMediaSource(mediaItem) else files.createMediaSource(mediaItem)
@@ -47,6 +53,11 @@ internal class PartSources(
             val extractors = DefaultExtractorsFactory().setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
             return PartSources(DefaultMediaSourceFactory(context, extractors), StreamSources.of(context))
         }
+    }
+
+    /** A placeholder's silence, which takes as its item only a placeholder of the same length: anything else gets a source of its own. */
+    private class Placeholder(silence: SilenceMediaSource, private val ms: Long) : WrappingMediaSource(silence) {
+        override fun canUpdateMediaItem(mediaItem: MediaItem): Boolean = MissingPart.durationMsOf(mediaItem) == ms
     }
 }
 
