@@ -487,19 +487,40 @@ class BookSoFar private constructor(
         return gather(scored.map { it.first }, maxChars, exclude, neighbours)
     }
 
-    private val wordSet: Set<String> by lazy { norms.flatMapTo(HashSet()) { it } }
+    /** Every word of the book so far, in order. */
+    private val allWords: List<String> by lazy { norms.flatMap { it } }
+
+    /** Where each word stands in [allWords]. */
+    private val wordAt: Map<String, IntArray> by lazy {
+        val at = HashMap<String, MutableList<Int>>()
+        for ((i, w) in allWords.withIndex()) at.getOrPut(w) { ArrayList() } += i
+        at.mapValues { it.value.toIntArray() }
+    }
+
+    /** Whether [run] (normalised words) is in the book so far, one word after another. */
+    private fun inBook(run: List<String>): Boolean =
+        wordAt[run[0]]?.any { p -> p + run.size <= allWords.size && run.indices.all { allWords[p + it] == run[it] } } ?: false
 
     /**
-     * [name] with only the words the book so far has, each as it was given, or null when it has
-     * none of them. A name read from the page can run on past the place (the end of the last
-     * phrase heard, and the start of the next): the words not yet heard or read are left out,
-     * short and small ones too, so nothing after the place goes with the name.
+     * The longest run of [name]'s words, one after another, that the book so far has in that order
+     * (the first such run when two are as long), each word as it was given; null when it has none
+     * of them. A name read from the page can run on past the place (the end of the last phrase
+     * heard, and the start of the next): the words not yet heard or read in that order are left
+     * out, short and small ones too, so nothing after the place goes with the name, even a word
+     * heard elsewhere on its own.
      */
     fun knownPartOf(name: String): String? {
-        val kept = Norm.wordSpans(name).map { name.substring(it.start, it.end) }.filter { w ->
-            Norm.normalizeWord(w).let { it.isNotEmpty() && it in wordSet }
+        val words = Norm.wordSpans(name).map { name.substring(it.start, it.end) }
+        val norm = words.map { Norm.normalizeWord(it) }
+        var best: IntRange? = null
+        for (i in words.indices) {
+            for (j in i until words.size) {
+                val run = norm.subList(i, j + 1)
+                if (run.any { it.isEmpty() } || !inBook(run)) break
+                if (best == null || j - i > best.last - best.first) best = i..j
+            }
         }
-        return kept.joinToString(" ").ifEmpty { null }
+        return best?.let { words.slice(it).joinToString(" ") }
     }
 
     /** The sentences of the book so far that name [name]: each of its words (less small words) in one sentence. */

@@ -6,6 +6,7 @@ import libretto.core.transcript.Phrase
 import libretto.core.transcript.RecordingTranscript
 import libretto.core.transcript.SpeechModel
 import libretto.core.transcript.TranscriptPlace
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Ignore
@@ -56,7 +57,6 @@ class HeardWordsTest {
      * heard earlier as someone else. Who is this? on "Alice Li" (as the page reads the name across
      * the two phrases) must not send the name joined to the word not heard yet.
      */
-    @Ignore("issue pending: a name is admitted by its words, not by what was heard in that order")
     @Test fun aNameWhoseLastWordWasHeardOnlyElsewhereIsNotSentWhole() {
         val phrases = listOf(
             Phrase(0, 3_000, "Chapter one."),
@@ -71,5 +71,21 @@ class HeardWordsTest {
         runSync { driver(rec).whoIsInPhrase(book, "Alice Li", 0, 2) }
         assertTrue("the name was asked about", rec.calls.isNotEmpty())
         for (c in rec.calls) assertFalse("the name was sent joined to the word not heard yet:\n${c.input}", c.input.contains("Alice Li"))
+        assertTrue(rec.calls.last().input, rec.calls.last().input.endsWith("== The name ==\nAlice"))
+        // Heard whole, in that order, the name goes whole; words heard only out of order do not.
+        assertEquals("Alice", book.knownPartOf("Alice Li"))
+    }
+
+    @Test fun aNameHeardWholeInOrderIsSentWhole() {
+        val phrases = listOf(
+            Phrase(0, 3_000, "Alice Li kept the inn by the river."),
+            Phrase(4_000, 7_000, "The guest at the door was Li, not Alice."),
+        )
+        val part = PartTranscript("80001", 0, "part_1.mp3", AudioIdentity(1_000, "a".repeat(40)), 7_000, SpeechModel("base", "b".repeat(64)), "en", null, 7_000, true, phrases)
+        val book = BookSoFar.cut(RecordingTranscript.of("80001", 1, listOf(part)) { null }, TranscriptPlace(0, 7_000)) { null }!!
+        assertEquals("Alice Li", book.knownPartOf("Alice Li"))
+        // The longest run heard in order: "Li Alice" never was, so the first word alone.
+        assertEquals("Li", book.knownPartOf("Li Alice Gray"))
+        assertEquals(null, book.knownPartOf("Gray"))
     }
 }
