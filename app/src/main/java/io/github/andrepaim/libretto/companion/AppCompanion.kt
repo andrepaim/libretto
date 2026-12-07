@@ -248,10 +248,11 @@ class AppCompanion(
     }
 
     /**
-     * Signs out of ChatGPT on this phone and forgets every recording's conversation; the recaps
-     * stay (they hold only the book). The answers under way end at once and keep nothing
-     * ([session]); the account is signed out once the forgotten conversation is on the disk, so a
-     * kill in between leaves the account signed in, never a conversation kept after sign-out.
+     * Signs out of ChatGPT on this phone and forgets every recording's conversation, owner record
+     * and set-aside copy included ([CompanionFiles.forgetConversation]); the recaps stay (they hold
+     * only the book). The answers under way end at once and keep nothing ([session]); the account
+     * is signed out once the conversations are forgotten. A forgetting that could not finish is
+     * finished at the next start, before the conversation is read, so it is never offered back.
      */
     override fun signOut() {
         synchronized(sessionLock) { session.value++ }
@@ -264,15 +265,9 @@ class AppCompanion(
         }
     }
 
-    /** Forgets every recording's conversation, and waits until that is written. */
+    /** Forgets every recording's conversation, on the disk too. */
     private suspend fun forgetConversations() {
-        for (id in files.recordings()) {
-            val f = files.of(id)
-            val talk = f.stores().conversation
-            for (e in talk.all().mapNotNull { it.edition }.distinct()) talk.clear(e)
-            for (r in talk.all().mapNotNull { it.transcript?.recording }.distinct()) talk.clearTranscript(r)
-            f.flush()
-        }
+        for (id in files.recordings()) files.of(id).forgetConversation()
     }
 
     /**

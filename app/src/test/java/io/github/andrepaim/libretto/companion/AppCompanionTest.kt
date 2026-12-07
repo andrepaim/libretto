@@ -323,7 +323,9 @@ class AppCompanionTest {
         advanceUntilIdle()
         assertEquals(1, rig.account.signOuts)
         assertTrue(shown(app.companion).isEmpty())
-        assertFalse(File(rig.recordingDir, CompanionFiles.CONVERSATION).readText().contains("bridge"))
+        // The conversation's file is gone, owner record and all; nothing is left to be forgotten later.
+        assertFalse(File(rig.recordingDir, CompanionFiles.CONVERSATION).exists())
+        assertFalse(File(rig.recordingDir, CompanionFiles.FORGET).exists())
         assertEquals(recaps, File(rig.recordingDir, CompanionFiles.RECAPS).readText())
     }
 

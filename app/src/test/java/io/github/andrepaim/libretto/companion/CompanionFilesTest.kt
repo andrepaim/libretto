@@ -90,6 +90,25 @@ class CompanionFilesTest {
         assertEquals("the only copy of the later conversation was written over", newer, File(dir, "conversation.json").readText())
     }
 
+    /** A sign-out that could not finish forgetting: at the next start nothing of the conversation is read, and its files go. */
+    @Test fun aConversationMarkedToBeForgottenIsForgottenBeforeItIsRead() = runTest(dispatcher) {
+        val process = CoroutineScope(coroutineContext + Job())
+        files(process).stores().conversation.add(Turn(edition, 9, "Who is Ann?", "The ferry keeper's niece.", 1_000))
+        advanceUntilIdle()
+        process.cancel()
+        File(dir, "conversation.json.refused").writeText("an older copy: Who is Ann?")
+        File(dir, CompanionFiles.FORGET).writeText("")
+
+        val s = files().stores()
+        assertTrue(s.conversation.all().isEmpty())
+        assertEquals(null, s.conversation.owner)
+        for (name in listOf("conversation.json", "conversation.json.refused", CompanionFiles.FORGET)) assertFalse(name, File(dir, name).exists())
+        // Later turns are written as usual.
+        s.conversation.add(Turn(edition, 12, "And the bench?", "It was wet.", 2_000))
+        advanceUntilIdle()
+        assertEquals(listOf("And the bench?"), files().stores().conversation.all().map { it.question })
+    }
+
     @Test fun aFileOfAnotherVersionOrKindIsEmptyToo() = runTest(dispatcher) {
         dir.mkdirs()
         File(dir, "recaps.json").writeText("{\"libretto_recaps\":99,\"recaps\":[]}")

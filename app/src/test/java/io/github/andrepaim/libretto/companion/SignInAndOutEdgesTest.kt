@@ -135,7 +135,6 @@ class SignInAndOutEdgesTest {
      * temporary file goes; on a phone, an I/O error). Sign-out finishes anyway; after a restart the
      * same account signs in again and the forgotten conversation is back.
      */
-    @Ignore("issue pending: sign-out can finish with the conversation still on the disk")
     @Test fun aSignOutWhoseRewriteFailsLeavesNoConversationToComeBack() = runTest(dispatcher) {
         val rig = rig(FakeAccount(AiAccount.SignedIn(FakeAccount.MODELS)))
         val first = rig.process()
@@ -159,7 +158,6 @@ class SignInAndOutEdgesTest {
     }
 
     /** A conversation the app set aside as `conversation.json.refused` is not touched by sign-out. */
-    @Ignore("issue pending: sign-out can finish with the conversation still on the disk")
     @Test fun aConversationSetAsideIsNotKeptAfterSignOut() = runTest(dispatcher) {
         val rig = rig(FakeAccount(AiAccount.SignedIn(FakeAccount.MODELS)))
         rig.recordingDir.mkdirs()
