@@ -42,15 +42,13 @@ import libretto.core.transcript.PartTranscript
 import libretto.core.transcript.Phrase
 import libretto.core.transcript.RecordingTranscript
 import org.junit.Assert.assertEquals
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Faults found by the outside review of the screens (round 2) that show only in Compose: each
- * test fails on the code as it is and is ignored until its issue is fixed. Compiled only in the
- * review's first stage; not run.
+ * Faults found by the outside review of the screens (round 2) that show only in Compose (#155,
+ * #168), each test written to fail on the code before its fix. Emulators only.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -105,11 +103,10 @@ class ScreensReviewRound2Test {
     }
 
     /**
-     * Finding 15: TalkBack's "Options for …" on a phrase opens its menu with no name
-     * (TranscriptScreen.kt, `onName(null)`; BookBlock.kt, `pressName(null)` for the reader), and the
-     * menu offers "Who is this?" only with a name: a TalkBack user cannot reach it at all.
+     * #168: TalkBack's "Options for …" on a phrase opens its menu with the phrase's name (its first
+     * name after its first word), as a long-press on that name would, so "Who is this?" is there.
+     * The reader's sentences do the same (BookBlock.kt).
      */
-    @Ignore("issue pending: TalkBack cannot reach Who is this? on the reader or transcript page")
     @Test fun talkBackReachesWhoIsThisForANameInAPhrase() {
         val book = BookInfo(
             librivoxId = "90103", title = "Alice", author = "Lewis Carroll", readers = listOf("Reader Q"),
@@ -139,5 +136,6 @@ class ScreensReviewRound2Test {
         compose.runOnIdle { options.action() }
         compose.waitUntilAtLeastOneExists(hasTestTag("phrase-menu"), 5_000)
         compose.waitUntilAtLeastOneExists(hasTestTag("menu-who"), 5_000)
+        compose.waitUntilAtLeastOneExists(hasText("White Rabbit"), 5_000)
     }
 }

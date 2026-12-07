@@ -33,6 +33,17 @@ fun nameAt(text: String, offset: Int): String? {
     return words.dropWhile { it in NOT_NAMES }.joinToString(" ").ifEmpty { null }
 }
 
+/**
+ * The name a sentence or phrase offers to "Who is this?" without a finger on it (TalkBack's
+ * "Options for …", #168): the first name after its first word (a capitalised first word starts
+ * the sentence more often than it names anyone), else its first word when that is a name.
+ */
+fun nameIn(text: String): String? {
+    val starts = text.indices.filter { i -> text[i].isLetter() && (i == 0 || !isWordChar(text[i - 1])) }
+    val first = starts.firstOrNull() ?: return null
+    return starts.drop(1).firstNotNullOfOrNull { nameAt(text, it) } ?: nameAt(text, first)
+}
+
 private fun isWordChar(c: Char) = c.isLetter() || c == '-' || c == '’' || c == '\''
 
 private fun wordAround(text: String, offset: Int): IntRange? {
