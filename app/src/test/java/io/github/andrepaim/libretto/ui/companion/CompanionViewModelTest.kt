@@ -614,11 +614,11 @@ class CompanionViewModelTest {
     @get:org.junit.Rule val tmp = org.junit.rules.TemporaryFolder()
 
     /**
-     * Finding 6: with the Ask page closed, the real companion does not sort the conversation again
+     * #159, the same fault as #154: with the Ask page closed, the real companion does not sort the conversation again
      * when only the place moves (#71). Opened again after a move back, the page publishes the
      * conversation as last sorted, for the later place, before the sort for the new place is done.
      */
-    @org.junit.Ignore("issue pending: Reopening Ask after a rewind shows exchanges past the new place at first")
+    @org.junit.Ignore("depends on #154")
     @Test fun askOpenedAgainAfterThePlaceMovedBackShowsNothingPastIt() {
         val dispatcher = StandardTestDispatcher()
         Dispatchers.setMain(dispatcher)
