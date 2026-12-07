@@ -61,6 +61,19 @@ class RecordingTest {
         assertEquals(StreamAddress.of(installed.info.files[1].url), r.files[1].streamUrl)
     }
 
+    @Test fun aFileReplacedAtTheSamePathByOtherBytesIsAnotherSource() {
+        // Issue #120: a changed part (audio only, P23) replaced by its verified download keeps its
+        // path; the player tells sources apart, so the bytes must be part of the source.
+        val changed = Recording.of("90001", "The Lantern", null, files, timeline, locate = { _, _ -> File("/books/0.mp3") }, linked = { false }, onPhoneSha1 = { "0".repeat(40) })
+        val verified = Recording.of("90001", "The Lantern", null, files, timeline, locate = { _, _ -> File("/books/0.mp3") }, onPhoneSha1 = { files[it].sha1 })
+        assertTrue(verified.files[0].linked)
+        assertFalse(changed.files[0].linked)
+        assertTrue(changed.files[0].source != verified.files[0].source)
+        // The same bytes are the same source: nothing is opened again for nothing.
+        val again = Recording.of("90001", "The Lantern", null, files, timeline, locate = { _, _ -> File("/books/0.mp3") }, onPhoneSha1 = { files[it].sha1 })
+        assertEquals(verified.files[0].source, again.files[0].source)
+    }
+
     @Test fun aFileOnThePhoneWithTimingsIsLinkedAndCarriesItsSkips() {
         val r = Recording.of("90001", "The Lantern", "Ada Example", files, timeline, locate = { i, _ -> File("/books/$i.mp3") })
         assertEquals("/books/0.mp3", r.files[0].path)

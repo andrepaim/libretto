@@ -48,6 +48,11 @@ data class Recording(
              * every such part waits for its download (the tests' and first builds' containers).
              */
             streaming: StreamConditions? = null,
+            /**
+             * The checksum of the bytes of part i's file on the phone, when known: a file replaced
+             * at the same path by other bytes is then another source, which the player opens again.
+             */
+            onPhoneSha1: (index: Int) -> String? = { null },
         ): Recording {
             val playable = files.mapIndexed { i, f ->
                 val path = locate(i, f)?.absolutePath
@@ -56,6 +61,7 @@ data class Recording(
                 val isLinked = path != null && timeline != null && timeline.hasTiming(i) && timeline.sha1Of(i) == f.sha1 && linked(i)
                 RecordingFile(
                     path = path,
+                    pathSha1 = if (path != null) onPhoneSha1(i) else null,
                     title = f.title ?: "Part ${i + 1}",
                     sha1 = f.sha1,
                     durationMs = f.durationMs,
@@ -88,6 +94,7 @@ data class Recording(
                 locate = { i, _ -> if (onPhone.getOrNull(i) != null) pathOf(i)?.let(::File) else null },
                 linked = { it in linked },
                 streaming = streaming,
+                onPhoneSha1 = { i -> onPhone.getOrNull(i)?.sha1 },
             )
         }
     }
@@ -109,9 +116,11 @@ data class RecordingFile(
     val streamUrl: String? = null,
     /** What it waits for when it is neither on the phone nor streamed: one of the [PartPlay.waits] values. */
     val waits: PartPlay = PartPlay.WAITS_FOR_DOWNLOAD,
+    /** The checksum of [path]'s bytes, when known: part of the source's identity ([PartSource.OnPhone]). */
+    val pathSha1: String? = null,
 ) {
     /** Where the player takes this part from now. */
-    val source: PartSource get() = path?.let { PartSource.OnPhone(it) } ?: streamUrl?.let { PartSource.Stream(it) } ?: PartSource.Waiting
+    val source: PartSource get() = path?.let { PartSource.OnPhone(it, pathSha1) } ?: streamUrl?.let { PartSource.Stream(it) } ?: PartSource.Waiting
 
     /** How it is played now, as the screens are told ([PartPlay]). */
     val play: PartPlay get() = when {
@@ -127,8 +136,11 @@ data class RecordingFile(
  * A [Stream]ed part is never linked: read-along needs the downloaded bytes' checksum (P21, P22).
  */
 sealed interface PartSource {
-    /** On the phone: its file. */
-    data class OnPhone(val path: String) : PartSource
+    /**
+     * On the phone: its file, and the checksum of its bytes when known. A file replaced at the same
+     * path by other bytes (a changed part replaced by its verified download) is another source.
+     */
+    data class OnPhone(val path: String, val sha1: String? = null) : PartSource
 
     /** Played straight from its address ([StreamRule]), as audio only. */
     data class Stream(val url: String) : PartSource

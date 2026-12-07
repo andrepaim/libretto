@@ -218,6 +218,42 @@ class PlaybackServiceTest {
         }
     }
 
+    /**
+     * Issue #120: a changed part's file replaced at the same path by its verified download (one
+     * rename, as AudioStore.promote does) is opened again: the player does not go on with the bytes
+     * of the file it had open. The old file is 20 s long, its replacement 5 s.
+     */
+    @Test fun aFileReplacedAtTheSamePathIsOpenedAgain() = runBlocking(Dispatchers.Main) {
+        val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }
+        val part = File(dir, "replaced.wav").also { writeTone(it, 20_000, 440.0) }
+        val next = File(dir, "replaced-next.wav").also { writeTone(it, 3_000, 660.0) }
+        fun rec(sha: String, ms: Long, linked: Boolean) = Recording(
+            "replaced", "Replaced", null,
+            listOf(
+                RecordingFile(part.path, "Part 1", "1".repeat(40), ms, linked = linked, skips = emptyList(), pathSha1 = sha),
+                RecordingFile(next.path, "Part 2", "2".repeat(40), 3_000, linked = false, skips = emptyList()),
+            ),
+        )
+        val exo = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+        val ownHub = PlaybackHub()
+        val director = PlaybackDirector(exo, ownHub, scope)
+        try {
+            director.load(rec("a".repeat(40), 20_000, linked = false), FilePoint(0, 1_000))
+            withTimeout(30_000) { while (exo.playbackState != androidx.media3.common.Player.STATE_READY) delay(50) }
+            assertTrue("the old file: ${exo.duration}", exo.duration in 19_000..21_000)
+            val download = File(dir, "replaced.wav.part").also { writeTone(it, 5_000, 880.0) }
+            java.nio.file.Files.move(download.toPath(), part.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            director.update(rec("b".repeat(40), 5_000, linked = true))
+            withTimeout(30_000) {
+                while (exo.playbackState != androidx.media3.common.Player.STATE_READY || exo.duration !in 4_000..6_000) delay(50)
+            }
+            assertEquals(0, exo.currentMediaItemIndex)
+        } finally {
+            director.release()
+            exo.release()
+        }
+    }
+
     /** Issue #54: the open recording removed, the player lets go of it, and its own play plays nothing. */
     @Test fun unloadingLeavesNothingToPlay() = runBlocking(Dispatchers.Main) {
         val dir = File(context.cacheDir, "playback-test").apply { mkdirs() }

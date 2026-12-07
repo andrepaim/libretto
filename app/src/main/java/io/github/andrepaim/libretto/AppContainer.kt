@@ -345,7 +345,10 @@ class DefaultAppContainer(
             onPhone to conditions.takeUnless { unlisted }
         }.collect { (onPhone, streaming) ->
             val recording = if (installed != null) Recording.of(installed, onPhone, downloads::pathOf, streaming)
-            else Recording.of(info.librivoxId, info.title, info.author, info.files, null, locate = { i, _ -> downloads.pathOf(i)?.let(::File) }, streaming = streaming)
+            else Recording.of(
+                info.librivoxId, info.title, info.author, info.files, null, locate = { i, _ -> downloads.pathOf(i)?.let(::File) }, streaming = streaming,
+                onPhoneSha1 = { i -> onPhone.getOrNull(i)?.sha1 },
+            )
             given.value = recording
             // The player and the Continue card say "Streaming" for a part played from its address.
             openBook.streams(recording.files.indices.filter { recording.files[it].source is PartSource.Stream }.toSet())

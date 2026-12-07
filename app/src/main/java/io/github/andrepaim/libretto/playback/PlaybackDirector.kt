@@ -741,7 +741,11 @@ internal class PlaybackDirector(
                 .setIsPlayable(true)
                 .setIsBrowsable(false)
                 .build()
-            return MediaItem.Builder().setMediaId("${rec.id}/$index").setUri(uri).setMediaMetadata(metadata).build()
+            val item = MediaItem.Builder().setMediaId("${rec.id}/$index").setUri(uri).setMediaMetadata(metadata)
+            // Other bytes at the same path are another item: with the same address and key the
+            // player would keep the file it has open (the old bytes) instead of opening it again.
+            (file.source as? PartSource.OnPhone)?.sha1?.let { item.setCustomCacheKey("$index-$it") }
+            return item.build()
         }
     }
 }
