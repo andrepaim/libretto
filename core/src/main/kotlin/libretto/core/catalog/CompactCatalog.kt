@@ -42,8 +42,11 @@ class CompactCatalog private constructor(internal val file: File, private val bu
 
         private val NOT_A_PERSON = setOf("various", "anonymous", "unknown")
 
-        /** No recording's JSON is near this; a record inflating past it is damaged. */
-        private const val MAX_RECORD = 8 shl 20
+        /**
+         * No recording's JSON is near this: the writer refuses a recording whose JSON is longer
+         * (`too_large`), and a record inflating past it is damaged.
+         */
+        internal const val MAX_RECORD = 8 shl 20
 
         private val Char.b get() = code.toByte()
 
@@ -52,13 +55,20 @@ class CompactCatalog private constructor(internal val file: File, private val bu
          * anything fails, [file] does not exist afterwards; it is complete and flushed to the disk
          * once this returns [CatalogReadResult.Read].
          */
-        fun build(stream: InputStream, file: File, maxProblems: Int = 20): CatalogReadResult {
+        fun build(stream: InputStream, file: File, maxProblems: Int = 20): CatalogReadResult = build(stream, file, maxProblems, MAX_RECORD)
+
+        /** [build], with the writer's limit on a recording's JSON as [maxRecord]: a test makes a store the reader refuses with it. */
+        internal fun build(stream: InputStream, file: File, maxProblems: Int, maxRecord: Int): CatalogReadResult {
             file.delete()
             var ok = false
             try {
-                val writer = Writer(file)
+                val writer = Writer(file, maxRecord)
                 writer.use { w ->
-                    val result = CatalogReader.read(stream, w, maxProblems)
+                    val result = try {
+                        CatalogReader.read(stream, w, maxProblems)
+                    } catch (e: NotKept) {
+                        CatalogReadResult.Refused(listOf(e.problem))
+                    }
                     if (result is CatalogReadResult.Read) {
                         w.finish(result.header)
                         ok = true
@@ -152,7 +162,8 @@ class CompactCatalog private constructor(internal val file: File, private val bu
         authorStart = ints(n + 1); authorList = ints(authorStart[n])
         for (i in 1 until n) damagedUnless(ids[i] > ids[i - 1]) { "its ids are out of order" }
         damagedUnless(recordAt[0] >= MAGIC.size && recordAt[n] <= section[0]) { "its records lie outside their section" }
-        for (i in 0 until n) damagedUnless(recordAt[i] <= recordAt[i + 1]) { "its records are out of order" }
+        // Every record holds at least its two lengths: none is empty.
+        for (i in 0 until n) damagedUnless(recordAt[i] < recordAt[i + 1]) { "its records are out of order" }
         for (start in listOf(genreStart, authorStart)) {
             damagedUnless(start[0] == 0) { "a list does not start at 0" }
             for (i in 0 until n) damagedUnless(start[i] <= start[i + 1]) { "a list is out of order" }
@@ -424,28 +435,56 @@ class CompactCatalog private constructor(internal val file: File, private val bu
         r.skip(r.varint())
         val len = r.varint()
         damagedUnless(len <= r.left) { "recording ${ids[s]} is cut short" }
-        val packed = ByteArray(len).also { buf.duplicate().apply { position(r.p) }.get(it) }
+        damagedUnless(len == r.left) { "recording ${ids[s]} does not end where the next one starts" }
+        val out = ByteArrayOutputStream(len * 4)
+        inflate(s, r.p, len, out)
+        val json = out.toString("UTF-8")
+        val value = try { JsonReader.fromString(json).readValue() } catch (e: JsonException) { throw DamagedException("$file: recording ${ids[s]}: ${e.message}") }
+        val problems = Problems(5)
+        val recording = try { CatalogReader.recording(value, null, problems) } catch (e: Full) { null }
+            ?: throw DamagedException("$file: recording ${ids[s]}: ${problems.list}")
+        damagedUnless(recording.id == ids[s]) { "the record of recording ${ids[s]} holds recording ${recording.id}" }
+        return recording
+    }
+
+    /**
+     * Inflates recording [s]'s [len] packed bytes at [at] into [out] (or only counts them, with no
+     * [out]); [DamagedException] when they do not inflate or inflate past [MAX_RECORD].
+     */
+    private fun inflate(s: Int, at: Int, len: Int, out: java.io.OutputStream?, chunk: ByteArray = ByteArray(16 * 1024)) {
+        val packed = ByteArray(len).also { buf.duplicate().apply { position(at) }.get(it) }
         val inflater = Inflater()
-        val json = try {
+        try {
             inflater.setInput(packed)
-            val out = ByteArrayOutputStream(len * 4)
-            val chunk = ByteArray(16 * 1024)
+            var total = 0L
             while (!inflater.finished()) {
                 val k = inflater.inflate(chunk)
                 if (k == 0 && (inflater.needsInput() || inflater.needsDictionary())) throw DamagedException("$file: recording ${ids[s]} is cut short")
-                out.write(chunk, 0, k)
-                damagedUnless(out.size() <= MAX_RECORD) { "recording ${ids[s]} inflates beyond ${MAX_RECORD} bytes" }
+                out?.write(chunk, 0, k)
+                total += k
+                damagedUnless(total <= MAX_RECORD) { "recording ${ids[s]} inflates beyond ${MAX_RECORD} bytes" }
             }
-            out.toString("UTF-8")
         } catch (e: java.util.zip.DataFormatException) {
             throw DamagedException("$file: recording ${ids[s]} does not inflate: ${e.message}")
         } finally {
             inflater.end()
         }
-        val value = try { JsonReader.fromString(json).readValue() } catch (e: JsonException) { throw DamagedException("$file: recording ${ids[s]}: ${e.message}") }
-        val problems = Problems(5)
-        return try { CatalogReader.recording(value, null, problems) } catch (e: Full) { null }
-            ?: throw DamagedException("$file: recording ${ids[s]}: ${problems.list}")
+    }
+
+    /**
+     * Checks that every record lies whole in its place and inflates within [MAX_RECORD], as a
+     * lookup would find it, without parsing any: what a store made elsewhere must pass before it
+     * is kept (CatalogKeeper.takeInStore). [DamagedException] otherwise.
+     */
+    internal fun checkRecords() {
+        val chunk = ByteArray(64 * 1024)
+        for (s in 0 until n) {
+            val r = Cursor(recordAt[s], recordAt[s + 1])
+            r.skip(r.varint())
+            val len = r.varint()
+            damagedUnless(len == r.left) { "recording ${ids[s]} does not end where the next one starts" }
+            inflate(s, r.p, len, null, chunk)
+        }
     }
 
     /** Reads whole numbers and strings from [p] up to [end], and refuses to read past it. */
@@ -499,7 +538,10 @@ class CompactCatalog private constructor(internal val file: File, private val bu
         val works = HashSet<Int>()
     }
 
-    private class Writer(file: File) : CatalogSink, AutoCloseable {
+    /** A recording the writer will not keep, which ends the read as a refusal. */
+    private class NotKept(val problem: CatalogProblem) : RuntimeException(problem.message)
+
+    private class Writer(file: File, private val maxRecord: Int) : CatalogSink, AutoCloseable {
         private val fos = FileOutputStream(file)
         private val counting = Counting(BufferedOutputStream(fos, 1 shl 16))
         private val out = DataOutputStream(counting)
@@ -531,11 +573,19 @@ class CompactCatalog private constructor(internal val file: File, private val bu
             val r = recording
             val seq = ids.size
             recordAt.add(pos())
+            for (a in r.authors) {
+                val id = a.id ?: continue
+                if (id < 1 || id > CatalogReader.MAX_PERSON_ID) throw NotKept(CatalogProblem("field", "Recording ${r.id}: author id $id is not between 1 and ${CatalogReader.MAX_PERSON_ID}."))
+            }
             val summary = ByteArrayOutputStream(64)
             string(summary, r.title)
             varint(summary, r.authors.size)
             for (a in r.authors) { varint(summary, (a.id ?: -1) + 1); string(summary, a.firstName); string(summary, a.lastName) }
-            val detail = deflate(CatalogJson.recording(r).toByteArray(Charsets.UTF_8))
+            val json = CatalogJson.recording(r).toByteArray(Charsets.UTF_8)
+            if (json.size > maxRecord) {
+                throw NotKept(CatalogProblem("too_large", "Recording ${r.id}: its JSON is ${json.size} bytes, more than the $maxRecord this app holds for one recording."))
+            }
+            val detail = deflate(json)
             varint(out, summary.size()); summary.writeTo(out)
             varint(out, detail.size()); detail.writeTo(out)
 

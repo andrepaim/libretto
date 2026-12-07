@@ -226,7 +226,7 @@ The transcript place is never stored on its own. A transcript is made from the a
 
 **Given** a Position, and a new version of the timing map for the same recording and the same edition is installed.
 **When** the Position is next used.
-**Then** if last set is audio, the audio place stays and the text place is text(*a*) under the new map; if last set is text, the text place stays and the audio place is audio(*t*) under the new map.
+**Then** if last set is audio, the audio place stays and the text place is text(*a*) under the new map; if last set is text, the text place stays and the audio place is audio(*t*) under the new map, unless it already lies inside *t* under the new map (*t* = text(*a*)): then it stays, as in P28. So applying the same map again changes nothing.
 **Screen**: nothing is announced.
 
 ### P27. The edition is updated
@@ -237,7 +237,7 @@ The transcript place is never stored on its own. A transcript is made from the a
 1. last set is audio and the audio place is in a file linked under *E′*: text(*a*);
 2. *t*'s quote is found in exactly one place in *E′*: that sentence;
 3. the audio place is in a file linked under *E′*: text(*a*);
-4. exactly one chapter of *E′* has the title and number of *t*'s chapter: the first sentence of that chapter. The number is the chapter's position in its edition's list of chapters, kept with the text place. When the chapter of that number in *E′* has another title (a chapter was added or removed before it), or the place was stored before chapters had numbers, a title that only one chapter of *E′* has will do;
+4. exactly one chapter of *E′* has the title and number of *t*'s chapter: the first sentence of that chapter. The number is the chapter's position in its edition's list of chapters, kept with the text place. When the chapter of that number in *E′* has another title (a chapter was added or removed before it), or the place was stored before chapters had numbers, a title that only one chapter of *E′* has will do; if several chapters of *E′* have that title, the one of them with the heading level of *t*'s chapter, if only one has it. The heading level is never required otherwise: an importer may give a chapter another level;
 5. none: the text place is empty and the old quote is kept for the screen.
 
 The audio place does not change: it belongs to the audio, not the text.

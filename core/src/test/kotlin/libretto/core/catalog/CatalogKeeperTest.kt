@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -150,28 +151,42 @@ class CatalogKeeperTest {
         val k = keeper()
         k.takeIn(source(full))
         val newer = withDate(full, "2027-01-15")
+        val seconds = java.util.concurrent.TimeUnit.SECONDS
         val reading = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
-        val slow = Thread {
-            k.takeIn {
-                object : InputStream() {
-                    val inner = newer.inputStream()
-                    var n = 0
-                    override fun read(): Int {
-                        if (n++ == 2000) { reading.countDown(); release.await() }
-                        return inner.read()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            // The take-in holds the keeper's lock while it waits; never for more than 10 s.
+            val slow = pool.submit<TakeInResult> {
+                k.takeIn {
+                    object : InputStream() {
+                        val inner = newer.inputStream()
+                        var n = 0
+                        override fun read(): Int {
+                            if (n++ == 2000) { reading.countDown(); release.await(10, seconds) }
+                            return inner.read()
+                        }
                     }
                 }
             }
+            assertTrue("the take-in did not start reading", reading.await(10, seconds))
+            // Opened on a thread of its own and waited for with a limit: an open that waits for
+            // the lock fails here, it does not hang the test.
+            val opening = pool.submit<String?> { k.open()?.header?.catalogDate }
+            val opened = try {
+                opening.get(2, seconds)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                null.also { org.junit.Assert.fail("open waited for the take-in") }
+            }
+            assertEquals("2026-11-30", opened)
+            release.countDown()
+            assertTrue("${slow.get(10, seconds)}", slow.get() is TakeInResult.Taken)
+            assertEquals("2027-01-15", k.open()!!.header.catalogDate)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+            pool.awaitTermination(10, seconds)
         }
-        slow.start()
-        assertTrue(reading.await(10, java.util.concurrent.TimeUnit.SECONDS))
-        val t = System.nanoTime()
-        assertEquals("2026-11-30", k.open()!!.header.catalogDate)
-        assertTrue("open waited for the take-in", System.nanoTime() - t < 2_000_000_000L)
-        release.countDown()
-        slow.join(10_000)
-        assertEquals("2027-01-15", k.open()!!.header.catalogDate)
     }
 
     @Test fun aRecordingTheNewCatalogLacksIsNotInIt() {
@@ -312,5 +327,38 @@ class CatalogKeeperTest {
         assertTrue(k.setAside(keeper().open()!!))
         assertEquals(listOf(CatalogKeeper.REFUSED), files(k))
         assertEquals(Selection.PREPARED, CompactCatalog.open(java.io.File(k.dir, CatalogKeeper.REFUSED)).header.selection)
+    }
+
+    // --- Codex review, round 2 (area D) ------------------------------------------------------
+
+    @Test fun aPointerThatCannotBeReadForAMomentDoesNotCostTheCatalogInUse() {
+        val k = keeper()
+        k.takeIn(source(full))
+        val pointer = File(k.dir, "current")
+        // Reading `current` fails (an I/O error) while the folder can still be written.
+        assertTrue(pointer.setReadable(false))
+        try {
+            assumeFalse("the tests run with permission to read anything", pointer.canRead())
+            val damaged = withDate(full, "2027-02-01").let { it.copyOf(it.size / 2) }
+            assertTrue(k.takeIn(source(damaged)) !is TakeInResult.Taken)
+        } finally {
+            pointer.setReadable(true)
+        }
+        // The pointer reads again: the catalog it names must still be there.
+        assertEquals("after the take-in the folder holds ${files(k)}", "2026-11-30", k.open()?.header?.catalogDate)
+    }
+
+    @Test fun aCatalogWithARecordingTooLargeToOpenIsRefusedAndTheOldOneStays() {
+        val k = keeper()
+        k.takeIn(source(full))
+        // A newer catalog whose first recording's JSON is over 8 MiB (it deflates to a few KB).
+        val huge = CatalogFixtures.tree(CatalogFixtures.oneFile).with("catalog_date", str("2027-02-01"))
+            .withRecording(0) { it.with("description", str("word ".repeat(1_800_000))) }.toJson().toByteArray()
+        val r = k.takeIn(source(huge))
+        val opened = (r as? TakeInResult.Taken)?.catalog
+        val lookup = opened?.let { c -> runCatching { c.recording(1) }.exceptionOrNull() }
+        assertFalse("taken in, and then opening recording 1 throws $lookup", r is TakeInResult.Taken)
+        assertEquals(listOf("too_large"), (r as TakeInResult.Refused).problems.map { it.code })
+        assertEquals("2026-11-30", k.open()!!.header.catalogDate)
     }
 }

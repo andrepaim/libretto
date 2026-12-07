@@ -294,6 +294,36 @@ class BundledStoreTest {
         assertTrue("$r", r is TakeInResult.Refused)
         assertEquals(null, k.open())
     }
+
+    // --- Codex review, round 2 (area D) ------------------------------------------------------
+
+    /** The fixture with recording 1's JSON over the reader's 8 MiB limit (it deflates to a few KB), dated [date]. */
+    private fun oversized(date: String): ByteArray =
+        CatalogFixtures.tree(CatalogFixtures.oneFile).with("catalog_date", str(date))
+            .withRecording(0) { it.with("description", str("word ".repeat(1_800_000))) }.toJson().toByteArray()
+
+    @Test fun theBuildRefusesARecordTooLargeForThePhone() {
+        val store = File(tmp.root, "big.lbcat")
+        val manifest = File(tmp.root, "big.lbcat.json")
+        val r = BundledStore.make(oversized("2027-02-01").inputStream(), store, manifest)
+        assertEquals(listOf("too_large"), (r as CatalogReadResult.Refused).problems.map { it.code })
+        assertFalse(store.exists())
+        assertFalse(manifest.exists())
+    }
+
+    @Test fun aStoreWithARecordThePhoneWouldRefuseIsNotTakenIn() {
+        val k = keeper()
+        assertTrue(take(k, make(full)) is TakeInResult.Taken)
+        // A store made without the writer's limit (by another build of core): its header opens,
+        // its record does not.
+        val store = File(tmp.root, "big.lbcat")
+        val manifest = File(tmp.root, "big.lbcat.json")
+        assertTrue(BundledStore.make(oversized("2027-02-01").inputStream(), store, manifest, Int.MAX_VALUE) is CatalogReadResult.Read)
+        val r = take(k, Made(store.readBytes(), manifest.readBytes()))
+        assertTrue("$r", r is TakeInResult.Refused)
+        assertEquals("2026-11-30", k.open()!!.header.catalogDate)
+        assertEquals(1, files(k).count { it.endsWith(".lbcat") })
+    }
 }
 
 /** See [BundledStoreTest.theStoreOfTheSharedFixtureHasFixedBytes]. */

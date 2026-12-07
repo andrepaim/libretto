@@ -41,6 +41,9 @@ object CatalogReader {
     const val FORMAT = 1
     const val DETAIL_KIND = "libretto-catalog-detail"
 
+    /** The largest author or translator id a catalog may give (2^31 - 2); the least is 1. */
+    const val MAX_PERSON_ID = Int.MAX_VALUE - 1L
+
     fun read(stream: InputStream, sink: CatalogSink, maxProblems: Int = 20): CatalogReadResult {
         val problems = Problems(maxProblems)
         val state = FileState()
@@ -323,7 +326,8 @@ object CatalogReader {
             val before = p.list.size
             val f = Fields(p, "$where.")
             val idV = o["id"]
-            if ("id" !in o.fields || !(idV == JsonValue.Null || isInt(idV))) p.add("field", "$where.id")
+            // LibriVox's ids are small; 1 to 2147483646 is what the store keeps (as id + 1, 0 for none).
+            if ("id" !in o.fields || !(idV == JsonValue.Null || (isCount(idV, 1) && (idV as JsonValue.Num).long <= MAX_PERSON_ID))) p.add("field", "$where.id")
             val first = f.string(o["first_name"], "first_name")
             val last = f.string(o["last_name"], "last_name")
             val born = f.nullableString(o, "born")
