@@ -107,9 +107,10 @@ object CompanionLimits {
                 if (useTextPlace && l.otherText != null) return Decision.TextAt(l.otherText, l.place)
                 if (hasTranscript != null) return Decision.Off(OffReason.NO_TRANSCRIPT_YET, l.otherText)
                 val a = l.place
-                // P24: a place saved in audio the part no longer has is not trusted at the millisecond (as Play does).
-                val sha = book.sha1Of(a.file)
-                val ms = if (a.sha1.isNotEmpty() && !sha.isNullOrEmpty() && sha != a.sha1) 0L else a.ms
+                // P24: a place saved in audio the part no longer has is not trusted at the millisecond (as Play does);
+                // nor one saved in other audio than the part's transcript was made from.
+                fun differs(sha: String?) = a.sha1.isNotEmpty() && !sha.isNullOrEmpty() && sha != a.sha1
+                val ms = if (differs(book.sha1Of(a.file)) || differs(t?.part(a.file)?.audio?.sha1)) 0L else a.ms
                 if (t != null && a.recording == t.recording) Decision.HeardAt(t, TranscriptPlace(a.file, ms), l.otherText)
                 else Decision.Off(OffReason.NO_TRANSCRIPT_YET, l.otherText)
             }

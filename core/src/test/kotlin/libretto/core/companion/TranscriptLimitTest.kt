@@ -79,7 +79,6 @@ class TranscriptLimitTest {
      * audio now is unknown, so the old transcript is used again. The place and the transcript name
      * two different audios: the old transcript may not be cut at the new audio's millisecond.
      */
-    @org.junit.Ignore("issue pending: a place in other audio than the transcript's is trusted at the millisecond")
     @Test fun aPlaceInOtherAudioThanTheTranscriptsDoesNotOpenItAtTheMillisecond() {
         val newAudio = LanternFerry.audio(2, variant = 1)
         // Part 2 is not on the phone, and the catalog gives no checksum for it.
@@ -92,5 +91,11 @@ class TranscriptLimitTest {
         val on = CompanionLimits.of(place, now, t, LanternFerry.titles::getOrNull) as Availability.On
         val sent = (0 until 40).filter { on.book.contains(PhraseIds.of(2, it)) }
         assertEquals("phrases of the old audio's transcript sent at the new audio's millisecond", emptyList<Int>(), sent)
+        assertEquals(TranscriptPlace(2, 0), on.book.heard)
+        // What the sheets show agrees.
+        assertEquals(TranscriptPlace(2, 0), (CompanionLimits.where(place, now, t, LanternFerry.titles::getOrNull) as? LimitNow.Heard)?.place)
+        // A place saved in the audio the transcript was made from keeps its millisecond.
+        val same = place.copy(audio = place.audio!!.copy(sha1 = LanternFerry.audio(2).sha1!!))
+        assertTrue((CompanionLimits.of(same, now, t, LanternFerry.titles::getOrNull) as Availability.On).book.contains(PhraseIds.of(2, 25)))
     }
 }
