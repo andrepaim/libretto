@@ -144,32 +144,44 @@ class TranscriptViewModel(
     private val recording = books.book.map { (it as? BookState.Ready)?.book }.distinctUntilChanged()
 
     // The page watches the transcript only while it is on the screen (and a few seconds after, through a rotation).
-    private val text: StateFlow<RecordingTranscript?> = recording.flatMapLatest { b -> if (b == null) flowOf(null) else transcripts.transcript(b.librivoxId) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SHOWN_FOR_MS), null)
-    private val progress = recording.flatMapLatest { b -> if (b == null) flowOf(null) else transcripts.status(b.librivoxId) }
+    // Once it has stopped, nothing of the last recording is kept to show first when it is watched again (#161).
+    private val shown = SharingStarted.WhileSubscribed(SHOWN_FOR_MS, replayExpirationMillis = 0)
+
+    private val text: StateFlow<RecordingTranscript?> = recording.flatMapLatest { b -> if (b == null) flowOf(null) else transcripts.transcript(b.librivoxId).map { t -> t?.takeIf { it.recording == b.librivoxId } } }
+        .stateIn(viewModelScope, shown, null)
+    private val progress = recording.flatMapLatest { b -> if (b == null) flowOf(null) else transcripts.status(b.librivoxId).map { p -> p.takeIf { it.recording == b.librivoxId } } }
+
+    /** The open recording's transcript: never another's, while the page's flows move on from it (#161). */
+    private fun textOfOpen(): RecordingTranscript? = text.value?.takeIf { t -> t.recording == (books.book.value as? BookState.Ready)?.book?.librivoxId && t.recording == rules()?.recording }
 
     /**
      * The phrase being spoken (P6), where recognition has heard the player's place: the one whose
      * span holds the place, or the one just before it in a gap shorter than [LIT_GAP_MS] to the
      * next phrase. In a longer silence, and after a part's last phrase, nothing is lit.
      */
-    val lit: StateFlow<PhraseRef?> = combine(text, player.state) { t, p ->
-        if (t == null || !p.loaded) null
+    val lit: StateFlow<PhraseRef?> = combine(recording, text, player.state) { b, t, p ->
+        if (t == null || t.recording != b?.librivoxId || !p.loaded) null
         else t.at(p.fileIndex, p.positionMs).takeIf { it.covered }
             ?.let { at -> at.phrase?.takeIf { at.speaking || bridged(t, it) } }
             ?.takeIf { RecogniserTags.shown(t.phrase(it)) }
-    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(SHOWN_FOR_MS), null)
+    }.distinctUntilChanged().stateIn(viewModelScope, shown, null)
 
     /** Each part's paragraphs as last made, used again while its transcript is the same. Only [items] touches it, one change at a time. */
     private val made = HashMap<Int, Pair<PartTranscript, List<TranscriptItem.Para>>>()
 
+    /** The page's rows and the recording they were made for. */
+    private class Rows(val recording: String, val items: List<TranscriptItem>)
+
     private val items = combine(recording, text, progress) { b, t, p ->
-        if (b == null) null else items(b.files.map { it.title }, t, p, made)
+        if (b == null) null
+        else Rows(b.librivoxId, items(b.files.map { it.title }, t?.takeIf { it.recording == b.librivoxId }, p?.takeIf { it.recording == b.librivoxId }, made))
     }.flowOn(work)
 
-    val state: StateFlow<TranscriptUiState> = combine(recording, items, player.state, ui, lit) { b, list, p, u, l ->
+    val state: StateFlow<TranscriptUiState> = combine(recording, items, player.state, ui, lit) { b, rows, p, u, l ->
+        val list = rows?.takeIf { it.recording == b?.librivoxId }?.items
         if (b == null || list == null) {
-            if (books.book.value is BookState.Loading) TranscriptUiState.Loading else TranscriptUiState.NoBook
+            // Rows still being made for the recording open now (#161): loading, not the last recording's.
+            if (books.book.value is BookState.Loading || (b != null && rows != null)) TranscriptUiState.Loading else TranscriptUiState.NoBook
         } else {
             val index = p.fileIndex.coerceIn(0, (b.files.size - 1).coerceAtLeast(0))
             TranscriptUiState.Ready(
@@ -188,7 +200,7 @@ class TranscriptViewModel(
                 chip = u.chip,
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SHOWN_FOR_MS), TranscriptUiState.Loading)
+    }.stateIn(viewModelScope, shown, TranscriptUiState.Loading)
 
     init {
         // "Follow the voice" changed in the text sheet.
@@ -212,7 +224,7 @@ class TranscriptViewModel(
      * offers Undo (P12) for five seconds.
      */
     fun tap(ref: PhraseRef) {
-        val t = text.value ?: return
+        val t = textOfOpen() ?: return
         val part = t.part(ref.part) ?: return
         if (ref.index !in part.phrases.indices) return
         val book = rules() ?: return
@@ -237,7 +249,7 @@ class TranscriptViewModel(
      * the place, has it; playback does not start (as P13's mark). Last set is audio, by reading.
      */
     fun moveHereToAsk(ref: PhraseRef) {
-        val phrase = text.value?.part(ref.part)?.phrases?.getOrNull(ref.index) ?: return
+        val phrase = textOfOpen()?.part(ref.part)?.phrases?.getOrNull(ref.index) ?: return
         val book = rules() ?: return
         val p = current(book)
         // P7's rule, at the phrase's end rather than its start, and without playing.
@@ -286,7 +298,7 @@ class TranscriptViewModel(
     }
 
     fun longPress(ref: PhraseRef) {
-        val t = text.value ?: return
+        val t = textOfOpen() ?: return
         val words = runCatching { t.phrase(ref) }.getOrNull()?.let { RecogniserTags.clean(it.text) } ?: return
         ui.update { it.copy(menu = PhraseMenu(ref, words)) }
     }

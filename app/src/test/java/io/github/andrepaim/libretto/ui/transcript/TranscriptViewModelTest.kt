@@ -389,11 +389,11 @@ class TranscriptViewModelTest {
     }
 
     /**
-     * Finding 8: once nobody watches the page, its state keeps the last recording's rows. When the
-     * page is shown again for another recording, the first state a new collector gets, and every
-     * state until the rows are made again off the main thread, is the earlier recording's.
+     * #161: once nobody watches the page, its state kept the last recording's rows, and the first
+     * state a collector got when the page was shown again for another recording, and every state
+     * until the rows were made again off the main thread, was the earlier recording's. Now the
+     * page shows only the open recording, and is loading until its rows are made.
      */
-    @org.junit.Ignore("issue pending: Reopened transcript page first shows the previous recording's rows")
     @Test fun aPageShownAgainForAnotherRecordingNeverShowsTheFirstOnesRows() {
         val slow = StandardTestDispatcher(main.scheduler)
         transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
@@ -410,6 +410,45 @@ class TranscriptViewModelTest {
         val seen = mutableListOf<TranscriptUiState>()
         screen.launch { vm.state.collect { seen += it } }
         assertEquals("the page shows only the open recording", emptyList<String>(), seen.filterIsInstance<TranscriptUiState.Ready>().map { it.recording }.filter { it != "3" })
+        assertEquals(TranscriptUiState.Loading, vm.state.value)
+        // Its rows made: the open recording's page.
+        main.scheduler.runCurrent()
+        assertEquals("3", (vm.awaitState { it is TranscriptUiState.Ready } as TranscriptUiState.Ready).recording)
+        assertEquals(emptyList<String>(), seen.filterIsInstance<TranscriptUiState.Ready>().map { it.recording }.filter { it != "3" })
+        assertTrue("no phrase of the other recording (\"3\" has no transcript)", seen.filterIsInstance<TranscriptUiState.Ready>().none { r -> r.items.any { it is TranscriptItem.Para } })
+    }
+
+    /** #161: the same within the few seconds the page goes on working after it was left (a rotation's): never the other recording's rows. */
+    @Test fun aPageShownAgainSoonForAnotherRecordingNeverShowsTheFirstOnesRows() {
+        val slow = StandardTestDispatcher(main.scheduler)
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val vm = TranscriptViewModel(transcripts, books, player, follow, positions, wallClock = { wall }, work = slow)
+        val first = screen.launch { vm.state.collect {} }
+        main.scheduler.runCurrent()
+        assertEquals("2", ready(vm).recording)
+        first.cancel()
+        val seen = mutableListOf<TranscriptUiState>()
+        player.load(other.files, null)
+        books.book.value = BookState.Ready(other)
+        screen.launch { vm.state.collect { seen += it } }
+        assertEquals(emptyList<String>(), seen.filterIsInstance<TranscriptUiState.Ready>().map { it.recording }.filter { it != "3" })
+        main.scheduler.runCurrent()
+        assertEquals("3", (vm.awaitState { it is TranscriptUiState.Ready } as TranscriptUiState.Ready).recording)
+        assertEquals(emptyList<String>(), seen.filterIsInstance<TranscriptUiState.Ready>().map { it.recording }.filter { it != "3" })
+        assertTrue("no phrase of the other recording (\"3\" has no transcript)", seen.filterIsInstance<TranscriptUiState.Ready>().none { r -> r.items.any { it is TranscriptItem.Para } })
+    }
+
+    /** #161: a phrase of one recording's transcript is never played in another recording. */
+    @Test fun aTapOnAnotherRecordingsTranscriptMovesNothing() {
+        transcripts.set("2", RecordingTranscript.of("2", 2, listOf(part0())) { null })
+        val vm = vm()
+        assertEquals("2", ready(vm).recording)
+        // "3" is the open recording now, but the page's transcript is still "2"'s (its flow not yet moved on).
+        books.rulesBook.value = other.withoutTimings()
+        player.load(other.files, null)
+        vm.tap(PhraseRef(0, 3))
+        assertEquals(0 to 0L, player.state.value.fileIndex to player.state.value.positionMs)
+        assertFalse(player.state.value.isPlaying)
     }
 
     /** The playback service's way: each command is carried out a moment later, in order, and only then does the state say so. */
