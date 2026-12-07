@@ -266,16 +266,19 @@ class DefaultAppContainer(
         // (docs/formats.md section 15). The build's own recording is described by the build, not
         // the catalog, and is never withheld. Downloads wait for this word ([RecordingLibrary.downloadsOf]);
         // it is asked again whenever another catalog is put in use, even one of the same date and counts.
+        // Worked out from the catalog of every recording once it is settled, it is also kept for the
+        // download worker, which may run without the app (docs/formats.md section 19).
         recordings.judging = true
         scope.launch {
             val own = recordings.bundledInfo()?.id
             combine(
                 recordings.shelf.map { s -> s.map { it.recording.id } }.distinctUntilChanged(),
-                this@DefaultAppContainer.catalog.state.map { it.source to it.generation }.distinctUntilChanged(),
+                this@DefaultAppContainer.catalog.state.map { Triple(it.source, it.generation, it.refresh == io.github.andrepaim.libretto.library.Refresh.Idle) }.distinctUntilChanged(),
                 ::Pair,
-            ).collectLatest { (ids, _) ->
+            ).collectLatest { (ids, catalogNow) ->
                 val asked = ids.filter { it != own }
-                recordings.listing.value = Listing(ids.toSet(), asked.filter { !this@DefaultAppContainer.catalog.listed(it) }.toSet())
+                val settled = catalogNow.first is io.github.andrepaim.libretto.library.CatalogSource.Full && catalogNow.third
+                recordings.judge(Listing(ids.toSet(), asked.filter { !this@DefaultAppContainer.catalog.listed(it) }.toSet()), keep = settled)
                 // One name for a recording on every screen: the catalog's title once it knows the recording.
                 for (id in ids) this@DefaultAppContainer.catalog.recording(id)?.title?.let { recordings.retitle(id, it) }
             }

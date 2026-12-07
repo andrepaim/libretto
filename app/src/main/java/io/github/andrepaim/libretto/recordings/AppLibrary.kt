@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -28,7 +29,9 @@ import java.io.File
  * - `places/<librivox id>.json`: each recording's place ([FilePositionStores]);
  * - `audio/<librivox id>/`: each recording's audio ([AudioStore]), as alpha 2 kept it;
  * - `download-answers.properties`: the mobile-data answer per recording, as alpha 2 kept it;
- * - `download-queue.txt`: the recordings queued for download ([DownloadQueue]), run by WorkManager.
+ * - `download-queue.txt`: the recordings queued for download ([DownloadQueue]), run by WorkManager;
+ * - `download-listing.txt`: what the catalog last said of the shelf's recordings, for a worker
+ *   started without the app ([FileListingStore]).
  */
 class AppLibrary private constructor(app: Context) {
     /** The process's main-thread scope: the library and the container run in it. */
@@ -39,6 +42,12 @@ class AppLibrary private constructor(app: Context) {
     private val book = AppBook.source(app)
     val store = AudioStore(File(files, "audio"), report = report)
     private val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "unknown"
+
+    /** This build, for the listing kept for the worker: another build may carry another catalog. */
+    private val build = runCatching {
+        val info = app.packageManager.getPackageInfo(app.packageName, 0)
+        "${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)} ${info.versionName} ${info.lastUpdateTime}"
+    }.getOrNull() ?: "unknown"
     private val transfer = FileTransfer(LibrettoHttp.client(version))
     private val answers = MobileDataAnswers(File(files, "download-answers.properties"))
     private val network = { SystemNetwork.current(app) }
@@ -67,7 +76,10 @@ class AppLibrary private constructor(app: Context) {
             downloadsFor = { id, source ->
                 AudioDownloads(source, store, transfer, network, answers, work, queue.backgroundFor(id), networkChanges)
             },
+            storedListing = FileListingStore(File(files, FileListingStore.FILE), build, report),
         )
+        // Recordings left queued until the catalog's word was known go on once the app has it.
+        scope.launch { library.listing.collect { if (it.judged.isNotEmpty()) queue.kick() } }
     }
 
     companion object {

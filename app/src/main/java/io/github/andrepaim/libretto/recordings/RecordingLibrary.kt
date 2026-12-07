@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import io.github.andrepaim.libretto.data.ReadAlong
 import io.github.andrepaim.libretto.data.RulesBook
@@ -76,6 +77,10 @@ class RecordingLibrary(
     private val bundled: suspend () -> BookState,
     private val downloadsFor: (id: String, source: suspend () -> RecordingSource) -> Downloads,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The listing kept by the app for a process with no catalog open (the download worker's); none in the tests by default. */
+    private val storedListing: ListingStore? = null,
+    /** How long a download about to run waits for the catalog's word while the container is [judging]. */
+    private val judgeWaitMs: Long = JUDGE_WAIT_MS,
 ) : Recordings {
     private val engines = ConcurrentHashMap<String, Downloads>()
     private val switching = Mutex()
@@ -115,12 +120,24 @@ class RecordingLibrary(
     val listing = MutableStateFlow(Listing())
 
     /**
-     * Set by the container, which works out [listing] from the catalog. A download about to run
-     * ([downloadsOf]) then waits for the catalog to have said whether its recording is still listed
-     * (at most [JUDGE_WAIT_MS]). A process the download worker started on its own has no catalog
-     * and no container: its downloads run as queued.
+     * Set by the container, which works out [listing] from the catalog ([judge]). A download about
+     * to run ([downloadsOf]) then waits for the catalog to have said whether its recording is still
+     * listed (at most [judgeWaitMs]). A process the download worker started on its own has no
+     * catalog and no container: it goes by the listing the app kept ([storedListing]), and fetches
+     * nothing of a recording that listing does not judge.
      */
     @Volatile var judging: Boolean = false
+
+    /**
+     * What the catalog in use says of the shelf's recordings, from the container. [keep]: it is
+     * the catalog of every recording, settled, so the listing is also kept for a process with no
+     * catalog open (the download worker's, docs/formats.md section 19).
+     */
+    fun judge(l: Listing, keep: Boolean) {
+        listing.value = l
+        val store = storedListing ?: return
+        if (keep) scope.launch(kotlinx.coroutines.Dispatchers.IO) { store.write(l) }
+    }
 
     init {
         // A recording that leaves the catalog stops downloading at once; its queued download is dropped.
@@ -238,13 +255,21 @@ class RecordingLibrary(
     /**
      * The download of recording [id], for the background runner (also of a fresh process); null
      * when it is not on the shelf, or the catalog no longer lists it (docs/formats.md section 15):
-     * the queue then drops it. While the container is [judging], it waits for the catalog's word first.
+     * the queue then drops it. While the container is [judging], it waits for the catalog's word
+     * first; without it (a fresh process of the worker's, or no word in time) it goes by the listing
+     * the app kept for this build. When neither says, nothing of it may be fetched yet:
+     * [io.github.andrepaim.libretto.download.NotYet] is thrown, and the queue keeps it for later.
      */
     suspend fun downloadsOf(id: String): Downloads? {
         shelfStore.loaded.first { it }
         if (shelfStore.shelf.value[id] == null) return null
-        if (judging) withTimeoutOrNull(JUDGE_WAIT_MS) { listing.first { id in it.judged } }
-        return if (id in listing.value.unlisted) null else engine(id)
+        // The build's own recording is described by the build, not the catalog: never withheld.
+        if (bundledInfo()?.id == id) return engine(id)
+        if (judging) withTimeoutOrNull(judgeWaitMs) { listing.first { id in it.judged } }
+        val known = listing.value.takeIf { id in it.judged }
+            ?: storedListing?.let { s -> withContext(kotlinx.coroutines.Dispatchers.IO) { s.read() } }?.takeIf { id in it.judged }
+            ?: throw io.github.andrepaim.libretto.download.NotYet("whether the catalog lists recording $id is not known yet")
+        return if (id in known.unlisted) null else engine(id)
     }
 
     // ------------------------------------------------------------------ the shelf

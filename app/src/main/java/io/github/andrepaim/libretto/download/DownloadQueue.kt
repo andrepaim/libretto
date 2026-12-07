@@ -46,6 +46,13 @@ interface QueueRunner {
 }
 
 /**
+ * The engine lookup's answer for a queued recording that may not be fetched yet (whether the
+ * catalog still lists it is not known in this process): it stays queued, and the run is tried again
+ * later ([RunOutcome.RETRY]), or when the listing becomes known ([DownloadQueue.kick]).
+ */
+class NotYet(message: String) : Exception(message)
+
+/**
  * Several recordings' downloads, one recording at a time, in the order they were asked for. Each
  * recording's [AudioDownloads] is given [backgroundFor] its id as its [Background]: starting it
  * puts it in the queue, pausing or cancelling it takes it out (and stops it if it is the one
@@ -148,10 +155,18 @@ class DownloadQueue(
         loaded.await()
         // Requests that stopped to wait for Wi-Fi in this run: they stay queued, and are not tried again in it.
         val waiting = HashSet<Long>()
+        // Requests whose recording may not be fetched yet (NotYet): they stay queued, for a later run.
+        var notYet = false
         while (true) {
             val net = network()
             val next = items.value.firstOrNull { it.token !in waiting && net != null && !net.blocked && (!net.metered || !it.unmeteredOnly) } ?: break
-            val eng = engine(next.id)
+            val eng = try {
+                engine(next.id)
+            } catch (e: NotYet) {
+                waiting += next.token
+                notYet = true
+                continue
+            }
             if (eng == null) {
                 change { list -> list.filterNot { it.id == next.id } }
                 continue
@@ -184,8 +199,23 @@ class DownloadQueue(
             change { list -> list.filterNot { it == next } }
         }
         val left = items.value
+        // Waiting for the catalog's word: the runner tries again after a while (not at once, which
+        // would only find the same), or sooner when the app has the word ([kick]).
+        if (notYet && left.isNotEmpty()) return RunOutcome.RETRY
         if (left.isNotEmpty()) runner?.schedule(anyNetwork = left.any { !it.unmeteredOnly }, running = true)
         RunOutcome.DONE
+    }
+
+    /**
+     * The catalog's word on the shelf's recordings has come (the app judged them): recordings left
+     * queued for it run now rather than after the runner's wait. Nothing changes while a run is under way here.
+     */
+    fun kick() {
+        val left = items.value
+        if (left.isEmpty() || runningId != null) return
+        val r = runner
+        if (r != null) r.schedule(anyNetwork = left.any { !it.unmeteredOnly })
+        else if (inProcess?.isActive != true) inProcess = scope.launch { runAll(retry = false) }
     }
 
     private fun change(transform: (List<Item>) -> List<Item>) {
