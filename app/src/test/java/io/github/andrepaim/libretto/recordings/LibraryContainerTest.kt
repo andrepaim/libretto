@@ -313,13 +313,10 @@ class LibraryContainerTest {
     // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
 
     /**
-     * #157 (the cause is #88): the transcript queue finds a recording's finished files through
-     * [RecordingLibrary.downloadsOf] (LibraryAudio.of), which answers null for a recording the
-     * catalog no longer lists (#50). Its audio is on the phone and plays, but recognition sees no
-     * part on the phone: a transcript removed, or not finished, can never be made again, although
-     * the removal's confirmation says it can.
+     * #157 (fixed by #88): a recording the catalog no longer lists (#50) still offers its
+     * finished files on the phone to recognition (LibraryAudio.of), so a transcript removed, or
+     * not finished, can be made again from them, as the removal's confirmation then says.
      */
-    @org.junit.Ignore("depends on #88")
     @Test fun theFinishedAudioOfARecordingNoLongerListedIsStillThereForItsTranscript() = test.run {
         val listed = kotlinx.coroutines.flow.MutableStateFlow(setOf("70001"))
         val state = kotlinx.coroutines.flow.MutableStateFlow(
