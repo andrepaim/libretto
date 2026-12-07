@@ -56,6 +56,29 @@ def test_parse_librivox_refuses_empty_or_inconsistent_responses():
         fetch.parse_librivox(broken)
 
 
+@pytest.mark.parametrize("number", [None, "", "x", "²", "٣", "1.5", "-1"])
+def test_an_unreadable_section_number_is_refused_in_words_naming_the_section(number):
+    # recording.json's section_number is a whole number (docs/formats.md section 2), so the fetcher
+    # refuses a record it cannot give one, naming the section, instead of a ValueError or TypeError (#140).
+    response = librivox_response()
+    response["books"][0]["sections"][0]["section_number"] = number
+    with pytest.raises(fetch.FetchError, match=r"Chapter Two.*no readable section number"):
+        fetch.parse_librivox(response)
+
+
+def test_a_missing_section_number_is_refused_in_words_too():
+    response = librivox_response()
+    del response["books"][0]["sections"][0]["section_number"]
+    with pytest.raises(fetch.FetchError, match="Chapter Two"):
+        fetch.parse_librivox(response)
+
+
+def test_a_section_number_with_spaces_around_it_is_read():
+    response = librivox_response()
+    response["books"][0]["sections"][0]["section_number"] = " 2 "
+    assert [f["section_number"] for f in fetch.parse_librivox(response)["files"]] == [1, 2]
+
+
 def test_parse_librivox_says_so_when_a_section_has_no_audio_yet():
     # Recording 22985 (2026-11-30): a project still in progress lists its sections with listen_url null
     pending = librivox_response()
@@ -513,6 +536,33 @@ def test_a_redirect_elsewhere_is_followed_after_a_pause_and_the_serving_address_
     assert meta["url"] == f"http://127.0.0.1:{port}/one/1/12/12-0.txt"
     assert meta["served_by"] == f"http://localhost:{port}/moved/12-0.txt"
     assert 0.25 in slept  # the hop waited like a request of its own
+
+
+@pytest.mark.parametrize("url", ["https://%67utenberg.org/x", "https://www.%47UTENBERG.org/x",
+                                 "https://www.gutenberg。org/x", "https://www.gutenberg%2Eorg/x",
+                                 "https://xn--gutenberg-é.org/x"])
+def test_a_host_name_written_in_escapes_or_outside_ascii_is_refused_before_any_request(url, offline):
+    # urllib.request unquotes the host before it connects, and the IDNA codec turns U+3002 into a dot,
+    # so the check must not judge a spelling the transport reads otherwise (#142).
+    with pytest.raises(fetch.RedirectRefused):
+        fetch.Http(pause_s=0).open(url)
+    assert offline == []
+
+
+def test_a_mirror_redirect_to_an_encoded_spelling_of_gutenberg_org_is_not_followed(data, offline):
+    # urlparse() keeps "%67utenberg.org" as the host name; urllib.request.Request unquotes it to
+    # "gutenberg.org" before it connects.
+    server = _LocalMirrors({
+        "/one/1/12/12-0.txt": (302, {"Location": "http://www.%67utenberg.org:{port}/cache/epub/12/pg12.txt"}, b""),
+        "/cache/epub/12/pg12.txt": (200, {}, b"served by the host the tools must never ask"),
+        "/two/1/12/12-0.txt": (200, {}, FULL_TEXT),
+    })
+    try:
+        base = f"http://127.0.0.1:{server.port}"
+        fetch.fetch_text(12, http=fetch.Http(pause_s=0, timeout_s=10), mirrors=(base + "/one", base + "/two"))
+    finally:
+        server.close()
+    assert offline == [], f"requests went to {offline}"
 
 
 @pytest.mark.parametrize("url", ["https://www.gutenberg.org/ebooks/12", "http://gutenberg.org/x", "https://GUTENBERG.ORG./x"])

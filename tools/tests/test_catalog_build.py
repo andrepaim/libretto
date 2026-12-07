@@ -3,6 +3,7 @@ import gzip
 import json
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -417,6 +418,73 @@ def test_validate_refuses_what_the_format_forbids(data):
     assert cb.validate_bytes(b"\xff")
 
 
+@pytest.mark.parametrize("bad", [0, -1, 2147483647, 2**40, True, 1.0, "7"])
+@pytest.mark.parametrize("people", ["authors", "translators"])
+def test_an_author_or_translator_id_outside_1_to_2147483646_is_refused_in_both_shapes(data, people, bad):
+    # #109: the phone's store keeps the id as id + 1 (0 for none) in a signed 32-bit number, and core
+    # refuses such an id as a `field` problem; the validator must refuse it too.
+    cat = json.loads(cb.dumps(build(data).catalog))
+    with_people = next(r for r in cat["recordings"] if r[people])
+    with_people[people][0]["id"] = bad
+    where = f"recording {with_people['id']}.{people}[0].id"
+    assert where in cb.validate(cat)
+    index, details = cb.split(cat)
+    assert where in cb.validate(index, details)
+
+
+def _compact(record) -> int:
+    return len(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+@pytest.mark.parametrize("shape", ["one-file", "index"])
+def test_a_recording_whose_json_is_over_8_mib_is_refused_as_too_large(data, shape):
+    # #102: core's store keeps a recording's JSON of at most 8,388,608 bytes and refuses a catalog with a
+    # longer one. A stand-in record: an invented description, padded to the limit and one byte past it.
+    cat = json.loads(cb.dumps(build(data).catalog))
+    if shape == "index":
+        cat, details = cb.split(cat)
+    else:
+        details = None
+    record = cat["recordings"][0]
+    record["description"] += "é" * ((cb.MAX_RECORD_BYTES - _compact(record)) // 2)  # two bytes each in UTF-8
+    record["description"] += "x" * (cb.MAX_RECORD_BYTES - _compact(record))
+    assert _compact(record) == cb.MAX_RECORD_BYTES == 8_388_608
+    assert cb.validate(cat, details) == []
+    record["description"] += "x"
+    problems = cb.validate(cat, details)
+    assert problems == [f"recording {record['id']}: too_large: its JSON is 8388609 bytes, over 8388608"]
+
+
+def test_the_builder_refuses_a_copy_with_a_recording_too_large_for_the_phone(data):
+    records = books()
+    records[0]["description"] = "x" * 8_388_608
+    write_copy(data, records, items())
+    with pytest.raises(cb.BuildError, match=r"recording 1: too_large"):
+        build(data)
+
+
+@pytest.mark.parametrize("good", [None, 1, 2147483646])
+def test_an_author_id_from_1_to_2147483646_or_null_is_valid(data, good):
+    cat = json.loads(cb.dumps(build(data).catalog))
+    cat["recordings"][0]["authors"][0]["id"] = good
+    assert cb.validate(cat) == []
+
+
+@pytest.mark.parametrize("bad", ["0", "-5", "2147483647", "99999999999"])
+def test_the_builder_refuses_a_copy_with_an_author_or_translator_id_the_phone_cannot_keep(data, bad):
+    records = books()
+    records[0]["authors"][0]["id"] = bad
+    write_copy(data, records, items())
+    with pytest.raises(cb.BuildError, match=r"recording 1\.authors\[0\]\.id"):
+        build(data)
+    records = books()
+    with_translator = next(b for b in records if b["translators"])
+    with_translator["translators"][0]["id"] = bad
+    write_copy(data, records, items())
+    with pytest.raises(cb.BuildError, match=r"translators\[0\]\.id"):
+        build(data)
+
+
 @pytest.mark.parametrize("date", ["2026-12-01\n", "2026-12-1", "2026/12/01", "26-12-01", "2026-12-01 ", "",
                                   "２０２６-12-01", "2026-12-01T00:00Z"])
 def test_a_catalog_date_that_is_not_yyyy_mm_dd_in_ascii_digits_is_refused(data, date):
@@ -525,6 +593,116 @@ def test_the_command_line_builds_from_the_copy_in_the_data_directory(data, capsy
     assert cb.main(["validate", str(folder / "split" / "index.json")]) == 0
     (folder / "split" / "recordings" / "1.json").write_text("{}")
     assert cb.main(["validate", str(folder / "split" / "index.json")]) == 1
+
+
+@pytest.mark.parametrize("given", ["absolute", f"../catalog/{DATE}", f"{DATE}/", "latest"])
+def test_a_catalog_given_as_a_path_is_refused_and_the_copy_is_left_as_it_was(data, capsys, given):
+    # A maintainer passes the copy's folder instead of its date: catalog_dir() and published_dir()
+    # would both become that folder, and write() would replace it with the published set (#129).
+    copy = data / "catalog" / DATE
+    before = {p.relative_to(copy): p.read_bytes() for p in copy.rglob("*") if p.is_file()}
+    assert cb.main(["build", "--catalog", str(copy) if given == "absolute" else given]) == 1
+    assert "YYYY-MM-DD" in capsys.readouterr().err
+    assert {p.relative_to(copy): p.read_bytes() for p in copy.rglob("*") if p.is_file()} == before
+    assert not (data / "published").exists()
+
+
+def test_the_builder_never_writes_into_or_around_the_copy_it_read(data):
+    copy = catalog.load(data / "catalog" / DATE)
+    result = cb.build(copy, cb.load_packs(data), corrections=NO_CORRECTIONS)
+    for target in (data / "catalog" / DATE, data / "catalog", data / "catalog" / DATE / "inside"):
+        with pytest.raises(cb.BuildError, match="catalog copy"):
+            cb.write(result, target, source=copy.folder)
+    assert catalog.load(data / "catalog" / DATE).records
+
+
+def test_a_rebuild_stopped_between_its_two_renames_still_leaves_a_published_folder(data, monkeypatch):
+    folder = cb.write(build(data), data / "published" / DATE)  # recording 1 has read-along
+    before = (folder / "one-file" / "catalog.json").read_bytes()
+    again = cb.build(catalog.load(data / "catalog" / DATE), cb.Packs(), corrections=NO_CORRECTIONS)  # none has
+    real = os.replace
+
+    def stopped_after_the_first_rename(src, dst):
+        if ".building" in Path(src).name:  # the old folder is already aside; the new one is not in place yet
+            raise KeyboardInterrupt
+        real(src, dst)
+
+    monkeypatch.setattr(cb.os, "replace", stopped_after_the_first_rename)
+    with pytest.raises(KeyboardInterrupt):
+        cb.write(again, folder)
+    # "folder holds either the old build or the new one" (#132): here the old one, put back
+    assert (folder / "one-file" / "catalog.json").read_bytes() == before
+    assert sorted(p.name for p in folder.parent.iterdir()) == [DATE]
+
+
+def _dead_pid() -> int:
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+def test_a_run_killed_between_its_two_renames_is_put_right_by_the_next_one(data):
+    folder = cb.write(build(data), data / "published" / DATE)
+    before = (folder / "one-file" / "catalog.json").read_bytes()
+    pid = _dead_pid()
+    os.replace(folder, folder.with_name(f"{DATE}.previous-{pid}"))  # as a run killed outright would leave it
+    (folder.parent / f"{DATE}.building-{pid}").mkdir()
+    real = cb._write_set
+
+    def failing(result, staging):
+        raise cb.BuildError("stopped while writing")
+
+    cb._write_set = failing
+    try:
+        with pytest.raises(cb.BuildError):
+            cb.write(build(data), folder)
+    finally:
+        cb._write_set = real
+    # the old build is back, and the dead run's leftovers are gone
+    assert (folder / "one-file" / "catalog.json").read_bytes() == before
+    assert sorted(p.name for p in folder.parent.iterdir()) == [DATE]
+
+
+def test_each_builder_stages_under_its_own_name_and_leaves_a_running_builders_alone(data):
+    running = data / "published" / f"{DATE}.building-1"  # process 1 is always running
+    running.mkdir(parents=True)
+    (running / "half-written").write_text("x")
+    cb.write(build(data), data / "published" / DATE)
+    assert (running / "half-written").exists()
+    assert sorted(p.name for p in (data / "published").iterdir()) == [DATE, f"{DATE}.building-1"]
+
+
+@pytest.mark.parametrize("text,year", [("1940s–1960s", 1969), ("1940s-1960s", 1969), ("1940s or 1950", 1950),
+                                       ("1950 or 1940s", 1950), ("1890s-1910", 1910), ("1930s/1940s", 1949),
+                                       ("c. 1920s – 1930s", 1939), ("19th cen - 1905", 1905),
+                                       ("1880-1890s", 1899)])
+def test_a_range_that_starts_with_a_decade_is_read_as_its_latest_year(text, year):
+    assert cb.death_year(text) == year  # #135
+
+
+def test_a_decade_range_ending_inside_the_term_leaves_the_recording_out_under_the_death_year_rule(data):
+    records = books()
+    records[0]["authors"][0]["dod"] = "1940s–1960s"  # recording 1, otherwise kept by the rule
+    write_copy(data, records, items())
+    assert 1 not in by_id(build(data, rights="death-year").catalog)
+
+
+def test_a_section_number_that_is_a_digit_but_not_a_number_goes_last_without_stopping_the_build(data):
+    from libretto_tools import fetch
+
+    # "²".isdigit() is true and int("²") raised ValueError, stopping the whole build (#140). The catalog's
+    # rule (docs/formats.md section 15) puts a section without a readable number last.
+    sections = [{"section_number": "²", "title": "a"}, {"section_number": "1", "title": "b"},
+                {"section_number": "٣", "title": "c"}, {"section_number": 2, "title": "d"}]
+    assert [s["title"] for s in fetch.section_order(sections)] == ["b", "d", "a", "c"]
+    records = books()
+    records[0]["sections"][0]["section_number"] = "²"  # recording 1: sections ², 2, 3
+    write_copy(data, records, items())
+    one = by_id(build(data).catalog)[1]
+    assert [f["name"] for f in one["files"]] == ["file_02_64kb.mp3", "file_03_64kb.mp3", "file_01_64kb.mp3"]
 
 
 # --- the shared fixtures ----------------------------------------------------------------------------

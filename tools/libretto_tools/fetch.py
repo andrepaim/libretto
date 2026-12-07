@@ -17,6 +17,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -113,11 +114,22 @@ def forbidden_host(host: str | None) -> bool:
     return host == "gutenberg.org" or host.endswith(".gutenberg.org")
 
 
-def _refusal(url: str, previous: str | None = None) -> str | None:
-    """Why the client must not ask `url` (reached by a redirect from `previous`), or None."""
+_PLAIN_HOST = re.compile(r"[A-Za-z0-9.:-]*")
+
+
+def refusal(url: str, previous: str | None = None) -> str | None:
+    """Why the tools must not ask `url` (reached by a redirect from `previous`), or None. Every client of
+    the tools asks this before each request and each redirect.
+
+    The host is judged as written only when that is how the transport will read it: urllib.request
+    unquotes `%67utenberg.org` to `gutenberg.org` before it connects, and the IDNA codec reads `。` as a
+    dot, so a host name with an escape or a character outside plain ASCII letters, digits, dots, hyphens
+    (and an IPv6 address's colons) is refused."""
     target = urlparse(url)
     if target.scheme not in ("http", "https"):
         return f"only http and https are followed, not {url}"
+    if not _PLAIN_HOST.fullmatch(target.hostname or ""):
+        return f"the host name of {url} is written with escapes or characters outside plain ASCII"
     if forbidden_host(target.hostname):
         return f"{target.hostname} is gutenberg.org itself, which the tools never ask"
     if previous and urlparse(previous).scheme == "https" and target.scheme == "http":
@@ -132,7 +144,7 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         self.client = client
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        why = _refusal(newurl, req.full_url)
+        why = refusal(newurl, req.full_url)
         if why:
             fp.close()
             raise RedirectRefused(f"redirect from {req.full_url} refused: {why}")
@@ -158,7 +170,7 @@ class Http:
         self._opener = urllib.request.build_opener(_CheckedRedirects(self))
 
     def open(self, url: str, headers: dict[str, str] | None = None) -> _Response:
-        why = _refusal(url)
+        why = refusal(url)
         if why:
             raise RedirectRefused(f"refused: {why}")
         wait = self._last + self.pause_s - time.monotonic()
@@ -218,13 +230,24 @@ def split_listen_url(url: str) -> tuple[str, str]:
     return parts[2], parts[3]
 
 
+_SECTION_NUMBER = re.compile(r"[0-9]+")
+
+
+def section_number(section: dict) -> int | None:
+    """A section's `section_number` as a whole number: ASCII digits, spaces around them allowed; None
+    when there is none to read. (`str.isdigit` is not the test: it is true for `²`, which `int` refuses.)"""
+    value = section.get("section_number")
+    text = "" if value is None or isinstance(value, bool) else str(value).strip()
+    return int(text) if _SECTION_NUMBER.fullmatch(text) else None
+
+
 def section_order(sections: list) -> list:
     """A recording's sections in listening order, the one rule the fetcher and the catalog builder share:
     by `section_number`; sections with the same number keep LibriVox's order; sections without a
-    readable number come last, in LibriVox's order."""
+    readable number (`section_number`) come last, in LibriVox's order."""
     def key(section):
-        number = str(section.get("section_number") or "").strip()
-        return (0, int(number)) if number.isdigit() else (1, 0)
+        number = section_number(section)
+        return (0, number) if number is not None else (1, 0)
     return sorted(sections, key=key)
 
 
@@ -243,9 +266,15 @@ def parse_librivox(response: dict) -> dict:
     stated = int(stated) if str(stated or "").isdigit() else None
     files, identifiers = [], set()
     for index, section in enumerate(sections):
+        number = section_number(section)
+        if number is None:
+            # recording.json gives each file its section number as a whole number (docs/formats.md section 2)
+            raise FetchError(f"the section {section.get('title', '')!r} has no readable section number "
+                             f"(section_number is {section.get('section_number')!r}): the record cannot be put "
+                             "in listening order")
         if not section.get("listen_url"):
             # a project still in progress lists its sections before their audio exists (22985)
-            raise FetchError(f"section {section['section_number']} has no audio address (listen_url is "
+            raise FetchError(f"section {number} has no audio address (listen_url is "
                              f"{section.get('listen_url')!r}): the recording is not published yet")
         identifier, name = split_listen_url(section["listen_url"])
         identifiers.add(identifier)
@@ -253,7 +282,7 @@ def parse_librivox(response: dict) -> dict:
             "index": index,
             "name": name,
             "url": section["listen_url"],
-            "section_number": int(section["section_number"]),
+            "section_number": number,
             "section_title": section.get("title", ""),
             "readers": [r.get("display_name", "") for r in section.get("readers") or []],
             "playtime_s": int(section["playtime"]) if str(section.get("playtime", "")).isdigit() else None,

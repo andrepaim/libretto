@@ -112,6 +112,29 @@ def test_check_follows_redirects_asks_every_server_and_compares(data):
     assert all(h["User-Agent"] == fetch.USER_AGENT for _, _, h in heads.requests)
 
 
+@pytest.mark.parametrize("location", ["https://www.gutenberg.org/cache/epub/12/pg12.txt",
+                                      "https://www.%67utenberg.org/x", "ftp://archive.org/x",
+                                      f"http://dn1.us.archive.org/0/items/{IA}/{NAME}"])
+def test_a_redirect_to_gutenberg_org_or_down_to_plain_http_is_not_followed(location):
+    # fetch.Http refuses all of these (fetch.refusal); the Archive check follows its redirects by hand (#142).
+    heads = Heads({LV_URL: (302, {"Location": location})})
+    with pytest.raises(archive_check.CheckError, match="refused"):
+        archive_check.follow(heads, LV_URL)
+    assert [u for _, u, _ in heads.requests] == [LV_URL]
+
+
+@pytest.mark.parametrize("url", ["https://www.gutenberg.org/x", "https://%67utenberg.org/x", "file:///etc/hostname"])
+def test_the_head_client_never_asks_gutenberg_org_or_a_non_web_address(url, monkeypatch):
+    import socket
+
+    def no_connection(*args, **kwargs):
+        raise AssertionError("a connection was opened")
+
+    monkeypatch.setattr(socket, "create_connection", no_connection)
+    with pytest.raises(fetch.RedirectRefused):
+        archive_check.HeadClient(pause_s=0).request("HEAD", url)
+
+
 def test_check_reports_a_difference_between_servers_and_with_the_first_fetch(data):
     other = '"5e000000-edc200"'
     heads = Heads(table(dn2_etag=other))

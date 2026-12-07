@@ -167,7 +167,23 @@ def test_the_certificate_must_be_the_one_pinned(tmp_path):
 PACK = b'{"format": "libretto-edition-pack"}'
 RECORDING = b'{"id": 11117}'
 PREPARED = b'{"kind": "libretto-catalog", "selection": "prepared"}'
-STORE = b"LBCAT" + bytes(range(200))
+STORE = b"LBCAT\0\0\x01" + bytes(range(200))  # CompactCatalog's magic, version 1
+
+
+def header(**changes):
+    """The catalog header core's CatalogJson.header writes into the store's manifest."""
+    return dict({"format": 1, "kind": "libretto-catalog", "catalog_date": "2026-11-30", "copy_sha256": "c" * 64,
+                 "downloads_read_at": "2026-11-30T12:00:00Z",
+                 "tool": {"name": "libretto_tools.catalog_build", "version": "1"},
+                 "selection": "all", "rights": {"rule": "none"}, "left_out": {"no_audio": 2, "rights": 0},
+                 "recordings": 3}, **changes)
+
+
+def sidecar(store=None, **changes):
+    """The store's manifest as core's BundledStore.make writes it."""
+    store = STORE if store is None else store
+    return dict({"kind": "libretto-catalog-store", "store_version": 1, "bytes": len(store), "sha256": sha(store),
+                 "catalog": header()}, **changes)
 
 
 def sha(data):
@@ -192,9 +208,7 @@ def apk(path, *, pack=PACK, recording=RECORDING, prepared=PREPARED, store=STORE,
         "assets/pack/recording.json": recording,
         "assets/catalog/prepared.json": prepared,
         "assets/catalog/all.lbcat": store,
-        "assets/catalog/all.lbcat.json": json.dumps(store_manifest or {
-            "kind": "libretto-catalog-store", "store_version": 1, "bytes": len(store), "sha256": sha(store),
-            "catalog": {"catalog_date": "2026-11-30", "selection": "all", "recordings": 3}}).encode(),
+        "assets/catalog/all.lbcat.json": json.dumps(store_manifest or sidecar(store)).encode(),
         "classes.dex": b"dex",
     }
     with zipfile.ZipFile(path, "w") as z:
@@ -223,23 +237,57 @@ def test_an_apk_with_other_data_fails(tmp_path):
         rm.validate_data(apk(tmp_path / "a.apk", pack=PACK + b" "), manifest())
     with pytest.raises(ReleaseError, match="prepared"):
         rm.validate_data(apk(tmp_path / "b.apk", prepared=b"{}"), manifest())
-    wrong = {"kind": "libretto-catalog-store", "bytes": len(STORE), "sha256": "00" * 32,
-             "catalog": {"catalog_date": "2026-11-30", "recordings": 3}}
+    wrong = sidecar(sha256="00" * 32)
     with pytest.raises(ReleaseError, match="store"):
         rm.validate_data(apk(tmp_path / "c.apk", store_manifest=wrong), manifest())
-    dated = {"kind": "libretto-catalog-store", "bytes": len(STORE), "sha256": sha(STORE),
-             "catalog": {"catalog_date": "2026-12-01", "recordings": 3}}
+    dated = sidecar(catalog=header(catalog_date="2026-12-01"))
     with pytest.raises(ReleaseError, match="date"):
         rm.validate_data(apk(tmp_path / "d.apk", store_manifest=dated), manifest())
 
 
 def test_a_store_other_than_the_recorded_one_fails_even_with_a_matching_manifest(tmp_path):
     # Another catalog of the same date (a corrections change, an older build), consistent with its manifest.
-    other = b"LBCAT" + bytes(reversed(range(200)))
-    store_manifest = {"kind": "libretto-catalog-store", "store_version": 1, "bytes": len(other), "sha256": sha(other),
-                      "catalog": {"catalog_date": "2026-11-30", "selection": "all", "recordings": 3}}
+    other = b"LBCAT\0\0\x01" + bytes(reversed(range(200)))
+    store_manifest = sidecar(other)
     with pytest.raises(ReleaseError, match="catalogStoreSha256"):
         rm.validate_data(apk(tmp_path / "a.apk", store=other, store_manifest=store_manifest), manifest())
+
+
+def _without(name):
+    h = header()
+    del h[name]
+    return h
+
+
+@pytest.mark.parametrize("change,message", [
+    ({"kind": "something-else"}, "kind"),  # BundledStore.readManifest: not a store's manifest
+    ({"store_version": 2}, "version"),  # CatalogKeeper.takeInStore: "this app reads version 1"
+    ({"store_version": "1"}, "version"),
+    ({"store_version": True}, "version"),
+    ({"catalog": _without("selection")}, "selection"),  # CatalogJson.readHeader fails
+    ({"catalog": _without("copy_sha256")}, "copy_sha256"),
+    ({"catalog": _without("tool")}, "tool"),
+    ({"catalog": _without("left_out")}, "left_out"),
+    ({"catalog": _without("rights")}, "rights"),
+    ({"catalog": header(tool={"name": "x"})}, "tool"),
+    ({"catalog": header(left_out={"no_audio": "2", "rights": 0})}, "left_out"),
+    ({"catalog": header(rights={"rule": "death-year", "term_years": "70"})}, "rights"),
+    ({"catalog": header(selection="prepared")}, "selection"),  # the store carries the catalog of every recording
+    ({"catalog": header(kind="libretto-catalog-index")}, "kind"),
+    ({"catalog": header(recordings=3.0)}, "recordings"),
+    ({"catalog": "x"}, "header"),
+], ids=["kind", "store-version", "store-version-string", "store-version-bool", "no-selection", "no-copy-sha256",
+        "no-tool", "no-left-out", "no-rights", "tool-without-version", "left-out-string", "term-string",
+        "prepared-selection", "index-kind", "recordings-float", "header-not-object"])
+def test_a_store_manifest_the_phone_refuses_fails_even_with_the_recorded_store(tmp_path, change, message):
+    with pytest.raises(ReleaseError, match=message):
+        rm.validate_data(apk(tmp_path / "a.apk", store_manifest=sidecar(**change)), manifest())
+
+
+@pytest.mark.parametrize("store", [b"NOTCAT\0\x01" + bytes(200), b"LBCAT\0\0\x02" + bytes(200), b"LBC"])
+def test_a_store_whose_bytes_are_not_a_catalog_store_of_its_manifests_version_fails(tmp_path, store):
+    with pytest.raises(ReleaseError, match="version"):
+        rm.validate_data(apk(tmp_path / "a.apk", store=store), dict(manifest(), catalogStoreSha256=sha(store)))
 
 
 def test_a_store_with_another_number_of_recordings_fails(tmp_path):

@@ -126,6 +126,9 @@ def display_title(sort_title: str, address: str, archive_title: str | None = Non
 _OPEN_ENDED = re.compile(r"\b(?:after|post|aft|since|living|alive|present|or later|and later)\b|\d\s*\+|>")
 
 
+_YEARS = re.compile(r"(?P<century>\d+)\s*(?:st|nd|rd|th)\s*cen|\b(?P<decade>\d+?)(?P<zeros>0{1,2})'?s\b|(?P<year>\d+)")
+
+
 def death_year(text) -> int | None:
     """The latest year a LibriVox death year allows, BCE negative; None for none, `fl.`, or a date with
     no latest year (`after 1940`, `1940 or later`, `1940+`, `living`). A decade or a century written
@@ -136,18 +139,24 @@ def death_year(text) -> int | None:
     if _OPEN_ENDED.search(t):
         return None
     bce = bool(re.search(r"\bb\.?\s*c", t))
-    century = re.search(r"(\d+)\s*(?:st|nd|rd|th)\s*cen", t)
-    if century:
-        n = int(century.group(1))
-        return -((n - 1) * 100 + 1) if bce else n * 100
-    if not bce:
-        plural = re.search(r"\b(\d+?)(0{1,2})'?s\b", t)
-        if plural:  # 1940s -> 1949, 1800s -> 1899
-            return int(plural.group(1) + plural.group(2)) + 10 ** len(plural.group(2)) - 1
-    numbers = [int(x) for x in re.findall(r"\d+", t)]
-    if not numbers:
-        return None
-    return -min(numbers) if bce else max(numbers)
+    if bce:
+        century = re.search(r"(\d+)\s*(?:st|nd|rd|th)\s*cen", t)
+        if century:
+            return -((int(century.group(1)) - 1) * 100 + 1)
+        numbers = [int(x) for x in re.findall(r"\d+", t)]
+        return -min(numbers) if numbers else None
+    # Every year the text names, each read as the latest it allows (a century its last year, 12th cen
+    # 1200; a decade its last year, 1940s 1949), and of those the latest: a range ends where its last
+    # part ends, whatever form each part takes (1940s–1960s 1969, not 1949; #135).
+    latest = []
+    for m in _YEARS.finditer(t):
+        if m.group("century"):
+            latest.append(int(m.group("century")) * 100)
+        elif m.group("decade"):
+            latest.append(int(m.group("decade") + m.group("zeros")) + 10 ** len(m.group("zeros")) - 1)
+        else:
+            latest.append(int(m.group("year")))
+    return max(latest) if latest else None
 
 
 class _Text(HTMLParser):
@@ -633,6 +642,12 @@ def build(copy: catalog.CatalogCopy, packs: dict | None = None, corrections: dic
            "rights": rule if rights == "death-year" else {"rule": "none"},
            "left_out": {"no_audio": no_audio, "rights": len(everything) - len(kept)},
            "recordings": kept}
+    # The builder never writes what the validator, and so the phone, refuses: an author id the store
+    # cannot keep (#109), a recording too large for the store (#102), or any other fault of the input.
+    refused = validate(cat)
+    if refused:
+        shown = "; ".join(refused[:20]) + (f"; and {len(refused) - 20} more" if len(refused) > 20 else "")
+        raise BuildError(f"the catalog copy {copy.date} gives a catalog the phone would refuse: {shown}")
     report: dict = {"catalog_date": copy.date, "copy_sha256": copy.manifest_sha256}
     if previous is not None:
         before = {r["id"] for r in previous.get("recordings", [])}
@@ -760,11 +775,26 @@ def _is_str(v) -> bool:
     return isinstance(v, str)
 
 
+MAX_PERSON_ID = 2_147_483_646  # core's CatalogReader: 2^31 - 2
+# core's CompactCatalog: a recording's JSON, compact, as the store keeps it, is at most 8 MiB (`too_large`).
+MAX_RECORD_BYTES = 8 << 20
+
+
+def _json_bytes(record: dict) -> int:
+    """The length of a recording's compact JSON in UTF-8, as the phone's store keeps it."""
+    try:
+        return len(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    except (TypeError, ValueError):
+        return 0  # not JSON at all: the field checks say what is wrong
+
+
 def _check_person(p, where: str, problems: list[str]) -> None:
     if not isinstance(p, dict):
         problems.append(f"{where}: not an object")
         return
-    if not (p.get("id") is None or _is_int(p.get("id"))) or "id" not in p:
+    # 1 to 2147483646 or null: the phone's store keeps it as id + 1, 0 for none, in a signed 32-bit
+    # number, and core refuses anything else (`field`, #109).
+    if "id" not in p or not (p["id"] is None or (_is_int(p["id"]) and 1 <= p["id"] <= MAX_PERSON_ID)):
         problems.append(f"{where}.id")
     for k in ("first_name", "last_name"):
         if not _is_str(p.get(k)):
@@ -932,6 +962,10 @@ def validate(cat, details: dict | None = None) -> list[str]:
             last = rid
             ids.add(rid)
         _check_recording(r, kind, details, problems)
+        if isinstance(r, dict):
+            size = _json_bytes(r)
+            if size > MAX_RECORD_BYTES:
+                problems.append(f"recording {rid}: too_large: its JSON is {size} bytes, over {MAX_RECORD_BYTES}")
         if isinstance(r, dict) and _is_int(r.get("rank")):
             if r["rank"] in ranks:
                 problems.append(f"recording {rid}: rank {r['rank']} is repeated")
@@ -1072,26 +1106,69 @@ def _text_reports(result: Build) -> dict[str, str]:
             "ranking.txt": "\n".join(ranking) + "\n", "rights.txt": "\n".join(rights) + "\n"}
 
 
-def write(result: Build, folder: Path) -> Path:
+def write(result: Build, folder: Path, source: Path | None = None) -> Path:
     """Write both shapes, the prepared catalog, the report and its text samples under `folder`.
 
-    The whole set is written into `<folder>.building` first and only then put in place of `folder`
-    (the old one is moved aside to `<folder>.previous` and removed), so a run stopped part-way never
-    leaves the files of two builds side by side: `folder` holds either the old build or the new one."""
+    The whole set is written into `<folder>.building-<pid>` first and only then put in place of
+    `folder` (the old one is moved aside to `<folder>.previous-<pid>` and removed), so a run stopped
+    part-way never leaves the files of two builds side by side: `folder` holds either the old build or
+    the new one. A run stopped between the two renames puts the old one back; one killed outright there
+    leaves it under `.previous-<pid>`, and the next run puts it back before it starts. Each run stages
+    under its own process id, so two builders never share a folder, and a run removes only the
+    leftovers of runs that are no longer running.
+    `source`, the catalog copy the build was read from, is never replaced: a `folder` that is that
+    copy, lies inside it or holds it is refused before anything is written."""
     folder = Path(folder)
-    staging = folder.with_name(folder.name + ".building")
-    previous = folder.with_name(folder.name + ".previous")
-    if staging.exists():
-        shutil.rmtree(staging)  # left by a run that was stopped
-    _write_set(result, staging)
-    if previous.exists():
-        shutil.rmtree(previous)
-    if folder.exists():
-        os.replace(folder, previous)
-    os.replace(staging, folder)
-    if previous.exists():
-        shutil.rmtree(previous)
+    if source is not None:
+        target, copy = folder.resolve(), Path(source).resolve()
+        if target == copy or copy in target.parents or target in copy.parents:
+            raise BuildError(f"refusing to write the published catalog to {folder}: that is, or holds, or lies inside "
+                             f"the catalog copy {source} it was built from")
+    _put_right(folder)
+    staging = folder.with_name(f"{folder.name}.building-{os.getpid()}")
+    previous = folder.with_name(f"{folder.name}.previous-{os.getpid()}")
+    try:
+        _write_set(result, staging)
+        if folder.exists():
+            os.replace(folder, previous)
+        try:
+            os.replace(staging, folder)
+        except BaseException:
+            if previous.exists() and not folder.exists():
+                os.replace(previous, folder)  # the old build back in place (#132)
+            raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    shutil.rmtree(previous, ignore_errors=True)
     return folder
+
+
+def _running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _put_right(folder: Path) -> None:
+    """Undo what runs that are no longer running left beside `folder`: an old build moved aside by a run
+    killed between its two renames goes back in place (when `folder` is missing), and staging folders
+    and old builds that are no longer needed are removed. Folders of a running builder are left alone.
+    (`.building` and `.previous` without a process id are the names before #132.)"""
+    pattern = re.compile(re.escape(folder.name) + r"\.(building|previous)(?:-([0-9]+))?")
+    leftovers = []
+    for path in sorted(folder.parent.glob(folder.name + ".*")) if folder.parent.is_dir() else []:
+        m = pattern.fullmatch(path.name)
+        if m and path.is_dir() and not (m.group(2) and _running(int(m.group(2)))):
+            leftovers.append((m.group(1), path))
+    for kind, path in leftovers:
+        if kind == "previous" and not folder.exists():
+            os.replace(path, folder)
+        else:
+            shutil.rmtree(path)
 
 
 def _write_set(result: Build, folder: Path) -> None:
@@ -1143,7 +1220,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m libretto_tools.catalog_build", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="what", required=True)
     b = sub.add_parser("build", help="build the published catalog from a catalog copy")
-    b.add_argument("--catalog", help="the copy's date (default: the latest)")
+    b.add_argument("--catalog", help="the copy's date, YYYY-MM-DD, never a path (default: the latest)")
     b.add_argument("--rights", choices=("none", "death-year"), default="none")
     b.add_argument("--term-years", type=int, default=TERM_YEARS)
     b.add_argument("--corrections", default=str(CORRECTIONS))
@@ -1160,11 +1237,14 @@ def main(argv: list[str] | None = None) -> int:
             print("valid" if not problems else f"{len(problems)} problems")
             return 0 if not problems else 1
         date = args.catalog or catalog.latest_date()
+        if not is_date(date):
+            # A path here would make the copy's folder and the published folder one and the same (#129).
+            raise BuildError(f"--catalog takes the copy's date, YYYY-MM-DD (as under data/catalog/), not {date!r}")
         copy = catalog.load(catalog.catalog_dir(date))
         previous = loads(Path(args.previous).read_bytes()) if args.previous else None
         result = build(copy, load_packs(), load_corrections(args.corrections), rights=args.rights,
                        term_years=args.term_years, previous=previous, allow_loss=args.allow_loss)
-        folder = write(result, published_dir(date))
+        folder = write(result, published_dir(date), source=copy.folder)
         print(_summary(result, folder))
     except (BuildError, catalog.CatalogError, pack_validate.PackJsonError) as error:
         print(f"error: {error}", file=sys.stderr)

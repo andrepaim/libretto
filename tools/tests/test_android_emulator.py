@@ -9,13 +9,14 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "importer" / "scripts" / "android_emulator.sh"
 
 ADB = """#!/bin/bash
-# stand-in adb: emulators are files state/running-<serial> holding their AVD name
+# stand-in adb: emulators are files state/running-<serial> holding their AVD name; like the real adb,
+# a question to an emulator that is not there fails ("device 'emulator-5670' not found", exit 1)
 echo "adb $*" >> "$STATE/calls"
 serial=$2; shift 2
 running="$STATE/running-$serial"
 case "$*" in
   get-state) [ -f "$running" ] && echo device ;;
-  "emu avd name") [ -f "$running" ] && printf '%s\\r\\nOK\\r\\n' "$(cat "$running")" ;;
+  "emu avd name") [ -f "$running" ] || exit 1; printf '%s\\r\\nOK\\r\\n' "$(cat "$running")" ;;
   "emu kill") rm -f "$running" ;;
 esac
 [ "$1" = get-state ] && [ ! -f "$running" ] && exit 1
@@ -49,7 +50,7 @@ def run(sdk, steps):
               'say() { echo "$*"; }\n'
               f'source "{SCRIPT}"\n' + steps)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(sdk), "STATE": str(sdk / "state"), "ANDROID_AVD_HOME": str(sdk / "avd"),
-           "BOOT_WAIT": "0", "POLL_WAIT": "0.05", "ROOT_WAIT": "0"}
+           "BOOT_WAIT": "0", "POLL_WAIT": "0.01", "ROOT_WAIT": "0"}
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
     calls_file = sdk / "state" / "calls"
     return result, calls_file.read_text().splitlines() if calls_file.exists() else []
@@ -98,6 +99,70 @@ def test_an_emulator_slow_to_answer_is_waited_for_not_refused(sdk):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "refusing" not in result.stdout
     assert "adb -s emulator-5670 emu kill" in calls
+
+
+def test_an_emulator_whose_console_is_not_up_yet_is_waited_for_when_adb_fails(sdk):
+    # The real adb exits 1 ("device 'emulator-5670' not found") while the emulator has not registered.
+    # Here the first two name questions fail even though the emulator is there, the third names the
+    # AVD: no timed sleep involved (#141).
+    adb = sdk / "sdk" / "platform-tools" / "adb"
+    adb.write_text(adb.read_text().replace(
+        '''  "emu avd name") [ -f "$running" ] || exit 1;''',
+        '''  "emu avd name") n=$(( $(cat "$STATE/asked" 2>/dev/null || echo 0) + 1 )); echo $n > "$STATE/asked"
+                  [ $n -ge 3 ] || exit 1
+                  [ -f "$running" ] || exit 1;'''))
+    result, calls = run(sdk, "avd 35; boot 35 5670; shut_down 35 5670")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [c for c in calls if c.endswith("emu avd name")] == ["adb -s emulator-5670 emu avd name"] * 3
+    assert "adb -s emulator-5670 emu kill" in calls
+
+
+def test_an_emulator_that_never_answers_is_refused_after_the_bounded_wait(sdk):
+    emulator = sdk / "sdk" / "emulator" / "emulator"
+    emulator.write_text("#!/bin/bash\necho \"emulator $*\" >> \"$STATE/calls\"\n")  # starts, never registers
+    result, calls = run(sdk, "avd 35; boot 35 5670")
+    assert result.returncode != 0
+    assert "refusing emulator-5670: after starting Libretto_api35 it answers as 'unknown'" in result.stdout
+    assert len([c for c in calls if c.endswith("emu avd name")]) == 121
+    assert not (sdk / "out" / "logs" / "started-5670").exists()
+
+
+def test_a_comparison_that_fails_still_shuts_down_the_emulator_it_started(sdk):
+    # #136: under set -e a failing run_on skipped shut_down, leaving the emulator up and its marker behind.
+    result, calls = run(sdk, "failing() { echo \"ran on $1 $2\"; return 3; }; on_emulator 35 5670 failing")
+    assert result.returncode == 3
+    assert "ran on 35 5670" in result.stdout
+    assert "adb -s emulator-5670 emu kill" in calls
+    assert not (sdk / "out" / "logs" / "started-5670").exists()
+
+
+def test_a_comparison_that_fails_on_an_emulator_found_running_gives_it_back_its_framework(sdk):
+    running(sdk, 5670, "Libretto_api35")
+    result, calls = run(sdk, "failing() { return 3; }; on_emulator 35 5670 failing")
+    assert result.returncode == 3
+    assert "adb -s emulator-5670 emu kill" not in calls and "adb -s emulator-5670 shell start" in calls
+
+
+def test_an_emulator_refused_at_boot_is_neither_shut_down_nor_restarted(sdk):
+    running(sdk, 5670, "DistillPod_api35")
+    result, calls = run(sdk, "fine() { echo ran; }; on_emulator 35 5670 fine")
+    assert result.returncode != 0 and "ran" not in result.stdout
+    assert [c for c in calls if " get-state" not in c and " emu avd name" not in c] == []
+
+
+def test_the_comparison_runs_each_level_through_on_emulator():
+    compare = (SCRIPT.parent / "android_compare.sh").read_text()
+    assert "on_emulator \"$1\" \"$2\" run_on" in compare
+
+
+def test_a_marker_left_by_an_interrupted_run_does_not_shut_down_an_emulator_this_run_found_running(sdk):
+    (sdk / "out" / "logs" / "started-5670").write_text("Libretto_api35\n")  # left by a run stopped part-way
+    running(sdk, 5670, "Libretto_api35")  # started since by hand, e.g. for device tests
+    result, calls = run(sdk, "avd 35; boot 35 5670; shut_down 35 5670")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "leaving it running" in result.stdout
+    assert "adb -s emulator-5670 emu kill" not in calls
+    assert (sdk / "state" / "running-emulator-5670").exists()
 
 
 def test_a_missing_avd_is_created(sdk):

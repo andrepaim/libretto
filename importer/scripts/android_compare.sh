@@ -177,7 +177,7 @@ say "desktop: measuring $LARGEST"
 rm -rf "$OUT/desktop/repo"
 
 # 3. Android ---------------------------------------------------------------------------------
-# avd(), boot() and shut_down(): the emulator steps, with their checks (which AVD, no wipe, stop only
+# avd(), boot(), on_emulator() and shut_down(): the emulator steps, with their checks (which AVD, no wipe, stop only
 # what was started here).
 source "$REPO/importer/scripts/android_emulator.sh"
 
@@ -218,11 +218,9 @@ run_on() {  # run_on <api> <port>
     "$ADB" -s "$serial" pull "$DEV/out/." "$res/" > /dev/null
 }
 
-one_level() {  # one_level <api> <port>: the whole Android side for one API level
-    avd "$1"
-    boot "$1" "$2"
-    run_on "$1" "$2"
-    shut_down "$1" "$2"
+one_level() {  # one_level <api> <port>: the whole Android side for one API level, in its own subshell
+    # (below); what boot() started is shut down even when run_on fails
+    on_emulator "$1" "$2" run_on
 }
 
 # The levels run side by side, each on its own emulator.

@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -285,7 +286,10 @@ class Device:
         return result.stdout.decode(errors="replace")
 
     def shell(self, *args: str, timeout: float = 120, check: bool = True) -> str:
-        return self("shell", *args, timeout=timeout, check=check)
+        """Runs one command on the device. adb joins its words with spaces and the device's shell splits
+        the line again, so each word is quoted for that shell: a file name with a space, a quote or `;`
+        arrives as it is and runs nothing (#130)."""
+        return self("shell", *(shlex.quote(a) for a in args), timeout=timeout, check=check)
 
 
 def demo_mode(device: Device, on: bool) -> None:
