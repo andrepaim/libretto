@@ -586,7 +586,7 @@ assets/catalog/all.lbcat        the file above, for the catalog of every recordi
 assets/catalog/all.lbcat.json   its manifest
 ```
 
-A catalog the tool refuses (15, "Validation") fails the build, and so does a small catalog of the prepared recordings it refuses (`BundledStore --check`, run before `prepared.json` is copied), and a published folder that lacks either `one-file/catalog.json` or `prepared/catalog.json` (name one catalog file to bundle it alone). `LIBRETTO_CATALOG_JSON=true` also copies the JSON, as `assets/catalog/all.json`, for the device benchmarks of a take-in from JSON; the app takes the store when it has both.
+A catalog the tool refuses (15, "Validation") fails the build, and so does a small catalog of the prepared recordings it refuses (`BundledStore --check`, run before `prepared.json` is copied), and a published folder that lacks either `one-file/catalog.json` or `prepared/catalog.json` (name one catalog file to bundle it alone), or in which either declares another `selection` than its place's (`all` and `prepared`). `LIBRETTO_CATALOG_JSON=true` also copies the JSON, as `assets/catalog/all.json`, for the device benchmarks of a take-in from JSON; the app takes the store when it has both.
 
 The manifest is one JSON object: `kind` `"libretto-catalog-store"`, `store_version` (the file's version, 1), `bytes` and `sha256` (lower-case hex) of the file, and `catalog`, the header part above (the published file's fields but `recordings`, with `recordings` the count).
 

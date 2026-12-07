@@ -5,7 +5,6 @@ import org.gradle.testkit.runner.TaskOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -191,7 +190,6 @@ class BundleCatalogTaskTest {
 
     // --- Codex review, round 2 (area D) ------------------------------------------------------
 
-    @Ignore("issue pending: a published folder with two full catalogs passes the build check")
     @Test fun aPublishedFolderWhosePreparedCatalogIsAFullOneFailsTheBuild() {
         // A packaging mistake: the catalog of every recording copied to both places.
         withTool()
