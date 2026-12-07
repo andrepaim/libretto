@@ -74,4 +74,28 @@ class LibraryWordsTest {
         assertEquals("Gothic", name(ShelfKind.GENRE, "Gothic"))
         assertEquals("In German", name(ShelfKind.LANGUAGE, "German"))
     }
+
+    /**
+     * #164: a part whose size the catalog does not give counts all its bytes on the phone as done
+     * (#58), while the total counts only the sizes known, so the bytes left can come out at 0 or
+     * below. The mobile-data question then names no size.
+     */
+    @Test fun theMobileDataQuestionQuotesNoSizeItDoesNotKnow() {
+        val d = io.github.andrepaim.libretto.download.BookDownload(
+            files = listOf(
+                io.github.andrepaim.libretto.download.FileDownload(0, "one.mp3", 0, 5_000_000, io.github.andrepaim.libretto.data.PartStatus.PARTLY),
+                io.github.andrepaim.libretto.download.FileDownload(1, "two.mp3", 0, 0, io.github.andrepaim.libretto.data.PartStatus.NOT_DOWNLOADED),
+            ),
+            checking = false,
+            network = io.github.andrepaim.libretto.download.NetworkDecision.ASK_MOBILE_DATA,
+        )
+        val asked = d.toState() as io.github.andrepaim.libretto.data.DownloadState.AskMobileData
+        val line = LibraryWords.audioLine(AudioOnPhone.AskMobileData(asked.bytesLeft, asked.filesDone, asked.fileCount), d.bytesOnPhone)
+        assertEquals("On mobile data: download the rest of this book now?", line)
+        // Nothing on the phone and no size known.
+        assertEquals("On mobile data: download this book now?", LibraryWords.audioLine(AudioOnPhone.AskMobileData(0, 0, 3), 0))
+        // A size known: as before.
+        assertEquals("On mobile data: download 41 MB now? · 2 of 12 parts downloaded", LibraryWords.audioLine(AudioOnPhone.AskMobileData(41_000_000, 2, 12), 9_000_000))
+        assertEquals("On mobile data: download the rest of this book now? · 2 of 12 parts downloaded", LibraryWords.audioLine(AudioOnPhone.AskMobileData(-1, 2, 12), 9_000_000))
+    }
 }

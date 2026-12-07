@@ -234,6 +234,7 @@ private fun ShelfRowView(row: ShelfRow, storage: Boolean, onOpen: () -> Unit, tr
                     io.github.andrepaim.libretto.ui.transcript.TranscriptLine(
                         transcript, { a -> transcripts.act(e.recording.id, a, io.github.andrepaim.libretto.ui.transcript.TranscriptStatus.audioReady(e)) },
                         Modifier.padding(top = 4.dp).testTag("transcript-${e.recording.id}"), actions = storage, detailed = false,
+                        canMakeAgain = io.github.andrepaim.libretto.ui.transcript.TranscriptStatus.canMakeAgain(e),
                     )
                 }
             }

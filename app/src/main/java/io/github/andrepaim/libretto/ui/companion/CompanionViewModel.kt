@@ -124,6 +124,13 @@ sealed interface CompanionPage {
  */
 data class Turn(val question: String, val answer: Answer, val mine: Int? = null)
 
+/** This limit is earlier in the book than [other]: a text place by sentence, a place heard by part and time; limits of two kinds are not ordered. */
+internal fun Limit.isBefore(other: Limit): Boolean = when {
+    this is Limit.TextPlace && other is Limit.TextPlace -> sentence < other.sentence
+    this is Limit.Heard && other is Limit.Heard -> part < other.part || (part == other.part && ms < other.ms)
+    else -> false
+}
+
 /** An answer still being made: nothing else is asked until it ends. */
 internal val Answer.inFlight: Boolean get() = this is Answer.Waiting || this is Answer.Preparing || this is Answer.Arriving
 
@@ -289,8 +296,10 @@ class CompanionViewModel(
      * A question asked on the open Ask page. [before]: the conversation's exchanges when it was
      * sent, to tell its own exchange from those read since. [kept]: its exchange has been in the
      * conversation, so if it leaves it (the place moved back before it) it leaves the page too.
+     * [limit]: the companion's limit when it was last sent; while the place is before it, the
+     * question is not on the page, whether its answer is kept yet or not (#158).
      */
-    private class Asked(val question: String, var answer: Answer, val before: Set<AnswerRef>, var kept: Boolean = false) {
+    private class Asked(val question: String, var answer: Answer, val before: Set<AnswerRef>, var kept: Boolean = false, var limit: Limit? = null) {
         /** Sends this question, and shows its answer where it was asked. */
         var ask: () -> Unit = {}
     }
@@ -331,9 +340,13 @@ class CompanionViewModel(
         val writing = asked.filter { it.answer !is Answer.Done }
         val kept = talk.filter { e -> e.ref !in mine && writing.none { w -> e.question == w.question && e.ref !in w.before } }
         // A kept exchange that has left the conversation leaves the page; one being asked again stays.
-        val shown = asked.withIndex().filter { (_, a) -> !a.kept || (a.answer as? Answer.Done)?.let { it.ref in inTalk } ?: true }
-        val turns = kept.map { Turn(it.question, Answer.Done(it.answer, it.ref)) } + shown.map { (i, a) -> Turn(a.question, a.answer, mine = i) }
+        // One asked at a place after the place now leaves it too, kept yet or not (#158).
         val limit = c.state.value.limit
+        val shown = asked.withIndex().filter { (_, a) ->
+            val past = limit != null && a.limit?.let { limit.isBefore(it) } == true
+            !past && (!a.kept || (a.answer as? Answer.Done)?.let { it.ref in inTalk } ?: true)
+        }
+        val turns = kept.map { Turn(it.question, Answer.Done(it.answer, it.ref)) } + shown.map { (i, a) -> Turn(a.question, a.answer, mine = i) }
         _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(limit = limit, turns = turns)) } ?: u }
     }
 
@@ -353,14 +366,16 @@ class CompanionViewModel(
     fun send() {
         val page = _state.value.page as? CompanionPage.Ask ?: return
         val question = page.draft.trim()
-        if (question.isEmpty() || page.turns.any { it.answer.inFlight }) return
+        // An answer still being made, on the page or hidden there by a move back (#158): nothing else is asked.
+        if (question.isEmpty() || asked.any { it.answer.inFlight }) return
         val c = companion()
-        val mine = Asked(question, Answer.Waiting, c.conversation.value.mapTo(HashSet()) { it.ref })
+        val mine = Asked(question, Answer.Waiting, c.conversation.value.mapTo(HashSet()) { it.ref }, limit = c.state.value.limit)
         asked += mine
         _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(draft = "")) } ?: u }
         showAsk()
         fun ask() {
-            run({ c.ask(question) }) { a ->
+            // The limit of the moment the feature is called, the answer's (after the pause, #160).
+            run({ c.state.value.limit?.let { mine.limit = it }; c.ask(question) }) { a ->
                 mine.answer = a
                 showAsk()
                 // Declined: the question comes back to the field, to be asked another way (unless another is being written).
@@ -507,13 +522,22 @@ class CompanionViewModel(
 
     /**
      * Starts a request: the book is paused first if it plays, then the feature is called (its limit
-     * is the place of that moment) and its answers are shown.
+     * is the place of that moment) and its answers are shown. When the player stores where its
+     * pause stopped a moment later (#160), the feature is called once that place is stored, or
+     * after [STOP_WAIT_MS]; leaving the answer meanwhile cancels it before anything is asked.
      */
     private fun run(answers: () -> Flow<Answer>, show: (Answer) -> Unit) {
         request?.cancel()
-        pause.hold()
-        val flow = answers()
-        request = viewModelScope.launch { flow.collect(show) }
+        val stopped = pause.hold(STOP_WAIT_MS)
+        if (stopped == null) {
+            val flow = answers()
+            request = viewModelScope.launch { flow.collect(show) }
+        } else {
+            request = viewModelScope.launch {
+                stopped()
+                answers().collect(show)
+            }
+        }
     }
 
     private fun stop() {
@@ -525,6 +549,9 @@ class CompanionViewModel(
     companion object {
         /** How long "Move my place here" waits for the place to be stored before asking again. */
         const val MOVE_WAIT_MS = 3_000L
+
+        /** How long a request waits for the place where the companion's pause stopped to be stored. */
+        const val STOP_WAIT_MS = 1_000L
     }
 }
 

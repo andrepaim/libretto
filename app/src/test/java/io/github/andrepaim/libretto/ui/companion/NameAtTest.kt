@@ -34,4 +34,18 @@ class NameAtTest {
     @Test fun aNameAtTheStartOfASentenceIsStillAName() {
         assertEquals("Alice", nameAt("Alice was beginning to get very tired.", 2))
     }
+
+    /**
+     * #168: the name TalkBack's "Options for …" offers for a sentence or a phrase, as a long-press
+     * on it would: the first name after its first word, else the first word if that is a name.
+     */
+    @Test fun theNameOfASentenceIsItsFirstNameAfterItsFirstWord() {
+        assertEquals("White Rabbit", nameIn("Then the White Rabbit ran close by her."))
+        assertEquals("White Rabbit", nameIn("Suddenly the White Rabbit ran close by her, and Alice followed."))
+        assertEquals("Alice", nameIn("Alice was beginning to get very tired."))
+        assertEquals("Ivan Matveitch", nameIn("“A capital idea!” said Ivan Matveitch’s wife."))
+        assertNull(nameIn("So she was considering in her own mind."))
+        assertNull(nameIn("She took down a jar labelled “ORANGE MARMALADE”, but it was empty."))
+        assertNull(nameIn(""))
+    }
 }

@@ -127,4 +127,32 @@ class TranscriptStatusTest {
         assertEquals(StatusLine.Stopped(0), s.line)
         assertTrue("its saved phrases can be read", s.hasText)
     }
+
+    /**
+     * #157: removing a transcript promises "you can make it again" only where it can be: the
+     * recording's missing parts can still be downloaded, or all of it is on the phone. A recording
+     * the catalog no longer lists, with parts missing, is told plainly.
+     */
+    @Test fun theRemovalPromisesAnotherTranscriptOnlyWhereOneCanBeMade() {
+        val alice = io.github.andrepaim.libretto.fake.FakeCatalog.WORKS.first { it.id == "w-alice" }
+        fun entry(audio: io.github.andrepaim.libretto.library.AudioOnPhone, listed: Boolean, canStream: Boolean = listed) =
+            io.github.andrepaim.libretto.library.ShelfEntry(alice.recordings[0], alice.summary, audio, 0, null, listed = listed, canStream = canStream)
+        val paused = io.github.andrepaim.libretto.library.AudioOnPhone.Paused(1, 3, 10_000_000, 30_000_000)
+        val downloaded = io.github.andrepaim.libretto.library.AudioOnPhone.Downloaded
+        assertTrue(TranscriptStatus.canMakeAgain(entry(paused, listed = true)))
+        assertTrue(TranscriptStatus.canMakeAgain(entry(io.github.andrepaim.libretto.library.AudioOnPhone.Streams, listed = true)))
+        assertTrue("all of it on the phone", TranscriptStatus.canMakeAgain(entry(downloaded, listed = false)))
+        assertFalse("unlisted, parts missing", TranscriptStatus.canMakeAgain(entry(paused, listed = false)))
+        assertFalse("unlisted, nothing on the phone", TranscriptStatus.canMakeAgain(entry(io.github.andrepaim.libretto.library.AudioOnPhone.Streams, listed = false)))
+        assertFalse("listed, but where its files are is not known", TranscriptStatus.canMakeAgain(entry(paused, listed = true, canStream = false)))
+        assertTrue("a recording not on the shelf: nothing says otherwise", TranscriptStatus.canMakeAgain(null))
+
+        assertTrue(XmlWords.get(removeBody(canMakeAgain = true)).endsWith("and you can make it again."))
+        val gone = XmlWords.get(removeBody(canMakeAgain = false))
+        assertFalse(gone, gone.contains("make it again"))
+        assertEquals(
+            "The transcript is deleted from this phone. The audio and your place stay. This recording is no longer in the catalog, so a part that is not on this phone cannot be transcribed again.",
+            gone,
+        )
+    }
 }

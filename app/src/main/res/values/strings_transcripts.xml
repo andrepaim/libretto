@@ -66,7 +66,9 @@
     <string name="transcript_choose_model">Choose a model</string>
     <string name="transcript_open">Transcript</string>
     <string name="transcript_remove_title">Remove the transcript?</string>
+    <string name="transcript_remove_title_of">Remove the transcript of “%1$s”?</string>
     <string name="transcript_remove_body">The transcript is deleted from this phone. The audio and your place stay, and you can make it again.</string>
+    <string name="transcript_remove_body_unlisted">The transcript is deleted from this phone. The audio and your place stay. This recording is no longer in the catalog, so a part that is not on this phone cannot be transcribed again.</string>
     <string name="transcript_cancel_title">Stop making the transcript?</string>
     <string name="transcript_cancel_body">What is made so far stays on this phone. Make transcript goes on from there.</string>
     <string name="transcript_stop_it">Stop</string>

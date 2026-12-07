@@ -250,7 +250,7 @@ class ReaderViewModel(
                     partNumber = index + 1,
                     partCount = b.book.files.size,
                     positionMs = s.player.positionMs,
-                    partDurationMs = b.book.files[index].durationMs,
+                    partDurationMs = io.github.andrepaim.libretto.ui.player.partLengths(b.book.files, s.player)[index],
                     isPlaying = playing,
                     place = placeSentence?.let { PlaceMarkView(it, PositionRules.placeMark(p, rules)) },
                     following = v.following,
@@ -292,9 +292,10 @@ class ReaderViewModel(
         // The seek below is the rule's: its save point stores nothing over the Position stored here.
         when (val c = o.play) {
             is PlayCommand.PlayFrom -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); player.play() }
-            is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); if (playing) player.pause() }
+            // Pause whatever the state says now: a Play on its way to the service is not in it yet (#163).
+            is PlayCommand.Load -> { player.willMoveTo(c.place); player.seekTo(c.place.file, c.place.ms); player.pause() }
             is PlayCommand.SkipTo -> { player.willMoveTo(c.to); player.seekTo(c.to.file, c.to.ms) }
-            PlayCommand.Pause -> if (playing) player.pause() // P12: undone back to no audio place
+            PlayCommand.Pause -> player.pause() // P12: undone back to no audio place
             is PlayCommand.ToDownloadedFile, null -> Unit
         }
         if (o.position != before) viewModelScope.launch { positions.save(o.position) }
@@ -356,8 +357,9 @@ class ReaderViewModel(
     override fun left() {
         onScreen = false
         val text = text.value ?: return
-        // Only the view of the edition the reader opened at: not the top of a book that came after.
-        if (openedAt != null && text.version != openedAt) return
+        // Only the view of the edition the reader opened at: not the top of a book that came after,
+        // and not before its place was read (#162): a view saved over no place would replace the place.
+        if (openedAt == null || text.version != openedAt || !positions.loaded.value) return
         val s = view.value.viewport.readingLine ?: return
         val p = positions.position.value ?: Position()
         val saved = PositionRules.readerLeft(p, ViewKey.Edition(text.version), s, wallClock())

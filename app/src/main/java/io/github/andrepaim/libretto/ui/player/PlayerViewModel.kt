@@ -103,6 +103,13 @@ sealed interface PlayerUiState {
     }
 }
 
+/**
+ * Each part's length as the screens show it (#167): the catalog's, or, for a part it gives none
+ * (0), the one the player has learned (PlayerState.fileDurationsMs); 0 while neither is known.
+ */
+internal fun partLengths(files: List<io.github.andrepaim.libretto.data.AudioFile>, player: io.github.andrepaim.libretto.data.PlayerState): List<Long> =
+    files.mapIndexed { i, f -> f.durationMs.takeIf { it > 0 } ?: player.fileDurationsMs.getOrNull(i)?.takeIf { it > 0 } ?: 0 }
+
 class PlayerViewModel(private val books: BookRepository, private val player: Player, positions: PositionStore) : ViewModel() {
     private val extras = combine(player.issue, player.skipped, player.skipNotices, player.sleep, player.notice) { issue, skipped, skips, sleep, notice ->
         Extras(issue, skipped, skips, sleep, notice)
@@ -118,6 +125,7 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
             is BookState.Ready -> if (b.book.files.isEmpty()) PlayerUiState.NoBook else {
                 val p = s.player
                 val index = p.fileIndex.coerceIn(0, b.book.files.lastIndex)
+                val lengths = partLengths(b.book.files, p)
                 PlayerUiState.Ready(
                     book = BookCard(b.book.librivoxId, b.book.title, b.book.author, b.book.readAlong == ReadAlong.READY),
                     readBy = Format.readBy(b.book.readers),
@@ -126,9 +134,9 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
                     partNumber = index + 1,
                     partCount = b.book.files.size,
                     positionMs = p.positionMs,
-                    partDurationMs = b.book.files[index].durationMs,
-                    bookPositionMs = b.book.files.take(index).sumOf { it.durationMs } + p.positionMs,
-                    bookDurationMs = b.book.durationMs,
+                    partDurationMs = lengths[index],
+                    bookPositionMs = lengths.take(index).sum() + p.positionMs,
+                    bookDurationMs = lengths.sum(),
                     isPlaying = p.isPlaying,
                     speed = p.speed,
                     download = s.download,
@@ -149,7 +157,7 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
                         val play = p.parts.getOrNull(i)
                         val timed = s.rulesBook?.map?.hasTiming(i) != false
                         val readAlong = b.book.readAlong == ReadAlong.READY && timed && parts.getOrNull(i)?.status != PartStatus.CHANGED && play != PartPlay.STREAMED
-                        PlayerPart(f.title, f.durationMs, play, readAlong)
+                        PlayerPart(f.title, lengths[i], play, readAlong)
                     },
                 )
             }

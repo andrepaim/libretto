@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -656,6 +657,54 @@ class ReaderViewModelTest {
         assertNull(r.ui.scroll)
         assertEquals(saved, r.position)
         done(r)
+    }
+
+    // --- Review round 2, area F: faults found, ignored until their issues are fixed ------------------
+
+    /**
+     * #162: the book's text is there but the recording's place is still being read from its file.
+     * Leaving the reader then stores nothing: a view saved over no place would be kept by the file
+     * store over what it read, and the audio and text places would be gone. Once the place is read,
+     * leaving stores the view with them.
+     */
+    @Test fun aReaderLeftBeforeItsPlaceIsReadKeepsThePlace() = runTest(dispatcher) {
+        val key = ViewKey.Edition(TestPacks.lantern.edition!!.version)
+        val rules = TestPacks.rules(TestPacks.lantern, 2)
+        val saved = PositionRules.readerLeft(listened(TestPacks.lantern, rules, 0, 33_000), key, 7, wall0 - 60_000)
+        val dir = kotlin.io.path.createTempDirectory("reader-place").toFile()
+        val file = File(dir, "90001.json").apply { writeText(libretto.core.PositionCodec.encode(saved)) }
+        // The place file is read on a dispatcher of its own that runs nothing until told: a slow read.
+        val held = ArrayDeque<Runnable>()
+        val disk = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { held += block }
+        }
+        val positions = io.github.andrepaim.libretto.data.FilePositionStore(file, disk, backgroundScope, report = {})
+        val books = BundledBookRepository(io.github.andrepaim.libretto.data.BookSource.once(folder("pack"), dispatcher), SimulatedDownloads(backgroundScope, onPhone = TestPacks.onPhone(TestPacks.lantern, 2)), backgroundScope)
+        val vm = ReaderViewModel(books, Recording(), positions, wallClock = { wall0 + testScheduler.currentTime }, ticks = { testScheduler.currentTime })
+        runCurrent()
+        assertNotNull("the text is laid out", (vm.state.value as ReaderUiState.Ready).text)
+        assertFalse("the place is still being read", positions.loaded.value)
+        vm.opened()
+        vm.viewMoved(ReaderViewport(readingLine = 3, placeOnScreen = false, screensAway = 1.0))
+        vm.left()
+        runCurrent()
+        fun disk() = repeat(5) { while (held.isNotEmpty()) held.removeFirst().run(); runCurrent() }
+        disk()
+        kotlinx.coroutines.withTimeout(5_000) { positions.loaded.first { it } }
+        assertEquals("the audio place survives", saved.audio, positions.position.value?.audio)
+        assertEquals("the text place survives", saved.text, positions.position.value?.text)
+        // Shown again and left once the place is read: the view is stored, with the places.
+        vm.opened()
+        vm.viewMoved(ReaderViewport(readingLine = 3, placeOnScreen = false, screensAway = 1.0))
+        vm.left()
+        runCurrent()
+        disk()
+        val stored = kotlinx.coroutines.withTimeout(5_000) { positions.position.first { it?.views?.get(key)?.sentence == 3 } }
+        assertEquals(saved.audio, stored?.audio)
+        assertEquals(saved.text, stored?.text)
+        vm.viewModelScope.cancel()
+        runCurrent()
+        dir.deleteRecursively()
     }
 
     private val unused: List<AudioFile> = emptyList()

@@ -235,6 +235,7 @@ fun LibrettoApp(container: AppContainer) {
                         onOpen = { open(Screen.Transcript) },
                         onAction = { a -> make.act(ready.book.librivoxId, a, TranscriptStatus.audioReady(ready.download)) },
                         onCompanion = { companion.open(Origin.PLAYER) },
+                        canMakeAgain = TranscriptStatus.canMakeAgain(shelvesState.opened?.takeIf { e -> e.recording.id == ready.book.librivoxId }),
                     )
                     PlayerScreen(
                         state = state,

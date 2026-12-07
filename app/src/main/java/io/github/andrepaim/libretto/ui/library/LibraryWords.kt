@@ -62,7 +62,12 @@ object LibraryWords {
     fun audioLine(audio: AudioOnPhone, bytesOnPhone: Long): String = when (audio) {
         AudioOnPhone.Checking -> "Looking at what is on this phone"
         AudioOnPhone.Streams -> "Not downloaded · streams"
-        is AudioOnPhone.AskMobileData -> "On mobile data: download " + Format.megabytes(audio.bytesLeft) + " now?" + partsDone(audio.partsDone, audio.partCount)
+        // A size only when it is known (#164): parts of unknown size can leave it at 0 or below.
+        is AudioOnPhone.AskMobileData -> "On mobile data: download " + when {
+            audio.bytesLeft > 0 -> Format.megabytes(audio.bytesLeft)
+            audio.partsDone > 0 || bytesOnPhone > 0 || audio.bytesLeft < 0 -> "the rest of this book"
+            else -> "this book"
+        } + " now?" + partsDone(audio.partsDone, audio.partCount)
         AudioOnPhone.Downloaded -> "On this phone · " + Format.megabytes(bytesOnPhone)
         is AudioOnPhone.Downloading -> "Downloading part ${(audio.partsDone + 1).coerceAtMost(audio.partCount)} of ${audio.partCount} · " +
             (if (Format.fractionOf(audio.bytesDone, audio.bytesTotal) != null) "${mb(audio.bytesDone)} of ${Format.megabytes(audio.bytesTotal)}" else Format.megabytes(audio.bytesDone))

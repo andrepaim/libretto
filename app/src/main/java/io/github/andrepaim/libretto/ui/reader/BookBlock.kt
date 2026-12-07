@@ -53,6 +53,7 @@ import io.github.andrepaim.libretto.reader.BlockDisplay
 import io.github.andrepaim.libretto.reader.LitView
 import io.github.andrepaim.libretto.reader.ReaderText
 import io.github.andrepaim.libretto.ui.companion.nameAt
+import io.github.andrepaim.libretto.ui.companion.nameIn
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.theme.LibrettoColors
 import io.github.andrepaim.libretto.ui.theme.ReadingType
@@ -147,14 +148,16 @@ internal fun BookBlock(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val barX = with(density) { -14.dp.toPx() }
     val barWidth = with(density) { 3.dp.toPx() }
-    // TalkBack: each sentence of the block as actions of its own: play from it (where it is timed) and its menu.
+    // TalkBack: each sentence of the block as actions of its own: play from it (where it is timed) and its menu,
+    // which offers "Who is this?" for the sentence's name, as a long-press on that name would (#168).
     val sentenceActions = text.sentenceIds(block).flatMap { s ->
-        val words = text.sentenceRange(s)?.let { display.toDisplay(it) }?.takeIf { !it.isEmpty() }
-            ?.let { openingWords(display.text.substring(it.first.coerceAtLeast(0), (it.last + 1).coerceAtMost(display.text.length))) }
+        val sentence = text.sentenceRange(s)?.let { display.toDisplay(it) }?.takeIf { !it.isEmpty() }
+            ?.let { display.text.substring(it.first.coerceAtLeast(0), (it.last + 1).coerceAtMost(display.text.length)) }
             ?: return@flatMap emptyList()
+        val words = openingWords(sentence)
         listOfNotNull(
             text.timeOf(s)?.let { CustomAccessibilityAction(stringResource(R.string.a11y_play_from, words)) { tap(s); true } },
-            CustomAccessibilityAction(stringResource(R.string.a11y_options_for, words)) { pressName(null); press(s); true },
+            CustomAccessibilityAction(stringResource(R.string.a11y_options_for, words)) { pressName(nameIn(sentence)); press(s); true },
         )
     }
 

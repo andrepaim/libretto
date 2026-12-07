@@ -72,6 +72,7 @@ import io.github.andrepaim.libretto.data.Settings
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.companion.CompanionSpark
 import io.github.andrepaim.libretto.ui.companion.nameAt
+import io.github.andrepaim.libretto.ui.companion.nameIn
 import io.github.andrepaim.libretto.ui.components.IconBtn
 import io.github.andrepaim.libretto.ui.components.PlayButton
 import io.github.andrepaim.libretto.ui.components.ProgressLine
@@ -279,13 +280,14 @@ private fun Paragraph(item: TranscriptItem.Para, lit: State<PhraseRef?>, geometr
     // Its layout is kept while it is composed, and dropped when it scrolls away.
     DisposableEffect(item.key) { onDispose { geometry.layouts.remove(item.key) } }
     val first = item.phrases.first().index
-    // TalkBack: each phrase as actions of its own, as a tap and a long-press on it would be.
+    // TalkBack: each phrase as actions of its own, as a tap and a long-press on it would be; its menu
+    // offers "Who is this?" for the phrase's name, as a long-press on that name would (#168).
     val phraseActions = item.phrases.flatMap { ph ->
         val ref = PhraseRef(item.part, ph.index)
         val words = io.github.andrepaim.libretto.ui.reader.openingWords(ph.text)
         listOf(
             androidx.compose.ui.semantics.CustomAccessibilityAction(stringResource(R.string.a11y_play_from, words)) { vm.tap(ref); true },
-            androidx.compose.ui.semantics.CustomAccessibilityAction(stringResource(R.string.a11y_options_for, words)) { onName(null); vm.longPress(ref); true },
+            androidx.compose.ui.semantics.CustomAccessibilityAction(stringResource(R.string.a11y_options_for, words)) { onName(nameIn(ph.text)); vm.longPress(ref); true },
         )
     }
     Text(
@@ -296,7 +298,8 @@ private fun Paragraph(item: TranscriptItem.Para, lit: State<PhraseRef?>, geometr
             .semantics {
                 mine?.let { litPhrase = it }
                 onClick { vm.tap(PhraseRef(item.part, first)); true }
-                onLongClick { vm.longPress(PhraseRef(item.part, first)); true }
+                // Never the name of an earlier long-press (#168): this paragraph's first phrase's own.
+                onLongClick { onName(nameIn(item.phrases.first().text)); vm.longPress(PhraseRef(item.part, first)); true }
                 customActions = phraseActions
             }
             .pointerInput(item) {
