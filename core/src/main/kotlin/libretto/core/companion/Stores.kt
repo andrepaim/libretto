@@ -97,9 +97,20 @@ data class Turn(
     val answer: String,
     val at: Long,
     val transcript: TranscriptStop? = null,
+    /**
+     * The rules of what is sent that the turn was made under ([RULES] for a turn made now; 1 for
+     * one kept before they were recorded). A turn made from an edition under rules before 2 may
+     * hold a chapter's subtitle from after its place, and is not used ([BookSoFar.mayUse]).
+     */
+    val rules: Int = RULES,
 ) {
     init {
         require((edition == null) != (transcript == null)) { "a turn is made from an edition or from a transcript, and only one" }
+    }
+
+    companion object {
+        /** 2: a chapter's title is sent only as far as the book so far has it (#62). */
+        const val RULES = 2
     }
 }
 

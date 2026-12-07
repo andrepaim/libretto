@@ -60,7 +60,7 @@ class SignInAndOutEdgesTest {
         val place = lastOf("CHAPTER I.")
         rig.recordingDir.mkdirs()
         val legacy = ConversationJson.encode(listOf(Turn(SaltRoadApp.edition.version, place, privateQuestion, "An answer for reader A.", 1)))
-            .replace("\"libretto_conversation\":3", "\"libretto_conversation\":2")
+            // No owner: as a file kept before owners were recorded has none (its turns made under today's rules, so they would be used).
         File(rig.recordingDir, "conversation.json").writeText(legacy)
 
         val first = rig.process()
@@ -122,7 +122,6 @@ class SignInAndOutEdgesTest {
         rig.recordingDir.mkdirs()
         File(rig.recordingDir, "conversation.json").writeText(
             ConversationJson.encode(listOf(Turn(SaltRoadApp.edition.version, place, privateQuestion, "An answer for reader A.", 1)))
-                .replace("\"libretto_conversation\":3", "\"libretto_conversation\":2"),
         )
         val app = rig.process()
         app.markPlace(place)
@@ -219,7 +218,7 @@ class SignInAndOutEdgesTest {
         // A conversation this app cannot read (a later version's file): set aside when it is read.
         File(rig.recordingDir, "conversation.json").writeText(
             ConversationJson.encode(listOf(Turn(SaltRoadApp.edition.version, lastOf("CHAPTER I."), privateQuestion, "An answer.", 1)))
-                .replace("\"libretto_conversation\":3", "\"libretto_conversation\":4"),
+                .replace("\"libretto_conversation\":4", "\"libretto_conversation\":5"),
         )
         val app = rig.process()
         app.markPlace(lastOf("CHAPTER I."))

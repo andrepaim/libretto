@@ -375,7 +375,7 @@ class AppCompanionTest {
         val e = SaltRoadApp.edition.version
         rig.recordingDir.mkdirs()
         File(rig.recordingDir, CompanionFiles.CONVERSATION).writeText(
-            """{"libretto_conversation":2,"turns":[{"edition":{"text_sha256":"${e.textSha256}","importer":"${e.importer}"},"limit":$one,"question":"An old question?","answer":"An old answer.","at":1}]}""",
+            """{"libretto_conversation":4,"turns":[{"edition":{"text_sha256":"${e.textSha256}","importer":"${e.importer}"},"limit":$one,"question":"An old question?","answer":"An old answer.","at":1,"rules":2}]}""",
         )
         val app = rig.process()
         app.markPlace(one)
@@ -415,7 +415,7 @@ class AppCompanionTest {
         val e = SaltRoadApp.edition.version
         rig.recordingDir.mkdirs()
         File(rig.recordingDir, CompanionFiles.CONVERSATION).writeText(
-            """{"libretto_conversation":2,"turns":[{"edition":{"text_sha256":"${e.textSha256}","importer":"${e.importer}"},"limit":$one,"question":"An old question?","answer":"An old answer.","at":1}]}""",
+            """{"libretto_conversation":4,"turns":[{"edition":{"text_sha256":"${e.textSha256}","importer":"${e.importer}"},"limit":$one,"question":"An old question?","answer":"An old answer.","at":1,"rules":2}]}""",
         )
         val app = rig.process()
         app.markPlace(one)

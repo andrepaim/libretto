@@ -90,12 +90,13 @@ object RecapsJson {
 
 /**
  * The file form of the conversation (docs/formats.md section 14):
- * `{"libretto_conversation":3,"owner":{…},"turns":[…]}`, the turns in the order they were made.
+ * `{"libretto_conversation":4,"owner":{…},"turns":[…]}`, the turns in the order they were made.
  * Version 2 adds turns made from a transcript, version 3 the conversation's owner (absent while no
- * account has claimed it); files of versions 1 and 2 are read as before, with no owner.
+ * account has claimed it), version 4 each turn's `rules` ([Turn.rules]; a turn of an earlier
+ * file has rules 1); files of versions 1 to 3 are read as before.
  */
 object ConversationJson {
-    const val VERSION = 3
+    const val VERSION = 4
     private const val KEY = "libretto_conversation"
 
     sealed class Decoded {
@@ -123,7 +124,7 @@ object ConversationJson {
                 w.endObject()
                 w.name("limit"); StoreJson.phrase(w, t.limit)
             }
-            w.name("question").value(t.question).name("answer").value(t.answer).name("at").value(t.at)
+            w.name("question").value(t.question).name("answer").value(t.answer).name("at").value(t.at).name("rules").value(t.rules)
             w.endObject()
         }
         return w.endArray().endObject().toString()
@@ -144,8 +145,15 @@ object ConversationJson {
             Decoded.Ok(d.items.map { item ->
                 with(StoreJson) {
                     val o = item as? JsonValue.Obj ?: damaged("a turn is not an object")
+                    val rules = if ("rules" in o.fields) {
+                        if (d.version < 4) damaged("a turn's `rules` in a file of version ${d.version}")
+                        o.int("rules").also { if (it < 1) damaged("a turn's `rules` is below 1") }
+                    } else {
+                        if (d.version >= 4) damaged("a turn has no `rules`")
+                        1
+                    }
                     when (source(o, d.version)) {
-                        StoreJson.Source.EDITION -> Turn(edition(o.obj("edition")), o.int("limit"), o.str("question"), o.str("answer"), o.long("at"))
+                        StoreJson.Source.EDITION -> Turn(edition(o.obj("edition")), o.int("limit"), o.str("question"), o.str("answer"), o.long("at"), rules = rules)
                         StoreJson.Source.TRANSCRIPT -> {
                             val t = o.obj("transcript")
                             val sha1 = if (t.field("audio_sha1") == JsonValue.Null) null else t.str("audio_sha1")
@@ -159,7 +167,7 @@ object ConversationJson {
                             val limit = o.phrase("limit")
                             if (PhraseIds.part(limit) != stop.part) damaged("a turn's `limit` is not in the part it stopped in")
                             if (sent != null && sent.from > limit) damaged("a turn's `sent` starts after its `limit`")
-                            Turn(null, limit, o.str("question"), o.str("answer"), o.long("at"), stop)
+                            Turn(null, limit, o.str("question"), o.str("answer"), o.long("at"), stop, rules)
                         }
                     }
                 }

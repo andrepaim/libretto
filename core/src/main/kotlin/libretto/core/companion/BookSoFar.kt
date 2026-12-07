@@ -382,7 +382,8 @@ class BookSoFar private constructor(
      * same part's same audio at or before the end of the last phrase here.
      */
     fun mayUse(t: Turn): Boolean {
-        heardFrom ?: return t.edition == edition && t.limit <= limit
+        // A turn made before the rules of what is sent left out a chapter's subtitle after the place may repeat it: not used.
+        heardFrom ?: return t.edition == edition && t.limit <= limit && t.rules >= 2
         val s = t.transcript ?: return false
         val here = stop!!
         if (s.recording != here.recording) return false

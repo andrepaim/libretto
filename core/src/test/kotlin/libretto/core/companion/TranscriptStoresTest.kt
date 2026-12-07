@@ -144,12 +144,12 @@ class TranscriptStoresTest {
         assertTrue(later.mayUse(back.single()))
         // The same turn as a file of version 2 kept it, with no record of what was sent: not used.
         assertFalse(later.mayUse(made.copy(transcript = made.transcript!!.copy(sent = null))))
-        val v2 = text.replace("\"libretto_conversation\":3", "\"libretto_conversation\":2").replace(Regex(",\"sent\":\\{[^}]*\\}[^}]*\\}"), "")
+        val v2 = text.replace("\"libretto_conversation\":4", "\"libretto_conversation\":2").replace(Regex(",\"rules\":\\d+"), "").replace(Regex(",\"sent\":\\{[^}]*\\}[^}]*\\}"), "")
         val old = (ConversationJson.decode(v2) as ConversationJson.Decoded.Ok).turns.single()
         assertEquals(null, old.transcript!!.sent)
         assertFalse(later.mayUse(old))
         // A `sent` in a file of version 2 is damage.
-        assertEquals(StoreReason.DAMAGED, (ConversationJson.decode(text.replace("\"libretto_conversation\":3", "\"libretto_conversation\":2")) as ConversationJson.Decoded.Refused).reason)
+        assertEquals(StoreReason.DAMAGED, (ConversationJson.decode(text.replace("\"libretto_conversation\":4", "\"libretto_conversation\":2").replace(Regex(",\"rules\":\\d+"), "")) as ConversationJson.Decoded.Refused).reason)
     }
 
     // --- the files ------------------------------------------------------------------------------
@@ -174,7 +174,7 @@ class TranscriptStoresTest {
         talk.add(Turn(null, PhraseIds.of(1, 10), "Transcript?", "Yes.", 2_000, TranscriptStop("70001", 1, 43_000, "a".repeat(40))))
         talk.add(Turn(null, PhraseIds.of(0, 3), "No checksum?", "Yes.", 3_000, TranscriptStop("70001", 0, 15_000, null)))
         val c = ConversationJson.encode(talk.all())
-        assertTrue(c, c.startsWith("{\"libretto_conversation\":3,"))
+        assertTrue(c, c.startsWith("{\"libretto_conversation\":4,"))
         assertTrue(c, c.contains("\"transcript\":{\"recording\":\"70001\",\"part\":1,\"ms\":43000,\"audio_sha1\":\"${"a".repeat(40)}\"},\"limit\":{\"part\":1,\"phrase\":10}"))
         assertEquals(talk.all(), (ConversationJson.decode(c) as ConversationJson.Decoded.Ok).turns)
     }
@@ -184,7 +184,7 @@ class TranscriptStoresTest {
         val v1 = """{"libretto_recaps":1,"recaps":[{"edition":{"text_sha256":"$sha","importer":"0.3.0"},"kind":"part","from":3,"to":9,"text":"Quenneth finds a compass."}]}"""
         assertEquals(listOf(Recap(EditionVersion(sha, "0.3.0"), Recap.Kind.PART, 3, 9, "Quenneth finds a compass.")), (RecapsJson.decode(v1) as RecapsJson.Decoded.Ok).recaps)
         val t1 = """{"libretto_conversation":1,"turns":[{"edition":{"text_sha256":"$sha","importer":"0.3.0"},"limit":12,"question":"Who?","answer":"Morvagh.","at":1000}]}"""
-        assertEquals(listOf(Turn(EditionVersion(sha, "0.3.0"), 12, "Who?", "Morvagh.", 1000)), (ConversationJson.decode(t1) as ConversationJson.Decoded.Ok).turns)
+        assertEquals(listOf(Turn(EditionVersion(sha, "0.3.0"), 12, "Who?", "Morvagh.", 1000, rules = 1)), (ConversationJson.decode(t1) as ConversationJson.Decoded.Ok).turns)
         // A transcript entry in a file of the first version is damaged: version 1 had none.
         val bad = """{"libretto_recaps":1,"recaps":[{"transcript":{"recording":"1","sha256":"$sha"},"kind":"part","from":{"part":0,"phrase":0},"to":{"part":0,"phrase":1},"text":"x"}]}"""
         assertEquals(StoreReason.DAMAGED, (RecapsJson.decode(bad) as RecapsJson.Decoded.Refused).reason)
@@ -206,6 +206,6 @@ class TranscriptStoresTest {
             """{$tr,"kind":"part","from":{"part":99999,"phrase":0},"to":{"part":99999,"phrase":1},"text":"x"}""",
         )) assertEquals(bad, StoreReason.DAMAGED, (recaps(bad) as RecapsJson.Decoded.Refused).reason)
         assertEquals(StoreReason.UNKNOWN_VERSION, (RecapsJson.decode("""{"libretto_recaps":3,"recaps":[]}""") as RecapsJson.Decoded.Refused).reason)
-        assertEquals(StoreReason.UNKNOWN_VERSION, (ConversationJson.decode("""{"libretto_conversation":4,"turns":[]}""") as ConversationJson.Decoded.Refused).reason)
+        assertEquals(StoreReason.UNKNOWN_VERSION, (ConversationJson.decode("""{"libretto_conversation":5,"turns":[]}""") as ConversationJson.Decoded.Refused).reason)
     }
 }
