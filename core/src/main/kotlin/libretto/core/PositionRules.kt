@@ -337,7 +337,8 @@ object PositionRules {
     /**
      * P22, P23: the download of [file] finished and its checksum was compared; [book] is the book
      * as it is now. A match links the file (P22): while it plays, playback moves to the local
-     * file at the same millisecond. A mismatch changes nothing (P23). A place in this part set
+     * file at the same millisecond. A mismatch changes nothing (P23). A place in this part set in
+     * bytes of another known checksum is not carried at its millisecond (P24). A place in this part set
      * while its stream's checksum was not known is in the bytes just checked (the stream and the
      * download are one address, P22): it takes their checksum at the same millisecond.
      */
@@ -346,6 +347,13 @@ object PositionRules {
         if (m == null || file >= m.fileCount || book.sha1Of(file) != m.sha1Of(file)) return Outcome(stored, notice = Notice.PartChanged(file))
         if (!book.linked(file)) return Outcome(stored)
         val here = stored.audio?.takeIf { it.recording == book.recording && it.file == file }
+        if (here != null && here.sha1.isNotEmpty() && here.sha1 != book.sha1Of(file)) {
+            // P24: the place was set in other bytes (a stream listed with another checksum); its
+            // millisecond is not carried into this file. The player goes to the place P24 gives.
+            val changed = audioFileChanged(stored, book, now)
+            val place = changed.position.audio!!
+            return changed.copy(play = if (playing) PlayCommand.PlayFrom(place) else PlayCommand.Load(place))
+        }
         val p = if (here != null && here.sha1.isEmpty()) stored.copy(audio = here.copy(sha1 = book.sha1Of(file)!!)) else stored
         val a = p.audio
         if (playing && here != null && a != null) {

@@ -700,7 +700,6 @@ class PositionRulesTest {
         assertEquals(at(1, 8_000), reopened.audio)
     }
 
-    @Ignore("issue pending: P22 carries a millisecond across two known-different checksums")
     @Test
     fun P22_aDownloadOfOtherBytesThanTheStreamDoesNotTakeItsMillisecond() {
         // File 1 streamed while the recording listed it with other bytes than the timing map's
@@ -712,6 +711,13 @@ class PositionRulesTest {
         val o = R.downloadChecked(p, book1(), 1, now + 1, playing = true)
         // P24: the millisecond of other bytes is not used; with a text place, audio(t).
         assertEquals(at(1, 5_000), o.position.audio)
+        assertEquals(PlayCommand.PlayFrom(at(1, 5_000)), o.play)
+        assertEquals(Notice.FileChanged(fromText = true), o.notice)
+        // Paused, and with no text place: the file from its beginning, where the player waits.
+        val paused = R.downloadChecked(p.copy(text = null), book1(), 1, now + 1, playing = false)
+        assertEquals(at(1, 0), paused.position.audio)
+        assertEquals(PlayCommand.Load(at(1, 0)), paused.play)
+        assertEquals(Notice.FileChanged(fromText = false), paused.notice)
     }
 
     @Test
