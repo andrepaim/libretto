@@ -578,7 +578,6 @@ class AudioDownloadsTest {
         assertTrue("told: $told", told.any { "could not be read" in it })
     }
 
-    @org.junit.Ignore("issue pending: The mobile-data answer is still written on the caller's (main) thread")
     @Test
     fun `the mobile-data answer is written off the caller's thread`() {
         // Review round 2, area A, finding 15 (issue #49's fix). The coroutine starts undispatched on
@@ -609,5 +608,7 @@ class AudioDownloadsTest {
             holder.join()
             caller.join()
         }
+        runBlocking { withTimeout(5_000) { d.detail.first { it.mobileAllowed } } }
+        assertEquals(MobileDataAnswer.ALLOWED, MobileDataAnswers(answersFile)["90001"])
     }
 }
