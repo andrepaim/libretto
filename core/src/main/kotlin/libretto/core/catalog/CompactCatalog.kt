@@ -152,7 +152,8 @@ class CompactCatalog private constructor(internal val file: File, private val bu
         authorStart = ints(n + 1); authorList = ints(authorStart[n])
         for (i in 1 until n) damagedUnless(ids[i] > ids[i - 1]) { "its ids are out of order" }
         damagedUnless(recordAt[0] >= MAGIC.size && recordAt[n] <= section[0]) { "its records lie outside their section" }
-        for (i in 0 until n) damagedUnless(recordAt[i] <= recordAt[i + 1]) { "its records are out of order" }
+        // Every record holds at least its two lengths: none is empty.
+        for (i in 0 until n) damagedUnless(recordAt[i] < recordAt[i + 1]) { "its records are out of order" }
         for (start in listOf(genreStart, authorStart)) {
             damagedUnless(start[0] == 0) { "a list does not start at 0" }
             for (i in 0 until n) damagedUnless(start[i] <= start[i + 1]) { "a list is out of order" }
@@ -424,6 +425,7 @@ class CompactCatalog private constructor(internal val file: File, private val bu
         r.skip(r.varint())
         val len = r.varint()
         damagedUnless(len <= r.left) { "recording ${ids[s]} is cut short" }
+        damagedUnless(len == r.left) { "recording ${ids[s]} does not end where the next one starts" }
         val packed = ByteArray(len).also { buf.duplicate().apply { position(r.p) }.get(it) }
         val inflater = Inflater()
         val json = try {
@@ -444,8 +446,10 @@ class CompactCatalog private constructor(internal val file: File, private val bu
         }
         val value = try { JsonReader.fromString(json).readValue() } catch (e: JsonException) { throw DamagedException("$file: recording ${ids[s]}: ${e.message}") }
         val problems = Problems(5)
-        return try { CatalogReader.recording(value, null, problems) } catch (e: Full) { null }
+        val recording = try { CatalogReader.recording(value, null, problems) } catch (e: Full) { null }
             ?: throw DamagedException("$file: recording ${ids[s]}: ${problems.list}")
+        damagedUnless(recording.id == ids[s]) { "the record of recording ${ids[s]} holds recording ${recording.id}" }
+        return recording
     }
 
     /** Reads whole numbers and strings from [p] up to [end], and refuses to read past it. */

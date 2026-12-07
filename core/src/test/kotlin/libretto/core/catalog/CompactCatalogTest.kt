@@ -290,7 +290,6 @@ class CompactCatalogTest {
 
     // --- Codex review, round 2 (area D) ------------------------------------------------------
 
-    @Ignore("issue pending: a damaged record offset returns another recording without a word")
     @Test fun aRecordOffsetDamagedToItsNeighboursIsRefusedNotReadAsTheNeighbour() {
         val (file, buf) = storeOfTheFixture()
         // Section 0: n, then n each of ids, ranks, works, seconds, languages, flags, then n + 1
@@ -299,9 +298,23 @@ class CompactCatalogTest {
         val recordAt = buf.section(0) + 4 + 6 * 4 * n
         buf.putInt(recordAt + 4, buf.getInt(recordAt))
         file.writeBytes(buf.array())
+        assertNull("looking up recording 2: ${lookUp(file, 2)}", lookUp(file, 2))
+        // An id damaged into another that keeps the ids in order (7 into 8): its record is
+        // recording 7's, which is not the one asked for.
+        val (file2, buf2) = storeOfTheFixture()
+        val idsAt = buf2.section(0) + 4
+        assertEquals(7, buf2.getInt(idsAt + 4 * 6))
+        buf2.putInt(idsAt + 4 * 6, 8)
+        file2.writeBytes(buf2.array())
+        assertNull("looking up recording 8: ${lookUp(file2, 8)}", lookUp(file2, 8))
+    }
+
+    /** What looking [id] up in the store [file] returned, or null when the store was refused as damaged. */
+    private fun lookUp(file: File, id: Int): String? = try {
         val c = CompactCatalog.open(file).also { opened += it }
-        val wrong = try { "it returned recording ${c.recording(2)?.id}" } catch (e: CompactCatalog.DamagedException) { null }
-        assertNull("looking up recording 2: $wrong", wrong)
+        "it returned recording ${c.recording(id)?.id}"
+    } catch (e: CompactCatalog.DamagedException) {
+        null
     }
 
     @Ignore("issue pending: an author id of Int.MAX_VALUE makes search take the store for damaged")
