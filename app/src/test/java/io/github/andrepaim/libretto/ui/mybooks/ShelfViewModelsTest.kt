@@ -202,11 +202,10 @@ class ShelfViewModelsTest {
     }
 
     /**
-     * Finding 13: P32, "When the person picks a section, the audio place is the start of that file
-     * and playback runs". The work page's chooser opens with play = true; the player's switch
-     * chooser leaves it false, so the part chosen waits paused.
+     * #166: P32, "When the person picks a section, the audio place is the start of that file
+     * and playback runs". The player's switch chooser plays the part chosen, as the work page's
+     * chooser does.
      */
-    @org.junit.Ignore("issue pending: Choosing a part in the player's switch chooser does not start playback")
     @Test fun aPartChosenInTheSwitchChooserPlays() = runTest {
         val (catalog, base) = setUp()
         val opened = mutableListOf<Pair<io.github.andrepaim.libretto.library.StartAt, Boolean>>()

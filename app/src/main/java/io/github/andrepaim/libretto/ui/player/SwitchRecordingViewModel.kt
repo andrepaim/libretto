@@ -98,11 +98,12 @@ class SwitchRecordingViewModel(private val catalog: Catalog, private val library
         }
     }
 
+    /** P32: the part chosen is where the recording starts, and playback runs there (as the work page's chooser). */
     fun choose(start: StartAt) {
         val chooser = sheet.value?.chooser ?: return
         val w = work.value ?: return
         sheet.value = null
-        library.open(chooser.recording, w.summary, start)
+        library.open(chooser.recording, w.summary, start, play = true)
     }
 
     fun closeSwitch() {
