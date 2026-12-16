@@ -223,9 +223,9 @@ class AudioDownloads(
             // The stored answer is read here, off the main thread.
             val allowed = s is RecordingSource.Ready && answers[s.target.recording] == MobileDataAnswer.ALLOWED
             known = s
+            initialized.complete(Unit)
             val look = look()
             publish { it.with(look).copy(mobileAllowed = allowed) }
-            initialized.complete(Unit)
         }
         scope.launch(Dispatchers.IO) {
             for (allow in answersGiven) {
@@ -475,6 +475,7 @@ class AudioDownloads(
     internal suspend fun upgrade(prepared: RecordingSource) {
         require(prepared is RecordingSource.Ready)
         initialized.await()
+        _detail.first { !it.checking }
         known = prepared
         scope.launch(Dispatchers.IO) {
             runLock.withLock {

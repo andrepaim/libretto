@@ -210,7 +210,10 @@ fun LibrettoApp(container: AppContainer) {
                     state = work.state.collectAsStateWithLifecycle().value,
                     packs = container.bookPacks,
                     actions = WorkActions(
-                        onDownloadPack = container::downloadPack,
+                        onDownloadPack = { id ->
+                            work.select(id)
+                            container.downloadPack(id)
+                        },
                         onBack = ::back,
                         onSearch = { tab(Screen.Search) },
                         onSelect = work::select,

@@ -58,7 +58,7 @@ import libretto.core.catalog.HomeShelf as CoreShelf
  * `rank`.
  *
  * **Read-along.** A recording is read-along ready, and described as [RecordingInfo.prepared], only
- * when a prepared edition for it is on this phone ([prepared]: the build's own today). The
+ * when a prepared edition for it is on this phone ([prepared] and [downloaded]). The
  * catalog's `offers.read_along` says an edition exists somewhere; one that is not on this phone
  * plays as audio only, so it is labelled "Audio only" and is not on the read-along shelf.
  *
@@ -99,9 +99,9 @@ class PhoneCatalog(
     private val downloaded: StateFlow<Set<String>> = MutableStateFlow(emptySet()),
     private val offers: StateFlow<Map<String, PackOffer>> = MutableStateFlow(emptyMap()),
 ) : Catalog {
-    private val onPhone = CompletableDeferred<Set<String>>()
+    private val bundledIds = CompletableDeferred<Set<String>>()
 
-    private suspend fun mine() = onPhone.await() + downloaded.value
+    private suspend fun mine() = bundledIds.await() + downloaded.value
     private fun available(mine: Set<String>) = offers.value.keys - mine
 
     private val _state = MutableStateFlow(CatalogState(CatalogSource.None, 0, 0, refreshable = false))
@@ -114,7 +114,7 @@ class PhoneCatalog(
     override val shelves: StateFlow<List<HomeShelf>> = _shelves.asStateFlow()
 
     init {
-        scope.launch(io) { onPhone.complete(runCatching { prepared() }.getOrDefault(emptySet())) }
+        scope.launch(io) { bundledIds.complete(runCatching { prepared() }.getOrDefault(emptySet())) }
         scope.launch(io) {
             var counted: CoreCatalog? = null
             var counts = Pair(0, 0)
@@ -149,7 +149,7 @@ class PhoneCatalog(
             }
         }
         scope.launch(io) {
-            val bundled = onPhone.await()
+            val bundled = bundledIds.await()
             combine(catalogs, downloaded, offers) { c, local, _ -> c to (bundled + local) }.collect { (c, mine) ->
                 if (c == null) {
                     _choices.value = FilterChoices()
@@ -258,21 +258,10 @@ class PhoneCatalog(
                 f.downloadable -> available(mine)
                 else -> null
             }?.mapNotNullTo(mutableSetOf()) { it.toIntOrNull() },
-            offers = when {
-                f.readAlongOnly -> emptySet()
-                f.transcriptOnly -> setOf(Offer.TRANSCRIPT)
-                else -> emptySet()
-            },
+            offers = if (f.transcriptOnly) setOf(Offer.TRANSCRIPT) else emptySet(),
         )
-        // Read-along ready means an edition on this phone, which the catalog's flag alone does not say;
-        // so few recordings are prepared that every one of them is looked at.
-        val narrowed = f.readAlongOnly
-        val r = c.search(q.text, filter, if (narrowed) Int.MAX_VALUE else limit)
-        var works = r.works
-        if (f.readAlongOnly) works = works.filter { w -> w.recordingIds.any { it.toString() in mine } }
-        if (f.readAlongOnly && f.transcriptOnly) works = works.filter { it.offers.transcript }
-        val total = if (narrowed) works.size else r.totalWorks
-        return works.take(limit).map { summaryOf(it, mine) } to total
+        val result = c.search(q.text, filter, limit)
+        return result.works.map { summaryOf(it, mine) } to result.totalWorks
     }
 
     private fun summaryOf(w: WorkResult, mine: Set<String>) = WorkSummary(

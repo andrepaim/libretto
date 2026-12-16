@@ -45,6 +45,32 @@ class BookPacksTest {
         assertNotNull(next.offers.value[info.id])
     }
 
+    @Test fun releaseRedirectAndTheLastGoodIndexWorkWithoutNetworkOnRestart() = runBlocking {
+        val server = io.github.andrepaim.libretto.download.TestArchive()
+        try {
+            val client = io.github.andrepaim.libretto.download.LibrettoHttp.client("test")
+            val s = PackStore(folder.root, githubAssets(client, server.url("/")))
+            server.put("/index.json", manifest, etag = null)
+            s.refresh()
+            val name = s.offers.value.getValue(info.id).name
+            server.redirect["/$name"] = "/storage"
+            server.put("/storage", body, etag = null)
+            s.install(info)
+            assertEquals(listOf("/index.json", "/$name", "/storage"), server.requests.map { it.path })
+            val next = PackStore(folder.root) { _, _, _ -> error("offline") }
+            next.scan()
+            assertEquals(s.offers.value, next.offers.value)
+            assertEquals(info.id, next.load(info)?.book?.librivoxId)
+            folder.root.resolve(name).appendText("corrupt")
+            val damaged = store()
+            damaged.scan()
+            assertTrue(damaged.local.value.isEmpty())
+            assertNull(damaged.load(info))
+        } finally {
+            server.close()
+        }
+    }
+
     @Test fun rejectsWrongDigestPartialWrongRecordingAndUnreviewed() = runBlocking {
         val s = store()
         s.refresh()

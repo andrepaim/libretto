@@ -30,7 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Prepared editions on the phone, by recording: the bundled one today ([bundled]). [load] gives
+ * Source for the bundled edition. The library also looks for downloads by recording. [load] gives
  * the installed book for a prepared recording it has (or why it cannot be installed), and null
  * for any other recording, which then plays as audio only.
  */

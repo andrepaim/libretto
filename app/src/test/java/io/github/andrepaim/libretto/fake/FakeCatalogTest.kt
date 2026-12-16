@@ -79,6 +79,8 @@ class FakeCatalogTest {
         val catalog = FakeCatalog(backgroundScope, searchDelayMs = 0)
         val kinds = catalog.shelves.value.map { it.kind }.distinct()
         assertEquals(ShelfKind.entries, kinds)
+        val available = catalog.shelves.value.single { it.kind == ShelfKind.DOWNLOADABLE }
+        assertEquals(listOf("w-frankenstein"), catalog.search(available.seeAll).map { it.id })
         val short = catalog.shelves.value.first { it.kind == ShelfKind.SHORT_READS }
         assertTrue(short.works.all { it.shortestMs < 2 * 3_600_000L })
         val ready = catalog.shelves.value.first { it.kind == ShelfKind.READ_ALONG_READY }

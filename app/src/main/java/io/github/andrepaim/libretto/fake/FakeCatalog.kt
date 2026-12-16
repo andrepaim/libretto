@@ -97,6 +97,7 @@ class FakeCatalog(
         readAlong = works.any { w -> w.recordings.any { it.offers.readAlong } },
         transcripts = works.any { w -> w.recordings.any { it.offers.transcript } },
         texts = works.any { w -> w.recordings.any { it.offers.text } },
+        downloadable = works.any { it.id == "w-frankenstein" },
     )
 
     private var refreshing: Job? = null
@@ -156,6 +157,7 @@ class FakeCatalog(
                 (f.genre == null || f.genre in w.genres) &&
                 (f.length == null || w.recordings.any { it.durationMs in f.length }) &&
                 (!f.readAlongOnly || w.recordings.any { it.offers.readAlong }) &&
+                (!f.downloadable || w.id == "w-frankenstein") &&
                 (!f.transcriptOnly || w.recordings.any { it.offers.transcript })
         }.sortedByDescending { it.downloads }
     }
@@ -168,6 +170,7 @@ class FakeCatalog(
         val language = works.filter { it.language != "en" }.groupingBy { it.language }.eachCount().maxBy { it.value }.key
         return listOf(
             shelf(ShelfKind.READ_ALONG_READY, null, SearchQuery(filters = io.github.andrepaim.libretto.library.Filters(readAlongOnly = true))),
+            shelf(ShelfKind.DOWNLOADABLE, null, SearchQuery(filters = io.github.andrepaim.libretto.library.Filters(downloadable = true))),
             shelf(ShelfKind.SHORT_READS, null, SearchQuery(filters = io.github.andrepaim.libretto.library.Filters(length = io.github.andrepaim.libretto.library.LengthBucket.UNDER_2_H))),
             HomeShelf(ShelfKind.POPULAR, null, ranked.take(SHELF_SIZE).map { it.summary }, SearchQuery(everything = true)),
             shelf(ShelfKind.AUTHOR, author, SearchQuery(author)),

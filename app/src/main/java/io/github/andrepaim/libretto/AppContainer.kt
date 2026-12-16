@@ -425,7 +425,7 @@ class DefaultAppContainer(
          * launch the small bundled catalog is taken in first, then the catalog of every recording
          * the build carries, in the background ([AppCatalog]). Parts stream and download from
          * [archive] (the Internet Archive's download address; a local server in tests). The prepared
-         * recordings on this phone: the build's own.
+         * recordings on this phone: the bundled one and verified downloads.
          */
         fun catalogOnPhone(
             keeper: CatalogKeeper,

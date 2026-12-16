@@ -15,8 +15,8 @@ import libretto.core.LocalFile
  * this (the catalog's file format is its own); so is the prepared edition that comes with the build
  * ([of]).
  *
- * A recording is **prepared** when a prepared edition for it is on the phone ([prepared]; today
- * only the bundled one, found by the library's pack source through [id]): then it plays with
+ * A recording is **prepared** when a prepared edition for it is on the phone ([prepared], from the
+ * build or from a verified download for [id]): then it plays with
  * read-along, and the pack's sizes and checksums are the ones its files are checked against. Any
  * other recording is **audio only**: no text, no highlight, no companion, its place is an audio
  * place only (position-rules.md P3, P5).

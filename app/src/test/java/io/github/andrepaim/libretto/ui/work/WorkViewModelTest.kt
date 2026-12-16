@@ -56,6 +56,22 @@ class WorkViewModelTest {
         assertEquals(listOf(RecordingAction.ADD, RecordingAction.DOWNLOAD), r.ui.rows[0].actions)
     }
 
+    @Test fun aNewListenerGetsThePreparedRecordingEvenWhenAnotherRanksFirst() = runTest {
+        val r = rig()
+        val w = r.catalog.work("w-frankenstein")!!
+        val rows = w.recordings.mapIndexed { i, row -> row.copy(offers = row.offers.copy(readAlong = i == 1)) }
+        val catalog = object : io.github.andrepaim.libretto.library.Catalog by r.catalog {
+            override suspend fun work(id: String) = w.copy(recordings = rows)
+        }
+        val vm = WorkViewModel(catalog, r.library)
+        vm.show(w.summary.id)
+        settle()
+        assertEquals(rows[1].id, (vm.state.value as WorkUiState.Ready).selected.recording.id)
+        vm.select(rows[0].id)
+        settle()
+        assertEquals(rows[0].id, (vm.state.value as WorkUiState.Ready).selected.recording.id)
+    }
+
     @Test fun aWorkTheCatalogNoLongerHasSaysSo() = runTest {
         val r = rig()
         r.vm.show("w-gone")

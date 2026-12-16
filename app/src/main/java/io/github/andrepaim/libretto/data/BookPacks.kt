@@ -33,10 +33,10 @@ private const val MAX_PACK = 32L * 1024 * 1024
 private val digestPattern = Regex("[a-f0-9]{64}")
 
 /** No credentials, arbitrary links or remote paths. GitHub redirects release assets to HTTPS storage. */
-fun githubAssets(http: OkHttpClient): (String, Long, OutputStream) -> Unit {
+internal fun githubAssets(http: OkHttpClient, base: String = BASE): (String, Long, OutputStream) -> Unit {
     val client = http.newBuilder().followSslRedirects(false).callTimeout(90, TimeUnit.SECONDS).build()
     return { name, limit, output ->
-        client.newCall(Request.Builder().url(BASE + name).build()).execute().use { response ->
+        client.newCall(Request.Builder().url(base + name).build()).execute().use { response ->
             check(response.code == 200)
             val body = requireNotNull(response.body)
             check(body.contentLength() <= limit)
@@ -107,6 +107,8 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
             val pattern = Regex("""([1-9][0-9]{0,9})-([a-f0-9]{64})\.edition-pack\.json""")
             val files = dir.listFiles().orEmpty().sortedByDescending { it.lastModified() }
             for (file in files) {
+                // All transfers wait for this one scan, so leftovers here belong to a dead process.
+                if (file.name.startsWith("download-") && file.extension == "part") file.delete()
                 val (id, sha) = pattern.matchEntire(file.name)?.destructured ?: continue
                 if (id !in installed && file.length() in 1..MAX_PACK && runCatching { file.digest() }.getOrNull() == sha) {
                     installed[id] = file
@@ -156,7 +158,10 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
         mutex.withLock {
             val file = installed[info.id] ?: return@withLock null
             try {
+                require(file.length() in 1..MAX_PACK && file.digest() == file.name.substringAfter('-').substringBefore('.'))
                 read(file, info)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 installed.remove(info.id)
                 ids.value = installed.keys.toSet()
@@ -167,7 +172,9 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
 
     // Addresses always come from the phone's own catalog. A pack cannot direct audio requests.
     private fun read(file: File, info: RecordingInfo): BookState.Ready {
-        val pack = (file.inputStream().buffered().use { PackReader.read(it) } as PackResult.Valid).pack
+        val result = file.inputStream().buffered().use { PackReader.read(it) }
+        require(result is PackResult.Valid) { "The edition failed validation" }
+        val pack = result.pack
         require(pack.recording.librivoxId == info.id && pack.text.included != null)
         require(pack.recording.files.size == info.parts.size)
         val files = pack.recording.files.mapIndexed { i, f ->

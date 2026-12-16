@@ -161,7 +161,10 @@ class WorkViewModel(private val catalog: Catalog, private val library: Library) 
         // Only the work's own recordings: the shelf may still put one in this work that a new catalog has moved out of it.
         val started = mine.filter { e -> e.started && work.recordings.any { it.id == e.recording.id } }
         val last = started.firstOrNull { it.recording.id == open } ?: started.maxByOrNull { it.lastOpenedAt }
-        val selectedId = chosenId?.takeIf { id -> work.recordings.any { it.id == id } } ?: last?.recording?.id ?: work.recordings.first().id
+        val selectedId = chosenId?.takeIf { id -> work.recordings.any { it.id == id } }
+            ?: last?.recording?.id
+            ?: work.recordings.firstOrNull { it.offers.readAlong }?.id
+            ?: work.recordings.first().id
         val rows = work.recordings.map { r ->
             val entry = mine.firstOrNull { it.recording.id == r.id }
             RecordingRow(r, entry, r.id == selectedId, r.offers.labels, LibraryWords.offerNote(r.offers), actionsFor(entry))
