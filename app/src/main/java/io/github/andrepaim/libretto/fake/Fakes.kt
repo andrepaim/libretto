@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import io.github.andrepaim.libretto.data.PackOffer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -286,6 +287,22 @@ class InMemoryPositionStore(initial: Position? = null) : PositionStore {
 
 /** Settings kept in memory. */
 class InMemorySettings(skipNotices: Boolean = true) : Settings {
+    private val ready = MutableStateFlow(true)
+    override val loaded = ready.asStateFlow()
+    private val _autoRefresh = MutableStateFlow(true)
+    override val autoRefresh = _autoRefresh.asStateFlow()
+    private val _wifiOnly = MutableStateFlow(false)
+    override val wifiOnly = _wifiOnly.asStateFlow()
+    private val _defaultSpeed = MutableStateFlow(1f)
+    override val defaultSpeed = _defaultSpeed.asStateFlow()
+    private val _seen = MutableStateFlow(emptyMap<String, String>())
+    override val seen = _seen.asStateFlow()
+
+    override fun setAutoRefresh(on: Boolean) { _autoRefresh.value = on }
+    override fun setWifiOnly(on: Boolean) { _wifiOnly.value = on }
+    override fun setDefaultSpeed(speed: Float) { _defaultSpeed.value = io.github.andrepaim.libretto.playback.PlaybackSpeed.clamp(speed) }
+    override fun markSeen(offer: PackOffer) { _seen.value = _seen.value + (offer.id to offer.sha256) }
+
     private val _skipNotices = MutableStateFlow(skipNotices)
     override val skipNotices: StateFlow<Boolean> = _skipNotices.asStateFlow()
     override fun setSkipNotices(on: Boolean) {

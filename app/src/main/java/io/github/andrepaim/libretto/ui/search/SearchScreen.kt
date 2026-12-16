@@ -102,6 +102,7 @@ fun SearchScreen(
     onOpenWork: (WorkSummary) -> Unit,
     list: LazyListState = rememberLazyListState(),
     bottomBar: @Composable () -> Unit = {},
+    newIds: Set<String> = emptySet(),
 ) {
     val c = Libretto.colors
     Column(Modifier.fillMaxSize().background(c.bg).testTag("search")) {
@@ -115,11 +116,11 @@ fun SearchScreen(
                 }
                 is Results.Searching -> {
                     item { Searching() }
-                    items(r.previous, key = { it.id }) { ResultRow(it, { onOpenWork(it) }) }
+                    items(r.previous, key = { it.id }) { ResultRow(it, { onOpenWork(it) }, fresh = it.availableIds.any(newIds::contains)) }
                 }
                 is Results.Found -> {
                     item { Count(r.total) }
-                    items(r.works, key = { it.id }) { ResultRow(it, { onOpenWork(it) }) }
+                    items(r.works, key = { it.id }) { ResultRow(it, { onOpenWork(it) }, fresh = it.availableIds.any(newIds::contains)) }
                     item {
                         Text(
                             stringResource(R.string.searched_offline),
@@ -371,7 +372,7 @@ private fun FilterSheetView(state: SearchUiState, sheet: FilterSheet, actions: S
                     if (choices.readAlong) SwitchRow(R.drawable.ic_check, stringResource(R.string.filter_read_along), stringResource(R.string.filter_read_along_sub), f.readAlongOnly) {
                         actions.onPending(f.copy(readAlongOnly = it, downloadable = f.downloadable && !it))
                     }
-                    if (choices.downloadable || f.downloadable) SwitchRow(R.drawable.ic_book, "Read-along downloads", "A synchronized text is available to download.", f.downloadable) {
+                    if (choices.downloadable || f.downloadable) SwitchRow(R.drawable.ic_book, "Available for read-along", "A synchronized text is available to download.", f.downloadable) {
                         actions.onPending(f.copy(downloadable = it, readAlongOnly = f.readAlongOnly && !it))
                     }
                     // "Has a transcript" only when some recording has one: none has in Phase 4's catalog.

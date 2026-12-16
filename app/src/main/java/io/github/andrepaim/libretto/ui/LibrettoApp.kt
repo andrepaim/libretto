@@ -62,6 +62,8 @@ import io.github.andrepaim.libretto.ui.transcript.statusOf
 import io.github.andrepaim.libretto.ui.player.PlayerTranscript
 import io.github.andrepaim.libretto.ui.mybooks.SpeechStorage
 
+internal val LocalWifiOnly = androidx.compose.runtime.compositionLocalOf { false }
+
 /**
  * The screens and the way between them: Home, Search and My books under the bottom bar; the work
  * page (the one book page, the build's own recording among the others of its work), the player
@@ -144,6 +146,11 @@ fun LibrettoApp(container: AppContainer) {
         }
     }
 
+    val settings = container.settings
+    val seen = settings.seen.collectAsStateWithLifecycle().value
+    val packs = container.bookPacks
+    val offers = packs?.offers?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val newIds = offers.values.filter { it.isNew(seen) }.mapTo(mutableSetOf()) { it.id }
     val shelvesState = shelves.state.collectAsStateWithLifecycle().value
     // The open recording's book page: the work page of its work, as the catalog groups it now.
     fun openBook() {
@@ -160,11 +167,21 @@ fun LibrettoApp(container: AppContainer) {
     val playerReadsAlong = (player.state.collectAsStateWithLifecycle().value as? PlayerUiState.Ready)?.readsAlong != false
 
     LibrettoTheme(dark = dark) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalWifiOnly provides settings.wifiOnly.collectAsStateWithLifecycle().value) {
         CompanionHost(companion, onOpenReader = { open(if (playerReadsAlong) Screen.Reader else Screen.Transcript) }) {
         MakeTranscriptHost(make)
         AnimatedContent(targetState = stack.current, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { screen ->
             when (screen) {
+                Screen.Settings -> io.github.andrepaim.libretto.ui.settings.SettingsScreen(
+                    container, ::back,
+                    onManage = {
+                        myBooks.select(io.github.andrepaim.libretto.ui.mybooks.MyBooksTab.DOWNLOADED)
+                        myBooks.setFilter(null)
+                        open(Screen.MyBooks)
+                    },
+                )
                 Screen.Home -> HomeScreen(
+                    onSettings = { open(Screen.Settings) },
                     state = homeState,
                     onOpenBook = ::openBook,
                     onResume = { home.resume(); open(Screen.Player) },
@@ -175,6 +192,21 @@ fun LibrettoApp(container: AppContainer) {
                     onPause = home::pause,
                     library = HomeLibrary(
                         shelves = shelvesState.shelves,
+                        newIds = newIds,
+                        continuing = shelvesState.continuing,
+                        onContinue = {
+                            openWork(it.work.id)
+                            work.select(it.recording.id)
+                        },
+                        myBooks = {
+                            myBooks.select(io.github.andrepaim.libretto.ui.mybooks.MyBooksTab.IN_PROGRESS)
+                            myBooks.setFilter(null)
+                            tab(Screen.MyBooks)
+                        },
+                        sync = packs?.sync?.collectAsStateWithLifecycle()?.value,
+                        lastSync = packs?.lastSync?.collectAsStateWithLifecycle()?.value ?: 0L,
+                        refresh = { packs?.refresh(settings, manual = true) },
+                        explore = { search.show(io.github.andrepaim.libretto.library.SearchQuery(everything = true)); tab(Screen.Search) },
                         onOpenWork = { openWork(it.id) },
                         onSeeAll = { search.show(it.seeAll); tab(Screen.Search) },
                         bottomBar = bottomBar,
@@ -185,6 +217,7 @@ fun LibrettoApp(container: AppContainer) {
                 Screen.Search -> SearchScreen(
                     state = search.state.collectAsStateWithLifecycle().value,
                     actions = search.actions,
+                    newIds = newIds,
                     onOpenWork = { openWork(it.id) },
                     list = searchList,
                     bottomBar = bottomBar,
@@ -208,8 +241,13 @@ fun LibrettoApp(container: AppContainer) {
                 )
                 Screen.Work -> WorkScreen(
                     state = work.state.collectAsStateWithLifecycle().value,
-                    packs = container.bookPacks,
+                    packs = packs,
                     actions = WorkActions(
+                        onSeen = settings::markSeen,
+                        onComplete = { id ->
+                            work.select(id)
+                            container.downloadPack(id, complete = true)
+                        },
                         onDownloadPack = { id ->
                             work.select(id)
                             container.downloadPack(id)
@@ -284,6 +322,7 @@ fun LibrettoApp(container: AppContainer) {
                     ),
                 )
             }
+        }
         }
         }
     }

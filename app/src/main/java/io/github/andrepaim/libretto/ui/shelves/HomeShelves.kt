@@ -26,6 +26,15 @@ class HomeLibrary(
     val onOpenWork: (WorkSummary) -> Unit,
     val onSeeAll: (HomeShelf) -> Unit,
     val bottomBar: @Composable () -> Unit,
+    val newIds: Set<String> = emptySet(),
+    val sync: io.github.andrepaim.libretto.data.SyncStatus? = null,
+    val lastSync: Long = 0L,
+    val refresh: () -> Unit = {},
+    val explore: () -> Unit = {},
+    val continuing: List<io.github.andrepaim.libretto.library.ShelfEntry> = emptyList(),
+    val onContinue: (io.github.andrepaim.libretto.library.ShelfEntry) -> Unit = {},
+    val myBooks: () -> Unit = {},
+
 )
 
 /**
@@ -51,12 +60,12 @@ fun LazyListScope.catalogShelf(shelf: HomeShelf, library: HomeLibrary, leading: 
         if (Libretto.largeText) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (leading != null) Row(Modifier.padding(horizontal = 16.dp)) { leading() }
-                for (w in shelf.works.take(ROWS_AT_LARGE_TEXT)) WorkLine(w, shelf.kind, { library.onOpenWork(w) })
+                for (w in shelf.works.take(ROWS_AT_LARGE_TEXT)) WorkLine(w, shelf.kind, { library.onOpenWork(w) }, fresh = w.availableIds.any(library.newIds::contains))
             }
         } else {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (leading != null) item { leading() }
-                items(shelf.works, key = { it.id }) { w -> WorkTile(w, shelf.kind, { library.onOpenWork(w) }) }
+                items(shelf.works, key = { it.id }) { w -> WorkTile(w, shelf.kind, { library.onOpenWork(w) }, fresh = w.availableIds.any(library.newIds::contains)) }
             }
         }
     }

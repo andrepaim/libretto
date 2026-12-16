@@ -146,7 +146,7 @@ class TranscriptWork(
         this.queue = queue
         // The model chosen (also: the stored choice read after start), or mobile data allowed: whatever waits for it goes on.
         scope.launch {
-            combine(settings.speechModel, settings.speechModelMobileData, ::Pair).distinctUntilChanged().collect { queue.wake() }
+            combine(settings.speechModel, settings.speechModelMobileData, settings.wifiOnly, ::Triple).distinctUntilChanged().collect { queue.wake() }
         }
         // While the download waits for a network that allows it, a change of network can let it go on.
         scope.launch {
@@ -259,7 +259,7 @@ class TranscriptWork(
     // --- the model -------------------------------------------------------------------------------
 
     private fun decide(access: NetworkAccess?): NetworkDecision =
-        NetworkRule.decide(access, if (settings.speechModelMobileData.value) MobileDataAnswer.ALLOWED else MobileDataAnswer.DECLINED)
+        NetworkRule.decide(access?.forDownload(settings.wifiOnly.value), if (!settings.wifiOnly.value && settings.speechModelMobileData.value) MobileDataAnswer.ALLOWED else MobileDataAnswer.DECLINED)
 
     /** After a run of the queue: downloads the chosen model when the queue waited for one and it is not on the phone. */
     private suspend fun modelStep() {

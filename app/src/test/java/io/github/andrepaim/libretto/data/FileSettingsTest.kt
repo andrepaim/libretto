@@ -13,6 +13,28 @@ class FileSettingsTest {
 
     private fun settings(file: java.io.File) = FileSettings(file, Dispatchers.Unconfined, CoroutineScope(Dispatchers.Unconfined))
 
+    @Test fun libraryPreferencesPersistAndEachEditionIsNewUntilOpened() {
+        val file = java.io.File(folder.root, "settings.properties")
+        val s = settings(file)
+        assertEquals(true, s.autoRefresh.value)
+        assertEquals(false, s.wifiOnly.value)
+        assertEquals(1f, s.defaultSpeed.value)
+        s.setDefaultSpeed(1.3f)
+        s.setAutoRefresh(false)
+        s.setWifiOnly(true)
+        val edition = PackOffer("2", 88, "a".repeat(64))
+        s.markSeen(edition)
+        val again = settings(file)
+        assertEquals(true, again.loaded.value)
+        assertEquals(1.3f, again.defaultSpeed.value)
+        assertEquals(false, again.autoRefresh.value)
+        assertEquals(true, again.wifiOnly.value)
+        assertEquals(false, edition.isNew(again.seen.value))
+        assertEquals(true, edition.copy(sha256 = "b".repeat(64)).isNew(again.seen.value))
+        again.setDefaultSpeed(Float.NaN)
+        assertEquals(1f, again.defaultSpeed.value)
+    }
+
     @Test fun theDefaultsBeforeAnythingIsChosen() {
         val s = settings(java.io.File(folder.root, "settings.properties"))
         assertEquals(ReaderTextSize.DEFAULT, s.readerTextSize.value)

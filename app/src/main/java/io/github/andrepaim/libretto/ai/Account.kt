@@ -15,6 +15,9 @@ import libretto.core.companion.ConversationOwner
 interface Account {
     val state: StateFlow<AccountState>
 
+    /** Verified account label for Settings only. No network request. */
+    suspend fun displayEmail(): String? = null
+
     /**
      * Starts the sign-in ("Continue with ChatGPT"): the app listens on 127.0.0.1 and asks [browser]
      * to open OpenAI's page; the person approves there and comes back to the app, which finishes.

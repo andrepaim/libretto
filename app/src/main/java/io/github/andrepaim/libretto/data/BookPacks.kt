@@ -6,6 +6,8 @@ import io.github.andrepaim.libretto.recordings.RecordingInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -33,9 +35,10 @@ private const val MAX_PACK = 32L * 1024 * 1024
 private val digestPattern = Regex("[a-f0-9]{64}")
 
 /** No credentials, arbitrary links or remote paths. GitHub redirects release assets to HTTPS storage. */
-internal fun githubAssets(http: OkHttpClient, base: String = BASE): (String, Long, OutputStream) -> Unit {
+internal fun githubAssets(http: OkHttpClient, base: String = BASE, allowBook: () -> Boolean = { true }): (String, Long, OutputStream) -> Unit {
     val client = http.newBuilder().followSslRedirects(false).callTimeout(90, TimeUnit.SECONDS).build()
     return { name, limit, output ->
+        if (name != INDEX && !allowBook()) throw WifiRequired()
         client.newCall(Request.Builder().url(base + name).build()).execute().use { response ->
             check(response.code == 200)
             val body = requireNotNull(response.body)
@@ -44,6 +47,7 @@ internal fun githubAssets(http: OkHttpClient, base: String = BASE): (String, Lon
             val buffer = ByteArray(16384)
             var total = 0L
             while (true) {
+                if (name != INDEX && !allowBook()) throw WifiRequired()
                 val n = input.read(buffer)
                 if (n < 0) break
                 total += n
@@ -55,6 +59,7 @@ internal fun githubAssets(http: OkHttpClient, base: String = BASE): (String, Lon
 }
 
 data class PackOffer(val id: String, val size: Long, val sha256: String, val preview: Boolean = false) {
+    fun isNew(seen: Map<String, String>) = seen[id] != sha256
     val name get() = "$id-$sha256" + (if (preview) ".preview" else "") + BundledPack.SUFFIX
 }
 
@@ -100,6 +105,10 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
     private val mutex = Mutex()
     private val installed = mutableMapOf<String, File>()
     private var scanned = false
+    private val last = MutableStateFlow(0L)
+    val lastSync = last.asStateFlow()
+    private val bytes = MutableStateFlow(0L)
+    val installedBytes = bytes.asStateFlow()
     private val ids = MutableStateFlow(emptySet<String>())
     val local = ids.asStateFlow()
     private val available = MutableStateFlow(emptyMap<String, PackOffer>())
@@ -118,7 +127,9 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
                     installed[id] = file
                 }
             }
-            available.value = runCatching { index(File(dir, INDEX)) }.getOrDefault(emptyMap())
+            val cached = File(dir, INDEX)
+            available.value = runCatching { index(cached).also { last.value = cached.lastModified() } }.getOrDefault(emptyMap())
+            bytes.value = installed.values.sumOf { it.length() }
             ids.value = installed.keys.toSet()
             scanned = true
         }
@@ -140,6 +151,7 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
     suspend fun refresh() = withContext(Dispatchers.IO) {
         scan()
         available.value = transfer(INDEX, MAX_INDEX, ::index)
+        last.value = File(dir, INDEX).lastModified()
     }
 
     suspend fun install(info: RecordingInfo): BookState.Ready = withContext(Dispatchers.IO) {
@@ -152,6 +164,7 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
         mutex.withLock {
             val file = File(dir, offer.name)
             installed.put(info.id, file)?.takeUnless { it == file }?.delete()
+            bytes.value = installed.values.sumOf { it.length() }
             ids.value = installed.keys.toSet()
         }
         book
@@ -168,6 +181,7 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
                 throw e
             } catch (_: Exception) {
                 installed.remove(info.id)
+                bytes.value = installed.values.sumOf { it.length() }
                 ids.value = installed.keys.toSet()
                 null
             }
@@ -199,7 +213,9 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
     }
 }
 
-enum class PackStatus { DOWNLOADING, FAILED }
+enum class PackStatus { DOWNLOADING, FAILED, WIFI_REQUIRED }
+enum class SyncStatus { IDLE, CHECKING, CURRENT, FAILED }
+internal class WifiRequired : java.io.IOException()
 
 /** The foreground checks the small index at most every six hours after success. Packs are opt-in. */
 class BookPacks(private val store: PackStore, private val scope: CoroutineScope) {
@@ -207,22 +223,30 @@ class BookPacks(private val store: PackStore, private val scope: CoroutineScope)
     private val jobs = MutableStateFlow(emptyMap<String, PackStatus>())
     val status = jobs.asStateFlow()
     private var nextCheck = 0L
-    private var checking = false
+    private val refreshing = MutableStateFlow(SyncStatus.IDLE)
+    val sync = refreshing.asStateFlow()
+    val lastSync = store.lastSync
+    val installedBytes = store.installedBytes
 
-    fun refresh() {
-        val now = System.currentTimeMillis()
-        if (checking || now < nextCheck) return
-        checking = true
-        scope.launch {
+    /** Settings and the foreground callback both run on main. An explicit retry ignores the timer. */
+    fun refresh(settings: Settings, manual: Boolean = false): Job? {
+        if (sync.value == SyncStatus.CHECKING) return null
+        return scope.launch {
+            settings.loaded.first { it }
+            val now = System.currentTimeMillis()
+            if (!manual && (!settings.autoRefresh.value || now < nextCheck)) return@launch
+            if (sync.value == SyncStatus.CHECKING) return@launch
+            refreshing.value = SyncStatus.CHECKING
             try {
                 store.refresh()
                 nextCheck = now + TimeUnit.HOURS.toMillis(6)
+                refreshing.value = SyncStatus.CURRENT
             } catch (e: CancellationException) {
+                refreshing.value = SyncStatus.IDLE
                 throw e
             } catch (_: Exception) {
                 nextCheck = now + TimeUnit.MINUTES.toMillis(1)
-            } finally {
-                checking = false
+                refreshing.value = SyncStatus.FAILED
             }
         }
     }
@@ -238,6 +262,8 @@ class BookPacks(private val store: PackStore, private val scope: CoroutineScope)
                 jobs.update { it - id }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: WifiRequired) {
+                jobs.update { it + (id to PackStatus.WIFI_REQUIRED) }
             } catch (_: Exception) {
                 jobs.update { it + (id to PackStatus.FAILED) }
             }

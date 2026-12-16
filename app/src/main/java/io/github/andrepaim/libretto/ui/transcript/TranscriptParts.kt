@@ -140,7 +140,8 @@ fun TranscriptLine(
             )
         }
         status.progress?.let { ProgressLine(it, Modifier.padding(top = 6.dp)) }
-        val shown = if (actions) status.actions.filter { it !in leaveOut } else emptyList()
+        val wifiOnly = io.github.andrepaim.libretto.ui.LocalWifiOnly.current
+        val shown = if (actions) status.actions.filter { it !in leaveOut && !(wifiOnly && it == TranscriptAction.USE_MOBILE_DATA) } else emptyList()
         if (shown.isNotEmpty()) {
             FlowRow(Modifier.padding(top = 2.dp).testTag("transcript-actions"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (a in shown) {
@@ -226,7 +227,9 @@ private fun MakeTranscriptSheet(ask: MakeAsk.Sheet, onPhone: Map<SpeechModel, Sp
             }
             if (onPhone[ask.model] !is SpeechModelState.Present) {
                 Text(stringResource(R.string.transcript_sheet_download_note), style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-                Row(
+                if (io.github.andrepaim.libretto.ui.LocalWifiOnly.current) {
+                    Text("Wi-Fi only downloads are on in Settings.", modifier = Modifier.padding(20.dp))
+                } else Row(
                     Modifier.fillMaxWidth().heightIn(min = 56.dp)
                         .toggleable(value = ask.mobileData, role = Role.Switch, onValueChange = vm::setMobileData)
                         .padding(horizontal = 20.dp, vertical = 8.dp).testTag("model-mobile-data"),

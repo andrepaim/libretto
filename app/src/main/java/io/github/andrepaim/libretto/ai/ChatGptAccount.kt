@@ -218,6 +218,16 @@ class ChatGptAccount internal constructor(
         }
     } }
 
+    override suspend fun displayEmail(): String? = withContext(Dispatchers.IO) {
+        if (state.value !is AccountState.SignedIn) return@withContext null
+        // The identity token was verified before being saved in the encrypted vault.
+        runCatching {
+            val saved = JSONObject(vault.read() ?: return@withContext null)
+            val claims = com.nimbusds.jwt.SignedJWT.parse(saved.getString("id_token")).jwtClaimsSet
+            claims.getStringClaim("email")?.takeIf { claims.subject == saved.getString("subject") && it.isNotBlank() }
+        }.getOrNull()
+    }
+
     override suspend fun owner(salt: String): ConversationOwner? = withContext(Dispatchers.IO) {
         val subject = runCatching { vault.read()?.let(::JSONObject)?.optString("subject") }.getOrNull()
         subject?.takeIf { it.isNotBlank() }?.let { ConversationOwner.of(salt, it) }

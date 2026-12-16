@@ -6,7 +6,10 @@ import java.nio.file.StandardCopyOption
 import java.util.Properties
 
 /** The phone's default network as Android reports it: [metered] is mobile data (or a metered Wi-Fi). */
-data class NetworkAccess(val blocked: Boolean, val metered: Boolean)
+data class NetworkAccess(val blocked: Boolean, val metered: Boolean, val wifi: Boolean = !metered) {
+    /** An unlimited cellular plan is still cellular. Only alter the download policy, never streaming. */
+    fun forDownload(wifiOnly: Boolean): NetworkAccess = if (wifiOnly && !wifi) copy(metered = true) else this
+}
 
 /** What starting a download comes to on the network the phone has now. */
 enum class NetworkDecision {

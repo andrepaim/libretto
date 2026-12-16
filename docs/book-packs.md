@@ -7,6 +7,15 @@ After success it waits six hours within that process, after failure at least one
 The network request contains no shelf or position. The next request for a pack
 identifies the recording the listener chose.
 
+In alpha 9, **Settings → Library** controls automatic checks and shows the
+last successful refresh from the cached index. **Refresh** on Home and
+**Refresh available books** in Settings bypass the timer. **Available for
+read-along** stays visible even when empty. A recording’s New badge compares
+its asset hash with the last one viewed on this device. **Download complete
+book** installs and verifies the matching text first, then hands the recording
+to the existing audio queue. If audio is already downloaded, only the text
+action is needed.
+
 ## Prepare and check
 
 For John Greenman's *The Mysterious Stranger* use LibriVox **6581** and

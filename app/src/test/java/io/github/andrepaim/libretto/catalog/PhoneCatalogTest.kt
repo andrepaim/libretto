@@ -51,6 +51,8 @@ class PhoneCatalogTest {
         val c = PhoneCatalog(catalogs, status, scope, prepared = { setOf("1") }, downloaded = local, offers = offers)
         val pending = SearchQuery(filters = Filters(downloadable = true))
         assertEquals(listOf("work:2"), c.search(pending).map { it.id })
+        assertEquals(listOf("2"), c.search(pending).single().availableIds)
+        assertEquals(listOf("2"), c.workOf("2")!!.summary.availableIds)
         assertFalse(c.recording("2")!!.prepared)
         val q = SearchQuery(filters = Filters(readAlongOnly = true))
         assertEquals(1, c.count(q))

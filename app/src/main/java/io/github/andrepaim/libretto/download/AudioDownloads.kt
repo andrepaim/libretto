@@ -190,6 +190,7 @@ class AudioDownloads(
     private val background: Background? = null,
     /** The phone's network as it changes ([SystemNetwork.changes]), so a blocked network or a wait for Wi-Fi is shown. */
     private val networkChanges: Flow<NetworkAccess?> = emptyFlow(),
+    private val settings: io.github.andrepaim.libretto.data.Settings? = null,
 ) : Downloads {
     private val _detail = MutableStateFlow(BookDownload())
     val detail: StateFlow<BookDownload> = _detail.asStateFlow()
@@ -215,6 +216,7 @@ class AudioDownloads(
 
     init {
         scope.launch(Dispatchers.IO) {
+            settings?.loaded?.first { it }
             val s = try {
                 source()
             } catch (e: Exception) {
@@ -236,6 +238,16 @@ class AudioDownloads(
                 } catch (e: Exception) {
                     // Not stored, and so not used: the answer on the phone stays the one in force.
                 }
+            }
+        }
+        if (settings != null) scope.launch(Dispatchers.IO) {
+            settings.loaded.first { it }
+            initialized.await()
+            settings.wifiOnly.collect { wifi ->
+                val state = _detail.value
+                if (wifi && state.network == NetworkDecision.ASK_MOBILE_DATA) decideAndGo()
+                if (!wifi && state.queued && state.network == NetworkDecision.WAIT_FOR_WIFI &&
+                    ready()?.let { answers[it.target.recording] } == MobileDataAnswer.ALLOWED) decided(true)
             }
         }
         background?.let { bg ->
@@ -296,7 +308,7 @@ class AudioDownloads(
         publish { it.copy(mobileAllowed = allow) }
         val asked = d.network == NetworkDecision.ASK_MOBILE_DATA || d.network == NetworkDecision.WAIT_FOR_WIFI || d.queued || d.running
         if (!asked) return
-        if (allow) {
+        if (allow && settings?.wifiOnly?.value != true) {
             publish { it.copy(network = null) }
             background?.cancel()
             go(unmeteredOnly = false)
@@ -434,8 +446,11 @@ class AudioDownloads(
      * or mobile data the person allowed for it. No network at all is not a reason to stop: the
      * transfer fails by itself and is tried again.
      */
+    private fun downloadAnswer(id: String) = if (settings?.wifiOnly?.value == true) MobileDataAnswer.DECLINED else answers[id]
+
     private fun mayUse(access: NetworkAccess?, id: String): Boolean =
-        access == null || access.blocked || !access.metered || answers[id] == MobileDataAnswer.ALLOWED
+        if (settings?.wifiOnly?.value == true) access != null && !access.blocked && access.wifi && !access.metered
+        else access == null || access.blocked || !access.metered || answers[id] == MobileDataAnswer.ALLOWED
 
     /**
      * Part [index]'s transfer, stopped (its partial kept) as soon as the phone moves to mobile data
@@ -491,8 +506,8 @@ class AudioDownloads(
         val d = _detail.value
         val s = ready()
         if (s == null || d.refusal != null || d.running || d.queued || d.allVerified) return
-        val answer = answers[s.target.recording]
-        when (val decision = NetworkRule.decide(network(), answer)) {
+        val answer = downloadAnswer(s.target.recording)
+        when (val decision = NetworkRule.decide(network()?.forDownload(settings?.wifiOnly?.value == true), answer)) {
             NetworkDecision.ASK_MOBILE_DATA -> publish { it.copy(network = decision) }
             else -> {
                 publish { it.copy(network = decision.takeUnless { it == NetworkDecision.GO }, failure = null) }

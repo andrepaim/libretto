@@ -28,6 +28,30 @@ class BookPacksTest {
         sink.write(if (name == "index.json") manifest else body)
     }
 
+    @Test fun manualRefreshBypassesIntervalAndRetainsLastSuccessOnError() = runBlocking {
+        val s = store()
+        val packs = BookPacks(s, this)
+        val settings = io.github.andrepaim.libretto.fake.InMemorySettings()
+        settings.setAutoRefresh(false)
+        packs.refresh(settings)!!.join()
+        assertTrue(s.offers.value.isEmpty())
+        packs.refresh(settings, manual = true)!!.join()
+        assertEquals(SyncStatus.CURRENT, packs.sync.value)
+        val last = packs.lastSync.value
+        assertTrue(last > 0)
+        manifest = "broken".encodeToByteArray()
+        settings.setAutoRefresh(true)
+        packs.refresh(settings)?.join()
+        assertEquals(SyncStatus.CURRENT, packs.sync.value)
+        packs.refresh(settings, manual = true)!!.join()
+        assertEquals(SyncStatus.FAILED, packs.sync.value)
+        assertEquals(last, packs.lastSync.value)
+        assertTrue(s.offers.value.containsKey(info.id))
+        val offline = store()
+        offline.scan()
+        assertEquals(last, offline.lastSync.value)
+    }
+
     @Test fun verifiedInstallSurvivesRestartAndBadReplacement() = runBlocking {
         val first = store()
         first.refresh()

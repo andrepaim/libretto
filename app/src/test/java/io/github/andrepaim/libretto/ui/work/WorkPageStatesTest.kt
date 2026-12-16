@@ -35,6 +35,17 @@ class WorkPageStatesTest {
     private val alice = FakeCatalog.WORKS.first { it.id == "w-alice" }
     private fun entry(audio: AudioOnPhone) = ShelfEntry(alice.recordings[0], alice.summary, audio, 0, null)
 
+    @Test fun completeBookRequestsOnlyMissingAudio() {
+        fun complete(audio: AudioOnPhone): Boolean {
+            val e = entry(audio)
+            return RecordingRow(e.recording, e, true, emptyList(), null, actionsFor(e)).canComplete
+        }
+        assertEquals(true, complete(AudioOnPhone.Streams))
+        assertEquals(true, complete(AudioOnPhone.Paused(2, 12, 20, 100)))
+        assertEquals(false, complete(AudioOnPhone.Downloading(1, 12, 10, 100)))
+        assertEquals(false, complete(AudioOnPhone.Downloaded))
+    }
+
     @Test fun eachDownloadStateOffersItsActions() {
         val r = RecordingAction.REMOVE
         assertEquals("nothing is offered while the phone is looked at", listOf(r), actionsFor(entry(AudioOnPhone.Checking)))

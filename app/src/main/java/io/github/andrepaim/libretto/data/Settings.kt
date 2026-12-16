@@ -1,10 +1,12 @@
 package io.github.andrepaim.libretto.data
 
+import io.github.andrepaim.libretto.playback.PlaybackSpeed
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -15,6 +17,17 @@ import java.util.Properties
 
 /** The person's settings that outlive the process. */
 interface Settings {
+    val loaded: StateFlow<Boolean>
+    val autoRefresh: StateFlow<Boolean>
+    fun setAutoRefresh(on: Boolean)
+    val wifiOnly: StateFlow<Boolean>
+    fun setWifiOnly(on: Boolean)
+    val defaultSpeed: StateFlow<Float>
+    fun setDefaultSpeed(speed: Float)
+    /** Last opened read-along asset, keyed by recording. Stored only on this device. */
+    val seen: StateFlow<Map<String, String>>
+    fun markSeen(offer: PackOffer)
+
     /** "Skip checked LibriVox notices" (position-rules.md P20; confirm 15: on by default). */
     val skipNotices: StateFlow<Boolean>
     fun setSkipNotices(on: Boolean)
@@ -81,6 +94,22 @@ object ReaderTextSize {
  * read keeps its new value.
  */
 class FileSettings(private val file: File, private val io: CoroutineDispatcher, private val scope: CoroutineScope) : Settings {
+    private val ready = MutableStateFlow(false)
+    override val loaded = ready.asStateFlow()
+    private val _autoRefresh = MutableStateFlow(true)
+    override val autoRefresh = _autoRefresh.asStateFlow()
+    private val _wifiOnly = MutableStateFlow(false)
+    override val wifiOnly = _wifiOnly.asStateFlow()
+    private val _defaultSpeed = MutableStateFlow(1f)
+    override val defaultSpeed = _defaultSpeed.asStateFlow()
+    private val _seen = MutableStateFlow(emptyMap<String, String>())
+    override val seen = _seen.asStateFlow()
+
+    override fun setAutoRefresh(on: Boolean) = change("autoRefresh") { _autoRefresh.value = on }
+    override fun setWifiOnly(on: Boolean) = change("wifiOnly") { _wifiOnly.value = on }
+    override fun setDefaultSpeed(speed: Float) = change("defaultSpeed") { _defaultSpeed.value = PlaybackSpeed.clamp(speed) }
+    override fun markSeen(offer: PackOffer) = change("seen") { _seen.value = _seen.value + (offer.id to offer.sha256) }
+
     private val _skipNotices = MutableStateFlow(true)
     override val skipNotices: StateFlow<Boolean> = _skipNotices.asStateFlow()
     private val _readerTextSize = MutableStateFlow(ReaderTextSize.DEFAULT)
@@ -101,8 +130,16 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
 
     init {
         scope.launch {
-            val stored = withContext(io) { read() } ?: return@launch
+            val stored = withContext(io) { read() } ?: Properties()
             fun has(key: String) = key !in changed
+            if (has("autoRefresh")) _autoRefresh.value = stored.getProperty("autoRefresh")?.toBooleanStrictOrNull() ?: true
+            if (has("wifiOnly")) _wifiOnly.value = stored.getProperty("wifiOnly").toBoolean()
+            if (has("defaultSpeed")) _defaultSpeed.value = PlaybackSpeed.clamp(
+                stored.getProperty("defaultSpeed")?.toFloatOrNull() ?: 1f,
+            )
+            _seen.value = stored.stringPropertyNames().filter { it.startsWith("seen.") }.associate {
+                it.removePrefix("seen.") to stored.getProperty(it)
+            } + _seen.value
             stored.getProperty(SKIP_NOTICES)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(SKIP_NOTICES) }?.let { _skipNotices.value = it }
             stored.getProperty(TEXT_SIZE)?.trim()?.toIntOrNull()?.takeIf { has(TEXT_SIZE) }?.let { _readerTextSize.value = ReaderTextSize.clamp(it) }
             stored.getProperty(THEME)?.trim()?.let { v -> ThemeChoice.entries.firstOrNull { it.name == v } }?.takeIf { has(THEME) }?.let { _theme.value = it }
@@ -110,6 +147,7 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
             stored.getProperty(NOT_NOW)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(NOT_NOW) }?.let { _notNow.value = it }
             stored.getProperty(SPEECH_MODEL)?.trim()?.takeIf { it in SPEECH_MODEL_IDS && has(SPEECH_MODEL) }?.let { _speechModel.value = it }
             stored.getProperty(MODEL_MOBILE)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(MODEL_MOBILE) }?.let { _modelMobileData.value = it }
+            ready.value = true
         }
     }
 
@@ -124,7 +162,7 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
     private fun change(key: String, set: () -> Unit) {
         changed += key
         set()
-        scope.launch { withContext(io) { write() } }
+        scope.launch { loaded.first { it }; withContext(io) { write() } }
     }
 
     private fun read(): Properties? {
@@ -143,6 +181,10 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
     @Synchronized
     private fun write() {
         val p = Properties()
+        p["autoRefresh"] = _autoRefresh.value.toString()
+        p["wifiOnly"] = _wifiOnly.value.toString()
+        p["defaultSpeed"] = _defaultSpeed.value.toString()
+        _seen.value.forEach { (id, hash) -> p["seen.$id"] = hash }
         p[SKIP_NOTICES] = _skipNotices.value.toString()
         p[TEXT_SIZE] = _readerTextSize.value.toString()
         p[THEME] = _theme.value.name

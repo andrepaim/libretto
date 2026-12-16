@@ -72,6 +72,10 @@ fun Library.act(action: RecordingAction, recording: RecordingSummary, work: io.g
     RecordingAction.WAIT_FOR_WIFI -> answerMobileData(recording.id, false)
 }
 
+/** Leave an active transfer alone. Once all audio is present only the text is missing. */
+val RecordingRow.canComplete: Boolean
+    get() = actions.any { it == RecordingAction.DOWNLOAD || it == RecordingAction.CONTINUE || it == RecordingAction.TRY_AGAIN }
+
 data class RecordingRow(
     val recording: RecordingSummary,
     /** Its entry on the person's shelf, or null when it is not on it. */
@@ -164,6 +168,7 @@ class WorkViewModel(private val catalog: Catalog, private val library: Library) 
         val selectedId = chosenId?.takeIf { id -> work.recordings.any { it.id == id } }
             ?: last?.recording?.id
             ?: work.recordings.firstOrNull { it.offers.readAlong }?.id
+            ?: work.summary.availableIds.firstOrNull()
             ?: work.recordings.first().id
         val rows = work.recordings.map { r ->
             val entry = mine.firstOrNull { it.recording.id == r.id }

@@ -120,11 +120,11 @@ class PhoneCatalog(
             var counts = Pair(0, 0)
             var generation = 0L
             var previous = emptySet<String>()
-            var previousOffers = emptySet<String>()
+            var previousOffers = emptyMap<String, PackOffer>()
             combine(catalogs, status, downloaded, offers) { c, s, local, remote ->
-                if (local != previous || remote.keys != previousOffers) {
+                if (local != previous || remote != previousOffers) {
                     previous = local
-                    previousOffers = remote.keys
+                    previousOffers = remote
                     generation++
                 }
                 c to s
@@ -276,6 +276,7 @@ class PhoneCatalog(
         offers = Offers(readAlong = w.recordingIds.any { it.toString() in mine }, text = w.offers.text, transcript = w.offers.transcript),
         // The cover of its leading recording, coloured by LibriVox id as Home and the player colour it.
         coverKey = w.workRecordingId.toString(),
+        availableIds = w.recordingIds.map { it.toString() }.filter { it !in mine && it in offers.value },
     )
 
     private fun offersOf(r: CatalogRecording, mine: Set<String>) =
@@ -312,6 +313,7 @@ class PhoneCatalog(
             longestMs = list.maxOf { it.durationMs },
             offers = Offers.best(list.map { it.offers }),
             coverKey = id.removePrefix(WORK),
+            availableIds = list.map { it.id }.filter { it !in mine && it in offers.value },
         )
         val translators = authorLine(lead.translators.map { it.displayName })
         val byLine = listOfNotNull(summary.author, translators?.let { "translated by $it" }).joinToString(" · ").ifEmpty { null }

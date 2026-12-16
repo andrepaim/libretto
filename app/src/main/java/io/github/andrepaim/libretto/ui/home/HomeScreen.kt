@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import io.github.andrepaim.libretto.data.SyncStatus
+import io.github.andrepaim.libretto.library.ShelfKind
+import io.github.andrepaim.libretto.ui.library.ShelfHead
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,14 +81,20 @@ fun HomeScreen(
     list: LazyListState = rememberLazyListState(),
     /** The open recording's transcript, for the Continue card's label of an audio-only recording; none without transcripts. */
     transcripts: TranscriptUi? = null,
+    onSettings: (() -> Unit)? = null,
 ) {
     val c = Libretto.colors
     val ask = rememberNotificationAsk()
     Column(Modifier.fillMaxSize().background(c.bg).testTag("home")) {
         TopBar(title = null, navigation = {
             Text(stringResource(R.string.app_name), style = ReadingType.wordmark, modifier = Modifier.padding(start = 12.dp))
+        }, actions = {
+            if (onSettings != null) IconBtn(R.drawable.ic_settings, "Settings", onSettings, Modifier.testTag("settings-open"))
         })
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
+            if (library != null && (library.continuing.isNotEmpty() || (state as? HomeUiState.Ready)?.resume != null)) {
+                item { ShelfHead("Continue listening", library.myBooks) }
+            }
             when (state) {
                 HomeUiState.Loading -> Unit
                 HomeUiState.NoBook -> item {
@@ -109,7 +118,42 @@ fun HomeScreen(
                 }
             }
             // The build's own recording is on the catalog's read-along shelf, under its work.
-            if (library != null) for (shelf in library.shelves) catalogShelf(shelf, library, null)
+            if (library != null) {
+                for (entry in library.continuing.take(3)) item(key = "resume-" + entry.recording.id) {
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { library.onContinue(entry) }.padding(16.dp, 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Cover(entry.work.title, entry.work.authorShort, c.tile(entry.work.coverKey), CoverSize.Small)
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.work.title, style = MaterialTheme.typography.titleSmall)
+                            Text(LibraryWords.placeLines(entry).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.muted)
+                        }
+                    }
+                }
+                val ready = library.shelves.firstOrNull { it.kind == ShelfKind.READ_ALONG_READY }
+                val available = library.shelves.firstOrNull { it.kind == ShelfKind.DOWNLOADABLE }
+                if (ready != null) catalogShelf(ready, library, null)
+                if (available != null) catalogShelf(available, library, null)
+                if (library.sync != null) {
+                    if (available == null) item { ShelfHead("Available for read-along", null) }
+                    item {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val message = when {
+                                library.sync == SyncStatus.CHECKING -> "Checking for new books…"
+                                library.sync == SyncStatus.FAILED -> "Couldn’t refresh. Saved books are still available."
+                                available != null -> "Get audio and synchronized text together."
+                                library.lastSync == 0L -> "Check for books with synchronized text."
+                                else -> "No more read-alongs to download."
+                            }
+                            Text(message, style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.weight(1f))
+                            if (library.sync != SyncStatus.CHECKING) {
+                                TextAction("Refresh", library.refresh)
+                            }
+                        }
+                    }
+                    item { ShelfHead("Explore audiobooks", library.explore) }
+                }
+                for (shelf in library.shelves) if (shelf != ready && shelf != available) catalogShelf(shelf, library, null)
+            }
             item { Spacer(Modifier.height(16.dp)) }
         }
         val mini = (state as? HomeUiState.Ready)?.mini

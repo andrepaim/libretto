@@ -130,7 +130,7 @@ interface AppContainer {
     fun inFront() {}
 
     val bookPacks: BookPacks? get() = null
-    fun downloadPack(id: String) {}
+    fun downloadPack(id: String, complete: Boolean = false) {}
 }
 
 /**
@@ -215,11 +215,14 @@ class DefaultAppContainer(
 
     override fun inFront() {
         front()
-        bookPacks?.refresh()
+        bookPacks?.refresh(settings)
     }
 
-    override fun downloadPack(id: String) {
-        bookPacks?.download(id, catalog::recording, recordings::activate)
+    override fun downloadPack(id: String, complete: Boolean) {
+        bookPacks?.download(id, catalog::recording) { ready ->
+            recordings.activate(ready)
+            if (complete) library.download(id)
+        }
     }
 
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
@@ -329,6 +332,7 @@ class DefaultAppContainer(
         }
         val installed = (o.book as BookState.Ready).installed
         val downloads = o.downloads
+        settings.loaded.first { it }
         o.positions.loaded.first { it }
         // What is on the phone, before the player is given anything: a downloaded book is
         // loaded with its files at once, and no part is taken for one just checked.
@@ -369,6 +373,7 @@ class DefaultAppContainer(
             val before = linked
             if (before == null) {
                 player.load(recording, start)
+                if (player.state.value.speed != settings.defaultSpeed.value) player.setSpeed(settings.defaultSpeed.value)
                 started.complete(start)
                 inPlayer.value = o.id
             } else {

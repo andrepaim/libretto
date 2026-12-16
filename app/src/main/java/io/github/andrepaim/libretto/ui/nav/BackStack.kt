@@ -8,7 +8,7 @@ enum class Screen {
     Home, Player, Reader, Search, MyBooks, Work,
 
     /** The transcript page of a recording without read-along: opened from the player as the reader is. */
-    Transcript;
+    Transcript, Settings;
 
     val isTab: Boolean get() = this == Home || this == Search || this == MyBooks
 }

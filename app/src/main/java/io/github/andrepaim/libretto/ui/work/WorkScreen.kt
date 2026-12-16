@@ -94,6 +94,8 @@ class WorkActions(
     val onChoose: (StartAt) -> Unit = {},
     val onDismissChooser: () -> Unit = {},
     val onDownloadPack: (String) -> Unit = {},
+    val onComplete: (String) -> Unit = {},
+    val onSeen: (io.github.andrepaim.libretto.data.PackOffer) -> Unit = {},
 )
 
 /**
@@ -132,7 +134,8 @@ fun WorkScreen(
                         if (state.canRead) ActionButton(stringResource(R.string.read), R.drawable.ic_book, ActionKind.Neutral, actions.onRead, m.testTag("work-read"))
                     }
                 }
-                state.work.description?.let { d ->
+                val featured = state.work.summary.availableIds
+                if (featured.isEmpty()) state.work.description?.let { d ->
                     item {
                         Text(
                             d,
@@ -142,11 +145,16 @@ fun WorkScreen(
                     }
                 }
                 item { RecordingsHead(state.rows.size) { labelsSheet = true } }
-                items(state.rows, key = { it.recording.id }) { row ->
-                    RecordingCard(row, { actions.onSelect(row.recording.id) }, transcripts, packs, actions.onDownloadPack) { action ->
+                items(state.rows.sortedByDescending { it.recording.id in featured }, key = { it.recording.id }) { row ->
+                    RecordingCard(row, { actions.onSelect(row.recording.id) }, transcripts, packs, actions,
+                        { ask { actions.onComplete(row.recording.id) } }) { action ->
                         if (action == RecordingAction.DOWNLOAD || action == RecordingAction.CONTINUE || action == RecordingAction.TRY_AGAIN || action == RecordingAction.USE_MOBILE_DATA) ask { actions.onAction(row.recording.id, action) }
                         else actions.onAction(row.recording.id, action)
                     }
+                }
+                if (featured.isNotEmpty()) state.work.description?.let { d ->
+                    item { Text(d, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = LibrettoFonts.Newsreader, lineHeight = 24.sp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                 }
                 item { Spacer(Modifier.navigationBarsPadding().height(16.dp)) }
             }
@@ -205,9 +213,12 @@ private fun RecordingsHead(count: Int, onLabels: () -> Unit) {
 
 /** A recording (`.rec`), chosen with its radio; the chosen one has the accent outline. */
 @Composable
-private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: TranscriptUi?, packs: BookPacks?, downloadPack: (String) -> Unit, onAction: (RecordingAction) -> Unit) {
+private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: TranscriptUi?, packs: BookPacks?, actions: WorkActions, complete: () -> Unit, onAction: (RecordingAction) -> Unit) {
     val c = Libretto.colors
     val name = LibraryWords.readersName(row.recording)
+    val id = row.recording.id
+    val offer = packs?.offers?.collectAsStateWithLifecycle()?.value?.get(id)?.takeUnless { row.recording.offers.readAlong }
+    if (offer != null) androidx.compose.runtime.LaunchedEffect(offer) { actions.onSeen(offer) }
     // A recording with a prepared edition keeps it: no transcript is offered there. One not on the
     // shelf has none to show (its audio is not on the phone): it is not asked of the queue, which
     // knows only the shelf's recordings, and the line is there at once.
@@ -233,8 +244,11 @@ private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: 
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(name, style = MaterialTheme.typography.titleSmall)
                 Text(LibraryWords.recordingLine(row.recording), style = MaterialTheme.typography.bodySmall, color = c.muted)
-                OfferLabels(transcript?.labels(row.recording.offers) ?: row.labels, Modifier.padding(top = 4.dp))
-                note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(top = 6.dp)) }
+                if (offer != null) {
+                    Text(if (offer.preview) "Read-along preview available" else "Read-along available",
+                        style = MaterialTheme.typography.labelLarge, color = c.accent)
+                } else OfferLabels(transcript?.labels(row.recording.offers) ?: row.labels, Modifier.padding(top = 4.dp))
+                if (offer == null) note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(top = 6.dp)) }
                 row.entry?.let { e -> AudioLine(e.audio, e.bytesOnPhone, text = LibraryWords.audioLine(e)) }
                 if (transcript != null && transcripts != null) {
                     TranscriptLine(
@@ -244,23 +258,28 @@ private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: 
                 }
             }
         }
-        if (packs != null && !row.recording.offers.readAlong) {
-            val id = row.recording.id
-            val offer = packs.offers.collectAsStateWithLifecycle().value[id]
-            if (offer != null) Column(Modifier.padding(horizontal = 44.dp)) {
+        if (packs != null && offer != null) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
                 val status = packs.status.collectAsStateWithLifecycle().value[id]
                 if (status == PackStatus.DOWNLOADING) {
                     Text("Downloading and checking text…", style = MaterialTheme.typography.bodySmall)
                 } else {
-                    if (status == PackStatus.FAILED) Text("Couldn’t install the text. Try again.", style = MaterialTheme.typography.bodySmall)
-                    if (offer.preview) {
-                        Text("Listening preview · Automatic timing, not checked by a listener.", style = MaterialTheme.typography.bodySmall)
+                    if (status == PackStatus.FAILED) Text("Couldn’t install the text. Try again.", color = c.error)
+                    if (status == PackStatus.WIFI_REQUIRED) Text("Connect to Wi-Fi and try again.", color = c.error)
+                    if (offer.preview) Text("Automatic timing. No listening review yet.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                    val kb = (offer.size + 1023) / 1024
+                    if (row.canComplete) {
+                        val size = row.recording.sizeBytes.takeIf { it > 0 }?.let { " · " + Format.megabytes(it + offer.size) }.orEmpty()
+                        Text("Audio and synchronized text$size", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                        ActionButton("Download complete book", R.drawable.ic_download, ActionKind.Filled, complete,
+                            Modifier.fillMaxWidth().padding(top = 8.dp).testTag("complete-$id"))
                     }
-                    TextAction("Download read-along · ${(offer.size + 1023) / 1024} KB", { downloadPack(id) })
+                    TextAction("Download read-along · $kb KB", { actions.onDownloadPack(id) })
                 }
             }
         }
-        RecordingActions(row, onAction)
+        RecordingActions(row.actions, name, row.entry?.bytesOnPhone ?: 0L, onAction,
+            canDownloadAgain = row.entry?.canStream != false, audioOnlyLabel = offer != null)
     }
 }
 
@@ -330,13 +349,15 @@ fun RecordingActions(
     modifier: Modifier = Modifier,
     /** Its audio can be downloaded again once deleted (it can stream); Delete audio says so only then. */
     canDownloadAgain: Boolean = true,
+    audioOnlyLabel: Boolean = false,
 ) {
     if (actions.isEmpty()) return
     var confirm by remember { mutableStateOf<RecordingAction?>(null) }
     FlowRow(modifier.padding(start = 44.dp, end = 4.dp, bottom = 4.dp).testTag("recording-actions"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (a in actions) {
+            if (a == RecordingAction.USE_MOBILE_DATA && io.github.andrepaim.libretto.ui.LocalWifiOnly.current) continue
             val danger = a == RecordingAction.DELETE_AUDIO || a == RecordingAction.CANCEL || a == RecordingAction.REMOVE
-            TextAction(actionLabel(a), { if (danger) confirm = a else onAction(a) }, danger = danger)
+            TextAction(if (audioOnlyLabel && a == RecordingAction.DOWNLOAD) "Download audio only" else actionLabel(a), { if (danger) confirm = a else onAction(a) }, danger = danger)
         }
     }
     val asked = confirm ?: return

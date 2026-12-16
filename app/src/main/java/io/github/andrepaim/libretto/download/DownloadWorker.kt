@@ -27,6 +27,7 @@ import io.github.andrepaim.libretto.MainActivity
 import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.data.DownloadState
 import io.github.andrepaim.libretto.recordings.AppLibrary
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import io.github.andrepaim.libretto.ui.Format
 import kotlinx.coroutines.CancellationException
@@ -100,6 +101,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val library = AppLibrary.get(applicationContext)
         val queue = library.queue
+        val settings = io.github.andrepaim.libretto.data.AppSettings.get(applicationContext)
+        settings.loaded.first { it }
+        // WorkManager considers some cellular plans unmetered. Back off on them rather than
+        // immediately scheduling another unmetered job for the same waiting book.
+        if (settings.wifiOnly.value && SystemNetwork.current(applicationContext)?.wifi != true) return Result.retry()
         promote(DownloadState.Checking, null)
         val outcome = coroutineScope {
             val notifier = launch {

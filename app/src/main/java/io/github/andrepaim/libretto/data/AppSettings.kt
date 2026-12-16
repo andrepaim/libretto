@@ -1,7 +1,8 @@
 package io.github.andrepaim.libretto.data
 
 import android.content.Context
-import io.github.andrepaim.libretto.recordings.AppLibrary
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import java.io.File
 
@@ -18,7 +19,7 @@ object AppSettings {
     fun get(context: Context): FileSettings = instance ?: synchronized(this) {
         instance ?: run {
             val app = context.applicationContext
-            FileSettings(File(app.filesDir, FILE), Dispatchers.IO, AppLibrary.get(app).scope)
+            FileSettings(File(app.filesDir, FILE), Dispatchers.IO, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
         }.also { instance = it }
     }
 }

@@ -129,6 +129,8 @@ data class WorkSummary(
      * that the cover is the one Home and the player draw for that recording (a shelf row's: its own).
      */
     val coverKey: String = id,
+    /** Matching recordings with a read-along available for download. */
+    val availableIds: List<String> = emptyList(),
 )
 
 /** The kinds of shelf on Home, in the plan's order (proposal.md section 6, "Find"). */

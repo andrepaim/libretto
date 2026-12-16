@@ -69,6 +69,7 @@ class AudioDownloadsTest {
         source: RecordingSource = RecordingSource.Ready(pack, RecordingList.parse(listJson())),
         background: Background? = null,
         changes: kotlinx.coroutines.flow.Flow<NetworkAccess?> = kotlinx.coroutines.flow.emptyFlow(),
+        settings: io.github.andrepaim.libretto.data.Settings? = null,
     ): AudioDownloads {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
         return AudioDownloads(
@@ -80,6 +81,7 @@ class AudioDownloadsTest {
             scope = scope,
             background = background,
             networkChanges = changes,
+            settings = settings,
         )
     }
 
@@ -386,6 +388,26 @@ class AudioDownloadsTest {
         runBlocking { d.answer(true) }
         d.start(book)
         assertEquals(listOf(false), runner.scheduled)
+    }
+
+    @Test
+    fun wifiOnlyOverridesAnExistingGrantEvenForAWorker() {
+        val settings = io.github.andrepaim.libretto.fake.InMemorySettings()
+        settings.setWifiOnly(true)
+        assertTrue(NetworkAccess(blocked = false, metered = false, wifi = false).forDownload(true).metered)
+        MobileDataAnswers(answersFile)["90001"] = MobileDataAnswer.ALLOWED
+        network = NetworkAccess(blocked = false, metered = true)
+        val runner = RecordingBackground()
+        val d = downloads(background = runner, settings = settings)
+        d.settled()
+        d.start(book)
+        assertEquals(listOf(true), runner.scheduled)
+        assertEquals(NetworkDecision.WAIT_FOR_WIFI, d.detail.value.network)
+        runBlocking { d.run() }
+        assertTrue(archive.requests.isEmpty())
+        network = NetworkAccess(blocked = false, metered = false)
+        runBlocking { d.run() }
+        assertEquals(DownloadState.Downloaded, d.state.value)
     }
 
     @Test

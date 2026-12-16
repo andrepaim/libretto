@@ -53,7 +53,10 @@ class AppLibrary private constructor(app: Context) {
     }.getOrNull() ?: "unknown"
     private val client = LibrettoHttp.client(version)
     private val transfer = FileTransfer(client)
-    val editions = PackStore(File(files, "editions"), githubAssets(client))
+    private val settings = io.github.andrepaim.libretto.data.AppSettings.get(app)
+    val editions = PackStore(File(files, "editions"), githubAssets(client, allowBook = {
+        settings.loaded.value && (!settings.wifiOnly.value || SystemNetwork.current(app)?.let { it.wifi && !it.blocked && !it.metered } == true)
+    }))
     val bookPacks = BookPacks(editions, scope)
     private val answers = MobileDataAnswers(File(files, "download-answers.properties"))
     private val network = { SystemNetwork.current(app) }
@@ -81,7 +84,7 @@ class AppLibrary private constructor(app: Context) {
             bundled = { book.load() },
             downloaded = editions::load,
             downloadsFor = { id, source ->
-                AudioDownloads(source, store, transfer, network, answers, work, queue.backgroundFor(id), networkChanges)
+                AudioDownloads(source, store, transfer, network, answers, work, queue.backgroundFor(id), networkChanges, settings)
             },
             storedListing = FileListingStore(File(files, FileListingStore.FILE), build, report),
         )

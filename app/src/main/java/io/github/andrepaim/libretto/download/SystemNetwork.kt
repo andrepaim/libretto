@@ -25,7 +25,8 @@ object SystemNetwork {
         val network = connectivity.activeNetwork ?: return null
         val capabilities = connectivity.getNetworkCapabilities(network) ?: return null
         if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return null
-        return NetworkAccess(blocked = false, metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+        return NetworkAccess(blocked = false, metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+            wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
     }
 
     /**
@@ -40,15 +41,18 @@ object SystemNetwork {
             private var current: Network? = null
             private var blocked: Boolean? = null
             private var metered = true
+            private var wifi = false
             override fun onAvailable(network: Network) {
                 if (network != current) {
                     current = network
                     blocked = null
                     metered = true
+                    wifi = false
                 }
             }
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                 if (network != current) return
+                wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                 metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 publish()
             }
@@ -64,7 +68,7 @@ object SystemNetwork {
                 trySend(null)
             }
             private fun publish() {
-                blocked?.let { trySend(NetworkAccess(it, metered)) }
+                blocked?.let { trySend(NetworkAccess(it, metered, wifi)) }
             }
         }
         // Too many registered callbacks throws; the view then stays unknown, which never counts as blocked.
