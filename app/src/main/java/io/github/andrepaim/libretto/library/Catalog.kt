@@ -72,11 +72,12 @@ data class Filters(
     val readAlongOnly: Boolean = false,
     /** "Has a transcript". */
     val transcriptOnly: Boolean = false,
+    val downloadable: Boolean = false,
 ) {
     val isEmpty: Boolean get() = this == Filters()
 
     /** How many filters are set, for the Filters chip. */
-    val count: Int get() = listOf(language != null, length != null, genre != null, readAlongOnly, transcriptOnly).count { it }
+    val count: Int get() = listOf(language != null, length != null, genre != null, readAlongOnly, transcriptOnly, downloadable).count { it }
 }
 
 /**
@@ -104,6 +105,7 @@ data class FilterChoices(
     val transcripts: Boolean = false,
     /** Some recording has a text to read by eye ("Text available", from Phase 5). */
     val texts: Boolean = false,
+    val downloadable: Boolean = false,
 )
 
 /** A work as a search result and a shelf tile show it. */
@@ -130,7 +132,7 @@ data class WorkSummary(
 )
 
 /** The kinds of shelf on Home, in the plan's order (proposal.md section 6, "Find"). */
-enum class ShelfKind { READ_ALONG_READY, SHORT_READS, POPULAR, AUTHOR, GENRE, LANGUAGE }
+enum class ShelfKind { READ_ALONG_READY, DOWNLOADABLE, SHORT_READS, POPULAR, AUTHOR, GENRE, LANGUAGE }
 
 /**
  * A shelf on Home. [name] is the author's, genre's or language's name for those kinds, and null for

@@ -69,6 +69,8 @@ data class CatalogFilter(
     val genres: Set<String> = emptySet(),
     val offers: Set<Offer> = emptySet(),
     val authorIds: Set<Int> = emptySet(),
+    /** Restrict to these recordings before grouping works. Null is unrestricted, empty matches none. */
+    val recordingIds: Set<Int>? = null,
 ) {
     fun passesLength(seconds: Int) = lengths.isEmpty() || lengths.any { it.holds(seconds) }
 

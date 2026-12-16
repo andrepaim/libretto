@@ -1,5 +1,8 @@
 package io.github.andrepaim.libretto.recordings
 
+import io.github.andrepaim.libretto.data.BookPacks
+import io.github.andrepaim.libretto.data.PackStore
+import io.github.andrepaim.libretto.data.githubAssets
 import android.content.Context
 import android.util.Log
 import io.github.andrepaim.libretto.data.AppBook
@@ -48,7 +51,10 @@ class AppLibrary private constructor(app: Context) {
         val info = app.packageManager.getPackageInfo(app.packageName, 0)
         "${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)} ${info.versionName} ${info.lastUpdateTime}"
     }.getOrNull() ?: "unknown"
-    private val transfer = FileTransfer(LibrettoHttp.client(version))
+    private val client = LibrettoHttp.client(version)
+    private val transfer = FileTransfer(client)
+    val editions = PackStore(File(files, "editions"), githubAssets(client))
+    val bookPacks = BookPacks(editions, scope)
     private val answers = MobileDataAnswers(File(files, "download-answers.properties"))
     private val network = { SystemNetwork.current(app) }
 
@@ -73,6 +79,7 @@ class AppLibrary private constructor(app: Context) {
             places = FilePositionStores(File(files, "places"), Dispatchers.IO, scope, report),
             packs = PackSource.bundled { book.load() },
             bundled = { book.load() },
+            downloaded = editions::load,
             downloadsFor = { id, source ->
                 AudioDownloads(source, store, transfer, network, answers, work, queue.backgroundFor(id), networkChanges)
             },

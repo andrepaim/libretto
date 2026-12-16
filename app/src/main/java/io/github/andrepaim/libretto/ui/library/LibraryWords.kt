@@ -136,6 +136,7 @@ object LibraryWords {
 
     fun shelfTitle(s: HomeShelf): String = when (s.kind) {
         ShelfKind.READ_ALONG_READY -> "Read-along ready"
+        ShelfKind.DOWNLOADABLE -> "Read-along downloads"
         ShelfKind.SHORT_READS -> "Short reads under 2 hours"
         ShelfKind.POPULAR -> "Popular"
         ShelfKind.AUTHOR -> "By ${s.name}"

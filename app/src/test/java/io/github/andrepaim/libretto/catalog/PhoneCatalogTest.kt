@@ -44,6 +44,24 @@ class PhoneCatalogTest {
         return PhoneCatalog(catalogs, status, scope, prepared = { onPhone }, archive = archive, io = Dispatchers.IO)
     }
 
+    @Test fun aDownloadedEditionJoinsTheBundledOneEvenWhenCatalogSaysAudioOnly() = runBlocking {
+        catalogs.value = CatalogFiles.open(CatalogFiles.full, tmp.root)
+        val local = MutableStateFlow(emptySet<String>())
+        val offers = MutableStateFlow(mapOf("2" to io.github.andrepaim.libretto.data.PackOffer("2", 100, "a".repeat(64))))
+        val c = PhoneCatalog(catalogs, status, scope, prepared = { setOf("1") }, downloaded = local, offers = offers)
+        val pending = SearchQuery(filters = Filters(downloadable = true))
+        assertEquals(listOf("work:2"), c.search(pending).map { it.id })
+        assertFalse(c.recording("2")!!.prepared)
+        val q = SearchQuery(filters = Filters(readAlongOnly = true))
+        assertEquals(1, c.count(q))
+        local.value = setOf("2")
+        withTimeout(5000) { c.shelves.first { shelves -> shelves.any { it.kind == ShelfKind.READ_ALONG_READY && it.works.size == 2 } } }
+        assertEquals(2, c.count(q))
+        assertEquals(0, c.count(pending))
+        assertTrue(c.recording("2")!!.prepared)
+        assertTrue(c.workOf("2")!!.recordings.single().offers.readAlong)
+    }
+
     @Test fun aNameIsFoundWithOrWithoutItsAccentAndResultsAreWorks() = runBlocking {
         val c = phone()
         val found = c.search(SearchQuery("ivan"))

@@ -105,7 +105,7 @@ class SearchViewModel(private val catalog: Catalog) : ViewModel() {
     init {
         viewModelScope.launch {
             // Again when the catalog changes over (the full catalog taken in): the query typed stays.
-            val catalogs = catalog.state.map { it.source to it.recordings }.distinctUntilChanged()
+            val catalogs = catalog.state.map { Triple(it.source, it.recordings, it.generation) }.distinctUntilChanged()
             combine(input.map { it.query }.distinctUntilChanged(), catalogs) { q, _ -> q }.collectLatest { query ->
                 if (query.isBlank) {
                     input.update { it.copy(results = Results.Empty) }
@@ -137,7 +137,7 @@ class SearchViewModel(private val catalog: Catalog) : ViewModel() {
         val f = s.filters
         val next = when (chip) {
             is QuickChip.Language -> f.copy(language = if (f.language == chip.code) null else chip.code)
-            QuickChip.ReadAlong -> f.copy(readAlongOnly = !f.readAlongOnly)
+            QuickChip.ReadAlong -> f.copy(readAlongOnly = !f.readAlongOnly, downloadable = false)
             QuickChip.Short -> f.copy(length = if (f.length == LengthBucket.UNDER_2_H) null else LengthBucket.UNDER_2_H)
         }
         s.copy(filters = next)

@@ -66,6 +66,10 @@ object BundledPack {
                 null
             }
         }
+        return ready(pack, list, listProblem)
+    }
+
+    internal fun ready(pack: Pack, list: RecordingList?, listProblem: String? = null): BookState.Ready {
         val info = info(pack, list)
         return BookState.Ready(info, InstalledBook(pack, Timeline(pack), EditionText.of(pack)?.also(::prepare), info, list, listProblem))
     }

@@ -292,7 +292,7 @@ class CompactCatalog private constructor(internal val file: File, private val bu
         private val never = (filter.languages.isNotEmpty() && languages.isEmpty()) || (filter.genres.isNotEmpty() && genres.isEmpty())
 
         fun passes(s: Int): Boolean {
-            if (never) return false
+            if (never || filter.recordingIds?.contains(ids[s]) == false) return false
             if (languages.isNotEmpty() && langs[s] !in languages) return false
             if (!filter.passesLength(seconds[s])) return false
             if (filter.offers.isNotEmpty() && !filter.passesOffers(offers(s))) return false

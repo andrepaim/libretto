@@ -77,7 +77,7 @@ class ShelfLibrary(
         }
         // Looked up when shown, and again when the catalog changes (a refresh may regroup works).
         scope.launch {
-            combine(recordings.shelf.map { items -> items.map { it.recording.id } }.distinctUntilChanged(), catalog.state.map { it.source }.distinctUntilChanged(), ::Pair)
+            combine(recordings.shelf.map { items -> items.map { it.recording.id } }.distinctUntilChanged(), catalog.state.map { it.source to it.generation }.distinctUntilChanged(), ::Pair)
                 .collect { (ids, _) -> works.value = ids.associateWith { catalog.workOf(it) } }
         }
     }
@@ -88,7 +88,7 @@ class ShelfLibrary(
             .map { entry(it, known[it.recording.id], listed = it.recording.id !in listing.unlisted) }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    override val storage: StateFlow<Storage> = combine(recordings.storage, catalog.state.map { it.source to it.recordings }.distinctUntilChanged(), ::Pair)
+    override val storage: StateFlow<Storage> = combine(recordings.storage, catalog.state.map { Triple(it.source, it.recordings, it.generation) }.distinctUntilChanged(), ::Pair)
         .map { (audio, _) -> Storage(audio.totalBytes, freeBytes(), catalog.bytesOnPhone()) }
         .stateIn(scope, SharingStarted.Eagerly, Storage(0, null))
 

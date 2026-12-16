@@ -200,7 +200,7 @@ class AudioDownloads(
     private val _parts = MutableStateFlow<List<PartDownload>>(emptyList())
     override val parts: StateFlow<List<PartDownload>> = _parts.asStateFlow()
 
-    private val recording = CompletableDeferred<RecordingSource>()
+    private val initialized = CompletableDeferred<Unit>()
     @Volatile private var known: RecordingSource? = null
     private val runLock = Mutex()
     private val answering = Mutex()
@@ -223,9 +223,9 @@ class AudioDownloads(
             // The stored answer is read here, off the main thread.
             val allowed = s is RecordingSource.Ready && answers[s.target.recording] == MobileDataAnswer.ALLOWED
             known = s
-            recording.complete(s)
             val look = look()
             publish { it.with(look).copy(mobileAllowed = allowed) }
+            initialized.complete(Unit)
         }
         scope.launch(Dispatchers.IO) {
             for (allow in answersGiven) {
@@ -334,7 +334,7 @@ class AudioDownloads(
         pause()
         inProcess?.join()
         runLock.withLock {
-            val s = recording.await() as? RecordingSource.Ready ?: return
+            val s = currentSource() as? RecordingSource.Ready ?: return
             failures.clear()
             val look = withContext(Dispatchers.IO) {
                 store.discardPartials(s.target)
@@ -349,7 +349,7 @@ class AudioDownloads(
         pause()
         inProcess?.join()
         runLock.withLock {
-            val s = recording.await() as? RecordingSource.Ready ?: return
+            val s = currentSource() as? RecordingSource.Ready ?: return
             failures.clear()
             val look = withContext(Dispatchers.IO) {
                 store.deleteAll(s.target)
@@ -361,7 +361,7 @@ class AudioDownloads(
 
     /** The verified files on the phone, in listening order, null where a part is not verified: what playback may link. */
     suspend fun verifiedFiles(): List<File?> {
-        val s = recording.await() as? RecordingSource.Ready ?: return emptyList()
+        val s = currentSource() as? RecordingSource.Ready ?: return emptyList()
         return withContext(Dispatchers.IO) {
             store.inventory(s.target).mapIndexed { i, on -> if (on is OnPhone.Present && on.fit.linked) store.file(s.target, i) else null }
         }
@@ -373,7 +373,7 @@ class AudioDownloads(
      * busy or storage failure ends the run. Called by the background worker, or in [scope].
      */
     suspend fun run(): RunOutcome = runLock.withLock {
-        val s = recording.await()
+        val s = currentSource()
         if (s !is RecordingSource.Ready || s.target.refusal != null) {
             val look = withContext(Dispatchers.IO) { look() }
             publish { it.with(look).copy(queued = false) }
@@ -463,6 +463,25 @@ class AudioDownloads(
     } catch (e: NetworkWithheld) {
         // A broken connection is not tried again over a network this recording may not use.
         null
+    }
+
+    private suspend fun currentSource(): RecordingSource {
+        initialized.await()
+        return checkNotNull(known)
+    }
+
+    /** A read-along pack may arrive after the shelf started this engine as audio only.
+     * A running transfer finishes against its original target. Recheck its bytes on completion. */
+    internal suspend fun upgrade(prepared: RecordingSource) {
+        require(prepared is RecordingSource.Ready)
+        initialized.await()
+        known = prepared
+        scope.launch(Dispatchers.IO) {
+            runLock.withLock {
+                val inventory = look()
+                publish { it.with(inventory) }
+            }
+        }
     }
 
     private fun ready(): RecordingSource.Ready? = known as? RecordingSource.Ready

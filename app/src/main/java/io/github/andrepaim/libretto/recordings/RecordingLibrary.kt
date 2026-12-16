@@ -1,5 +1,6 @@
 package io.github.andrepaim.libretto.recordings
 
+import io.github.andrepaim.libretto.download.AudioDownloads
 import io.github.andrepaim.libretto.data.BookInfo
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.data.DownloadState
@@ -81,6 +82,7 @@ class RecordingLibrary(
     private val storedListing: ListingStore? = null,
     /** How long a download about to run waits for the catalog's word while the container is [judging]. */
     private val judgeWaitMs: Long = JUDGE_WAIT_MS,
+    private val downloaded: suspend (RecordingInfo) -> BookState.Ready? = { null },
 ) : Recordings {
     private val engines = ConcurrentHashMap<String, Downloads>()
     private val switching = Mutex()
@@ -218,13 +220,33 @@ class RecordingLibrary(
     )
 
     private suspend fun bookOf(entry: StoredRecording): BookState {
-        val prepared = if (entry.recording.prepared) packs.load(entry.id) else null
+        // The shelf can predate the pack, including after an interrupted install.
+        val prepared = (if (entry.recording.prepared) packs.load(entry.id) else null) ?: downloaded(entry.recording)
         return when (prepared) {
             // Under the name kept on the shelf, as everywhere else.
             is BookState.Ready -> prepared.titled(entry.recording.title)
             is BookState.Unreadable -> prepared
             // Audio only; also a recording whose prepared edition is no longer on the phone.
             else -> BookState.Ready(entry.recording.copy(prepared = false).bookInfo(), null)
+        }
+    }
+
+    /** Keep the audio, position, shelf and worker. Reattach the reader even for the current book. */
+    suspend fun activate(ready: BookState.Ready) {
+        val installed = requireNotNull(ready.installed)
+        val id = installed.recording
+        loaded.first { it }
+        switching.withLock {
+            val entry = shelfStore.shelf.value[id] ?: return
+            val info = RecordingInfo.of(installed).copy(title = entry.recording.title, language = entry.recording.language)
+            shelfStore.update { s -> s[id]?.let { s.with(it.copy(recording = info)) } ?: s }
+            val engine = engines[id]
+            if (engine is AudioDownloads) engine.upgrade(RecordingSource.of(installed))
+            val open = _opened.value?.takeIf { it.id == id } ?: return
+            beforeSwitch(id)
+            val book = ready.titled(info.title)
+            _openBook.value = book
+            _opened.value = OpenRecording(id, info, book, open.downloads, open.positions)
         }
     }
 

@@ -3,6 +3,9 @@
 package io.github.andrepaim.libretto.ui.work
 
 import androidx.compose.foundation.background
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.andrepaim.libretto.data.BookPacks
+import io.github.andrepaim.libretto.data.PackStatus
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -90,6 +93,7 @@ class WorkActions(
     val onAction: (String, RecordingAction) -> Unit = { _, _ -> },
     val onChoose: (StartAt) -> Unit = {},
     val onDismissChooser: () -> Unit = {},
+    val onDownloadPack: (String) -> Unit = {},
 )
 
 /**
@@ -106,6 +110,7 @@ fun WorkScreen(
     labelsInCatalog: List<Label> = Label.entries,
     /** Each recording's transcript and what can be done with it (ui/transcript); none without it. */
     transcripts: TranscriptUi? = null,
+    packs: BookPacks? = null,
 ) {
     val c = Libretto.colors
     var labelsSheet by remember { mutableStateOf(false) }
@@ -138,7 +143,7 @@ fun WorkScreen(
                 }
                 item { RecordingsHead(state.rows.size) { labelsSheet = true } }
                 items(state.rows, key = { it.recording.id }) { row ->
-                    RecordingCard(row, { actions.onSelect(row.recording.id) }, transcripts) { action ->
+                    RecordingCard(row, { actions.onSelect(row.recording.id) }, transcripts, packs, actions.onDownloadPack) { action ->
                         if (action == RecordingAction.DOWNLOAD || action == RecordingAction.CONTINUE || action == RecordingAction.TRY_AGAIN || action == RecordingAction.USE_MOBILE_DATA) ask { actions.onAction(row.recording.id, action) }
                         else actions.onAction(row.recording.id, action)
                     }
@@ -200,7 +205,7 @@ private fun RecordingsHead(count: Int, onLabels: () -> Unit) {
 
 /** A recording (`.rec`), chosen with its radio; the chosen one has the accent outline. */
 @Composable
-private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: TranscriptUi?, onAction: (RecordingAction) -> Unit) {
+private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: TranscriptUi?, packs: BookPacks?, downloadPack: (String) -> Unit, onAction: (RecordingAction) -> Unit) {
     val c = Libretto.colors
     val name = LibraryWords.readersName(row.recording)
     // A recording with a prepared edition keeps it: no transcript is offered there. One not on the
@@ -236,6 +241,19 @@ private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: 
                         transcript, { a -> transcripts.act(row.recording.id, a, TranscriptStatus.audioReady(row.entry)) }, Modifier.testTag("transcript-${row.recording.id}"),
                         canMakeAgain = TranscriptStatus.canMakeAgain(row.entry),
                     )
+                }
+            }
+        }
+        if (packs != null && !row.recording.offers.readAlong) {
+            val id = row.recording.id
+            val offer = packs.offers.collectAsStateWithLifecycle().value[id]
+            if (offer != null) Column(Modifier.padding(horizontal = 44.dp)) {
+                val status = packs.status.collectAsStateWithLifecycle().value[id]
+                if (status == PackStatus.DOWNLOADING) {
+                    Text("Downloading and checking text…", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    if (status == PackStatus.FAILED) Text("Couldn’t install the text. Try again.", style = MaterialTheme.typography.bodySmall)
+                    TextAction("Download read-along · ${(offer.size + 1023) / 1024} KB", { downloadPack(id) })
                 }
             }
         }

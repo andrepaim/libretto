@@ -33,7 +33,7 @@ Each feature stops at your place: the sentence you have reached in a prepared bo
 ## How it works
 
 1. **Find a book.** Search by title, author or words from the description, or browse the shelves on **Home**. A book page lists its recordings, each with its reader, its length and a label: **Read-along ready**, **Transcript** or **Audio only**.
-2. **Listen and read.** Tap **Play**. On a read-along ready recording, tap **Read along**. For any other, tap **Download**, then **Make transcript**, and open **Transcript** in the player.
+2. **Listen and read.** Tap **Play**. On a read-along ready recording, tap **Read along**. For a recording with **Download read-along**, tap it to install the synchronized text. For other recordings, tap **Download**, then **Make transcript**, and open **Transcript** in the player.
 3. **Ask the companion.** Tap ✦ in the player or the reader, then **Continue with ChatGPT**. Sign in in your browser and return to the app.
 
 ## What works without ChatGPT
@@ -44,12 +44,12 @@ Libretto is a complete audiobook player on its own. Listening and reading never 
 - Choose between recordings of the same book, and change reader later with **Switch recording**.
 - Stream a book, or download it. Downloads resume and are checked; on mobile data Libretto asks first. **My books** shows the space the audio takes; **Delete audio** gives it back.
 - The player: speed, a sleep timer (minutes or **End of chapter**), a list of the recording's parts to move between them, lock-screen and headset controls, and it resumes at your place.
-- Read-along for the prepared book: the lit sentence, a page that follows the voice, a tap on a sentence to play from there, text size and light or dark.
+- Read-along for prepared books: the lit sentence, a page that follows the voice, a tap on a sentence to play from there, text size and light or dark.
 - Transcripts made on the phone. Choose the Tiny model (78 MB, faster) or Base (148 MB, fewer mistakes), downloaded once. The work runs in the background, the part you are hearing first, says which parts are ready as it goes, and goes on from where it stopped if the app is killed. A part can be read while it is still being made. The transcript page follows the voice; tap a phrase to play from it.
 
 ## Limits to know first
 
-- **One prepared book.** Today only *The Crocodile* by Fyodor Dostoevsky, in Constance Garnett's translation, has its real text following the voice. Every other recording is audio, with a transcript if you make one.
+- **Read-along editions.** *The Crocodile* comes with the app. Home lists additional editions under **Read-along downloads** when available. Audio downloads separately.
 - **A transcript is not the book.** It misspells names, often differently each time, and has no chapters of its own, only the recording's parts. Its first two and a half minutes in each part are coarsely timed.
 - **The catalog is a copy.** It comes inside the app and is LibriVox's catalog as of 30 November 2026. A newer one comes only with an update.
 - **AI can be wrong.** Answers can miss context or make mistakes. Libretto controls the text it sends, not what the model already knows, and the model has read most classics. It can still give away what comes next.
@@ -67,7 +67,7 @@ Libretto is an independent open-source project. It is not affiliated with or end
 
 Requires **Android 10+**; the APK includes ARM64 and x86_64. Published alphas keep one signing identity, so each update installs in place. CI debug builds use other keys and cannot update a published alpha.
 
-A release carries a copy of the LibriVox catalog of 30 November 2026, with LibriVox's summaries, and one prepared book with its text. The repository and its releases are private for now, because the rule for which works may be distributed in which countries is not decided yet.
+A release includes the LibriVox catalog of 30 November 2026 and one prepared edition. [Additional editions](docs/book-packs.md) come from GitHub Releases.
 
 ## Your data
 
@@ -75,6 +75,7 @@ Your shelf, places, downloads, transcripts and the companion's answers stay on y
 
 | Connection | Used for |
 | --- | --- |
+| GitHub Releases | Checking the read-along index and downloading editions you choose |
 | Internet Archive | Streaming and downloading the audio |
 | Hugging Face | The speech model, once, the first time you make a transcript |
 | ChatGPT account, optional | The companion only: the text up to your place and what you ask |
@@ -83,7 +84,7 @@ The ChatGPT sign-in is kept encrypted on the phone. Transcripts are made from th
 
 ## Personal alpha status
 
-This is alpha 5 (0.1.0-alpha.5), the first alpha built and published by the release pipeline. Alphas 1 to 4 were built by hand and have run on the owner's phone; alpha 4, with transcripts, was installed there on 3 December 2026 and its check is under way. What alpha 5 adds (the list of parts in the player, and a transcript's progress said part by part) has run only on emulators. Not yet reported from the phone: a real speech-model download, the Base model on a device, and speed, battery and heat on a phone while a transcript is made. How often the model gives away later events from its own knowledge has not been measured. CI runs the importer, core, app and tool tests and a debug build. The plan, and what was checked in each phase, are in the [proposal](docs/proposal.md#11-plan).
+Alpha 7 adds downloadable editions. The app is still in testing. See the [release notes](docs/releases/current.md) for installation instructions and known limits.
 
 ## Build from source
 

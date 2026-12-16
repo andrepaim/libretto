@@ -95,6 +95,32 @@ class LibraryContainerTest {
 
     private fun TestScope.process() = CoroutineScope(coroutineContext + Job())
 
+    @Test fun installWhileOpenKeepsThePlaceAndEnablesTheReader() = test.run {
+        val a = app(process())
+        val otherFiles = object : PackFiles {
+            override fun list() = files.list()
+            override fun read(name: String) = files.read(name)?.replace("90001", "70001")
+        }
+        val ready = io.github.andrepaim.libretto.data.BundledPack.load(otherFiles) as BookState.Ready
+        a.recordings.add(RecordingInfo.of(ready.installed!!).copy(prepared = false))
+        advanceUntilIdle()
+        a.recordings.open("70001")
+        advanceUntilIdle()
+        assertNull(a.container.books.rulesBook.value?.map)
+        a.container.player.play()
+        a.player.advance(36_000)
+        advanceUntilIdle()
+        launch { a.recordings.activate(ready) }
+        advanceUntilIdle()
+        assertEquals(36_000L, a.player.state.value.positionMs)
+        assertNotNull(a.container.books.rulesBook.value?.map)
+        assertEquals(2, a.recordings.shelf.value.count { it.recording.prepared })
+        a.recordings.open("90001")
+        advanceUntilIdle()
+        assertEquals("90001", a.player.recording!!.id)
+        assertNotNull(a.container.books.rulesBook.value?.map)
+    }
+
     @Test fun theBuildsRecordingIsOnTheShelfAndOpenAtFirstStart() = test.run {
         val a = app(process())
         assertEquals(listOf("90001"), a.recordings.shelf.value.map { it.recording.id })

@@ -134,7 +134,7 @@ class WorkViewModel(private val catalog: Catalog, private val library: Library) 
     private val chooser = MutableStateFlow<StartChooser?>(null)
 
     /** The work, looked up again when the catalog changes over (the full catalog taken in, a refresh). */
-    private val detail = combine(workId, catalog.state.map { it.source to it.recordings }.distinctUntilChanged(), ::Pair)
+    private val detail = combine(workId, catalog.state.map { Triple(it.source, it.recordings, it.generation) }.distinctUntilChanged(), ::Pair)
         .flatMapLatest { (id, _) -> if (id == null) flowOf<Loaded?>(null) else flow<Loaded?> { emit(Loaded(id, catalog.work(id) ?: fromShelf(id))) } }
 
     /** A work the catalog does not have (a shelf entry's recording it no longer lists): its entries alone. */

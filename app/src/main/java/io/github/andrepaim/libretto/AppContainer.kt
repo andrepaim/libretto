@@ -1,5 +1,7 @@
 package io.github.andrepaim.libretto
 
+import io.github.andrepaim.libretto.data.BookPacks
+import io.github.andrepaim.libretto.data.PackStore
 import android.content.Context
 import android.util.Log
 import io.github.andrepaim.libretto.ai.Account
@@ -126,6 +128,9 @@ interface AppContainer {
 
     /** The activity is in front: work held back by Android's limits goes on. */
     fun inFront() {}
+
+    val bookPacks: BookPacks? get() = null
+    fun downloadPack(id: String) {}
 }
 
 /**
@@ -168,6 +173,7 @@ class DefaultAppContainer(
     speech: (DefaultAppContainer, CoroutineScope) -> io.github.andrepaim.libretto.transcripts.SpeechSetup = { _, _ -> io.github.andrepaim.libretto.fake.FakeSpeechSetup() },
     /** Called when the activity comes to the front. */
     private val front: () -> Unit = {},
+    override val bookPacks: BookPacks? = null,
 ) : AppContainer {
     /**
      * One recording, the one of [source], with its place in [positions] and its download in
@@ -207,7 +213,14 @@ class DefaultAppContainer(
     override val transcripts: io.github.andrepaim.libretto.transcripts.Transcripts by lazy { transcripts(this, scope) }
     override val speech: io.github.andrepaim.libretto.transcripts.SpeechSetup by lazy { speech(this, scope) }
 
-    override fun inFront() = front()
+    override fun inFront() {
+        front()
+        bookPacks?.refresh()
+    }
+
+    override fun downloadPack(id: String) {
+        bookPacks?.download(id, catalog::recording, recordings::activate)
+    }
 
     /** The place the player was first loaded at (P16), once known; for the playback service's resumption. */
     val started = CompletableDeferred<AudioPlace?>()
@@ -418,13 +431,19 @@ class DefaultAppContainer(
             keeper: CatalogKeeper,
             bundled: BundledCatalogs,
             archive: String = libretto.core.catalog.AudioFile.ARCHIVE_DOWNLOAD,
+            editions: PackStore? = null,
             report: (String) -> Unit = {},
         ): (DefaultAppContainer, CoroutineScope) -> Catalog = { c, s ->
             val kept = AppCatalog(keeper, bundled, s, report = report)
             kept.start()
             PhoneCatalog(
                 kept.catalog, kept.status, s,
-                prepared = { setOfNotNull(c.recordings.bundledInfo()?.id) },
+                prepared = {
+                    editions?.scan()
+                    setOfNotNull(c.recordings.bundledInfo()?.id)
+                },
+                downloaded = editions?.local ?: MutableStateFlow(emptySet()),
+                offers = editions?.offers ?: MutableStateFlow(emptyMap()),
                 archive = archive,
                 bytes = { keeper.dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } },
                 damaged = kept::damaged,
@@ -450,11 +469,12 @@ class DefaultAppContainer(
                 account = { chatGpt },
                 ai = { ChatGptGateway(chatGpt.session, aiSettings) },
                 companion = AppCompanion.factory(File(app.filesDir, AppCompanion.DIR), Dispatchers.IO, report = { Log.w("Libretto", it) }),
-                catalog = catalogOnPhone(CatalogKeeper(File(app.filesDir, CATALOG_DIR)), AssetCatalogs(app.assets), report = { Log.i("Libretto", it) }),
+                catalog = catalogOnPhone(CatalogKeeper(File(app.filesDir, CATALOG_DIR)), AssetCatalogs(app.assets), editions = library.editions, report = { Log.i("Libretto", it) }),
                 library = { c, s -> ShelfLibrary(s, c.recordings, c.catalog, freeBytes = { app.filesDir.usableSpace }, afterOpen = c::afterOpen) },
                 transcripts = { _, _ -> transcripts.queue },
                 speech = { _, _ -> transcripts.work },
                 front = { transcripts.appInFront(app) },
+                bookPacks = library.bookPacks,
             )
         }
     }

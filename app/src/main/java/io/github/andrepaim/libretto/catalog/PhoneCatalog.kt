@@ -1,6 +1,7 @@
 package io.github.andrepaim.libretto.catalog
 
 import io.github.andrepaim.libretto.data.BundledPack
+import io.github.andrepaim.libretto.data.PackOffer
 import io.github.andrepaim.libretto.library.Catalog
 import io.github.andrepaim.libretto.library.CatalogSource
 import io.github.andrepaim.libretto.library.CatalogState
@@ -95,8 +96,13 @@ class PhoneCatalog(
      * its place. Meanwhile the answer is the one for no catalog.
      */
     private val damaged: (CoreCatalog, IOException) -> Unit = { _, _ -> },
+    private val downloaded: StateFlow<Set<String>> = MutableStateFlow(emptySet()),
+    private val offers: StateFlow<Map<String, PackOffer>> = MutableStateFlow(emptyMap()),
 ) : Catalog {
     private val onPhone = CompletableDeferred<Set<String>>()
+
+    private suspend fun mine() = onPhone.await() + downloaded.value
+    private fun available(mine: Set<String>) = offers.value.keys - mine
 
     private val _state = MutableStateFlow(CatalogState(CatalogSource.None, 0, 0, refreshable = false))
     override val state: StateFlow<CatalogState> = _state.asStateFlow()
@@ -113,7 +119,16 @@ class PhoneCatalog(
             var counted: CoreCatalog? = null
             var counts = Pair(0, 0)
             var generation = 0L
-            combine(catalogs, status, ::Pair).collect { (c, s) ->
+            var previous = emptySet<String>()
+            var previousOffers = emptySet<String>()
+            combine(catalogs, status, downloaded, offers) { c, s, local, remote ->
+                if (local != previous || remote.keys != previousOffers) {
+                    previous = local
+                    previousOffers = remote.keys
+                    generation++
+                }
+                c to s
+            }.collect { (c, s) ->
                 if (c !== counted) {
                     counted = c
                     generation++
@@ -134,9 +149,8 @@ class PhoneCatalog(
             }
         }
         scope.launch(io) {
-            val mine = onPhone.await()
-            // Counted once per catalog, off the main thread: the facets take a while on a slow phone.
-            catalogs.collect { c ->
+            val bundled = onPhone.await()
+            combine(catalogs, downloaded, offers) { c, local, _ -> c to (bundled + local) }.collect { (c, mine) ->
                 if (c == null) {
                     _choices.value = FilterChoices()
                     _shelves.value = emptyList()
@@ -165,7 +179,7 @@ class PhoneCatalog(
 
     override suspend fun search(query: SearchQuery): List<WorkSummary> = withContext(io) {
         val c = current() ?: return@withContext emptyList()
-        val mine = onPhone.await()
+        val mine = mine()
         guarded(c, emptyList()) { found(c, query, mine, SEARCH_LIMIT).first }
     }
 
@@ -173,7 +187,7 @@ class PhoneCatalog(
 
     override suspend fun count(query: SearchQuery): Int = withContext(io) {
         val c = current() ?: return@withContext 0
-        val mine = onPhone.await()
+        val mine = mine()
         guarded(c, 0) { found(c, query, mine, SEARCH_LIMIT).second }
     }
 
@@ -186,7 +200,7 @@ class PhoneCatalog(
 
     private suspend fun detail(recordingId: Int): WorkDetail? = withContext(io) {
         val c = current() ?: return@withContext null
-        val mine = onPhone.await()
+        val mine = mine()
         guarded(c, null) { c.work(recordingId)?.let { detailOf(it, mine) } }
     }
 
@@ -211,7 +225,7 @@ class PhoneCatalog(
                 )
             },
             language = r.language,
-            prepared = recordingId in onPhone.await(),
+            prepared = recordingId in mine(),
         )
     }
 
@@ -239,8 +253,13 @@ class PhoneCatalog(
             languages = setOfNotNull(f.language),
             lengths = setOfNotNull(f.length?.let { LengthBand.entries[it.ordinal] }),
             genres = setOfNotNull(f.genre),
+            recordingIds = when {
+                f.readAlongOnly -> mine
+                f.downloadable -> available(mine)
+                else -> null
+            }?.mapNotNullTo(mutableSetOf()) { it.toIntOrNull() },
             offers = when {
-                f.readAlongOnly -> setOf(Offer.READ_ALONG)
+                f.readAlongOnly -> emptySet()
                 f.transcriptOnly -> setOf(Offer.TRANSCRIPT)
                 else -> emptySet()
             },
@@ -313,6 +332,7 @@ class PhoneCatalog(
     private fun choicesOf(c: CoreCatalog, mine: Set<String>, languages: List<Facet>, genres: List<Facet>): FilterChoices = FilterChoices(
         languages = languages.map { Language(it.name, it.name) },
         genres = genres.map { it.name },
+        downloadable = available(mine).any { id -> id.toIntOrNull()?.let { it in c } == true },
         readAlong = mine.any { id -> id.toIntOrNull()?.let { it in c } == true },
         transcripts = c.search("", CatalogFilter(offers = setOf(Offer.TRANSCRIPT)), 0).totalRecordings > 0,
         texts = c.search("", CatalogFilter(offers = setOf(Offer.TEXT)), 0).totalRecordings > 0,
@@ -328,6 +348,7 @@ class PhoneCatalog(
         val languages = allLanguages.drop(1).take(LANGUAGE_SHELVES)
         return buildList {
             add(shelf(ShelfKind.READ_ALONG_READY, null, SearchQuery(filters = Filters(readAlongOnly = true))))
+            add(shelf(ShelfKind.DOWNLOADABLE, null, SearchQuery(filters = Filters(downloadable = true))))
             add(shelf(ShelfKind.SHORT_READS, null, SearchQuery(filters = Filters(length = LengthBucket.UNDER_2_H))))
             add(shelf(ShelfKind.POPULAR, null, SearchQuery(everything = true)))
             for (a in authors) add(shelf(ShelfKind.AUTHOR, a.name.displayName, SearchQuery(a.name.displayName), CoreShelf.ByAuthor(a.id)))

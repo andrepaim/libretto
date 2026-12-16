@@ -77,6 +77,18 @@ class AudioOnlyDownloadsTest {
     private fun AudioDownloads.settled(): BookDownload =
         runBlocking { withTimeoutOrNull(10_000) { detail.first { !it.checking && !it.running } } } ?: error("not settled: ${detail.value}")
 
+    @Test fun installingAPackRechecksTheAudioAlreadyOnTheShelf() = runBlocking {
+        val d = downloads()
+        d.settled()
+        d.start(emptyList())
+        d.await { it == DownloadState.Downloaded }
+        val requests = archive.requests.size
+        d.upgrade(RecordingSource.of(info(sha1One = "a".repeat(40))))
+        withTimeout(10_000) { d.detail.first { it.files.firstOrNull()?.state == FileState.CHANGED } }
+        assertEquals(requests, archive.requests.size)
+        assertEquals(listOf(null, Checksums.sha1Hex(two)), d.verifiedFiles().map { it?.readBytes()?.let(Checksums::sha1Hex) })
+    }
+
     @Test fun anAudioOnlyRecordingDownloadsAndAPartOfUnknownSizeAndChecksumIsKeptWithTheChecksumOfItsBytes() {
         val d = downloads()
         d.settled()

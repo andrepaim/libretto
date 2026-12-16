@@ -208,7 +208,9 @@ fun LibrettoApp(container: AppContainer) {
                 )
                 Screen.Work -> WorkScreen(
                     state = work.state.collectAsStateWithLifecycle().value,
+                    packs = container.bookPacks,
                     actions = WorkActions(
+                        onDownloadPack = container::downloadPack,
                         onBack = ::back,
                         onSearch = { tab(Screen.Search) },
                         onSelect = work::select,

@@ -365,11 +365,14 @@ private fun FilterSheetView(state: SearchUiState, sheet: FilterSheet, actions: S
                     if (genres.more) FilterChip(stringResource(R.string.filter_more_genres), false, { allGenres = true }, Modifier.testTag("more-genres"))
                 }
             }
-            if (choices.readAlong || choices.transcripts) {
+            if (choices.readAlong || choices.transcripts || choices.downloadable || f.downloadable) {
                 Section(stringResource(R.string.filter_offers))
                 Column(Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp)).background(c.s1)) {
                     if (choices.readAlong) SwitchRow(R.drawable.ic_check, stringResource(R.string.filter_read_along), stringResource(R.string.filter_read_along_sub), f.readAlongOnly) {
-                        actions.onPending(f.copy(readAlongOnly = it))
+                        actions.onPending(f.copy(readAlongOnly = it, downloadable = f.downloadable && !it))
+                    }
+                    if (choices.downloadable || f.downloadable) SwitchRow(R.drawable.ic_book, "Read-along downloads", "A synchronized text is available to download.", f.downloadable) {
+                        actions.onPending(f.copy(downloadable = it, readAlongOnly = f.readAlongOnly && !it))
                     }
                     // "Has a transcript" only when some recording has one: none has in Phase 4's catalog.
                     if (choices.transcripts) SwitchRow(R.drawable.ic_wave, stringResource(R.string.filter_transcript), stringResource(R.string.filter_transcript_sub), f.transcriptOnly) {
