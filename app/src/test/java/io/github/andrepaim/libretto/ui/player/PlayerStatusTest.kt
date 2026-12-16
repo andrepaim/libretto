@@ -33,6 +33,9 @@ class PlayerStatusTest {
 
     @Test fun noticesAreSaidToBeSkippedOnlyForARecordingWhoseNoticesAreChecked() {
         assertTrue(ready(PartDownload(0, 1, 1, PartStatus.VERIFIED)).noticesSkipped)
+        val preview = ready(PartDownload(0, 1, 1, PartStatus.VERIFIED)).copy(readAlong = ReadAlong.NOT_CHECKED)
+        assertTrue(preview.readsAlong)
+        assertFalse(preview.noticesSkipped)
         // No timings, no checked notices: nothing is skipped.
         assertFalse(ready(PartDownload(0, 1, 1, PartStatus.VERIFIED), offers = Offers.AUDIO_ONLY).noticesSkipped)
         // P23: a changed file plays as audio only.

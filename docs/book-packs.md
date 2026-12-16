@@ -22,13 +22,31 @@ python -m libretto_tools.web
 
 Open [checklist 2](http://localhost:8765/check/?id=6581&timing=tiny-phone-C&checklist=2).
 Listen to each excerpt and record the answers. After an accepted check, build the
-edition with its text and validate it. A forced preview cannot be installed.
+edition with its text and validate it. Reviewed publication remains the default.
 
 ```sh
 python -m libretto_tools.pack build 6581 --timing tiny-phone-C --review
 pack=data/recordings/6581/pack/6581.edition-pack.json
 python -m libretto_tools.pack validate "$pack"
 ```
+
+## Listening previews (alpha 8 and later)
+
+For a listening test before a human check, build a separate inspection copy.
+Do this only when the timing has no review record. Never omit a failed or incomplete
+review to publish a preview.
+
+```sh
+pack=data/recordings/6581/preview/6581.edition-pack.json
+python -m libretto_tools.pack build 6581 --timing tiny-phone-C --force --out "$pack"
+```
+
+Add `--preview` to the `book_release` command below for that file. This option
+requires a match for every part and no skips, review edits or matching problems.
+The pack keeps `reviewed: false`. The index lists it under `previews`, which
+alpha 7 ignores. Only that list allows this opt-in installation. The player
+labels the edition as a preview. Staging a reviewed edition moves the listing
+to `books`. A preview cannot replace a reviewed listing.
 
 ## Publish to GitHub Releases
 
@@ -69,10 +87,10 @@ affects new installs. Existing local copies remain in use.
 The HTTPS address is fixed to
 `https://github.com/andrepaim/libretto/releases/download/read-along-v1/`.
 The phone reads `index.json` (up to 512 KiB). Format 1 is a JSON object with
-`format` equal to 1 and `books` an array. Each entry has a unique positive integer
+`format` equal to 1 and `books` an array. The optional `previews` array uses the same entry shape. An ID can occur only once across both lists. Each entry has a unique positive integer
 `id` (LibriVox recording), positive integer `size` in bytes (up to 32 MiB), and
 `sha256` (64 lowercase hex digits). The asset is
-`<id>-<sha256>.edition-pack.json`, the unmodified [edition pack](formats.md).
+`<id>-<sha256>.edition-pack.json` for a reviewed book or `<id>-<sha256>.preview.edition-pack.json` for a preview, the unmodified [edition pack](formats.md).
 GitHub repository maintainers are trusted to publish this index. The digest
 guards against corruption and mixed versions. It is not a separate signature.
 

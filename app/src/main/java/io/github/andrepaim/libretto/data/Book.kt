@@ -54,7 +54,7 @@ enum class ReadAlong {
     /** The pack was checked by a person and accepted (`review.reviewed`). Every bundled pack the app installs is. */
     READY,
 
-    /** A pack built for inspection only. The app refuses to install one (core's `not_reviewed`); kept for the label. */
+    /** A listening preview with automatic timings and no human check. */
     NOT_CHECKED,
 
     /** No prepared edition for this recording: it plays as audio only, with no text and no companion. */

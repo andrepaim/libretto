@@ -253,6 +253,9 @@ private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: 
                     Text("Downloading and checking text…", style = MaterialTheme.typography.bodySmall)
                 } else {
                     if (status == PackStatus.FAILED) Text("Couldn’t install the text. Try again.", style = MaterialTheme.typography.bodySmall)
+                    if (offer.preview) {
+                        Text("Listening preview · Automatic timing, not checked by a listener.", style = MaterialTheme.typography.bodySmall)
+                    }
                     TextAction("Download read-along · ${(offer.size + 1023) / 1024} KB", { downloadPack(id) })
                 }
             }

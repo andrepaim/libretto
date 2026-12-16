@@ -54,8 +54,8 @@ internal fun githubAssets(http: OkHttpClient, base: String = BASE): (String, Lon
     }
 }
 
-data class PackOffer(val id: String, val size: Long, val sha256: String) {
-    val name get() = "$id-$sha256${BundledPack.SUFFIX}"
+data class PackOffer(val id: String, val size: Long, val sha256: String, val preview: Boolean = false) {
+    val name get() = "$id-$sha256" + (if (preview) ".preview" else "") + BundledPack.SUFFIX
 }
 
 private fun index(file: File): Map<String, PackOffer> {
@@ -67,14 +67,18 @@ private fun index(file: File): Map<String, PackOffer> {
     fun JsonValue.Obj.number(key: String) = (get(key) as JsonValue.Num).also { require(it.isInt) }.long
     require(root.number("format") == 1L)
     return buildMap {
-        for (item in (root["books"] as JsonValue.Arr).items) {
-            val row = item as JsonValue.Obj
-            val id = row.number("id").also { require(it in 1..Int.MAX_VALUE.toLong()) }.toString()
-            val size = row.number("size").also { require(it in 1..MAX_PACK) }
-            val hash = (row["sha256"] as JsonValue.Str).value
-            require(digestPattern.matches(hash) && !containsKey(id))
-            put(id, PackOffer(id, size, hash))
+        fun addRows(rows: JsonValue.Arr, preview: Boolean) {
+            for (item in rows.items) {
+                val row = item as JsonValue.Obj
+                val id = row.number("id").also { require(it in 1..Int.MAX_VALUE.toLong()) }.toString()
+                val size = row.number("size").also { require(it in 1..MAX_PACK) }
+                val hash = (row["sha256"] as JsonValue.Str).value
+                require(digestPattern.matches(hash) && !containsKey(id))
+                put(id, PackOffer(id, size, hash, preview))
+            }
         }
+        addRows(root["books"] as JsonValue.Arr, false)
+        root["previews"]?.let { addRows(it as JsonValue.Arr, true) }
     }
 }
 
@@ -104,7 +108,7 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
     suspend fun scan() = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (scanned) return@withLock
-            val pattern = Regex("""([1-9][0-9]{0,9})-([a-f0-9]{64})\.edition-pack\.json""")
+            val pattern = Regex("""([1-9][0-9]{0,9})-([a-f0-9]{64})(?:\.preview)?\.edition-pack\.json""")
             val files = dir.listFiles().orEmpty().sortedByDescending { it.lastModified() }
             for (file in files) {
                 // All transfers wait for this one scan, so leftovers here belong to a dead process.
@@ -143,7 +147,7 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
         val offer = requireNotNull(offers.value[info.id])
         val book = transfer(offer.name, offer.size) {
             require(it.length() == offer.size && it.digest() == offer.sha256)
-            read(it, info)
+            read(it, info, offer.preview)
         }
         mutex.withLock {
             val file = File(dir, offer.name)
@@ -159,7 +163,7 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
             val file = installed[info.id] ?: return@withLock null
             try {
                 require(file.length() in 1..MAX_PACK && file.digest() == file.name.substringAfter('-').substringBefore('.'))
-                read(file, info)
+                read(file, info, file.name.endsWith(".preview" + BundledPack.SUFFIX))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -171,10 +175,19 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
     }
 
     // Addresses always come from the phone's own catalog. A pack cannot direct audio requests.
-    private fun read(file: File, info: RecordingInfo): BookState.Ready {
-        val result = file.inputStream().buffered().use { PackReader.read(it) }
+    private fun read(file: File, info: RecordingInfo, preview: Boolean): BookState.Ready {
+        val result = file.inputStream().buffered().use { PackReader.read(it, allowUnreviewed = preview) }
         require(result is PackResult.Valid) { "The edition failed validation" }
         val pack = result.pack
+        if (preview) {
+            // Never use a preview to override a failed check or to skip any of the recording.
+            val review = pack.review
+            require(!review.reviewed && review.verdict == null && review.recordSha256 == null && !review.hasReviewEdits)
+            require(review.checklist == null && review.reviewedAt == null && review.minutes == null)
+            require(review.problems == listOf("No check was done: there is no review record for this timing file."))
+            require(pack.timing.files.size == pack.recording.files.size)
+            require(pack.timing.files.all { it.state == "matched" && it.sentences.size > 0 && it.skips.isEmpty() })
+        }
         require(pack.recording.librivoxId == info.id && pack.text.included != null)
         require(pack.recording.files.size == info.parts.size)
         val files = pack.recording.files.mapIndexed { i, f ->

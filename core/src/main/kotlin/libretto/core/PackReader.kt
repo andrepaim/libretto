@@ -914,6 +914,7 @@ internal class Builder(private val d: Document) {
         problems = ((r["problems"] as? JsonValue.Arr)?.items ?: emptyList()).map { it.str() ?: repr(it) },
         verdict = r["verdict"].str(),
         recordSha256 = r["record_sha256"].str(),
+        hasReviewEdits = listOf("restored", "refused_skips").any { (r[it] as JsonValue.Arr).items.isNotEmpty() },
     )
 }
 

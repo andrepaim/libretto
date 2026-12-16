@@ -95,7 +95,7 @@ def validate_pack(pack, *, allow_unreviewed: bool = False) -> list[str]:
     the checks find them. Empty when it is valid.
 
     ``allow_unreviewed`` accepts a pack built anyway for inspection (``review.reviewed`` false),
-    for the desktop preview. A phone must never pass it.
+    for inspection. Listening previews require additional checks in book_release and on the phone.
     """
     problems = _Problems()
     try:

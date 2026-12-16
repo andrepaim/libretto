@@ -168,6 +168,7 @@ data class Review(
     val problems: List<String>,
     val verdict: String?,
     val recordSha256: String?,
+    val hasReviewEdits: Boolean = false,
 )
 
 /** One reason to refuse a pack: a stable [code] (shared with tools/tests/test_pack_vectors.py) and a sentence. */

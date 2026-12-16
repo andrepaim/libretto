@@ -202,6 +202,8 @@ Two validators implement the rules below, `libretto_tools.pack_validate` (Python
 
 Nothing else is checked. In particular a validator does not compare `review.reviewed` with `verdict`, `restored` and `refused_skips` with the timing, `unread` with the timed sentences, or a recording file's `size` and `duration_ms` with the audio; the app refuses, besides, an identifier or count it cannot hold (above 2,147,483,647).
 
+**Listening previews.** From alpha 8, the [download index](book-packs.md) can explicitly offer a pack with no review record for a listening test. This leaves the review fields unchanged. The sole problem must be “No check was done: there is no review record for this timing file.” The verdict, record checksum, checklist, minutes and review time are null. All files must be matched with timed sentences. There are no skips or review edits. The bundled edition and ordinary downloads still require review.
+
 ## 6. Labels: `labels/<librivox_id>.json`
 
 Written by the labelling tool. This is the truth the methods are scored against, made by a person listening.

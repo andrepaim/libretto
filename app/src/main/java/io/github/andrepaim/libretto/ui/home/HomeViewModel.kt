@@ -77,7 +77,7 @@ class HomeViewModel(books: BookRepository, private val player: Player, private v
             is BookState.Ready -> resume(s.position, s.rulesBook ?: b.book.withoutTimings()).let { resume ->
                 val offers = Offers.AUDIO_ONLY.takeIf { b.book.readAlong == ReadAlong.AUDIO_ONLY }
                 HomeUiState.Ready(
-                    book = BookCard(b.book.librivoxId, b.book.title, b.book.author, b.book.readAlong == ReadAlong.READY),
+                    book = BookCard(b.book.librivoxId, b.book.title, b.book.author, b.book.readAlong != ReadAlong.AUDIO_ONLY),
                     readBy = Format.readBy(b.book.readers),
                     resume = resume,
                     mini = miniPlayer(s.player, s.position),

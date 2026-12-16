@@ -90,4 +90,34 @@ class BookPacksTest {
         assertNull(s.load(info))
         assertTrue(s.local.value.isEmpty())
     }
+
+    @Test fun onlyAnExplicitPreviewCanInstallUnreviewedAndReopenOffline() = runBlocking {
+        fun preview(data: ByteArray) = index(data).decodeToString()
+            .replace("\"books\":", "\"books\":[],\"previews\":").encodeToByteArray()
+        val header = bytes.decodeToString().substringBefore("\"review\":")
+        val review = """"review":{"reviewed":false,"checklist":null,"reviewed_at":null,"minutes":null,
+            "problems":["No check was done: there is no review record for this timing file."],
+            "verdict":null,"record_sha256":null,"refused_skips":[],"restored":[]}}"""
+        val unchecked = header.replace(Regex(""""skips":\s*\[[^]]*]"""), """"skips":[]""") + review
+        val s = store()
+        body = unchecked.encodeToByteArray()
+        manifest = index(body)
+        s.refresh()
+        assertTrue(runCatching { s.install(info) }.isFailure)
+        for (bad in listOf(header + review, unchecked.replace("\"verdict\":null", "\"verdict\":\"rejected\""),
+            unchecked.replace("\"matched\"", "\"partly_matched\""), bytes.decodeToString())) {
+            body = bad.encodeToByteArray()
+            manifest = preview(body)
+            s.refresh()
+            assertTrue(runCatching { s.install(info) }.isFailure)
+        }
+        body = unchecked.encodeToByteArray()
+        manifest = preview(body)
+        s.refresh()
+        assertTrue(s.offers.value.getValue(info.id).name.endsWith(".preview.edition-pack.json"))
+        assertEquals(ReadAlong.NOT_CHECKED, s.install(info).book.readAlong)
+        val offline = PackStore(folder.root) { _, _, _ -> error("offline") }
+        offline.scan()
+        assertEquals(ReadAlong.NOT_CHECKED, offline.load(info)!!.book.readAlong)
+    }
 }

@@ -395,6 +395,9 @@ def record_checksum(record: dict) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+NO_REVIEW = "No check was done: there is no review record for this timing file."
+
+
 def build_from_review(edition: dict, recording: dict, timing: dict, record: dict | None, *,
                       timing_sha256: str, force: bool = False, **options) -> dict:
     """The pack for ``timing`` as the review record ``record`` (docs/formats.md section 7) decides.
@@ -408,8 +411,7 @@ def build_from_review(edition: dict, recording: dict, timing: dict, record: dict
         if not force:
             raise PackError(["There is no review record for this timing file: do the check first "
                              "(python -m libretto_tools.web, page /check/)."])
-        return build_pack(edition, recording, timing, force=True, not_reviewed_because=[
-            "No check was done: there is no review record for this timing file."], **options)
+        return build_pack(edition, recording, timing, force=True, not_reviewed_because=[NO_REVIEW], **options)
     if record.get("format") != 1 or not isinstance(record.get("items"), list):
         raise PackError(["The review record is not one this tool understands."])
     from .check import CHECKLISTS

@@ -1,10 +1,14 @@
-# Libretto 0.1.0-alpha.7
+# Libretto 0.1.0-alpha.8
 
-You can now add synchronized text to a recording without updating the app. *The Crocodile* is still included.
+Libretto now offers listening previews with automatically matched text. A preview has had no human timing check. Highlighting may drift, and Libretto leaves all audio intact. The player labels it **Read-along preview**. Reviewed editions and *The Crocodile* still work as before.
 
 ## Install
 
-Download `libretto-0.1.0-alpha.7.apk`, open it and choose **Update**. Keep the previous installation so your shelf, listening positions, downloads, transcripts and settings stay on the phone.
+Download `libretto-0.1.0-alpha.8.apk`, open it and choose **Update**. Keep the previous installation so your shelf, listening positions, downloads, transcripts and settings stay on the phone.
+
+## Try The Mysterious Stranger
+
+Open *The Mysterious Stranger and Other Stories* and scroll to **John Greenman · 3 h 46 min · 11 parts**. Tap **Download read-along** under the preview notice. Keep any audio you already downloaded. Select **Read** to follow the text while listening.
 
 ## Get a book
 
