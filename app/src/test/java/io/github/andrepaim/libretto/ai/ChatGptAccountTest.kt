@@ -67,7 +67,7 @@ class ChatGptAccountTest {
     private val key = RSAKeyGenerator(2048).keyID("key").generate()
     private fun tokens(nonce: String?): MockResponse {
         val jwt = SignedJWT(JWSHeader.Builder(JWSAlgorithm.RS256).keyID("key").build(), JWTClaimsSet.Builder()
-            .issuer("https://auth.openai.com").subject("account").audience("issued").claim("nonce", nonce)
+            .issuer("https://auth.openai.com").subject("account").claim("email", "reader@example.org").audience("issued").claim("nonce", nonce)
             .expirationTime(Date(System.currentTimeMillis() + 60_000)).build())
         jwt.sign(RSASSASigner(key))
         return MockResponse().setBody(JSONObject().put("access_token", "access").put("refresh_token", "refresh").put("id_token", jwt.serialize())
@@ -104,6 +104,7 @@ class ChatGptAccountTest {
         browserGet(approved(authorize))
         val connected = withTimeout(10_000) { account.state.first { it is AccountState.SignedIn && it.models.isNotEmpty() } }
         assertEquals(AccountState.SignedIn(listOf("gpt-test")), connected)
+        assertEquals("reader@example.org", account.displayEmail())
         val saved = JSONObject(vault.read()!!)
         assertEquals("account", saved.getString("subject"))
         assertEquals("issued", saved.getString("client_id"))
@@ -346,6 +347,8 @@ class ChatGptAccountTest {
 
     @Test fun `an attempt left pending when the app stopped is taken up again`() = runBlocking {
         // The process died while the browser was open: its attempt is in the pending vault, as signIn saves it.
+        // Bind the mock authorization server before choosing a separate port for the saved callback.
+        server.start()
         val port = java.net.ServerSocket(0).use { it.localPort }
         val redirect = "http://127.0.0.1:$port/auth/callback"
         val pending = Store(JSONObject().put("state", "saved-state").put("nonce", "saved-nonce").put("verifier", "saved-verifier")
@@ -354,7 +357,7 @@ class ChatGptAccountTest {
         // The next start listens again on the same address and finishes when the browser comes back.
         val vault = Store(null)
         val second = account(vault, pending)
-        withTimeout(10_000) { second.state.first { it == AccountState.SigningIn(AccountState.SigningIn.Step.IN_BROWSER) } }
+        second.reaches(AccountState.SigningIn(AccountState.SigningIn.Step.IN_BROWSER))
         grant("saved-nonce")
         val callback = "$redirect?state=saved-state&code=code&client_id=issued".toHttpUrl()
         val until = System.nanoTime() + 5_000_000_000L

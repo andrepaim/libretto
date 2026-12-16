@@ -63,6 +63,12 @@ class ChatGptAccount internal constructor(
     private var pendingCreatedAt = 0L
     private val generation = AtomicLong()
 
+    /**
+     * Serializes the pending vault's writes, and the attempt's own changes of state, with Cancel:
+     * an attempt whose [generation] is over (Cancel, sign-out or a new attempt) changes nothing.
+     */
+    private val pendingLock = Any()
+
     init {
         operation = scope.launch(Dispatchers.IO) {
             val stored = runCatching { vault.read() != null }
@@ -78,12 +84,6 @@ class ChatGptAccount internal constructor(
 
     private val signingIn get() = mutable.value is AccountState.SigningIn
     private fun step(step: AccountState.SigningIn.Step) { mutable.value = AccountState.SigningIn(step) }
-
-    /**
-     * Serializes the pending vault's writes, and the attempt's own changes of state, with Cancel:
-     * an attempt whose [generation] is over (Cancel, sign-out or a new attempt) changes nothing.
-     */
-    private val pendingLock = Any()
 
     /** Runs [change] only while [epoch] is still the attempt under way; otherwise the job stops here. */
     private fun <T> current(epoch: Long, change: () -> T): T = synchronized(pendingLock) {
