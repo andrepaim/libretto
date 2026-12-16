@@ -516,6 +516,83 @@ class ReaderViewModelTest {
         done(r)
     }
 
+    @Test fun phraseSearchFindsTheSentenceAcrossCaseWhitespaceAndSentenceBoundaries() = runTest(dispatcher) {
+        val r = rig()
+        val text = r.ui.text!!
+        val hit = text.findPassages("  DOOR.   nobody  ").single()
+        assertEquals(2, hit.sentence)
+        assertEquals("door. Nobody", hit.excerpt.substring(hit.match))
+        assertEquals("I", hit.chapter)
+        assertTrue(text.findPassages("  ").isEmpty())
+        assertTrue(text.findPassages("xyz123").isEmpty())
+        done(r)
+    }
+
+    @Test fun searchBrowseAndUndoNeverMoveTheAudio() = runTest(dispatcher) {
+        val r = rig(playing = true)
+        r.vm.opened()
+        runCurrent()
+        r.vm.scrollDone(r.ui.scroll!!.serial)
+        r.vm.viewMoved(ReaderViewport(2, true, 0.0))
+        r.vm.openSearch()
+        runCurrent()
+        assertTrue(r.ui.searchOpen)
+        r.vm.browseSentence(7)
+        runCurrent()
+        assertFalse(r.ui.searchOpen)
+        assertEquals(7, r.ui.scroll?.target?.sentence)
+        assertFalse(r.ui.following)
+        assertTrue(r.ui.chip!!.undo)
+        r.vm.undo()
+        runCurrent()
+        assertEquals(2, r.ui.scroll?.target?.sentence)
+        assertTrue(r.ui.following)
+        assertTrue(r.player.commands.isEmpty())
+        done(r)
+    }
+
+    @Test fun playFromChapterRequiresItsOwnLinkedAudioAndUndoRestoresThePage() = runTest(dispatcher) {
+        val r = rig(linked = 1)
+        r.vm.opened()
+        r.vm.viewMoved(ReaderViewport(2, true, 0.0))
+        assertNull(r.vm.chapterAudio(2))
+        assertEquals(1, r.vm.chapterAudio(1))
+        r.vm.playFrom(1)
+        runCurrent()
+        assertEquals(listOf("seek 0 26000", "play"), r.player.commands)
+        r.vm.undo()
+        runCurrent()
+        assertEquals(2, r.ui.scroll?.target?.sentence)
+        done(r)
+    }
+
+    @Test fun bookmarkBrowseBeforeReaderOpensSurvivesInitialPositioning() = runTest(dispatcher) {
+        val r = rig(playing = true)
+        r.vm.browseSentence(7)
+        r.vm.opened()
+        runCurrent()
+        assertEquals(7, r.ui.scroll?.target?.sentence)
+        assertFalse(r.ui.following)
+        assertTrue(r.player.commands.isEmpty())
+        done(r)
+    }
+
+    @Test fun pausedNavigationCanReturnToTheVoiceWithoutASavedTextPlace() = runTest(dispatcher) {
+        val r = rig(ms = 33_000)
+        r.vm.opened()
+        r.vm.viewMoved(ReaderViewport(1, true, 0.0))
+        r.vm.browseSentence(8)
+        runCurrent()
+        assertEquals(8, r.vm.visibleSentence())
+        assertEquals(Pill.BACK_TO_THE_VOICE, r.ui.pill)
+        r.vm.backToTheVoice()
+        runCurrent()
+        assertEquals(2, r.ui.scroll?.target?.sentence)
+        assertNull(r.ui.browsing)
+        assertTrue(r.player.commands.isEmpty())
+        done(r)
+    }
+
     @Test fun aScrollRequestIsDoneOnce() = runTest(dispatcher) {
         val r = rig(playing = true)
         r.vm.opened()

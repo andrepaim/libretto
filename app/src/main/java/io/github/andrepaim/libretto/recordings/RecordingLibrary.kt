@@ -250,6 +250,16 @@ class RecordingLibrary(
         }
     }
 
+    override suspend fun preview(id: String): RecordingPreview? {
+        loaded.first { it }
+        val current = opened.value?.takeIf { it.id == id }
+        val entry = shelfStore.shelf.value[id]
+        val book = (current?.book ?: entry?.let { bookOf(it) } ?: packs.load(id)) as? BookState.Ready ?: return null
+        if (book.book.librivoxId != id) return null
+        val local = if (entry != null) engine(id).onPhone.value else emptyList()
+        return RecordingPreview(book, book.installed?.linked(local).orEmpty())
+    }
+
     private suspend fun resolve(id: String): OpenRecording? {
         val entry = shelfStore.shelf.value[id] ?: return null
         return OpenRecording(id, entry.recording, bookOf(entry), engine(id), places.of(id))

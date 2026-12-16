@@ -492,6 +492,17 @@ class AppCompanion(
         d.ask(book, question, onDelta, onProgress)
     }
 
+    override fun askBookmark(question: String, bookmark: BookmarkedPassage): Flow<Answer> {
+        val quoted = bookmark.quoted(question)
+        return answer(Feature.ASK, quoted) { d, book, onDelta, onProgress ->
+            // A seek, an edition change or a reconnect can intervene between opening Ask and sending.
+            check(!book.isTranscript)
+            if (bookmark.sentence > book.limit) return@answer Reply.PastYourPlace(bookmark.sentence)
+            check(book.passage(bookmark.sentence)?.text == bookmark.text)
+            d.ask(book, quoted, onDelta, onProgress)
+        }
+    }
+
     /** A name pressed in a sentence after the limit sends nothing, as a passage there does. Only for a recording followed from its text. */
     override fun whoIs(name: String, sentence: Int): Flow<Answer> = answer(Feature.WHO_IS, name) { d, book, onDelta, onProgress ->
         check(!book.isTranscript) { "a sentence is a place in a text" }

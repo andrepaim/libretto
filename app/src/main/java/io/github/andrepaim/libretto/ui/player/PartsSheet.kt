@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.transcripts.PartState
 import io.github.andrepaim.libretto.ui.Format
+import io.github.andrepaim.libretto.ui.components.ProgressLine
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.transcript.Words
 import io.github.andrepaim.libretto.ui.transcript.rememberWords
@@ -48,24 +49,30 @@ import io.github.andrepaim.libretto.ui.transcript.rememberWords
 internal fun PartsSheet(state: PlayerUiState.Ready, transcript: List<PartState>?, onChoose: (Int) -> Unit, onClose: () -> Unit) {
     val c = Libretto.colors
     val words = rememberWords()
-    val current = state.partNumber - 1
-    val rows = remember(state.parts, current, transcript) { PartList.rows(state.parts, current, transcript) }
+    val current = state.chapterIndex
+    val rows = remember(state.parts, state.chapters, current, transcript) {
+        val byFile = PartList.rows(state.parts, state.partNumber - 1, transcript)
+        state.chapters.mapIndexed { i, chapter ->
+            byFile[chapter.file].copy(index = i, title = chapter.title, durationMs = chapter.durationMs, current = i == current)
+        }
+    }
+    val elapsed = state.chapter?.elapsed(state.positionMs) ?: state.positionMs
     // The part playing, with the one before it above: where the list opens.
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (current - 1).coerceAtLeast(0))
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState, containerColor = c.s2, modifier = Modifier.testTag("parts-sheet")) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
-            Text(stringResource(R.string.parts_title), style = MaterialTheme.typography.titleMedium, color = c.text)
-            if (rows.size > 1) {
+            Text("Chapters", style = MaterialTheme.typography.titleMedium, color = c.text)
+            if (rows.size > 1 && state.knownDuration) {
                 Text(
-                    stringResource(R.string.parts_summary, rows.size, Format.length(state.bookDurationMs)),
+                    "${rows.size} chapters · ${Format.length(state.bookDurationMs)}",
                     style = MaterialTheme.typography.bodySmall, color = c.muted,
                 )
             }
         }
         LazyColumn(Modifier.fillMaxWidth().testTag("parts-list"), state = list) {
             items(rows, key = { it.index }) { row ->
-                PartRowView(row, state.positionMs, state.isPlaying, words) {
+                PartRowView(row, elapsed, state.isPlaying, words) {
                     onChoose(row.index)
                     onClose()
                 }

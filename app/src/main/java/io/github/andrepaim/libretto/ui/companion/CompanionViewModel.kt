@@ -7,6 +7,7 @@ import io.github.andrepaim.libretto.companion.Answer
 import io.github.andrepaim.libretto.companion.AnswerRef
 import io.github.andrepaim.libretto.companion.AnswerReport
 import io.github.andrepaim.libretto.companion.Availability
+import io.github.andrepaim.libretto.companion.BookmarkedPassage
 import io.github.andrepaim.libretto.companion.ReadingCompanion
 import io.github.andrepaim.libretto.companion.CompanionState
 import io.github.andrepaim.libretto.companion.Feature
@@ -118,7 +119,14 @@ sealed interface CompanionPage {
     data class StorySoFar(val limit: Limit?, val answer: Answer) : CompanionPage
 
     /** [turns]: the kept exchanges, then those of this visit, the last perhaps still arriving. */
-    data class Ask(val limit: Limit?, val turns: List<Turn>, val draft: String) : CompanionPage
+    data class Ask(
+        val limit: Limit?,
+        val turns: List<Turn>,
+        val draft: String,
+        val bookmark: BookmarkedPassage? = null,
+    ) : CompanionPage {
+        val bookmarkBlocked get() = bookmark?.allowed(limit) == false
+    }
 }
 
 /**
@@ -313,18 +321,31 @@ class CompanionViewModel(
     /** Follows the conversation and the limit while the Ask page is open. */
     private var askPage: Job? = null
 
+    /** Consent opens an editable draft. Only Send starts the request or pauses playback. */
+    fun askBookmark(sentence: Int, passage: String) {
+        val c = companion()
+        val bookmark = BookmarkedPassage(sentence, passage)
+        val draft = { openAsk("What does this passage mean?", bookmark) }
+        if (c.state.value.availability == Availability.ON) {
+            draft()
+        } else {
+            waiting = draft.takeIf { c.state.value.limit is Limit.TextPlace }
+            open(Origin.READER)
+        }
+    }
+
     /**
      * Ask about the book. The kept exchanges are followed while the page is open, so that those
      * read a moment after the companion is made still come; the questions of this visit stay after
      * them in the order asked. When the place moves back, exchanges past it leave the page, those
      * of this visit too, as they leave what the companion uses.
      */
-    fun openAsk(draft: String = "") {
+    fun openAsk(draft: String = "", bookmark: BookmarkedPassage? = null) {
         val c = companion()
         stop()
         askPage?.cancel()
         asked = mutableListOf()
-        _state.update { it.copy(sheet = null, page = CompanionPage.Ask(c.state.value.limit, emptyList(), draft)) }
+        _state.update { it.copy(sheet = null, page = CompanionPage.Ask(c.state.value.limit, emptyList(), draft, bookmark)) }
         showAsk()
         askPage = viewModelScope.launch {
             combine(c.state, c.conversation) { s, talk -> s.limit to talk }.distinctUntilChanged().collect { showAsk() }
@@ -368,22 +389,28 @@ class CompanionViewModel(
 
     fun send() {
         val page = _state.value.page as? CompanionPage.Ask ?: return
-        val question = page.draft.trim()
+        val draft = page.draft.trim()
+        val bookmark = page.bookmark
         // An answer still being made, on the page or hidden there by a move back (#158): nothing else is asked.
-        if (question.isEmpty() || asked.any { it.answer.inFlight }) return
+        if (draft.isEmpty() || asked.any { it.answer.inFlight }) return
         val c = companion()
+        if (bookmark?.allowed(c.state.value.limit) == false) return
+        val question = bookmark?.quoted(draft) ?: draft
         val mine = Asked(question, Answer.Waiting, c.conversation.value.mapTo(HashSet()) { it.ref }, limit = c.state.value.limit)
         asked += mine
-        _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(draft = "")) } ?: u }
+        _state.update { u -> (u.page as? CompanionPage.Ask)?.let { u.copy(page = it.copy(draft = "", bookmark = null)) } ?: u }
         showAsk()
         fun ask() {
             // The limit of the moment the feature is called, the answer's (after the pause, #160).
-            run({ c.state.value.limit?.let { mine.limit = it }; c.ask(question) }) { a ->
+            run({
+                c.state.value.limit?.let { mine.limit = it }
+                if (bookmark == null) c.ask(question) else c.askBookmark(draft, bookmark)
+            }) { a ->
                 mine.answer = a
                 showAsk()
                 // Declined: the question comes back to the field, to be asked another way (unless another is being written).
                 if (a == Answer.Failed(Problem.Declined)) {
-                    _state.update { u -> (u.page as? CompanionPage.Ask)?.takeIf { it.draft.isBlank() }?.let { u.copy(page = it.copy(draft = question)) } ?: u }
+                    _state.update { u -> (u.page as? CompanionPage.Ask)?.takeIf { it.draft.isBlank() }?.let { u.copy(page = it.copy(draft = draft, bookmark = bookmark)) } ?: u }
                 }
             }
         }

@@ -1,0 +1,5 @@
+<resources>
+    <string name="work_chapters">Chapters</string>
+    <string name="work_chapter_play">Play from here</string>
+    <string name="work_chapter_missing">Unavailable on this phone</string>
+</resources>

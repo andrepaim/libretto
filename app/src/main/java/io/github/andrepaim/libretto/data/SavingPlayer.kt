@@ -135,20 +135,21 @@ class SavingPlayer(
     }
 
     /**
-     * P32 on the open recording: the person chose part [file] (counted from 0) to start at. The
-     * rules' place, the start of that part, is stored, and the player moves there; Play then plays
-     * from it.
+     * P32 on the open recording, including jumps to a chapter within an audio file.
      */
-    fun chooseSection(file: Int) {
-        val book = books.rulesBook.value
-        val s = inner.state.value
-        if (book == null || !s.loaded) return inner.seekTo(file, 0)
-        val out = PositionRules.chooseSection(positions.position.value ?: Position(), book, file, clock())
-        store(out.position)
-        val target = (out.play as? PlayCommand.PlayFrom)?.place ?: return
+    override fun jumpTo(fileIndex: Int, ms: Long, play: Boolean) {
+        val book = books.rulesBook.value ?: return
+        if (fileIndex !in book.files.indices || ms < 0) return
+        val out = PositionRules.chooseSection(positions.position.value ?: Position(), book, fileIndex, clock(), ms)
+        val target = out.position.audio ?: return
+        if (!play) inner.pause()
         _notice.value = null
+        announced = null
+        // A deliberate seek must not resume from the previous text position, even at the end of a book.
         ruled = target
+        store(out.position)
         inner.seekTo(target.file, target.ms)
+        if (play) inner.play()
     }
 
     /**

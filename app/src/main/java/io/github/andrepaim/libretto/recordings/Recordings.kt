@@ -67,12 +67,18 @@ interface Recordings {
     /** The answer to the mobile-data question for [id] (position-rules.md, confirm 13). */
     fun answerMobileData(id: String, allow: Boolean)
 
+    /** Peek at installed chapters without adding a recording or interrupting the one playing. */
+    suspend fun preview(id: String): RecordingPreview? = null
+
     /** [id]'s download, as the book page shows it; NotDownloaded for a recording not on the shelf. */
     fun download(id: String): StateFlow<DownloadState>
 
     /** [id]'s parts, as the book page shows them. */
     fun parts(id: String): StateFlow<List<PartDownload>>
 }
+
+/** Only [linked] files have verified audio suitable for seeking by sentence. */
+data class RecordingPreview(val book: BookState.Ready, val linked: Set<Int>)
 
 /** One recording on the shelf as the screens show it. */
 data class ShelfItem(

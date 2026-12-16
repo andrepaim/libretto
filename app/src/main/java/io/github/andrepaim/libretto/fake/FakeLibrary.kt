@@ -112,7 +112,7 @@ class FakeLibrary(
         change(recording.id) { e ->
             val place = when (start) {
                 StartAt.Resume -> e.listening ?: ListeningPlace(1, recording.partTitles.firstOrNull(), 0)
-                is StartAt.Part -> ListeningPlace(start.part, recording.partTitles.getOrNull(start.part - 1), 0)
+                is StartAt.Part -> ListeningPlace(start.part, recording.partTitles.getOrNull(start.part - 1), start.ms)
             }
             e.copy(listening = place, bookPositionMs = bookPosition(recording, place), lastOpenedAt = maxOf(clock(), (entries.value.maxOfOrNull { it.lastOpenedAt } ?: 0) + 1), finished = e.finished && start == StartAt.Resume)
         }

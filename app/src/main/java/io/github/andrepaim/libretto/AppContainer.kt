@@ -247,18 +247,18 @@ class DefaultAppContainer(
     private var pending: Job? = null
 
     /**
-     * After the library opened recording [id]: once the player has it, move to the start of [part]
+     * After the library opened recording [id]: once the player has it, move to the chosen offset of [part]
      * (counted from 1; a part chosen for the recording already open, P32) and play it ([play]: the
      * work page's Play and Resume, through the rules). Given up after [AFTER_OPEN_WAIT_MS], or when
      * another recording is opened meanwhile.
      */
-    fun afterOpen(id: String, part: Int?, play: Boolean) {
+    fun afterOpen(id: String, part: io.github.andrepaim.libretto.library.StartAt.Part?, play: Boolean) {
         pending?.cancel()
         pending = containerScope.launch {
             withTimeoutOrNull(AFTER_OPEN_WAIT_MS) { inPlayer.first { it == id } } ?: return@launch
             if (recordings.open.value != id) return@launch
-            if (part != null) saving.chooseSection(part - 1)
-            if (play) saving.play()
+            if (part != null) saving.jumpTo(part.part - 1, part.ms, play || saving.state.value.isPlaying)
+            else if (play) saving.play()
         }
     }
 

@@ -58,6 +58,10 @@ interface ReadingCompanion {
     /** Ask about the book: answered from the text before the limit and [conversation]. */
     fun ask(question: String): Flow<Answer>
 
+    /** The question and its selected sentence, with the place checked again when the request starts. */
+    fun askBookmark(question: String, bookmark: BookmarkedPassage): Flow<Answer> =
+        if (bookmark.allowed(state.value.limit)) ask(bookmark.quoted(question)) else flowOf(Answer.PastYourPlace)
+
     /**
      * Who is this? [name] as the person long-pressed it, in [sentence] (the sentence id of the
      * book's text). [Answer.PastYourPlace] when [sentence] is after the limit: nothing is sent.
@@ -93,6 +97,13 @@ interface ReadingCompanion {
      * it could not even be kept.
      */
     suspend fun report(report: AnswerReport): Boolean
+}
+
+/** The sentence in the current text. A private note is never part of a companion question. */
+data class BookmarkedPassage(val sentence: Int, val text: String) {
+    fun allowed(limit: Limit?) = limit is Limit.TextPlace && sentence <= limit.sentence
+
+    fun quoted(question: String) = "$question\n\n“$text”"
 }
 
 data class CompanionState(

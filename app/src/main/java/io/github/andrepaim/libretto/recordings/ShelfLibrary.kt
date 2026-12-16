@@ -57,7 +57,7 @@ class ShelfLibrary(
      * (counted from 1) of the recording that was already open (P32), and play it once the player
      * has it ([play]). The container's [io.github.andrepaim.libretto.DefaultAppContainer.afterOpen].
      */
-    private val afterOpen: (id: String, part: Int?, play: Boolean) -> Unit = { _, _, _ -> },
+    private val afterOpen: (id: String, part: StartAt.Part?, play: Boolean) -> Unit = { _, _, _ -> },
 ) : Library {
     /** The catalog's work of each recording on the shelf, by LibriVox id; null: the catalog does not have it. */
     private val works = MutableStateFlow<Map<String, WorkDetail?>>(emptyMap())
@@ -129,14 +129,14 @@ class ShelfLibrary(
         if (!ensure(id)) return@run
         val current = recordings.open.value
         if (current == id) {
-            val part = (start as? StartAt.Part)?.part
+            val part = start as? StartAt.Part
             if (part != null || play) afterOpen(id, part, play)
             return@run
         }
         val switching = current != null && !work.id.startsWith(LONE) && workIdOf(current) == work.id
         val arrival = when {
             switching -> switchTo(start)
-            start is StartAt.Part -> section(start.part - 1)
+            start is StartAt.Part -> section(start.part - 1, start.ms)
             else -> null
         }
         recordings.open(id, arrival)
@@ -162,12 +162,12 @@ class ShelfLibrary(
             val memory = source.memory - to.recording + listOfNotNull(own?.let { to.recording to it })
             val switched = PositionRules.switchRecording(source.copy(memory = memory), to, now)
             // A part chosen: where the switch would have started no longer matters, nor what it says of it.
-            if (start is StartAt.Part) PositionRules.chooseSection(switched.position, to, start.part - 1, now) else switched
+            if (start is StartAt.Part) PositionRules.chooseSection(switched.position, to, start.part - 1, now, start.ms) else switched
         }
 
-        /** P32 without a switch: the recording starts at the start of part [file] (counted from 0). */
-        fun section(file: Int) = Arrival { _, stored, to, now ->
-            PositionRules.chooseSection(stored ?: Position(recording = to.recording), to, file, now)
+        /** P32 without a switch: the recording starts at [ms] within part [file] (counted from 0). */
+        fun section(file: Int, ms: Long = 0L) = Arrival { _, stored, to, now ->
+            PositionRules.chooseSection(stored ?: Position(recording = to.recording), to, file, now, ms)
         }
 
         /** The shelf's entry for [item], of [work] (the catalog's, or null when it does not have it); [listed]: the catalog still lists it. */

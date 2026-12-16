@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
@@ -99,7 +100,7 @@ class PlayerTranscript(
 )
 
 /** What the player screen can ask for besides its transport row. */
-class PlayerActions(
+data class PlayerActions(
     val onSpeed: (Float) -> Unit = {},
     val onSkipNotices: (Boolean) -> Unit = {},
     val onPlaySkipped: () -> Unit = {},
@@ -113,6 +114,10 @@ class PlayerActions(
     val onUseMobileData: () -> Unit = {},
     /** A part chosen in the list of parts (counted from 0). */
     val onChoosePart: (Int) -> Unit = {},
+    val onChooseChapter: ((AudioChapter) -> Unit)? = null,
+    val onBeforeJump: () -> Unit = {},
+    val onBookmarks: (() -> Unit)? = null,
+    val onSearch: (() -> Unit)? = null,
 )
 
 /**
@@ -139,10 +144,11 @@ fun PlayerScreen(
     onSwitch: (() -> Unit)? = null,
     /** For a recording without read-along: its transcript (ui/transcript); none without it. */
     transcript: PlayerTranscript? = null,
+    undo: (@Composable () -> Unit)? = null,
 ) {
     val c = Libretto.colors
     var sheet by remember { mutableStateOf(false) }
-    var partsOpen by remember { mutableStateOf(false) }
+    var partsOpen by remember((state as? PlayerUiState.Ready)?.book?.librivoxId) { mutableStateOf(false) }
     // The recording Remove transcript was pressed for (#155): its confirmation is for that one only.
     var confirmRemove by remember { mutableStateOf<String?>(null) }
     val ask = rememberNotificationAsk()
@@ -165,10 +171,11 @@ fun PlayerScreen(
                 )
             },
         )
+        undo?.invoke()
         if (ready == null) return@Column
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp), contentAlignment = Alignment.Center) {
-                Cover(ready.book.title, ready.book.author, c.tile(ready.book.librivoxId), CoverSize.Large)
+                Cover(ready.book.title, ready.book.author, c.tile(ready.book.librivoxId), CoverSize.Shelf)
             }
             Column(Modifier.padding(horizontal = 24.dp)) {
                 Text(ready.book.title, style = MaterialTheme.typography.titleLarge)
@@ -190,13 +197,13 @@ fun PlayerScreen(
                     }
                 }
             }
-            Scrubber(ready, onSeek)
-            Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp)) {
+            Scrubber(ready, actions, onSeek) { partsOpen = true }
+            if (ready.knownDuration) Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp)) {
                 Text(
                     stringResource(
                         R.string.whole_book,
                         Format.percent(ready.bookPositionMs, ready.bookDurationMs),
-                        Format.length(ready.bookDurationMs - ready.bookPositionMs),
+                        Format.clock(ready.bookDurationMs - ready.bookPositionMs),
                     ),
                     style = MaterialTheme.typography.bodySmall, color = c.muted,
                 )
@@ -210,10 +217,24 @@ fun PlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                SpeedPill(ready.speed) { sheet = true }
+                ChapterButton(ready, actions, forward = false)
                 SkipButton(forward = false, onClick = onBack15)
                 PlayButton(ready.isPlaying, { if (ready.isPlaying) onTogglePlay() else ask(onTogglePlay) }, size = 72.dp)
                 SkipButton(forward = true, onClick = onForward30)
+                ChapterButton(ready, actions, forward = true)
+            }
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SpeedPill(ready.speed) { sheet = true }
+                actions.onBookmarks?.let {
+                    TextAction("Bookmarks", it, Modifier.testTag("player-bookmarks"))
+                }
+                actions.onSearch?.let {
+                    IconBtn(R.drawable.ic_search, "Search in book", it, Modifier.testTag("player-search"))
+                }
                 IconBtn(R.drawable.ic_moon, sleepLabel(ready.sleep), { sheet = true })
             }
             SleepLine(ready.sleep, actions)
@@ -245,7 +266,7 @@ fun PlayerScreen(
     }
     val ready = state as? PlayerUiState.Ready
     if (sheet && ready != null) PlaybackSheet(ready, actions) { sheet = false }
-    if (partsOpen && ready != null) PartsSheet(ready, transcript?.status?.parts, actions.onChoosePart) { partsOpen = false }
+    if (partsOpen && ready != null) PartsSheet(ready, transcript?.status?.parts, { choose(ready, actions, it) }) { partsOpen = false }
     // Another recording opened meanwhile (a switch that ends): the question was not about it, and is gone.
     val shownId = ready?.book?.librivoxId
     LaunchedEffect(shownId) { if (confirmRemove != null && confirmRemove != shownId) confirmRemove = null }
@@ -297,18 +318,69 @@ private fun TranscriptActions(t: PlayerTranscript, status: TranscriptStatus) {
     }
 }
 
+/** A chapter jump leaves the current row untouched and preserves the existing play/pause state. */
+private fun choose(state: PlayerUiState.Ready, actions: PlayerActions, index: Int) {
+    val target = state.chapters.getOrNull(index) ?: return
+    if (index == state.chapterIndex) return
+    actions.onBeforeJump()
+    if (actions.onChooseChapter != null) actions.onChooseChapter.invoke(target) else actions.onChoosePart(target.file)
+}
+
 @Composable
-private fun Scrubber(state: PlayerUiState.Ready, onSeek: (Float) -> Unit) {
+private fun ChapterButton(state: PlayerUiState.Ready, actions: PlayerActions, forward: Boolean) {
+    val target = state.chapterIndex + if (forward) 1 else -1
+    val enabled = target in state.chapters.indices
+    IconButton(
+        { choose(state, actions, target) },
+        enabled = enabled,
+        modifier = Modifier.size(48.dp).testTag(if (forward) "player-next-chapter" else "player-prev-chapter"),
+    ) {
+        SpriteIcon(
+            if (forward) R.drawable.ic_next_s else R.drawable.ic_prev_s,
+            if (forward) "Next chapter" else "Previous chapter",
+            tint = if (enabled) Libretto.colors.text else Libretto.colors.muted.copy(alpha = 0.4f),
+        )
+    }
+}
+
+@Composable
+private fun Scrubber(state: PlayerUiState.Ready, actions: PlayerActions, onSeek: (Float) -> Unit, open: () -> Unit) {
     val c = Libretto.colors
-    var dragging by remember { mutableStateOf<Float?>(null) }
-    val fraction = dragging ?: if (state.partDurationMs > 0) state.positionMs.toFloat() / state.partDurationMs else 0f
+    val chapter = state.chapter
+    val duration = chapter?.durationMs ?: state.partDurationMs
+    val position = chapter?.elapsed(state.positionMs) ?: state.positionMs
+    var dragging by remember(chapter) { mutableStateOf<Float?>(null) }
+    val fraction = dragging ?: if (duration > 0) position.toFloat() / duration else 0f
     Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp)) {
-        Text(state.partTitle, style = MaterialTheme.typography.labelLarge)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                .background(c.s3).clickable(enabled = chapter != null, role = Role.Button, onClick = open)
+                .testTag("player-chapter").padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SpriteIcon(R.drawable.ic_contents, null, size = 20.dp, tint = c.accent)
+            Column(Modifier.weight(1f)) {
+                Text(chapter?.title ?: state.partTitle, style = MaterialTheme.typography.titleSmall)
+                if (chapter != null) Text(
+                    "Chapters · ${state.chapterIndex + 1} of ${state.chapters.size}",
+                    style = MaterialTheme.typography.labelMedium, color = c.muted,
+                )
+            }
+            SpriteIcon(R.drawable.ic_down, null, size = 18.dp, tint = c.muted)
+        }
         Slider(
             value = fraction,
+            enabled = duration > 0,
             onValueChange = { dragging = it },
-            onValueChangeFinished = { dragging?.let(onSeek); dragging = null },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            onValueChangeFinished = {
+                dragging?.let {
+                    if (kotlin.math.abs(it * duration - position) >= 30_000) actions.onBeforeJump()
+                    onSeek(chapter?.seekFraction(it, state.partDurationMs) ?: it)
+                }
+                dragging = null
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "Chapter position" },
             colors = SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent, inactiveTrackColor = c.divider),
             thumb = { Box(Modifier.size(16.dp).clip(CircleShape).background(c.accent)) },
             track = { slider ->
@@ -318,8 +390,8 @@ private fun Scrubber(state: PlayerUiState.Ready, onSeek: (Float) -> Unit) {
             },
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(Format.clock(state.positionMs), style = Numbers, color = c.muted)
-            remainingOf(state.positionMs, state.partDurationMs)?.let { Text(it, style = Numbers, color = c.muted) }
+            Text(Format.clock(position), style = Numbers, color = c.muted)
+            remainingOf(position, duration)?.let { Text(it, style = Numbers, color = c.muted) }
         }
     }
 }

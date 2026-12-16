@@ -74,6 +74,8 @@
     <string name="co_try_again">Try again</string>
     <string name="recaps_kept">Recaps are kept chapter by chapter and reused only if they stop at or before your place.</string>
     <string name="ask_hint">Ask about the book…</string>
+    <string name="bookmark_passage">Bookmarked passage</string>
+    <string name="bookmark_past_place">This bookmark is ahead of your place. Read or listen up to it before asking. Nothing was sent.</string>
     <string name="ask_empty">Ask anything about the book so far. Answers use only the text before your place, and say so when the book has not told yet.</string>
     <string name="co_send">Send</string>
 

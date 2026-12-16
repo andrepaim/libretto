@@ -94,8 +94,10 @@ sealed interface StartAt {
     /** Its own place, or its start when it has none. */
     data object Resume : StartAt
 
-    /** The start of part [part], counted from 1. */
-    data class Part(val part: Int) : StartAt
+    /** Part [part], counted from 1, with an optional in-file chapter offset. */
+    data class Part(val part: Int, val ms: Long = 0L) : StartAt {
+        init { require(part > 0 && ms >= 0) }
+    }
 }
 
 interface Library {

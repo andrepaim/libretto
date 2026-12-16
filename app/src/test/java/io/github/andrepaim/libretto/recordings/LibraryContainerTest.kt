@@ -121,6 +121,27 @@ class LibraryContainerTest {
         assertNotNull(a.container.books.rulesBook.value?.map)
     }
 
+    @Test fun lookingAtChaptersOfAnotherRecordingLeavesTheCurrentPlayerAlone() = test.run {
+        val a = app(process())
+        a.recordings.add(audioOnly)
+        advanceUntilIdle()
+        a.recordings.open(audioOnly.id)
+        advanceUntilIdle()
+        a.container.player.play()
+        a.player.advance(6_000)
+        advanceUntilIdle()
+        val check = launch {
+            val preview = requireNotNull(a.recordings.preview("90001"))
+            assertEquals("The Lantern", preview.book.book.title)
+            assertNull(a.recordings.preview("123456"))
+        }
+        advanceUntilIdle()
+        assertTrue(check.isCompleted && !check.isCancelled)
+        assertEquals(audioOnly.id, a.recordings.open.value)
+        assertTrue(a.player.state.value.isPlaying)
+        assertEquals(6_000L, a.player.state.value.positionMs)
+    }
+
     @Test fun theBuildsRecordingIsOnTheShelfAndOpenAtFirstStart() = test.run {
         val a = app(process())
         assertEquals(listOf("90001"), a.recordings.shelf.value.map { it.recording.id })

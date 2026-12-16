@@ -76,7 +76,12 @@ sealed interface PlayerUiState {
         val parts: List<PlayerPart> = emptyList(),
         /** The catalog still lists the recording (the screen sets it from the shelf): its parts can be downloaded. */
         val listed: Boolean = true,
+        val chapters: List<AudioChapter> = AudioChapters.build(parts, emptyList(), emptySet()),
     ) : PlayerUiState {
+        val chapterIndex: Int get() = AudioChapters.current(chapters, partNumber - 1, positionMs)
+        val chapter: AudioChapter? get() = chapters.getOrNull(chapterIndex)
+        val knownDuration: Boolean get() = bookDurationMs > 0 && parts.all { it.durationMs > 0 }
+
         /** Read along and the companion are offered: the build's book, or a recording with read-along. */
         val readsAlong: Boolean get() = offers?.readAlong ?: true
         /** P23: the current part is on the phone with other bytes than the pack's; it plays as audio only. */
@@ -111,6 +116,24 @@ internal fun partLengths(files: List<io.github.andrepaim.libretto.data.AudioFile
     files.mapIndexed { i, f -> f.durationMs.takeIf { it > 0 } ?: player.fileDurationsMs.getOrNull(i)?.takeIf { it > 0 } ?: 0 }
 
 class PlayerViewModel(private val books: BookRepository, private val player: Player, positions: PositionStore) : ViewModel() {
+    // The combine below also runs for ordinary position ticks. Build the list only when its inputs change.
+    private var lastBook: BookState.Ready? = null
+    private var lastParts: List<PlayerPart> = emptyList()
+    private var lastLinked: Set<Int> = emptySet()
+    private var starts: List<ChapterStart> = emptyList()
+    private var entries: List<AudioChapter> = emptyList()
+
+    private fun chapters(book: BookState.Ready, parts: List<PlayerPart>, linked: Set<Int>): List<AudioChapter> {
+        if (book !== lastBook || parts != lastParts || linked != lastLinked) {
+            if (book !== lastBook) starts = AudioChapters.starts(book.installed)
+            lastBook = book
+            lastParts = parts
+            lastLinked = linked
+            entries = AudioChapters.build(parts, starts, linked)
+        }
+        return entries
+    }
+
     private val extras = combine(player.issue, player.skipped, player.skipNotices, player.sleep, player.notice) { issue, skipped, skips, sleep, notice ->
         Extras(issue, skipped, skips, sleep, notice)
     }
@@ -126,6 +149,17 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
                 val p = s.player
                 val index = p.fileIndex.coerceIn(0, b.book.files.lastIndex)
                 val lengths = partLengths(b.book.files, p)
+                val playerParts = b.book.files.mapIndexed { i, f ->
+                    // P21, P23: a streamed part, or one whose bytes changed, plays as audio only;
+                    // a part the timing map does not time never reads along. One not on the phone yet will.
+                    val play = p.parts.getOrNull(i)
+                    val timed = s.rulesBook?.map?.hasTiming(i) != false
+                    val readAlong = b.book.readAlong != ReadAlong.AUDIO_ONLY && timed && parts.getOrNull(i)?.status != PartStatus.CHANGED && play != PartPlay.STREAMED
+                    PlayerPart(f.title, lengths[i], play, readAlong)
+                }
+                val linked = playerParts.indices.filterTo(mutableSetOf()) { i ->
+                    playerParts[i].readAlong && i !in streams && s.rulesBook?.linked(i) == true
+                }
                 PlayerUiState.Ready(
                     book = BookCard(b.book.librivoxId, b.book.title, b.book.author, b.book.readAlong != ReadAlong.AUDIO_ONLY),
                     readBy = Format.readBy(b.book.readers),
@@ -151,14 +185,8 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
                     waitsForWifi = p.parts.getOrNull(index) == PartPlay.WAITS_FOR_WIFI ||
                         (x.issue as? PlaybackIssue.StreamWaits)?.let { it.wifi && it.file == index } == true,
                     readAlongWaits = b.book.readAlong != ReadAlong.AUDIO_ONLY && (index in streams || p.parts.getOrNull(index) == PartPlay.STREAMED),
-                    parts = b.book.files.mapIndexed { i, f ->
-                        // P21, P23: a streamed part, or one whose bytes changed, plays as audio only;
-                        // a part the timing map does not time never reads along. One not on the phone yet will.
-                        val play = p.parts.getOrNull(i)
-                        val timed = s.rulesBook?.map?.hasTiming(i) != false
-                        val readAlong = b.book.readAlong != ReadAlong.AUDIO_ONLY && timed && parts.getOrNull(i)?.status != PartStatus.CHANGED && play != PartPlay.STREAMED
-                        PlayerPart(f.title, lengths[i], play, readAlong)
-                    },
+                    parts = playerParts,
+                    chapters = chapters(b, playerParts, linked),
                 )
             }
         }
@@ -185,6 +213,12 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
         player.skipToFile(index)
     }
 
+    /** Choosing another chapter in the same file also works when its start is zero. */
+    private fun chooseChapter(target: AudioChapter) {
+        if (target.file !in player.state.value.fileDurationsMs.indices) return
+        if (target.ms == 0L) player.skipToFile(target.file) else player.seekTo(target.file, target.ms)
+    }
+
     fun setSpeed(speed: Float) = player.setSpeed(speed)
     fun setSkipNotices(on: Boolean) = player.setSkipNotices(on)
     fun playSkipped() = player.playSkipped()
@@ -207,6 +241,6 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
         onPlayLastReadAloud = ::playLastReadAloud, onDismissNotice = ::dismissNotice,
         onSleepAfter = ::sleepAfter, onSleepAtEndOfChapter = ::sleepAtEndOfChapter,
         onExtendSleep = ::extendSleep, onCancelSleep = ::cancelSleep, onDownload = ::download,
-        onUseMobileData = ::useMobileData, onChoosePart = ::choosePart,
+        onUseMobileData = ::useMobileData, onChoosePart = ::choosePart, onChooseChapter = ::chooseChapter,
     )
 }

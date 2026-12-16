@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.andrepaim.libretto.R
@@ -132,14 +133,32 @@ private fun Ask(page: CompanionPage.Ask, held: Boolean, vm: CompanionViewModel, 
                             .testTag("bubble-ai"),
                     ) {
                         // Its own Try again: the question it is under.
-                        AnswerBody(turn.answer, actions(turn), style = AnswerType.copy(fontSize = 16.sp, lineHeight = 23.2.sp)) { done ->
+                        if (turn.answer == Answer.PastYourPlace) {
+                            // Playback moved back during the pause before sending.
+                            Text(stringResource(R.string.bookmark_past_place), color = c.muted)
+                        } else AnswerBody(turn.answer, actions(turn), style = AnswerType.copy(fontSize = 16.sp, lineHeight = 23.2.sp)) { done ->
                             Row(Modifier.padding(top = 4.dp)) { TextAction(stringResource(R.string.co_report), { vm.report(done.ref, Feature.ASK) }) }
                         }
                     }
                 }
             }
         }
-        Composer(page.draft, canSend = !inFlight && page.draft.isNotBlank(), onDraft = vm::setDraft, onSend = vm::send)
+        page.bookmark?.let { mark ->
+            Column(
+                Modifier.fillMaxWidth().background(c.s1).padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(stringResource(R.string.bookmark_passage), style = MaterialTheme.typography.labelMedium, color = c.accent)
+                if (page.bookmarkBlocked) {
+                    Text(stringResource(R.string.bookmark_past_place), style = MaterialTheme.typography.bodyMedium,
+                        color = c.muted, modifier = Modifier.testTag("bookmark-past-place"))
+                } else {
+                    Text(mark.text, style = MaterialTheme.typography.bodyMedium, color = c.text, maxLines = 3,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("bookmark-passage"))
+                }
+            }
+        }
+        Composer(page.draft, canSend = !page.bookmarkBlocked && !inFlight && page.draft.isNotBlank(), onDraft = vm::setDraft, onSend = vm::send)
     }
 }
 

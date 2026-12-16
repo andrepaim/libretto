@@ -189,6 +189,42 @@ class ShelfLibraryTest {
         assertEquals(AudioPlace(r.id, 2, "", 0), a.container.positions.position.value!!.audio)
     }
 
+    @Test fun chapterOffsetsSurviveFirstOpenAndJumpsOnTheSameRecording() = test.run {
+        val a = app()
+        val work = a.work("w-white-nights")
+        val r = work.recordings.first()
+        a.library.open(r, work.summary, StartAt.Part(2, 5400), play = true)
+        advanceUntilIdle()
+        assertEquals(1, a.player.state.value.fileIndex)
+        assertEquals(5400L, a.player.state.value.positionMs)
+        assertTrue(a.player.state.value.isPlaying)
+        val undo = io.github.andrepaim.libretto.ui.AudioReturn.capture(a.container, r.id)!!
+        a.library.open(r, work.summary, StartAt.Part(2, 14320), play = true)
+        advanceUntilIdle()
+        assertEquals(14320L, a.player.state.value.positionMs)
+        assertEquals(14320L, a.container.positions.position.value!!.audio!!.ms)
+        undo.restore(a.container)
+        advanceUntilIdle()
+        assertEquals(5400L, a.player.state.value.positionMs)
+        assertTrue(a.player.state.value.isPlaying)
+        a.container.player.pause()
+        advanceUntilIdle()
+        val paused = io.github.andrepaim.libretto.ui.AudioReturn.capture(a.container, r.id)!!
+        a.container.player.jumpTo(0, 3010, play = true)
+        advanceUntilIdle()
+        assertTrue(a.player.state.value.isPlaying)
+        paused.restore(a.container)
+        advanceUntilIdle()
+        assertFalse(a.player.state.value.isPlaying)
+        assertEquals(5400L, a.player.state.value.positionMs)
+        val other = a.work("w-underground")
+        a.library.open(other.recordings.first(), other.summary, play = true)
+        advanceUntilIdle()
+        undo.restore(a.container)
+        advanceUntilIdle()
+        assertEquals(0L, a.player.state.value.positionMs)
+    }
+
     @Test fun downloadPauseAndDeleteActOnTheRecordingsOwnDownload() = test.run {
         val a = app()
         val work = a.work("w-white-nights")

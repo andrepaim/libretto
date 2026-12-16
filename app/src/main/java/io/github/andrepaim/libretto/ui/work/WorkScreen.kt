@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +56,10 @@ import androidx.compose.ui.unit.sp
 import io.github.andrepaim.libretto.R
 import io.github.andrepaim.libretto.library.AudioOnPhone
 import io.github.andrepaim.libretto.library.Label
+import io.github.andrepaim.libretto.library.RecordingSummary
 import io.github.andrepaim.libretto.library.StartAt
+import io.github.andrepaim.libretto.library.WorkSummary
+import io.github.andrepaim.libretto.recordings.Recordings
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.components.ActionButton
 import io.github.andrepaim.libretto.ui.components.ActionKind
@@ -96,6 +100,8 @@ class WorkActions(
     val onDownloadPack: (String) -> Unit = {},
     val onComplete: (String) -> Unit = {},
     val onSeen: (io.github.andrepaim.libretto.data.PackOffer) -> Unit = {},
+    /** Play the exact recording and source file (zero-based) at the chapter offset. */
+    val onChapter: (RecordingSummary, WorkSummary, Int, Long) -> Unit = { _, _, _, _ -> },
 )
 
 /**
@@ -113,9 +119,11 @@ fun WorkScreen(
     /** Each recording's transcript and what can be done with it (ui/transcript); none without it. */
     transcripts: TranscriptUi? = null,
     packs: BookPacks? = null,
+    recordings: Recordings? = null,
 ) {
     val c = Libretto.colors
     var labelsSheet by remember { mutableStateOf(false) }
+    var chapterId by rememberSaveable { mutableStateOf<String?>(null) }
     val ask = rememberNotificationAsk()
     Column(Modifier.fillMaxSize().background(c.bg).testTag("work")) {
         TopBar(title = null, navigation = { IconBtn(R.drawable.ic_back, stringResource(R.string.back), actions.onBack) }, actions = {
@@ -134,6 +142,9 @@ fun WorkScreen(
                         if (state.canRead) ActionButton(stringResource(R.string.read), R.drawable.ic_book, ActionKind.Neutral, actions.onRead, m.testTag("work-read"))
                     }
                 }
+                if (state.selected.recording.partCount > 0) item {
+                    ChaptersButton(state.selected.recording) { chapterId = state.selected.recording.id }
+                }
                 val featured = state.work.summary.availableIds
                 if (featured.isEmpty()) state.work.description?.let { d ->
                     item {
@@ -147,6 +158,7 @@ fun WorkScreen(
                 item { RecordingsHead(state.rows.size) { labelsSheet = true } }
                 items(state.rows.sortedByDescending { it.recording.id in featured }, key = { it.recording.id }) { row ->
                     RecordingCard(row, { actions.onSelect(row.recording.id) }, transcripts, packs, actions,
+                        { chapterId = row.recording.id },
                         { ask { actions.onComplete(row.recording.id) } }) { action ->
                         if (action == RecordingAction.DOWNLOAD || action == RecordingAction.CONTINUE || action == RecordingAction.TRY_AGAIN || action == RecordingAction.USE_MOBILE_DATA) ask { actions.onAction(row.recording.id, action) }
                         else actions.onAction(row.recording.id, action)
@@ -157,6 +169,14 @@ fun WorkScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                 }
                 item { Spacer(Modifier.navigationBarsPadding().height(16.dp)) }
+            }
+        }
+    }
+    if (chapterId != null && state is WorkUiState.Ready) {
+        state.rows.firstOrNull { it.recording.id == chapterId }?.let { row ->
+            WorkChapterSheet(row, recordings, onDismiss = { chapterId = null }) { chapter ->
+                chapterId = null
+                ask { actions.onChapter(row.recording, state.work.summary, chapter.file, chapter.ms) }
             }
         }
     }
@@ -213,7 +233,7 @@ private fun RecordingsHead(count: Int, onLabels: () -> Unit) {
 
 /** A recording (`.rec`), chosen with its radio; the chosen one has the accent outline. */
 @Composable
-private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: TranscriptUi?, packs: BookPacks?, actions: WorkActions, complete: () -> Unit, onAction: (RecordingAction) -> Unit) {
+private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: TranscriptUi?, packs: BookPacks?, actions: WorkActions, onChapters: () -> Unit, complete: () -> Unit, onAction: (RecordingAction) -> Unit) {
     val c = Libretto.colors
     val name = LibraryWords.readersName(row.recording)
     val id = row.recording.id
@@ -279,7 +299,10 @@ private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: 
             }
         }
         RecordingActions(row.actions, name, row.entry?.bytesOnPhone ?: 0L, onAction,
-            canDownloadAgain = row.entry?.canStream != false, audioOnlyLabel = offer != null)
+            canDownloadAgain = row.entry?.canStream != false, audioOnlyLabel = offer != null,
+            chapters = if (row.recording.partCount > 0) {
+                { TextAction(stringResource(R.string.work_chapters), onChapters, Modifier.testTag("chapters-$id")) }
+            } else null)
     }
 }
 
@@ -350,10 +373,12 @@ fun RecordingActions(
     /** Its audio can be downloaded again once deleted (it can stream); Delete audio says so only then. */
     canDownloadAgain: Boolean = true,
     audioOnlyLabel: Boolean = false,
+    chapters: (@Composable () -> Unit)? = null,
 ) {
-    if (actions.isEmpty()) return
+    if (actions.isEmpty() && chapters == null) return
     var confirm by remember { mutableStateOf<RecordingAction?>(null) }
     FlowRow(modifier.padding(start = 44.dp, end = 4.dp, bottom = 4.dp).testTag("recording-actions"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        chapters?.invoke()
         for (a in actions) {
             if (a == RecordingAction.USE_MOBILE_DATA && io.github.andrepaim.libretto.ui.LocalWifiOnly.current) continue
             val danger = a == RecordingAction.DELETE_AUDIO || a == RecordingAction.CANCEL || a == RecordingAction.REMOVE

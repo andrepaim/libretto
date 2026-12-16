@@ -511,9 +511,10 @@ object PositionRules {
         Outcome(q.changed(remembered, q.text, q.lastSet, now), remembered?.let { PlayCommand.Load(it) }, notice = Notice.ChooseSection(t, remembered, notFound))
 
     /** P32: the person picks a section of a recording without timings: it plays from the start of that file. */
-    fun chooseSection(p: Position, book: Book, file: Int, now: Long): Outcome {
-        val place = book.place(file, 0)
-        val q = p.changed(place, p.text, LastSet(Which.AUDIO, SetBy.SWITCHING, now), now).copy(recording = book.recording)
+    fun chooseSection(p: Position, book: Book, file: Int, now: Long, ms: Long = 0L): Outcome {
+        val place = book.place(file, ms)
+        val text = if (book.linked(file)) book.textOf(place) ?: p.text else p.text
+        val q = p.changed(place, text, LastSet(Which.AUDIO, SetBy.SWITCHING, now), now).copy(recording = book.recording)
         return Outcome(q, PlayCommand.PlayFrom(place))
     }
 

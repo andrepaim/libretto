@@ -126,6 +126,8 @@ fun ReaderScreen(
     onOpenBook: (() -> Unit)? = null,
     /** The companion's ✦ in the dock and its rows in the long-press menu (ui/companion); none without it. */
     companion: ReaderCompanion? = null,
+    onBookmarks: (() -> Unit)? = null,
+    onBookmarkSentence: ((Int) -> Unit)? = null,
 ) {
     val c = Libretto.colors
     // The name under the last long-press, for the companion's "Who is this?" (ui/companion).
@@ -145,24 +147,37 @@ fun ReaderScreen(
         onDispose { actions.left() }
     }
     // P14: home, the screen going off and the app going away also leave the reader.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { actions.left() }
+    var stopped by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stopped = true; actions.left() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (stopped) { stopped = false; actions.opened() }
+    }
 
     Column(Modifier.fillMaxSize().background(c.readBg).testTag("reader")) {
         val text = ready?.text
         val banner = ready != null && ready.readAlong != ReadAlongMode.LINKED
         val offset = if (banner) 1 else 0
-        val chapter by remember(text, offset) {
-            derivedStateOf { text?.chapterOf((listState.firstVisibleItemIndex - offset).coerceAtLeast(0))?.title }
+        val firstBlock by remember(text, offset) {
+            derivedStateOf { (listState.firstVisibleItemIndex - offset).coerceAtLeast(0) }
         }
+        val current = if (text != null) {
+            val target = if (ready.following) lit.value.sentence else ready.browsing
+            val block = target?.let(text::blockOf)?.takeIf { it >= 0 } ?: firstBlock
+            val chapter = text.chapterOf(block)
+            remember(text, chapter) { text.contents.indexOfFirst { it.chapter.id == chapter?.id } }
+        } else -1
         AnimatedVisibility(visible = ready?.controlsVisible != false) {
-            ReaderTopBar(
-                title = chapter ?: ready?.bookTitle,
-                subtitle = ready?.bookTitle?.takeIf { chapter != null },
-                onBack = onBack,
-                onContents = if (text != null && text.contents.isNotEmpty()) actions::openContents else null,
-                onTextSheet = { sheet = ReaderSheet.TEXT },
-                onMore = { sheet = ReaderSheet.MORE },
-            )
+            Column {
+                ReaderTopBar(
+                    title = ready?.bookTitle,
+                    onBack = onBack,
+                    onSearch = if (text != null) actions::openSearch else null,
+                    onBookmarks = onBookmarks,
+                    onTextSheet = { sheet = ReaderSheet.TEXT },
+                    onMore = { sheet = ReaderSheet.MORE },
+                )
+                if (text != null && text.contents.isNotEmpty()) ChapterBar(text, current, actions)
+            }
         }
         if (ready == null) return@Column
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -176,7 +191,7 @@ fun ReaderScreen(
                     items(count = text.blockCount, key = { text.blockId(it) }, contentType = { text.kind(it) }) { block ->
                         DisposableEffect(block) { onDispose { geometry.forget(block) } }
                         CompositionLocalProvider(LocalDensity provides bookDensity) {
-                            BookBlock(text, block, lit, ready.place, geometry, actions::tap, actions::longPress, onLongPressName = { pressedName = it })
+                            BookBlock(text, block, lit, ready.place, geometry, actions::tap, actions::longPress, onLongPressName = { pressedName = it }, browsing = ready.browsing)
                         }
                     }
                 }
@@ -187,8 +202,19 @@ fun ReaderScreen(
 
         if (text != null) {
             ViewEffects(ready, text, lit, listState, geometry, list, offset, actions)
-            ready.menu?.let { menu -> SentenceSheet(menu, actions) { companion?.let { CompanionSentenceRows(menu, pressedName, actions, it) } } }
-            if (ready.contentsOpen) ContentsSheet(text, ready, actions)
+            ready.menu?.let { menu ->
+                SentenceSheet(menu, actions) {
+                    if (onBookmarkSentence != null) {
+                        SheetRow(R.drawable.ic_pin, "Bookmark passage", null, Modifier.testTag("reader-bookmark-sentence")) {
+                            actions.dismissMenu()
+                            onBookmarkSentence(menu.sentence)
+                        }
+                    }
+                    companion?.let { CompanionSentenceRows(menu, pressedName, actions, it) }
+                }
+            }
+            if (ready.contentsOpen) ContentsSheet(text, ready, current, actions)
+            if (ready.searchOpen) PassageSearchSheet(text, actions)
         }
         when (sheet) {
             ReaderSheet.TEXT -> TextSheet(settings) { sheet = null }
@@ -359,31 +385,25 @@ private fun spokenFraction(text: ReaderText, sentence: Int, actions: ReaderActio
     return ((head.ms - t.startMs).toFloat() / (t.endMs - t.startMs)).coerceIn(0f, 1f)
 }
 
-/** The reader's top bar: back, the chapter at the reading line (which opens the contents), and the book's title under it. */
 @Composable
-private fun ReaderTopBar(title: String?, subtitle: String?, onBack: () -> Unit, onContents: (() -> Unit)?, onTextSheet: () -> Unit, onMore: () -> Unit) {
+private fun ReaderTopBar(
+    title: String?,
+    onBack: () -> Unit,
+    onSearch: (() -> Unit)?,
+    onBookmarks: (() -> Unit)?,
+    onTextSheet: () -> Unit,
+    onMore: () -> Unit,
+) {
     val c = Libretto.colors
-    val large = Libretto.largeText
-    val contents = stringResource(R.string.contents)
     Row(
-        Modifier.fillMaxWidth().background(c.readBg).statusBarsPadding().heightIn(min = 64.dp).padding(4.dp),
+        Modifier.fillMaxWidth().background(c.readBg).statusBarsPadding().heightIn(min = 52.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         IconBtn(R.drawable.ic_back, stringResource(R.string.back), onBack)
-        Column(
-            Modifier.weight(1f).heightIn(min = 48.dp)
-                .then(if (onContents != null) Modifier.clickable(role = Role.Button, onClick = onContents).semantics { contentDescription = contents } else Modifier)
-                .padding(horizontal = 4.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            if (title != null) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = c.text, maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (subtitle != null && !large) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        Text(title.orEmpty(), style = MaterialTheme.typography.titleSmall, color = c.text,
+            maxLines = if (Libretto.largeText) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (onSearch != null) IconBtn(R.drawable.ic_search, "Search this book", onSearch, Modifier.testTag("reader-search"))
+        if (onBookmarks != null) IconBtn(R.drawable.ic_pin, "Bookmarks", onBookmarks, Modifier.testTag("reader-bookmarks"))
         IconBtn(R.drawable.ic_textsize, stringResource(R.string.text_size), onTextSheet)
         IconBtn(R.drawable.ic_more, stringResource(R.string.more), onMore)
     }
@@ -461,7 +481,8 @@ private fun Floating(state: ReaderUiState.Ready, actions: ReaderActions, modifie
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    stringResource(if (voice) R.string.back_to_the_voice else R.string.back_to_your_place),
+                    if (voice && state.browsing != null) "Return to listening position"
+                    else stringResource(if (voice) R.string.back_to_the_voice else R.string.back_to_your_place),
                     style = MaterialTheme.typography.labelLarge,
                     color = if (voice) c.onAccentContainer else c.text,
                     modifier = Modifier.padding(vertical = 12.dp),
@@ -554,37 +575,6 @@ private fun SentenceSheet(menu: SentenceMenu, actions: ReaderActions, more: @Com
                 }
             }
             more()
-        }
-    }
-}
-
-/** P9: the contents; a chapter chosen moves the view only. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ContentsSheet(text: ReaderText, state: ReaderUiState.Ready, actions: ReaderActions) {
-    val c = Libretto.colors
-    val placeChapter = state.place?.sentence?.let { text.blockOf(it) }?.takeIf { it >= 0 }?.let { text.chapterOf(it)?.id }
-    ModalBottomSheet(onDismissRequest = actions::closeContents, containerColor = c.s2) {
-        Text(stringResource(R.string.contents), style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-        LazyColumn(Modifier.fillMaxWidth()) {
-            items(text.contents.size) { i ->
-                val entry = text.contents[i]
-                val indent = ((entry.chapter.level - 1).coerceAtLeast(0) * 16).dp
-                SheetRow(
-                    if (entry.chapter.id == placeChapter) R.drawable.ic_pin else R.drawable.ic_book,
-                    entry.chapter.title,
-                    if (entry.chapter.id == placeChapter) stringResource(R.string.contents_your_place) else null,
-                    Modifier.padding(start = indent),
-                ) { actions.chooseChapter(i) }
-            }
-            item {
-                Text(
-                    stringResource(R.string.contents_fine),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.muted,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).navigationBarsPadding(),
-                )
-            }
         }
     }
 }

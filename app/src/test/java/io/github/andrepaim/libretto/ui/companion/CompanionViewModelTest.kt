@@ -66,6 +66,51 @@ class CompanionViewModelTest {
 
     private val Rig.menu get() = (ui.sheet as CompanionSheet.Menu).content
 
+    @Test fun bookmarkOpensAnEditableQuestionAfterConsentAndOnlySendsOnRequest() = runTest {
+        val r = rig(signedIn = false)
+        r.vm.askBookmark(39, "The rabbit looked at its watch.")
+        settle()
+        assertEquals(MenuContent.Consent(), r.menu)
+        r.vm.continueWithChatGpt(browser)
+        settle()
+        val draft = r.ui.page as CompanionPage.Ask
+        assertEquals("The rabbit looked at its watch.", draft.bookmark?.text)
+        assertTrue(draft.draft.isNotBlank())
+        assertTrue(r.fake.requests.isEmpty())
+        r.vm.setDraft("Why the watch?")
+        r.vm.send()
+        settle()
+        assertEquals(listOf("ask Why the watch?\n\n“The rabbit looked at its watch.”"), r.fake.requests)
+        assertNull((r.ui.page as CompanionPage.Ask).bookmark)
+        assertEquals(place, r.limits.value)
+    }
+
+    @Test fun rewindingBeforeABookmarkBlocksSendingAndClosingClearsItsPassage() = runTest {
+        val r = rig()
+        r.vm.askBookmark(40, "The rabbit vanished.")
+        settle()
+        r.limits.value = place.copy(sentence = 39)
+        settle()
+        assertTrue((r.ui.page as CompanionPage.Ask).bookmarkBlocked)
+        r.vm.send()
+        settle()
+        assertTrue(r.fake.requests.isEmpty())
+        r.vm.closePage()
+        r.vm.openAsk()
+        assertNull((r.ui.page as CompanionPage.Ask).bookmark)
+    }
+
+    @Test fun decliningConsentForABookmarkForgetsTheDraft() = runTest {
+        val r = rig(signedIn = false)
+        r.vm.askBookmark(39, "A watch.")
+        r.vm.notNow()
+        r.vm.signInAgain()
+        r.vm.continueWithChatGpt(browser)
+        settle()
+        assertNull(r.ui.page)
+        assertTrue(r.fake.requests.isEmpty())
+    }
+
     @Test fun nothingOfTheCompanionIsMadeBeforeItIsOpened() = runTest {
         val r = rig()
         settle()

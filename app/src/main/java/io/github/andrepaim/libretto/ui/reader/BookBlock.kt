@@ -126,6 +126,8 @@ internal fun BookBlock(
     onLongPress: (Int) -> Unit,
     /** Before [onLongPress]: the name under the finger, or null (the companion's "Who is this?"). */
     onLongPressName: (String?) -> Unit = {},
+    /** Destination of a view-only jump. Never replaces the spoken sentence or saved place. */
+    browsing: Int? = null,
 ) {
     val c = Libretto.colors
     val display = remember(text, block) { text.display(block) }
@@ -137,7 +139,8 @@ internal fun BookBlock(
     val bar = placeHere?.takeIf { it.kind == PositionRules.PlaceMark.MARGIN_BAR }
     val kind = text.kind(block)
     val style = remember(text, block, c) { blockStyle(text, block, c) }
-    val annotated = remember(display, litHere, c) { annotate(text, block, display, litHere, c) }
+    val destination = browsing?.takeIf { text.blockOf(it) == block }
+    val annotated = remember(display, litHere, destination, c) { annotate(text, block, display, litHere, destination, c) }
     val layout = remember(text, block) { mutableStateOf<TextLayoutResult?>(null) }
     // The band fades in over 180 ms (design/README.md, "Read-along"): a new one for each sentence lit here.
     val fade = remember(litHere) { Animatable(0f) }
@@ -239,7 +242,7 @@ private fun sentenceAt(text: ReaderText, block: Int, display: BlockDisplay, layo
     return text.sentenceAt(block, display.toSource(l.getOffsetForPosition(at)))
 }
 
-private fun annotate(text: ReaderText, block: Int, display: BlockDisplay, lit: Int?, c: LibrettoColors): AnnotatedString = buildAnnotatedString {
+private fun annotate(text: ReaderText, block: Int, display: BlockDisplay, lit: Int?, destination: Int?, c: LibrettoColors): AnnotatedString = buildAnnotatedString {
     append(display.text)
     if (display.numberLength > 0) {
         // "CHAPTER" and its number over the title: interface type, small, spaced, muted.
@@ -250,6 +253,7 @@ private fun annotate(text: ReaderText, block: Int, display: BlockDisplay, lit: I
         if (r.isEmpty()) continue
         when {
             s == lit -> addStyle(SpanStyle(color = c.litText), r.first, r.last + 1)
+            s == destination -> addStyle(SpanStyle(background = c.accentContainer, color = c.onAccentContainer), r.first, r.last + 1)
             text.neverReadAloud(s) -> addStyle(SpanStyle(color = c.readMuted), r.first, r.last + 1)
         }
     }

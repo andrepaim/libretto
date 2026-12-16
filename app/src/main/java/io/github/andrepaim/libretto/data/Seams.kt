@@ -259,6 +259,13 @@ interface Player {
     fun seekBy(deltaMs: Long)
     fun seekTo(fileIndex: Int, positionMs: Long)
     fun skipToFile(fileIndex: Int)
+
+    /** An explicit destination takes priority over the normal Resume decision. */
+    fun jumpTo(fileIndex: Int, ms: Long, play: Boolean) {
+        if (!play) pause()
+        seekTo(fileIndex, ms)
+        if (play) play()
+    }
     fun setSpeed(speed: Float)
 
     /** Why nothing plays when something should: a part not on the phone, one that cannot be decoded, the end of the book. */

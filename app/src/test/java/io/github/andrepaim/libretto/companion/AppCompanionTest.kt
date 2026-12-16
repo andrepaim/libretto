@@ -231,6 +231,24 @@ class AppCompanionTest {
 
     // --- the conversation -----------------------------------------------------------------------
 
+    @Test fun aBookmarkedQuestionCanOnlyQuoteAnExactSentenceFromTheBookSoFar() = runTest(dispatcher) {
+        val rig = rig()
+        val app = rig.process()
+        val one = lastOf("CHAPTER I.")
+        val two = lastOf("CHAPTER II.")
+        val sentence = SaltRoadApp.edition.included.sentenceText(two)!!
+        val mark = BookmarkedPassage(two, sentence)
+        app.markPlace(one)
+        assertEquals(Answer.PastYourPlace, app.companion.askBookmark("Why?", mark).toList().last())
+        app.markPlace(two)
+        val mismatch = mark.copy(text = "A sentence from another edition.")
+        assertTrue(app.companion.askBookmark("Why?", mismatch).toList().last() is Answer.Failed)
+        assertTrue(rig.requests.isEmpty())
+        assertTrue(app.companion.askBookmark("Why?", mark).toList().last() is Answer.Done)
+        assertTrue(rig.requests.last().input.contains(sentence))
+        SaltRoadApp.assertNothingLater(rig.requests, two, "The selected bookmark")
+    }
+
     @Test fun theConversationHoldsTheExchangesForTheCurrentLimitAndNamesThemAsTheirAnswersDid() = runTest(dispatcher) {
         val app = rig().process()
         val c = app.companion
