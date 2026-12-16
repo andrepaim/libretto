@@ -539,11 +539,12 @@ private fun StatusLine(state: PlayerUiState.Ready, actions: PlayerActions) {
                 Text(stringResource(R.string.on_this_phone), style = small, color = c.success, modifier = Modifier.padding(start = 6.dp).align(Alignment.CenterVertically))
             }
         }
+        val separator = if (state.streaming || state.download is DownloadState.Downloading || state.partOnPhone) " · " else ""
         if (skipped != null) {
-            Text(" · " + stringResource(R.string.skipped_notice, Format.clock(skipped.durationMs)), style = small, color = c.muted, modifier = center)
+            Text(separator + stringResource(R.string.skipped_notice, Format.clock(skipped.durationMs)), style = small, color = c.muted, modifier = center)
             TextAction(stringResource(R.string.play_it), actions.onPlaySkipped, modifier = center)
         } else if (state.noticesSkipped) {
-            Text(" · " + stringResource(R.string.notices_skipped), style = small, color = c.muted, modifier = center)
+            Text(separator + stringResource(R.string.notices_skipped), style = small, color = c.muted, modifier = center)
         }
     }
 }

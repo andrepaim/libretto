@@ -27,7 +27,6 @@ import io.github.andrepaim.libretto.data.RulesBook
 import io.github.andrepaim.libretto.ui.Format
 import io.github.andrepaim.libretto.ui.components.ActionButton
 import io.github.andrepaim.libretto.ui.components.ActionKind
-import io.github.andrepaim.libretto.ui.components.ConfirmDialog
 import io.github.andrepaim.libretto.ui.components.IconBtn
 import io.github.andrepaim.libretto.ui.components.TextAction
 import io.github.andrepaim.libretto.ui.theme.Libretto
@@ -57,8 +56,22 @@ fun BookmarksSheet(
     var marks by remember { mutableStateOf<List<Bookmark>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var edit by remember { mutableStateOf<Bookmark?>(null) }
-    var remove by remember { mutableStateOf<Bookmark?>(null) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    var note by rememberSaveable { mutableStateOf("") }
+
+    fun finish() {
+        editing = null
+        removing = null
+        note = ""
+        error = null
+    }
+
+    fun start(mark: Bookmark?) {
+        error = null
+        note = mark?.note.orEmpty()
+        editing = mark?.id ?: NEW
+    }
 
     fun applyChanges(operation: () -> List<Bookmark>) {
         if (busy) return
@@ -69,14 +82,15 @@ fun BookmarksSheet(
             val result = withContext(Dispatchers.IO + NonCancellable) { runCatching(operation) }
             busy = false
             result.onSuccess { saved ->
-                val new = edit?.let { mark -> marks?.none { it.id == mark.id } == true } == true
+                val loaded = marks != null
+                val new = editing == NEW
                 marks = saved
-                edit = null
-                remove = null
-                if (new) list.scrollToItem(0)
+                if (loaded) {
+                    finish()
+                    if (new) list.scrollToItem(0)
+                }
             }.onFailure {
                 error = if (marks == null) "Couldn’t load bookmarks." else "Couldn’t save changes. Check your available storage."
-                remove = null
             }
         }
     }
@@ -88,7 +102,46 @@ fun BookmarksSheet(
         containerColor = colors.s2,
         modifier = Modifier.testTag("bookmarks-sheet"),
     ) {
-        LazyColumn(
+        // Keep the editor in this window. When the keyboard resizes the sheet, the draft
+        // stays in the same composition and even the final row of controls can be scrolled into view.
+        val creating = editing == NEW
+        val deleting = removing != null
+        val selected = if (creating) null else marks?.find { it.id == (editing ?: removing) }
+        val place = if (creating) current else selected?.target
+        if (marks != null && place != null) {
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val title = when {
+                    deleting -> "Remove bookmark?"
+                    creating -> "Add bookmark"
+                    else -> "Bookmark note"
+                }
+                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Passage(book, rules, place)
+                if (deleting) {
+                    Text("This also removes its note from this device.", color = colors.muted)
+                } else {
+                    OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") },
+                        modifier = Modifier.fillMaxWidth().testTag("bookmark-note"), minLines = 2, maxLines = 4, enabled = !busy)
+                }
+                error?.let { Text(it, color = colors.error) }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(::finish, enabled = !busy) { Text("Cancel") }
+                    if (deleting && selected != null) {
+                        TextButton({ applyChanges { store.remove(selected.id) } },
+                            Modifier.testTag("bookmark-remove-confirm"), enabled = !busy) { Text("Remove", color = colors.error) }
+                    } else {
+                        ActionButton("Save", R.drawable.ic_check, ActionKind.Filled, {
+                            val mark = selected?.copy(note = note.trim()) ?: Bookmark(target = place, note = note.trim())
+                            applyChanges { store.save(mark) }
+                        }, Modifier.testTag("bookmark-save"), enabled = !busy)
+                    }
+                }
+            }
+        } else LazyColumn(
             state = list,
             modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
@@ -113,10 +166,10 @@ fun BookmarksSheet(
             val rows = marks
             if (rows == null && error == null) item { Text("Loading bookmarks…", color = colors.muted) }
             if (rows != null) {
-                current?.resolve(rules)?.let { target ->
+                if (current?.resolve(rules) != null) {
                     item {
                         ActionButton("Add bookmark", R.drawable.ic_pin, ActionKind.Filled,
-                            { error = null; edit = Bookmark(target = target, note = "") },
+                            { start(null) },
                             Modifier.fillMaxWidth().testTag("bookmark-add"), enabled = !busy)
                     }
                 }
@@ -142,42 +195,17 @@ fun BookmarksSheet(
                         HorizontalDivider(color = colors.divider)
                         FlowRow {
                             TextAction(if (mark.note.isBlank()) "Add note" else "Edit note",
-                                { error = null; edit = mark }, Modifier.testTag("bookmark-edit"))
-                            TextAction("Remove", { remove = mark }, Modifier.testTag("bookmark-remove"), danger = true)
+                                { start(mark) }, Modifier.testTag("bookmark-edit"))
+                            TextAction("Remove", { error = null; removing = mark.id }, Modifier.testTag("bookmark-remove"), danger = true)
                         }
                     }
                 }
             }
         }
     }
-
-    edit?.let { mark ->
-        var note by rememberSaveable(mark.id) { mutableStateOf(mark.note) }
-        val existing = marks.orEmpty().any { it.id == mark.id }
-        AlertDialog(
-            onDismissRequest = { if (!busy) { edit = null; error = null } },
-            title = { Text(if (existing) "Bookmark note" else "Add bookmark") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Passage(book, rules, mark.target)
-                    OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") },
-                        modifier = Modifier.fillMaxWidth().testTag("bookmark-note"), minLines = 2, maxLines = 4, enabled = !busy)
-                    error?.let { Text(it, color = colors.error) }
-                }
-            },
-            confirmButton = {
-                TextButton({ applyChanges { store.save(mark.copy(note = note.trim())) } },
-                    Modifier.testTag("bookmark-save"), enabled = !busy) { Text("Save") }
-            },
-            dismissButton = { TextButton({ edit = null; error = null }, enabled = !busy) { Text("Cancel") } },
-        )
-    }
-
-    remove?.let { mark ->
-        ConfirmDialog("Remove bookmark?", "This also removes its note from this device.", "Remove", "Cancel",
-            { applyChanges { store.remove(mark.id) } }, { remove = null })
-    }
 }
+
+private const val NEW = "new"
 
 @Composable
 private fun Passage(book: BookInfo, rules: RulesBook, saved: BookmarkTarget) {

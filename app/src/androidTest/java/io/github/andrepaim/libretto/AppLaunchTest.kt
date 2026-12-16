@@ -3,6 +3,7 @@ package io.github.andrepaim.libretto
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -49,7 +50,8 @@ class AppLaunchTest {
         TestContainers.install(TestContainers.tinyPack, TestContainers.place())
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.waitUntilAtLeastOneExists(hasText("Listening: Part 1 · 1:41"), 10_000)
-            compose.onNodeWithText("Continue listening").assertIsDisplayed()
+            // There is also a section heading with these words. Check the actual listening action.
+            compose.onNode(hasText("Continue listening") and hasClickAction()).assertIsDisplayed()
             compose.onNodeWithText("Continue reading").assertIsDisplayed()
         }
     }

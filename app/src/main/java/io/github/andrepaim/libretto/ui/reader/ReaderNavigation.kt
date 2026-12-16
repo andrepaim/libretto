@@ -33,6 +33,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+/**
+ * A short chapter can share the screen with its parent heading. Prefer the explicit destination,
+ * then the voice or saved place while visible. A manual scroll away follows the reading line.
+ */
+internal fun ReaderText.chapterBarBlock(
+    visible: IntRange,
+    browsing: Int?,
+    lit: Int?,
+    marked: Int?,
+    following: Boolean,
+): Int {
+    browsing?.let(::blockOf)?.takeIf { it >= 0 }?.let { return it }
+    lit?.let(::blockOf)?.takeIf { it >= 0 && (following || it in visible) }?.let { return it }
+    return marked?.let(::blockOf)?.takeIf { it in visible } ?: visible.first
+}
+
 @Composable
 internal fun ChapterBar(text: ReaderText, chapterIndex: Int, actions: ReaderActions) {
     val c = Libretto.colors

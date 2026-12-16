@@ -9,7 +9,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.library.StartAt
 import io.github.andrepaim.libretto.ui.bookmarks.BookmarkTarget
@@ -70,6 +69,12 @@ import io.github.andrepaim.libretto.ui.mybooks.SpeechStorage
 
 private data class BookmarkRequest(val id: String, val target: BookmarkTarget?)
 
+/** Retain the captured passage across rotation, even if playback advances during a note. */
+private class BookNavigation : androidx.lifecycle.ViewModel() {
+    val undo = mutableStateOf<AudioReturn?>(null)
+    val bookmarks = mutableStateOf<BookmarkRequest?>(null)
+}
+
 internal val LocalWifiOnly = androidx.compose.runtime.compositionLocalOf { false }
 
 /**
@@ -84,6 +89,7 @@ internal val LocalWifiOnly = androidx.compose.runtime.compositionLocalOf { false
 @Composable
 fun LibrettoApp(container: AppContainer) {
     val factory = viewModelFactory {
+        initializer { BookNavigation() }
         initializer { HomeViewModel(container.books, container.player, container.positions) }
         initializer { PlayerViewModel(container.books, container.player, container.positions) }
         initializer { ReaderViewModel(container.books, container.player, container.positions, followVoice = container.settings.followVoice) }
@@ -175,12 +181,13 @@ fun LibrettoApp(container: AppContainer) {
     val playerReadsAlong = (player.state.collectAsStateWithLifecycle().value as? PlayerUiState.Ready)?.readsAlong != false
 
     val ask = rememberNotificationAsk()
-    var undo by remember { mutableStateOf<AudioReturn?>(null) }
+    val navigation: BookNavigation = viewModel(factory = factory)
+    var undo by navigation.undo
     LaunchedEffect(undo, stack.current) {
         if (undo != null && stack.current == Screen.Player) delay(12_000)
         undo = null
     }
-    var bookmarks by remember { mutableStateOf<BookmarkRequest?>(null) }
+    var bookmarks by navigation.bookmarks
     fun showBookmarks(sentence: Int? = null, fromReader: Boolean = false) {
         val rules = container.books.rulesBook.value ?: return
         val head = container.player.state.value

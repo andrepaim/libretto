@@ -102,8 +102,10 @@ class ChapterNavigationTest {
     @Test fun readerCanBrowseWithoutChangingPlaybackOrExplicitlyPlayAndUndo() {
         openPlayer()
         compose.onNodeWithText("Read along").performScrollTo().performClick()
+        node("reader-contents").assert(hasText("I"))
         click("reader-contents")
         click("reader-chapter-2")
+        node("reader-contents").assert(hasText("II"))
         assertPosition(0, false, 44_500)
         click("reader-contents")
         click("reader-play-chapter-2")
@@ -162,6 +164,13 @@ class ChapterNavigationTest {
         click("bookmark-play")
         waitFor { app.player.state.value.isPlaying }
         assertPosition(0, true, 44_500)
+        click("navigation-undo")
+        assertPosition(1, false, 22_000)
+        click("player-bookmarks")
+        click("bookmark-remove")
+        click("bookmark-remove-confirm")
+        waitFor { compose.onAllNodesWithTag("bookmark-remove").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("Read again").assertDoesNotExist()
     }
 
     @Test fun aBookmarkedPassageIsOnlySentOnRequestAndItsNoteStaysPrivate() = withBookmark {
@@ -171,10 +180,15 @@ class ChapterNavigationTest {
         node("composer").assert(hasText("What does this passage mean?", substring = true))
         assertTrue(gateway.requests.isEmpty())
         click("send")
-        waitFor { gateway.requests.isNotEmpty() }
-        val request = gateway.requests.first()
-        assertTrue(request.input.contains("burned a little brighter"))
-        assertFalse(request.input.contains("The children said it was listening"))
-        assertFalse((request.input + request.instructions).contains("My private note"))
+        // Earlier chapters can require recap requests before the actual question is sent.
+        waitFor { app.companion.conversation.value.isNotEmpty() }
+        val requests = gateway.requests.toList()
+        val quoted = "What does this passage mean?\n\n“Each evening it burned a little brighter.”"
+        assertTrue("The question includes the bookmarked passage", requests.any { quoted in it.input })
+        for (request in requests) {
+            val sent = request.input + request.instructions
+            assertFalse("Nothing after the bookmark", "The children said it was listening" in sent)
+            assertFalse("The note stays on this phone", "My private note" in sent)
+        }
     }
 }

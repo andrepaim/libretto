@@ -108,6 +108,9 @@ private fun PartRowView(row: PartRow, positionMs: Long, playing: Boolean, words:
                 color = if (row.current) c.accent else c.text,
             )
             Text(PartList.sub(row, positionMs, playing, words), style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(top = 2.dp))
+            if (row.current && row.durationMs > 0) {
+                ProgressLine((positionMs.toFloat() / row.durationMs).coerceIn(0f, 1f), Modifier.padding(top = 6.dp))
+            }
         }
     }
 }

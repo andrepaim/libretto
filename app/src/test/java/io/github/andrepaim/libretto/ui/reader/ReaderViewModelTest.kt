@@ -577,6 +577,28 @@ class ReaderViewModelTest {
         done(r)
     }
 
+    @Test fun chapterBarPrefersTheVisibleListeningPlaceOverTheBookHeading() = runTest(dispatcher) {
+        val r = rig(ms = 44_500)
+        r.vm.opened()
+        runCurrent()
+        val text = r.ui.text!!
+        fun title(visible: IntRange, lit: Int? = r.lit.sentence, marked: Int? = null): String? {
+            val block = text.chapterBarBlock(visible, r.ui.browsing, lit, marked, r.ui.following)
+            return text.chapterOf(block)?.title
+        }
+        // On a tall phone this whole short book fits, with the enclosing book heading at the top.
+        assertEquals("I", title(0..5))
+        assertEquals("I", title(0..5, lit = null, marked = 4))
+        assertEquals("II", title(4..5))
+        r.vm.browseSentence(7)
+        runCurrent()
+        assertEquals("II", title(0..5))
+        r.vm.backToTheVoice()
+        runCurrent()
+        assertEquals("I", title(0..5))
+        done(r)
+    }
+
     @Test fun pausedNavigationCanReturnToTheVoiceWithoutASavedTextPlace() = runTest(dispatcher) {
         val r = rig(ms = 33_000)
         r.vm.opened()

@@ -157,7 +157,11 @@ class CompanionTest {
         compose.onNodeWithTag("send").performClick()
         waitFor("Why does Alice keep changing size?")
         waitFor("So far, because of what she drinks and eats.")
-        assertEquals("Why does Alice keep changing size?", r.fake.conversation.value.single().question)
+        // The last streamed word appears before the exchange is saved and Answer.Done is emitted.
+        compose.waitUntil(5_000) { r.fake.conversation.value.isNotEmpty() }
+        val exchange = r.fake.conversation.value.single()
+        assertEquals("Why does Alice keep changing size?", exchange.question)
+        assertEquals("So far, because of what she drinks and eats.", exchange.answer)
     }
 
     @Test fun eachProblemIsNamedWithWhatCanBeDone() {

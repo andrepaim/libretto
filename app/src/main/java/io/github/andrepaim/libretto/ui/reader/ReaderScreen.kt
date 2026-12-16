@@ -157,12 +157,15 @@ fun ReaderScreen(
         val text = ready?.text
         val banner = ready != null && ready.readAlong != ReadAlongMode.LINKED
         val offset = if (banner) 1 else 0
-        val firstBlock by remember(text, offset) {
-            derivedStateOf { (listState.firstVisibleItemIndex - offset).coerceAtLeast(0) }
+        val visibleBlocks by remember(listState, offset) {
+            derivedStateOf {
+                val first = (listState.firstVisibleItemIndex - offset).coerceAtLeast(0)
+                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: first
+                first..(last - offset).coerceAtLeast(first)
+            }
         }
         val current = if (text != null) {
-            val target = if (ready.following) lit.value.sentence else ready.browsing
-            val block = target?.let(text::blockOf)?.takeIf { it >= 0 } ?: firstBlock
+            val block = text.chapterBarBlock(visibleBlocks, ready.browsing, lit.value.sentence, ready.place?.sentence, ready.following)
             val chapter = text.chapterOf(block)
             remember(text, chapter) { text.contents.indexOfFirst { it.chapter.id == chapter?.id } }
         } else -1

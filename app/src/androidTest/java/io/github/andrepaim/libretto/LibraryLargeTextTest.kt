@@ -14,6 +14,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
@@ -163,9 +164,13 @@ class LibraryLargeTextTest {
         check("Search, nothing found")
         compose.runOnIdle { vm.show(SearchQuery(everything = true)); vm.refreshCatalog() }
         check("Search, refreshing")
-        catalog.script.refreshFails = io.github.andrepaim.libretto.library.RefreshProblem.NO_NETWORK
+        // The fake reads its result after a delay. Let the first refresh finish before setting
+        // the next one's failure, even on a device that draws this screen in under 200 ms.
         waitUntil { vm.state.value.catalog.refresh is io.github.andrepaim.libretto.library.Refresh.Idle }
-        compose.runOnIdle { vm.refreshCatalog() }
+        compose.runOnIdle {
+            catalog.script.refreshFails = io.github.andrepaim.libretto.library.RefreshProblem.NO_NETWORK
+            vm.refreshCatalog()
+        }
         waitUntil { vm.state.value.catalog.refresh is io.github.andrepaim.libretto.library.Refresh.Failed }
         check("Search, refresh failed")
         compose.runOnIdle { vm.openSheet(); vm.setPending(Filters(language = "de", readAlongOnly = false)) }
@@ -193,7 +198,8 @@ class LibraryLargeTextTest {
                 offers = io.github.andrepaim.libretto.library.Offers.AUDIO_ONLY,
             )
         }
-        compose.waitUntilAtLeastOneExists(hasTestTag("continue-why"), 30_000)
+        // The clickable book row merges the explanatory line into its own semantics.
+        waitUntil { compose.onAllNodesWithTag("continue-why", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         check("Home, an audio-only recording to continue")
     }
 

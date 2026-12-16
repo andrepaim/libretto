@@ -4,7 +4,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
@@ -16,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -98,7 +101,11 @@ class LibraryScreensTest {
 
     @Test fun aShelfsSeeAllOpensItsSearch() = launch {
         compose.onNodeWithTag("home").assertIsDisplayed()
-        compose.onNode(hasContentDescription("See all: Short reads under 2 hours")).performScrollTo().performClick()
+        // More shelves can push this item outside the composed portion of the Home list.
+        val homeList = hasScrollToIndexAction() and hasAnyAncestor(hasScrollToIndexAction()).not()
+        val seeAll = hasContentDescription("See all: Short reads under 2 hours")
+        compose.onNode(homeList).performScrollToNode(seeAll)
+        compose.onNode(seeAll).assertIsDisplayed().performClick()
         waitForTag("search")
         compose.onNode(hasText("Under 2 h") and isSelected()).assertIsDisplayed()
         waitForTag("result-w-crocodile")
