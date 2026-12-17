@@ -44,6 +44,9 @@ interface Settings {
     val followVoice: StateFlow<Boolean>
     fun setFollowVoice(on: Boolean)
 
+    val highlightCharacters: StateFlow<Boolean>
+    fun setHighlightCharacters(on: Boolean)
+
     /**
      * "Not now" at the companion's consent: remembered across restarts until the person asks for
      * the companion again (the reading of 2 December 2026). Off by default.
@@ -118,6 +121,8 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
     override val theme: StateFlow<ThemeChoice> = _theme.asStateFlow()
     private val _followVoice = MutableStateFlow(true)
     override val followVoice: StateFlow<Boolean> = _followVoice.asStateFlow()
+    private val _highlightCharacters = MutableStateFlow(true)
+    override val highlightCharacters = _highlightCharacters.asStateFlow()
     private val _notNow = MutableStateFlow(false)
     override val companionNotNow: StateFlow<Boolean> = _notNow.asStateFlow()
     private val _speechModel = MutableStateFlow<String?>(null)
@@ -144,6 +149,7 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
             stored.getProperty(TEXT_SIZE)?.trim()?.toIntOrNull()?.takeIf { has(TEXT_SIZE) }?.let { _readerTextSize.value = ReaderTextSize.clamp(it) }
             stored.getProperty(THEME)?.trim()?.let { v -> ThemeChoice.entries.firstOrNull { it.name == v } }?.takeIf { has(THEME) }?.let { _theme.value = it }
             stored.getProperty(FOLLOW)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(FOLLOW) }?.let { _followVoice.value = it }
+            stored.getProperty(HIGHLIGHT_CHARACTERS)?.toBooleanStrictOrNull()?.takeIf { has(HIGHLIGHT_CHARACTERS) }?.let { _highlightCharacters.value = it }
             stored.getProperty(NOT_NOW)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(NOT_NOW) }?.let { _notNow.value = it }
             stored.getProperty(SPEECH_MODEL)?.trim()?.takeIf { it in SPEECH_MODEL_IDS && has(SPEECH_MODEL) }?.let { _speechModel.value = it }
             stored.getProperty(MODEL_MOBILE)?.trim()?.toBooleanStrictOrNull()?.takeIf { has(MODEL_MOBILE) }?.let { _modelMobileData.value = it }
@@ -155,6 +161,7 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
     override fun setReaderTextSize(step: Int) = change(TEXT_SIZE) { _readerTextSize.value = ReaderTextSize.clamp(step) }
     override fun setTheme(choice: ThemeChoice) = change(THEME) { _theme.value = choice }
     override fun setFollowVoice(on: Boolean) = change(FOLLOW) { _followVoice.value = on }
+    override fun setHighlightCharacters(on: Boolean) = change(HIGHLIGHT_CHARACTERS) { _highlightCharacters.value = on }
     override fun setCompanionNotNow(on: Boolean) = change(NOT_NOW) { _notNow.value = on }
     override fun setSpeechModel(id: String?) = change(SPEECH_MODEL) { _speechModel.value = id?.takeIf { it in SPEECH_MODEL_IDS } }
     override fun setSpeechModelMobileData(on: Boolean) = change(MODEL_MOBILE) { _modelMobileData.value = on }
@@ -188,6 +195,7 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
         p[SKIP_NOTICES] = _skipNotices.value.toString()
         p[TEXT_SIZE] = _readerTextSize.value.toString()
         p[THEME] = _theme.value.name
+        p[HIGHLIGHT_CHARACTERS] = _highlightCharacters.value.toString()
         p[FOLLOW] = _followVoice.value.toString()
         p[NOT_NOW] = _notNow.value.toString()
         _speechModel.value?.let { p[SPEECH_MODEL] = it }
@@ -206,6 +214,7 @@ class FileSettings(private val file: File, private val io: CoroutineDispatcher, 
         const val SKIP_NOTICES = "skipNotices"
         const val TEXT_SIZE = "readerTextSize"
         const val THEME = "theme"
+        const val HIGHLIGHT_CHARACTERS = "highlightCharacters"
         const val FOLLOW = "followVoice"
         const val NOT_NOW = "companionNotNow"
         const val SPEECH_MODEL = "speechModel"

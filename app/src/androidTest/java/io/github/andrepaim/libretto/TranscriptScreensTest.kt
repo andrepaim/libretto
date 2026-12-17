@@ -1,5 +1,10 @@
 package io.github.andrepaim.libretto
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -183,6 +188,49 @@ class TranscriptScreensTest {
         )
         val p0 = PartTranscript(white.id, 0, "part0.mp3", AudioIdentity(null, null), 60_000, libretto.core.transcript.SpeechModel("tiny", null), "en", null, 60_000, true, phrases)
         return RecordingTranscript.of(white.id, white.partCount, listOf(p0)) { null }
+    }
+
+    @Test fun characterNamesOpenWithoutSeekingAndRewindHidesThem() = launch { scenario ->
+        openWhiteNights()
+        compose.onNodeWithTag("work-primary").performScrollTo().performClick()
+        waitForTag("player")
+        transcripts.set(white.id, madeInPart())
+        transcripts.set(progress(WholeState.Done, List(white.partCount) { PartState.Done }, requested = false))
+        waitForTag("player-transcript")
+        compose.onNodeWithTag("player-transcript").performScrollTo().performClick()
+        waitForTag("para-0-2")
+        scenario.onActivity { container.player.seekTo(0, 12_500); container.player.play() }
+        val paragraph = compose.onNodeWithTag("para-0-2")
+        compose.waitUntil(wait) {
+            paragraph.fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions)
+                ?.any { it.label.contains("Nastenka") && it.label.startsWith("Who is") } == true
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        paragraph.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        val name = layouts.single().getBoundingBox(2).center
+        paragraph.performTouchInput { click(name) }
+        waitForTag("character-card")
+        compose.onNodeWithText("Nastenka").assertExists()
+        assertEquals(12_500L, container.player.state.value.positionMs)
+        assertEquals(false, container.player.state.value.isPlaying)
+        compose.onNodeWithTag("character-close").performClick()
+        compose.waitUntil(wait) { container.player.state.value.isPlaying }
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.onNodeWithText("Characters").performClick()
+        waitForTag("characters-page")
+        compose.onNodeWithTag("characters-search").performTextInput("nAsT")
+        compose.onNodeWithText("Nastenka").performClick()
+        waitForTag("character-card")
+        assertEquals(false, container.player.state.value.isPlaying)
+        compose.onNodeWithTag("character-close").performClick()
+        compose.waitUntil(wait) { container.player.state.value.isPlaying }
+        compose.onNodeWithTag("characters-search").performTextInput("x")
+        compose.onNodeWithText("No matching names").assertExists()
+        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.onNodeWithText("Nastenka").assertExists()
+        scenario.onActivity { container.player.seekTo(0, 4_000) }
+        waitForTag("characters-empty")
+        compose.onNodeWithText("Nastenka").assertDoesNotExist()
     }
 
     @Test fun thePlayerLeadsToTheTranscriptPage() = launch { scenario ->

@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -158,6 +159,7 @@ private fun ReadingPanel(container: AppContainer) {
     val s = container.settings
     val speed by s.defaultSpeed.collectAsStateWithLifecycle()
     val skip by s.skipNotices.collectAsStateWithLifecycle()
+    val characters by s.highlightCharacters.collectAsStateWithLifecycle()
     val follow by s.followVoice.collectAsStateWithLifecycle()
     val theme by s.theme.collectAsStateWithLifecycle()
     val size by s.readerTextSize.collectAsStateWithLifecycle()
@@ -170,6 +172,7 @@ private fun ReadingPanel(container: AppContainer) {
         }
     }, modifier = Modifier.semantics { contentDescription = "Default playback speed" }, valueRange = 0.5f..3f, steps = 24)
     Toggle("Skip LibriVox notices", "Only introductions and credits checked by a listener.", skip, s::setSkipNotices)
+    Toggle(stringResource(R.string.highlight_characters), stringResource(R.string.highlight_characters_sub), characters, s::setHighlightCharacters)
     Toggle("Follow the voice", "Move the page with the spoken sentence.", follow, s::setFollowVoice)
     HorizontalDivider(color = Libretto.colors.divider)
     Text("Text size · ${(ReaderTextSize.scale(size) * 100).roundToInt()}%", style = MaterialTheme.typography.titleSmall)

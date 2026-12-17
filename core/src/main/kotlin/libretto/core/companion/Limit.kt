@@ -90,6 +90,9 @@ object CompanionLimits {
     fun where(position: Position, book: Book, transcript: RecordingTranscript?, partTitle: (Int) -> String?, useTextPlace: Boolean = false): LimitNow =
         name(decide(position, book, transcript, null, useTextPlace), book, partTitle)
 
+    internal fun heardThrough(position: Position, book: Book, transcript: RecordingTranscript): TranscriptPlace? =
+        (decide(position, book, transcript, null, false) as? Decision.HeardAt)?.place
+
     /** Where P36 puts the limit, before anything is cut: [of] cuts there, [where] names it. */
     private sealed class Decision {
         data class TextAt(val place: TextPlace, val otherAudio: AudioPlace?) : Decision()

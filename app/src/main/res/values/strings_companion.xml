@@ -17,7 +17,7 @@
     <string name="feature_ask">Ask about the book</string>
     <string name="feature_ask_sub">Answers use only the text before your place</string>
     <string name="feature_who">Who is this?</string>
-    <string name="feature_who_sub">Long-press a name in the text</string>
+    <string name="feature_who_sub">Tap an underlined name or long-press any name</string>
     <string name="feature_explain">Explain this passage</string>
     <string name="feature_explain_sub">Long-press a sentence; in English or your language</string>
     <string name="companion_promise">Built only from the book up to your place. The model may already know this book from elsewhere, so this cannot promise that nothing later slips in.</string>

@@ -1,5 +1,7 @@
 package io.github.andrepaim.libretto.ui.companion
 
+import libretto.core.companion.BookCharacter
+import libretto.core.transcript.PhraseRef
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.andrepaim.libretto.companion.AccountState
@@ -95,7 +97,9 @@ sealed interface CompanionSheet {
         val limit: Limit?,
         val answer: Answer,
         /** For a transcript: the phrase pressed (part and index, from 0); [sentence] is then unused. */
-        val phrase: libretto.core.transcript.PhraseRef? = null,
+        val phrase: PhraseRef? = null,
+        val character: BookCharacter? = null,
+        val localOnly: Boolean = false,
     ) : CompanionSheet {
         /** With [a]; once answered, [name] is the name as it was sent (its words up to the place), which "Ask more" asks about. */
         fun answered(a: Answer): WhoIs = copy(answer = a, name = (a as? Answer.Done)?.name ?: name)
@@ -110,7 +114,7 @@ sealed interface CompanionSheet {
         val languages: List<String>,
         val answer: Answer,
         /** For a transcript: the phrase explained (part and index, from 0); [sentence] is then unused. */
-        val phrase: libretto.core.transcript.PhraseRef? = null,
+        val phrase: PhraseRef? = null,
     ) : CompanionSheet
 }
 
@@ -445,11 +449,32 @@ class CompanionViewModel(
 
     /** Who is this? on [name] in [sentence]; [move] marks the place at [sentence], for a passage past it. */
     fun whoIs(sentence: Int, name: String, move: () -> Unit) {
-        passage(move) {
-            val c = companion()
-            _state.update { it.copy(sheet = CompanionSheet.WhoIs(name, sentence, c.state.value.limit, Answer.Waiting)) }
-            run({ c.whoIs(name, sentence) }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.answered(a)) } ?: u } }
+        identify(sentence, null, name, null, move)
+    }
+
+    /** A tap on a marked name, or a row in Characters. The first mention works without an account. */
+    fun character(person: BookCharacter, row: Int, phrase: PhraseRef?, move: () -> Unit) {
+        identify(row, phrase, person.name, person, move)
+    }
+
+    private fun identify(sentence: Int, phrase: PhraseRef?, name: String, person: BookCharacter?, move: () -> Unit) {
+        val c = companion()
+        fun show(localOnly: Boolean) {
+            val sheet = CompanionSheet.WhoIs(name, if (phrase == null) sentence else -1, c.state.value.limit,
+                Answer.Waiting, phrase, person, localOnly)
+            _state.update { it.copy(sheet = sheet) }
         }
+        fun ask() {
+            show(localOnly = false)
+            run({
+                if (phrase == null) c.whoIs(name, sentence) else c.whoIsInPhrase(name, phrase.part, phrase.index)
+            }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.answered(a)) } ?: u } }
+        }
+        if (person != null && c.state.value.availability != Availability.ON) {
+            pause.hold(STOP_WAIT_MS)
+            show(localOnly = true)
+            again = { passage(move, ::ask) }
+        } else passage(move, ::ask)
     }
 
     /** Explain this passage: [sentence], whose words are [passage]. */
@@ -463,22 +488,18 @@ class CompanionViewModel(
      * Who is this? from the transcript page: [name] in phrase [phrase]; [move] moves the place to the end of
      * that phrase, for a phrase not heard yet.
      */
-    fun whoIsInPhrase(phrase: libretto.core.transcript.PhraseRef, name: String, move: () -> Unit) {
-        passage(move) {
-            val c = companion()
-            _state.update { it.copy(sheet = CompanionSheet.WhoIs(name, -1, c.state.value.limit, Answer.Waiting, phrase)) }
-            run({ c.whoIsInPhrase(name, phrase.part, phrase.index) }) { a -> _state.update { u -> (u.sheet as? CompanionSheet.WhoIs)?.let { u.copy(sheet = it.answered(a)) } ?: u } }
-        }
+    fun whoIsInPhrase(phrase: PhraseRef, name: String, move: () -> Unit) {
+        identify(-1, phrase, name, null, move)
     }
 
     /** Explain this passage from the transcript page: phrase [phrase], whose words are [passage]. */
-    fun explainPhrase(phrase: libretto.core.transcript.PhraseRef, passage: String, move: () -> Unit) {
+    fun explainPhrase(phrase: PhraseRef, passage: String, move: () -> Unit) {
         val choices = languages()
         val language = (_state.value.sheet as? CompanionSheet.Explain)?.takeIf { it.phrase == phrase }?.language ?: choices.first()
         passage(move) { explainIn(-1, phrase, passage, language, choices) }
     }
 
-    private fun explainIn(sentence: Int, phrase: libretto.core.transcript.PhraseRef?, passage: String, language: String, choices: List<String>) {
+    private fun explainIn(sentence: Int, phrase: PhraseRef?, passage: String, language: String, choices: List<String>) {
         val c = companion()
         _state.update { it.copy(sheet = CompanionSheet.Explain(sentence, passage, c.state.value.limit, language, choices, Answer.Waiting, phrase)) }
         val answers = { if (phrase != null) c.explainPhrase(phrase.part, phrase.index, language) else c.explain(sentence, language) }

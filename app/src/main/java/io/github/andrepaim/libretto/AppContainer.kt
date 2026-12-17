@@ -56,6 +56,7 @@ import io.github.andrepaim.libretto.recordings.ShelfLibrary
 import io.github.andrepaim.libretto.playback.ServicePlayer
 import io.github.andrepaim.libretto.playback.StreamWiring
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -93,6 +94,8 @@ interface AppContainer {
     val books: BookRepository
     /** The player the screens use: Play and Resume through the rules; every save point stored by one path. */
     val player: Player
+    /** Null while the open recording is changing. */
+    val playerRecording: StateFlow<String?>
     /** The open recording's stored place. */
     val positions: PositionStore
     /** Asks the player for a save point; the activity calls it when the app goes to the background. */
@@ -243,6 +246,7 @@ class DefaultAppContainer(
 
     /** The id of the recording the player was last given, once it has it. */
     private val inPlayer = MutableStateFlow<String?>(null)
+    override val playerRecording: StateFlow<String?> = inPlayer
     private val containerScope = scope
     private var pending: Job? = null
 

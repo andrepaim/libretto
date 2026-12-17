@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import libretto.core.companion.BookCharacter
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,6 +115,25 @@ class CompanionPauseTest {
     private fun leave(r: Rig, way: Way) = when (way) {
         Way.STORY, Way.ASK -> r.vm.closePage()
         Way.WHO, Way.EXPLAIN -> { r.vm.closeReport(); r.vm.closeSheet() }
+    }
+
+    @Test fun tappingACharacterPausesAndShowsLocalContextEvenWithoutAnAccount() = runTest {
+        val person = BookCharacter("White Rabbit", listOf("Rabbit"), 3, 4, "The White Rabbit spoke.")
+        for (signedIn in listOf(false, true)) {
+            val r = rig(signedIn = signedIn)
+            settle()
+            r.vm.character(person, 8, null) { error("a name tap must never change the place") }
+            settle()
+            val sheet = r.ui.sheet as CompanionSheet.WhoIs
+            assertEquals(person, sheet.character)
+            assertEquals(!signedIn, sheet.localOnly)
+            assertFalse(r.playing)
+            assertEquals(if (signedIn) listOf(false) else emptyList<Boolean>(), r.playingAtCall)
+            r.vm.closeSheet()
+            settle()
+            assertTrue(r.playing)
+            assertEquals(1, r.player.plays)
+        }
     }
 
     @Test fun eachFeatureAskedWhilePlayingPausesFirstAndLeavingTheAnswerPlaysAgain() = runTest {

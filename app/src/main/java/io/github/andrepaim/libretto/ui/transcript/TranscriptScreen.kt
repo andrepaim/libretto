@@ -68,6 +68,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.andrepaim.libretto.R
+import io.github.andrepaim.libretto.ui.characters.CharacterLinks
+import io.github.andrepaim.libretto.ui.characters.LocalCharacters
+import io.github.andrepaim.libretto.ui.characters.characterUnderlines
 import io.github.andrepaim.libretto.data.ReaderTextSize
 import io.github.andrepaim.libretto.data.Settings
 import io.github.andrepaim.libretto.ui.Format
@@ -86,6 +89,8 @@ import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.theme.ReadingType
 import kotlinx.coroutines.flow.filterIsInstance
 import libretto.core.transcript.PhraseRef
+import libretto.core.companion.PhraseIds
+import androidx.compose.runtime.rememberUpdatedState
 
 /** The index of the phrase being spoken in a paragraph, for the tests and as the screen reader's state. */
 val LitPhrase = androidx.compose.ui.semantics.SemanticsPropertyKey<Int>("LitPhrase")
@@ -138,6 +143,7 @@ fun TranscriptScreen(
     onOpenPlayer: (() -> Unit)? = null,
     onOpenBook: (() -> Unit)? = null,
     companion: TranscriptCompanion? = null,
+    onCharacters: (() -> Unit)? = null,
 ) {
     val c = Libretto.colors
     val listState = rememberLazyListState()
@@ -200,7 +206,7 @@ fun TranscriptScreen(
         ready.menu?.let { menu -> PhraseSheet(menu, pressedName, vm, companion) }
         when (sheet) {
             "text" -> TextSheet(settings) { sheet = null }
-            "more" -> MoreSheet(onContents = null, onOpenPlayer = onOpenPlayer, onOpenBook = onOpenBook) { sheet = null }
+            "more" -> MoreSheet(onContents = null, onOpenPlayer = onOpenPlayer, onOpenBook = onOpenBook, onCharacters = onCharacters) { sheet = null }
         }
     }
 }
@@ -267,6 +273,15 @@ private fun GapLine(item: TranscriptItem.Gap) {
 private fun Paragraph(item: TranscriptItem.Para, lit: State<PhraseRef?>, geometry: ParaGeometry, vm: TranscriptViewModel, onName: (String?) -> Unit) {
     val c = Libretto.colors
     val text = remember(item) { paraText(item) }
+    val characters = LocalCharacters.current
+    val links = remember(item, characters) {
+        CharacterLinks(characters, text.text).apply {
+            for ((i, range) in text.ranges) {
+                if (PhraseIds.fits(item.part, i)) add(PhraseIds.of(item.part, i), range)
+            }
+        }
+    }
+    val currentLinks by rememberUpdatedState(links)
     // Only the paragraph that holds the phrase spoken is drawn again when it moves on.
     val mine by remember(item) { derivedStateOf { lit.value?.takeIf { it.part == item.part }?.index?.takeIf { text.range(it) != null } } }
     val shown: AnnotatedString = remember(text, mine, c) {
@@ -304,11 +319,14 @@ private fun Paragraph(item: TranscriptItem.Para, lit: State<PhraseRef?>, geometr
                 onClick { vm.tap(PhraseRef(item.part, first)); true }
                 // Never the name of an earlier long-press (#168): this paragraph's first phrase's own.
                 onLongClick { onName(nameIn(item.phrases.first().text)); vm.longPress(PhraseRef(item.part, first)); true }
-                customActions = phraseActions
+                customActions = links.actions() + phraseActions
             }
+            .characterUnderlines(links, c.accent) { layout }
             .pointerInput(item) {
                 detectTapGestures(
-                    onTap = { o -> phraseAt(o)?.let { (i, _) -> vm.tap(PhraseRef(item.part, i)) } },
+                    onTap = { o ->
+                        if (!currentLinks.tap(layout, o)) phraseAt(o)?.let { (i, _) -> vm.tap(PhraseRef(item.part, i)) }
+                    },
                     onLongPress = { o ->
                         phraseAt(o)?.let { (i, offset) ->
                             onName(nameAt(text.text, offset))

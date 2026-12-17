@@ -49,6 +49,9 @@ import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import io.github.andrepaim.libretto.R
+import io.github.andrepaim.libretto.ui.characters.CharacterLinks
+import io.github.andrepaim.libretto.ui.characters.LocalCharacters
+import io.github.andrepaim.libretto.ui.characters.characterUnderlines
 import io.github.andrepaim.libretto.reader.BlockDisplay
 import io.github.andrepaim.libretto.reader.LitView
 import io.github.andrepaim.libretto.reader.ReaderText
@@ -131,6 +134,15 @@ internal fun BookBlock(
 ) {
     val c = Libretto.colors
     val display = remember(text, block) { text.display(block) }
+    val characters = LocalCharacters.current
+    val links = remember(text, block, characters) {
+        CharacterLinks(characters, display.text).apply {
+            if (characters != null && text.kind(block) != BlockKind.HEADING) for (s in text.sentenceIds(block)) {
+                text.sentenceRange(s)?.let { add(s, display.toDisplay(it)) }
+            }
+        }
+    }
+    val currentLinks by rememberUpdatedState(links)
     val litHere by remember(text, block) { derivedStateOf { lit.value.sentence?.takeIf { text.blockOf(it) == block } } }
     val markerHere by remember(text, block) {
         derivedStateOf { lit.value.let { v -> v.markerBefore?.takeIf { text.blockOf(it) == block }?.let { v.gap } } }
@@ -207,16 +219,19 @@ internal fun BookBlock(
                 .semantics {
                     litSentence = litHere ?: -1
                     placeBar = bar?.sentence ?: -1
-                    if (sentenceActions.isNotEmpty()) customActions = sentenceActions
+                    customActions = links.actions() + sentenceActions
                 }
                 .drawBehind {
                     val l = layout.value ?: return@drawBehind
                     litHere?.let { s -> text.sentenceRange(s)?.let { band(l, display.toDisplay(it), c.litBg.copy(alpha = c.litBg.alpha * fade.value)) } }
                     bar?.let { b -> text.sentenceRange(b.sentence)?.let { underline(l, display.toDisplay(it), c.place) } }
                 }
+                .characterUnderlines(links, c.accent) { layout.value }
                 .pointerInput(text, block) {
                     detectTapGestures(
-                        onTap = { at -> sentenceAt(text, block, display, layout.value, at)?.let(tap) },
+                        onTap = { at ->
+                            if (!currentLinks.tap(layout.value, at)) sentenceAt(text, block, display, layout.value, at)?.let(tap)
+                        },
                         onLongPress = { at ->
                             sentenceAt(text, block, display, layout.value, at)?.let {
                                 pressName(layout.value?.let { l -> nameAt(display.text, l.getOffsetForPosition(at)) })

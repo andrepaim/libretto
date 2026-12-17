@@ -40,6 +40,7 @@ class FileSettingsTest {
         assertEquals(ReaderTextSize.DEFAULT, s.readerTextSize.value)
         assertEquals(ThemeChoice.SYSTEM, s.theme.value)
         assertEquals(true, s.followVoice.value)
+        assertEquals(true, s.highlightCharacters.value)
         assertEquals(true, s.skipNotices.value)
     }
 
@@ -49,11 +50,13 @@ class FileSettingsTest {
         first.setReaderTextSize(ReaderTextSize.DEFAULT + 2)
         first.setTheme(ThemeChoice.DARK)
         first.setFollowVoice(false)
+        first.setHighlightCharacters(false)
         first.setSkipNotices(false)
         val again = settings(file)
         assertEquals(ReaderTextSize.DEFAULT + 2, again.readerTextSize.value)
         assertEquals(ThemeChoice.DARK, again.theme.value)
         assertEquals(false, again.followVoice.value)
+        assertEquals(false, again.highlightCharacters.value)
         assertEquals(false, again.skipNotices.value)
     }
 

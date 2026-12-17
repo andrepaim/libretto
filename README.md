@@ -25,7 +25,7 @@ Sign in with ChatGPT inside Libretto, and the companion runs on the ChatGPT plan
 
 - **The story so far.** A recap up to your place.
 - **Ask about the book.** Type a question. Answers use only the text before your place.
-- **Who is this?** Long-press a name in the text to learn who that person is so far.
+- **Who is this?** Tap an underlined name in the text or a row in **Characters**. When the companion is on, it explains who that person is up to your place. You can also long-press a name the index missed.
 - **Explain this passage.** Long-press a sentence to have old words, references and long sentences explained, in English or your language.
 
 Each feature stops at your place: the sentence you have reached in a prepared book, or what you have heard so far in a transcript. Every sheet says where that limit is. Asking pauses the book, and closing the answer plays it again. **Report this answer** is on every answer; for now the report is kept on the phone and sent nowhere.
@@ -45,6 +45,7 @@ Libretto is a complete audiobook player on its own. Listening and reading never 
 - Stream a book, or download it. Downloads resume and are checked; on mobile data Libretto asks first. **My books** shows the space the audio takes; **Delete audio** gives it back.
 - The player: speed, a sleep timer (minutes or **End of chapter**), a list of the recording's parts to move between them, lock-screen and headset controls, and it resumes at your place.
 - Read-along for prepared books: the lit sentence, a page that follows the voice, a tap on a sentence to play from there, text size and light or dark.
+- **More → Characters** in the player, reader or transcript lists names in order of appearance up to your place. Search by name or nickname and tap to see the first mention. The index is built on your phone and works best with capitalized names in English. You can turn off **Highlight character names** in the text settings and still use the list.
 - Transcripts made on the phone. Choose the Tiny model (78 MB, faster) or Base (148 MB, fewer mistakes), downloaded once. The work runs in the background, the part you are hearing first, says which parts are ready as it goes, and goes on from where it stopped if the app is killed. A part can be read while it is still being made. The transcript page follows the voice; tap a phrase to play from it.
 
 ## Limits to know first

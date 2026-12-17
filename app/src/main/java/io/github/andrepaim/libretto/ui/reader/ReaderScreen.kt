@@ -32,6 +32,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
@@ -61,6 +62,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import io.github.andrepaim.libretto.data.ReaderTextSize
 import io.github.andrepaim.libretto.data.Settings
 import io.github.andrepaim.libretto.data.ThemeChoice
@@ -129,6 +132,7 @@ fun ReaderScreen(
     companion: ReaderCompanion? = null,
     onBookmarks: (() -> Unit)? = null,
     onBookmarkSentence: ((Int) -> Unit)? = null,
+    onCharacters: (() -> Unit)? = null,
 ) {
     val c = Libretto.colors
     // The name under the last long-press, for the companion's "Who is this?" (ui/companion).
@@ -226,6 +230,7 @@ fun ReaderScreen(
             ReaderSheet.TEXT -> TextSheet(settings) { sheet = null }
             ReaderSheet.MORE -> MoreSheet(
                 onContents = if (text != null && text.contents.isNotEmpty()) actions::openContents else null,
+                onCharacters = onCharacters,
                 onOpenPlayer = onOpenPlayer,
                 onOpenBook = onOpenBook,
             ) { sheet = null }
@@ -597,9 +602,11 @@ internal fun TextSheet(settings: Settings, onClose: () -> Unit) {
     val step by settings.readerTextSize.collectAsState()
     val theme by settings.theme.collectAsState()
     val follow by settings.followVoice.collectAsState()
+    val highlight by settings.highlightCharacters.collectAsState()
     val phoneScale = LocalDensity.current.fontScale
-    ModalBottomSheet(onDismissRequest = onClose, containerColor = c.s2, modifier = Modifier.testTag("text-sheet")) {
-        Column(Modifier.padding(bottom = 16.dp).navigationBarsPadding()) {
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = c.s2, modifier = Modifier.testTag("text-sheet")) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp).navigationBarsPadding()) {
             Text(stringResource(R.string.text_sheet_title), style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             Column(Modifier.padding(horizontal = 20.dp)) {
                 val size = stringResource(R.string.text_sheet_size)
@@ -629,33 +636,40 @@ internal fun TextSheet(settings: Settings, onClose: () -> Unit) {
                 }
             }
             Text(stringResource(R.string.text_sheet_read_along).uppercase(), style = ReadingType.sectionLabel, color = c.muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp))
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                    .toggleable(value = follow, role = Role.Switch, onValueChange = settings::setFollowVoice)
-                    .padding(horizontal = 20.dp, vertical = 8.dp).testTag("follow-the-voice"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.follow_the_voice), style = MaterialTheme.typography.titleSmall, color = c.text)
-                    Text(stringResource(R.string.follow_the_voice_sub), style = MaterialTheme.typography.bodySmall, color = c.muted)
-                }
-                Switch(checked = follow, onCheckedChange = null)
-            }
+            ReadingSwitch(stringResource(R.string.follow_the_voice), stringResource(R.string.follow_the_voice_sub),
+                follow, "follow-the-voice", settings::setFollowVoice)
+            ReadingSwitch(stringResource(R.string.highlight_characters), stringResource(R.string.highlight_characters_sub),
+                highlight, "highlight-characters", settings::setHighlightCharacters)
         }
     }
 }
 
-/**
- * The overflow menu, with only what works in this one-book build: the contents, the player and
- * the book page. Switching recording (other recordings) belongs to a later phase and is left out.
- */
+@Composable
+private fun ReadingSwitch(title: String, sub: String, on: Boolean, tag: String, change: (Boolean) -> Unit) {
+    val c = Libretto.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .toggleable(value = on, role = Role.Switch, onValueChange = change)
+            .padding(horizontal = 20.dp, vertical = 8.dp).testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = c.text)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = c.muted)
+        }
+        Switch(checked = on, onCheckedChange = null)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MoreSheet(onContents: (() -> Unit)?, onOpenPlayer: (() -> Unit)?, onOpenBook: (() -> Unit)?, onClose: () -> Unit) {
+internal fun MoreSheet(onContents: (() -> Unit)?, onOpenPlayer: (() -> Unit)?, onOpenBook: (() -> Unit)?, onCharacters: (() -> Unit)? = null, onClose: () -> Unit) {
     val c = Libretto.colors
-    ModalBottomSheet(onDismissRequest = onClose, containerColor = c.s2, modifier = Modifier.testTag("more-sheet")) {
-        Column(Modifier.padding(bottom = 16.dp).navigationBarsPadding()) {
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = c.s2, modifier = Modifier.testTag("more-sheet")) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp).navigationBarsPadding()) {
+            onCharacters?.let { SheetRow(R.drawable.ic_person, stringResource(R.string.characters), "Who you’ve met so far") { onClose(); it() } }
             onContents?.let { SheetRow(R.drawable.ic_contents, stringResource(R.string.contents), null) { onClose(); it() } }
             onOpenPlayer?.let { SheetRow(R.drawable.ic_play, stringResource(R.string.now_playing), null) { onClose(); it() } }
             onOpenBook?.let { SheetRow(R.drawable.ic_info, stringResource(R.string.about_this_book), null) { onClose(); it() } }

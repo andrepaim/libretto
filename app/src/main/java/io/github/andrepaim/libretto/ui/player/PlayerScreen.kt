@@ -117,6 +117,7 @@ data class PlayerActions(
     val onChooseChapter: ((AudioChapter) -> Unit)? = null,
     val onBeforeJump: () -> Unit = {},
     val onBookmarks: (() -> Unit)? = null,
+    val onCharacters: (() -> Unit)? = null,
     val onSearch: (() -> Unit)? = null,
 )
 
@@ -161,13 +162,14 @@ fun PlayerScreen(
             navigation = { IconBtn(R.drawable.ic_down, stringResource(R.string.close_player), onBack) },
             actions = {
                 IconBtn(R.drawable.ic_contents, stringResource(R.string.contents), { if (ready != null && ready.parts.isNotEmpty()) partsOpen = true }, Modifier.testTag("player-contents"))
-                val actions = transcript?.status?.actions.orEmpty()
+                val transcriptActions = transcript?.status?.actions.orEmpty()
                 OverflowMenu(
                     if (ready?.canSwitch == true) onSwitch else null,
-                    onMake = transcript?.takeIf { TranscriptAction.MAKE in actions || TranscriptAction.GO_ON in actions }?.let { t ->
-                        { t.onAction(if (TranscriptAction.MAKE in actions) TranscriptAction.MAKE else TranscriptAction.GO_ON) }
+                    onCharacters = actions.onCharacters,
+                    onMake = transcript?.takeIf { TranscriptAction.MAKE in transcriptActions || TranscriptAction.GO_ON in transcriptActions }?.let { t ->
+                        { t.onAction(if (TranscriptAction.MAKE in transcriptActions) TranscriptAction.MAKE else TranscriptAction.GO_ON) }
                     },
-                    onRemove = ready?.takeIf { transcript != null && TranscriptAction.REMOVE in actions }?.let { r -> { confirmRemove = r.book.librivoxId } },
+                    onRemove = ready?.takeIf { transcript != null && TranscriptAction.REMOVE in transcriptActions }?.let { r -> { confirmRemove = r.book.librivoxId } },
                 )
             },
         )
@@ -549,17 +551,15 @@ private fun StatusLine(state: PlayerUiState.Ready, actions: PlayerActions) {
     }
 }
 
-/**
- * ⋮: Switch recording when the work has other recordings, and Make or Remove transcript for a
- * recording without read-along; otherwise the button is there for the layout.
- */
+/** Only actions available for the current recording appear in the menu. */
 @Composable
-private fun OverflowMenu(onSwitch: (() -> Unit)?, onMake: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
+private fun OverflowMenu(onSwitch: (() -> Unit)?, onCharacters: (() -> Unit)?, onMake: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
-    val any = onSwitch != null || onMake != null || onRemove != null
+    val any = onCharacters != null || onSwitch != null || onMake != null || onRemove != null
     Box {
         IconBtn(R.drawable.ic_more, stringResource(R.string.more), { if (any) open = true }, Modifier.testTag("player-more"))
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Libretto.colors.s2) {
+            if (onCharacters != null) MenuItem(stringResource(R.string.characters), R.drawable.ic_person, "menu-characters") { open = false; onCharacters() }
             if (onSwitch != null) MenuItem(stringResource(R.string.switch_recording), R.drawable.ic_swap, "menu-switch") { open = false; onSwitch() }
             if (onMake != null) MenuItem(stringResource(R.string.transcript_make), R.drawable.ic_wave, "menu-make-transcript") { open = false; onMake() }
             if (onRemove != null) MenuItem(stringResource(R.string.transcript_remove), R.drawable.ic_close, "menu-remove-transcript") { open = false; onRemove() }

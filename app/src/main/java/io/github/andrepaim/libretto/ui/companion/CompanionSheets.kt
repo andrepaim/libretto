@@ -218,7 +218,24 @@ private fun NoPlaceContent(why: NoPlace) {
 /** co-4: who a name is, so far. */
 @Composable
 private fun WhoIsSheet(sheet: CompanionSheet.WhoIs, held: Boolean, vm: CompanionViewModel, actions: AnswerActions) {
-    SheetTitle(sheet.name)
+    val person = sheet.character
+    if (person != null) {
+        Row(Modifier.fillMaxWidth().padding(end = 12.dp).testTag("character-card"), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                SheetTitle(person.name)
+                if (person.aliases.isNotEmpty()) Fine("Also known as " + person.aliases.joinToString(", "))
+            }
+            TextAction("Close", vm::closeSheet, Modifier.testTag("character-close"))
+        }
+        Fine("First mention")
+        Quote(person.excerpt, Modifier.padding(horizontal = 20.dp))
+        if (sheet.localOnly) {
+            HeldAudioLine(held)
+            CompanionButton("Ask ChatGPT about this character", ButtonKind.Tonal, vm::tryAgain,
+                Modifier.padding(horizontal = 20.dp, vertical = 12.dp), icon = R.drawable.ic_spark)
+            return
+        }
+    } else SheetTitle(sheet.name)
     sheet.limit?.let { LimitLine(it, words = soFarWords(it)) }
     HeldAudioLine(held)
     AnswerBody(sheet.answer, actions, Modifier.padding(horizontal = 20.dp)) { done ->

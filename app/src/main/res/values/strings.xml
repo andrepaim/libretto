@@ -37,6 +37,9 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="text_sheet_read_along">Read-along</string>
+    <string name="characters">Characters</string>
+    <string name="highlight_characters">Highlight character names</string>
+    <string name="highlight_characters_sub">Tap an underlined name to see who it is.</string>
     <string name="follow_the_voice">Follow the voice</string>
     <string name="follow_the_voice_sub">The page moves with the spoken sentence</string>
     <string name="about_this_book">About this book</string>

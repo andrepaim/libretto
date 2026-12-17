@@ -1,5 +1,10 @@
 package io.github.andrepaim.libretto
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -14,6 +19,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.andrepaim.libretto.data.PackFiles
+import libretto.core.Checksums
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -61,6 +69,48 @@ class AppLaunchTest {
         TestContainers.install(TestContainers.noPack)
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.waitUntilAtLeastOneExists(hasText("No book is installed"), 10_000)
+        }
+    }
+
+    @Test fun characterNamesRespectTheReaderSettingAndNormalSentenceTaps() {
+        // Replace a sentence with the same number of words and characters, preserving the tiny pack’s offsets.
+        val files = object : PackFiles {
+            override fun list() = TestContainers.tinyPack.list()
+            override fun read(name: String): String? {
+                val original = TestContainers.tinyPack.read(name) ?: return null
+                if (!name.endsWith(".edition-pack.json")) return original
+                val pack = JSONObject(original.replace("The lantern hung by the door.", "Mia Reed smiled at the guard."))
+                val text = pack.getJSONObject("text")
+                val hash = Checksums.sha256Hex(text.getString("text").toByteArray())
+                text.put("text_sha256", hash).put("included_sha256", hash)
+                return pack.toString()
+            }
+        }
+        val app = TestContainers.install(files, TestContainers.place(withText = false), onPhone = TestContainers.tinyOnPhone)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.waitUntilAtLeastOneExists(hasText("Resume"), 10_000)
+            compose.onNodeWithText("Resume").performClick()
+            compose.waitUntilAtLeastOneExists(hasTestTag("player"), 5_000)
+            compose.onNodeWithText("Read along").performClick()
+            compose.waitUntilAtLeastOneExists(hasTestTag("block-2"), 5_000)
+            val block = compose.onNodeWithTag("block-2")
+            fun linked() = block.fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions)
+                ?.any { it.label == "Who is Mia Reed?" } == true
+            compose.waitUntil(5_000) { linked() }
+            val layouts = mutableListOf<TextLayoutResult>()
+            block.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            val name = layouts.single().getBoundingBox(5).center
+            val before = app.player.state.value.positionMs
+            block.performTouchInput { click(name) }
+            compose.waitUntilAtLeastOneExists(hasTestTag("character-card"), 5_000)
+            compose.onNodeWithText("Mia Reed").assertExists()
+            assertEquals(before, app.player.state.value.positionMs)
+            compose.onNodeWithTag("character-close").performClick()
+            scenario.onActivity { app.settings.setHighlightCharacters(false) }
+            compose.waitUntil(5_000) { !linked() }
+            block.performTouchInput { click(name) }
+            compose.waitUntil(5_000) { app.player.state.value.positionMs == 32_000L }
+            compose.onNodeWithTag("character-card").assertDoesNotExist()
         }
     }
 

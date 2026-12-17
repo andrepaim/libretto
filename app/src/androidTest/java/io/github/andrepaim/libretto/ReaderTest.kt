@@ -175,6 +175,9 @@ class ReaderTest {
         compose.onNodeWithTag("follow-the-voice").performClick()
         compose.waitForIdle()
         assertEquals(false, settings.followVoice.value)
+        compose.onNodeWithTag("highlight-characters").performClick()
+        compose.waitForIdle()
+        assertEquals(false, settings.highlightCharacters.value)
         compose.onNodeWithTag("text-size").performSemanticsAction(SemanticsActions.SetProgress) { it(4f) }
         compose.waitForIdle()
         assertEquals(4, settings.readerTextSize.value)

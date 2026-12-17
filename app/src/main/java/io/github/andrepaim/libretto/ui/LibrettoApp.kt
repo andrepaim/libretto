@@ -11,6 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import io.github.andrepaim.libretto.data.BookState
 import io.github.andrepaim.libretto.library.StartAt
+import io.github.andrepaim.libretto.ui.characters.CharactersScreen
+import io.github.andrepaim.libretto.ui.characters.LocalCharacters
+import io.github.andrepaim.libretto.ui.characters.rememberCharacters
 import io.github.andrepaim.libretto.ui.bookmarks.BookmarkTarget
 import io.github.andrepaim.libretto.ui.bookmarks.BookmarksSheet
 import kotlinx.coroutines.delay
@@ -196,8 +199,12 @@ fun LibrettoApp(container: AppContainer) {
         bookmarks = BookmarkRequest(rules.recording, target)
     }
 
+    val characters = rememberCharacters(container, stack.current, companion, reader::markPlace, transcriptPage::moveHereToAsk)
     LibrettoTheme(dark = dark) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalWifiOnly provides settings.wifiOnly.collectAsStateWithLifecycle().value) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalWifiOnly provides settings.wifiOnly.collectAsStateWithLifecycle().value,
+            LocalCharacters provides characters,
+        ) {
         CompanionHost(companion, onOpenReader = { open(if (playerReadsAlong) Screen.Reader else Screen.Transcript) }) {
         MakeTranscriptHost(make)
         bookmarks?.let { request ->
@@ -224,6 +231,10 @@ fun LibrettoApp(container: AppContainer) {
         }
         AnimatedContent(targetState = stack.current, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { screen ->
             when (screen) {
+                Screen.Characters -> {
+                    val book = container.books.book.collectAsStateWithLifecycle().value as? BookState.Ready
+                    CharactersScreen(book?.book?.title, ::back)
+                }
                 Screen.Settings -> io.github.andrepaim.libretto.ui.settings.SettingsScreen(
                     container, ::back,
                     onManage = {
@@ -350,6 +361,9 @@ fun LibrettoApp(container: AppContainer) {
                         actions = player.actions.copy(
                             onBeforeJump = { undo = ready?.let { AudioReturn.capture(container, it.book.librivoxId) } },
                             onBookmarks = { showBookmarks() },
+                            onCharacters = if (ready?.readsAlong == true || transcript?.status?.hasText == true) {
+                                { open(Screen.Characters) }
+                            } else null,
                             onSearch = if (ready?.readsAlong == true) {
                                 { reader.openSearch(); open(Screen.Reader) }
                             } else null,
@@ -373,6 +387,7 @@ fun LibrettoApp(container: AppContainer) {
                     actions = reader,
                     onBack = ::back,
                     settings = container.settings,
+                    onCharacters = { open(Screen.Characters) },
                     onOpenPlayer = { open(Screen.Player) },
                     onOpenBook = ::openBook,
                     companion = ReaderCompanion.of(companion),
@@ -385,6 +400,7 @@ fun LibrettoApp(container: AppContainer) {
                     vm = transcriptPage,
                     onBack = ::back,
                     settings = container.settings,
+                    onCharacters = { open(Screen.Characters) },
                     onOpenPlayer = { open(Screen.Player) },
                     onOpenBook = ::openBook,
                     companion = TranscriptCompanion(
