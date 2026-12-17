@@ -4,7 +4,7 @@
 # 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only), with the same pinned actions.
 # The ordinary jobs read nothing from data/ and need no secret: the tests use the fixtures in the
 # repository and the debug build is made without a prepared edition or a catalog. Only the release
-# build (build_release) downloads the private build-data bundle named in release/build-data.json.
+# build (build_release) downloads the build-data bundle named in release/build-data.json.
 # Device tests do not run here: they need an emulator (app/README.md).
 name: CI
 
@@ -120,7 +120,7 @@ jobs:
       - name: Install the pinned SDK packages
         run: tools/scripts/sdk-install.sh 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
       - name: Download and verify the build data
-        # The bundle is an asset of a release in this private repository (docs/releases.md).
+        # The bundle is an asset of a release in this repository (docs/releases.md).
         # Unpacking fails, and so the job, when it is missing or its size or SHA-256 differ from
         # the committed manifest; it sets LIBRETTO_PACK and LIBRETTO_CATALOG for the build.
         env:

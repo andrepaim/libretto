@@ -742,6 +742,7 @@ The decisions are grouped by when they are needed.
 | Merge everything to `main`, a README in DistillPod's format with a video, and a release pipeline like DistillPod's so the phone installs from Releases (3 December 2026) | Yes. `main` was fast-forwarded and pushed; the repository stays private |
 | The key that signs published alphas (3 December 2026) | Keep the development key that signed alphas 1 to 4, so releases install over them. It is the same certificate DistillPod's releases carry |
 | How the pipeline gets the book and the catalog (3 December 2026) | As a private release asset of the same repository, checked against a manifest in the repository |
+| Make the repository public (by 7 December 2026) | Yes. The repository, published releases and build-data bundle are public. This supersedes the private distribution described on 3 December. The rights rule remains open. |
 
 **Only if the Phase 0 test is run later, before the test books are opened**
 

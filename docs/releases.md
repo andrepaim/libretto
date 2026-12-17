@@ -1,6 +1,6 @@
 # Releases
 
-A Libretto alpha is published by pushing a version tag. Pushing `v<version>` for a commit on `main` makes GitHub Actions build the app with its book and catalog, sign it, and publish it as a prerelease in this repository's Releases. The owner downloads the APK on the phone and installs it over the previous alpha. The repository and its releases are private.
+Pushing a version tag `v<version>` for a commit on `main` makes GitHub Actions build the app with its book and catalog, sign it, and publish it as a prerelease. **The repository and its [published releases](https://github.com/andrepaim/libretto/releases) are public.** Anyone can download the APK without a GitHub account.
 
 The version is `librettoVersionName` and `librettoVersionCode` in `gradle.properties`. The tag is exactly `v` followed by the version name, for example `v0.1.0-alpha.5`. The notes are `docs/releases/current.md`; what has been merged since the last release and is not in its notes yet goes in `docs/releases/unreleased.md`.
 
@@ -44,7 +44,7 @@ The scripts are modules of `tools/libretto_tools/` (standard library only), test
 
 The owner chose it for continuity: Android installs an update only when it is signed with the same key as the app on the phone, or with a newer key the old one has vouched for (below), so a release signed with this key installs over alpha 4 and keeps the book, the place, the downloaded audio, the transcripts and the ChatGPT connection.
 
-It is a development key, a weaker identity than a dedicated one: it was made without a chosen password (Android's default, `android`), it lives as an ordinary file on a development machine, and the same file signs every debug build made there, DistillPod's too, which has the same certificate. **DistillPod's published releases are signed with this same key**, so it is DistillPod's release key as much as Libretto's. Anyone holding a copy can sign an APK that installs over Libretto, and over DistillPod, on any phone that has them. That is acceptable for private alphas installed by their owner and for nothing more.
+It is a development key, a weaker identity than a dedicated one: it was made without a chosen password (Android's default, `android`), it lives as an ordinary file on a development machine, and the same file signs every debug build made there, DistillPod's too, which has the same certificate. **DistillPod's published releases are signed with this same key**, so it is DistillPod's release key as much as Libretto's. Anyone holding a copy can sign an APK that installs over Libretto, and over DistillPod, on any phone that has them. The alphas are public, so this risk extends to everyone who installs them. See “Changing the key” below for how to rotate it without losing app data.
 
 The fingerprint above is pinned in `release/release.json` (`certificateSha256`). The publish job compares the signed APK's certificate with it and fails if they differ, so a wrong secret can never publish an APK that would not install over the last one.
 
@@ -112,16 +112,16 @@ gh release create build-data-2026-11-30 --repo "$repo" --target main --prereleas
 
 `keytool` prints the fingerprint with colons and in capitals; it is the same value. After step 3, `gh release view build-data-2026-11-30 --repo "$repo" --json assets --jq '.assets[] | [.name, .size]'` must show the asset name and the size in `release/build-data.json`.
 
-Observed on 4 December 2026 in this private repository: the environment `alpha-release` with its tag policy `v*` and its four secrets was created by the commands above and used by the release of alpha 5, while rulesets and branch protection were refused (HTTP 403, "Upgrade to GitHub Pro or make this repository public"). Whether GitHub enforces the environment's tag policy on this plan has not been tested. Keep the secrets in the environment only: never as repository secrets, which every workflow on every branch could read.
+The repository was private when the owner set up `alpha-release` on 4 December 2026. It became public by 7 December. On 17 December 2026, GitHub listed no repository rulesets and only the deployment branch and tag policy for this environment. Keep signing secrets in the environment and the keystore backup outside the repository.
 
 ### Who can reach the signing key
 
 **Write access to this repository is access to the signing key.** GitHub runs the `release.yml` of the tagged commit, and the check that the commit is on `main` is a step of that same file; the environment checks only that the tag's name matches `v*`. So whoever can push a tag can push a commit whose `release.yml` leaves the check out and hands the secrets to anything, tag it `v<something>`, and receive the key that signs Libretto and DistillPod. A mistaken tag on an unmerged commit is safe: that commit's own workflow still checks and stops before the publish job.
 
-Today only the owner can push (the one collaborator, no deploy keys), and the owner already holds the key. Therefore:
+The repository is public. Restrict who can push changes and tags to protect the signing key.
 
 - Give no one else write access (a collaborator, a deploy key with write, an app or token with `contents: write`) while this key signs DistillPod's releases.
-- When the plan or a public repository allows them, add a tag ruleset that lets only the owner create, move or delete `v*` tags, and a required reviewer (the owner) on the `alpha-release` environment, so a tag run waits for approval before it gets the secrets. Both are changes on GitHub for the owner.
+- The owner can add a tag ruleset that limits creation, movement and deletion of `v*` tags to the owner and require approval on the `alpha-release` environment before a run gets the secrets.
 
 ## Cutting a release
 
@@ -148,7 +148,7 @@ Today only the owner can push (the one collaborator, no deploy keys), and the ow
      --build-data release/build-data.json --verify-signature
    ```
 
-9. **Install on the phone.** On the phone: open the release page in the GitHub app or a browser signed in to GitHub (the repository is private), download `libretto-<version>.apk`, open it, allow the browser to install apps if Android asks, and choose **Update**. Android says "App not installed" or "conflicts with an existing package" if the APK is signed by another key: stop there and do not uninstall without the owner's decision, since that deletes the app's data. Or, only when the owner asks, over USB: `adb -s <the phone's serial> install -r libretto-<version>.apk`.
+9. **Install on the phone.** Open [Releases](https://github.com/andrepaim/libretto/releases) in a browser and choose the new Libretto alpha. Download `libretto-<version>.apk`, open it, allow installation from that browser if Android asks, and choose **Update**. If installation fails or Android reports a conflict, check the signing certificate. Do not uninstall without the owner’s decision, since uninstalling deletes the app’s data. For USB installation, only when the owner asks, run `adb -s <the phone’s serial> install -r libretto-<version>.apk`.
 10. **Verify on the phone**: Settings, Apps, Libretto shows the new version; the shelf, the place and the downloaded audio are still there; Search finds a book.
 
 ## When a run fails half-way
@@ -163,7 +163,7 @@ Today only the owner can push (the one collaborator, no deploy keys), and the ow
 
 ## The build data
 
-A useful build needs one prepared edition and the catalog, and both live in `data/`, which is never committed. The release build gets them from one archive, the **build-data bundle**, kept as an asset of a release in this same private repository and named in the committed manifest `release/build-data.json` (its tag, asset name, size and SHA-256, the two paths, and each file's size and SHA-256).
+The release build downloads one prepared edition and the catalog as a **public build-data bundle** from a separate GitHub release. The committed manifest `release/build-data.json` identifies the release tag, asset name, size, SHA-256 and paths, plus the size and SHA-256 of each file. Local copies in `data/` stay out of Git.
 
 The bundle holds exactly what the build step reads, in the layout it expects:
 
@@ -225,4 +225,4 @@ adb -s emulator-<port> install signed.apk
 
 ## Rights
 
-The repository and its releases are private, and must stay so until the owner decides the rights rule (proposal, section 4). A release carries the catalog of every recording, with LibriVox's summaries, and the full prepared text of one book, so a public release would publish both at a public address, which section 4 says must not happen before the rule is decided and applied. Making the repository public, or moving releases anywhere public, waits for that decision; the build-data bundle's release counts too.
+The APK and the public build-data bundle both include the LibriVox catalog with its summaries and the full text of one prepared edition. The distribution rule in [the proposal](proposal.md) (section 4) remains open. Check clearance before adding material to the bundle. [Downloadable editions](book-packs.md) have a separate public release and their own publication checks.

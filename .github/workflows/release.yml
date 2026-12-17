@@ -1,4 +1,4 @@
-# Libretto's release: a pushed tag v<version> on main becomes a signed alpha APK in this private
+# Libretto's release: a pushed tag v<version> on main becomes a signed alpha APK in this
 # repository's Releases (docs/releases.md). Adapted from DistillPod's .github/workflows/release.yml
 # at commit 8b204f715d3d175b49089420c0f31e17b79effee (GPL-3.0-only), with the same pinned actions,
 # without Firebase, Sentry, the Play bundle or Pages.
