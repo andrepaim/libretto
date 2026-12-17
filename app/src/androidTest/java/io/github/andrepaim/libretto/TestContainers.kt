@@ -1,5 +1,6 @@
 package io.github.andrepaim.libretto
 
+import androidx.core.view.allViews
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.andrepaim.libretto.data.AssetPackFiles
@@ -37,6 +38,9 @@ import libretto.core.Quote
 import libretto.core.SetBy
 import libretto.core.TextPlace
 import libretto.core.Which
+
+/** Whether any view in the activity asks Android to keep the display awake. */
+internal fun MainActivity.keepsScreenOn() = window.decorView.allViews.any { it.keepScreenOn }
 
 /** Containers for the instrumented tests, set on the application before the activity starts. */
 object TestContainers {

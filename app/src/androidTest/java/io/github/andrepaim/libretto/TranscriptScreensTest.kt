@@ -207,6 +207,7 @@ class TranscriptScreensTest {
         // Parts with their titles, what part 1 says, and part 2 being made.
         waitForTag("heading-0")
         compose.onNode(hasText("Nastenka looked at me", substring = true)).assertExists()
+        scenario.onActivity { assertTrue(it.keepsScreenOn()) }
         compose.onNodeWithTag("gap-1").assertExists()
         compose.onNode(hasText("Part 2 · being made, 40%")).assertExists()
         // The phrase spoken is lit, and moves with the audio.

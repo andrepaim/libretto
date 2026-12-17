@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +61,31 @@ class AppLaunchTest {
         TestContainers.install(TestContainers.noPack)
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.waitUntilAtLeastOneExists(hasText("No book is installed"), 10_000)
+        }
+    }
+
+    @Test fun theReaderKeepsTheScreenOnOnlyWhilePlaying() {
+        val container = TestContainers.install(TestContainers.tinyPack, TestContainers.place(), onPhone = TestContainers.tinyOnPhone)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun checkScreen(expected: Boolean) {
+                compose.waitForIdle()
+                scenario.onActivity { assertEquals(expected, it.keepsScreenOn()) }
+            }
+
+            compose.waitUntilAtLeastOneExists(hasText("Resume"), 10_000)
+            compose.onNodeWithText("Resume").performClick()
+            compose.waitUntilAtLeastOneExists(hasTestTag("player"), 5_000)
+            checkScreen(false)
+            compose.onNodeWithText("Read along").performClick()
+            compose.waitUntilAtLeastOneExists(hasTestTag("block-3"), 5_000)
+            checkScreen(true)
+            scenario.onActivity { container.player.pause() }
+            checkScreen(false)
+            scenario.onActivity { container.player.play() }
+            checkScreen(true)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntilAtLeastOneExists(hasTestTag("player"), 5_000)
+            checkScreen(false)
         }
     }
 

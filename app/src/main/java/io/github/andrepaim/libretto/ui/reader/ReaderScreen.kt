@@ -54,6 +54,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
@@ -186,7 +187,9 @@ fun ReaderScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().onPlaced { list[0] = it }.testTag("reader-text"),
+                modifier = Modifier.fillMaxSize()
+                    .then(if (ready.isPlaying && text != null) Modifier.keepScreenOn() else Modifier)
+                    .onPlaced { list[0] = it }.testTag("reader-text"),
                 contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 24.dp),
             ) {
                 if (banner) item(key = "banner") { Banner(ready) }

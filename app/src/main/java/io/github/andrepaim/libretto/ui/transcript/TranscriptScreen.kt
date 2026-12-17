@@ -47,6 +47,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -166,13 +167,16 @@ fun TranscriptScreen(
             onMore = { sheet = "more" },
         )
         if (ready == null) return@Column
+        val empty = ready.empty
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().testTag("transcript-text"),
+                modifier = Modifier.fillMaxSize()
+                    .then(if (ready.isPlaying && !empty) Modifier.keepScreenOn() else Modifier)
+                    .testTag("transcript-text"),
                 contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 24.dp),
             ) {
-                item(key = "note") { Note(ready.empty) }
+                item(key = "note") { Note(empty) }
                 itemsIndexed(items, key = { _, it -> it.key }, contentType = { _, it -> it.javaClass }) { _, item ->
                     CompositionLocalProvider(LocalDensity provides textDensity) {
                         when (item) {
