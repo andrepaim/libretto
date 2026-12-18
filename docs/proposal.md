@@ -1,6 +1,8 @@
 # Libretto: proposal and plan
 
-Status: proposal, revision 3, 30 November 2026. On 1 December 2026 the owner ended Phase 0 without running its test (what it did and did not show is under [Phase 0](#phase-0-feasibility-medium-to-large) in section 11) and approved the Phase 1 design. Phase 2's build, alpha 1, went onto the owner's phone on 2 December 2026. The owner started Phase 3, the AI companion, the same day, with the rest of the Phase 2 check running alongside it. Phase 3's build, alpha 2, went onto the phone that evening, and the owner started Phase 4, the catalog and full player.
+> **Historical proposal.** This document records plans, measurements, and decisions at the dates given. Some proposed features shipped in a different order. The app now supports downloadable editions, on-device transcripts, chapter and passage navigation, bookmarks, and a local character index. See the [current guides](README.md) for behavior and [release notes](releases/current.md) for the latest changes.
+
+Proposal, revision 3, 30 November 2026. On 1 December 2026 the owner ended Phase 0 without running its test (what it did and did not show is under [Phase 0](#phase-0-feasibility-medium-to-large) in section 11) and approved the Phase 1 design. Phase 2's build, alpha 1, went onto the owner's phone on 2 December 2026. The owner started Phase 3, the AI companion, the same day, with the rest of the Phase 2 check running alongside it. Phase 3's build, alpha 2, went onto the phone that evening, and the owner started Phase 4, the catalog and full player.
 
 This revision follows three rounds of review against the DistillPod code (commit `8b204f7`, version 0.39.0-alpha.1) and the speech library it pins (whisper.cpp `482279b`). What changed is listed in [appendix B](#appendix-b-what-changed-since-the-first-version). The owner's first decisions, made the same day, are recorded in [section 12](#12-decisions-for-the-owner).
 

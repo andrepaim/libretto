@@ -1,6 +1,8 @@
-# Libretto design, Phase 1
+# Libretto design
 
-Mockups, palette and icon for the owner's approval, as [proposal.md](../docs/proposal.md) section 11 "Phase 1: Design" asks. The position rules the mockups follow are in [docs/position-rules.md](../docs/position-rules.md).
+The [Phase 1 mockups](mockups/index.html) were approved on 1 December 2026. They illustrate the original design and the [position rules](../docs/position-rules.md). See the [current Android screenshots](../docs/demos/README.md) for the implemented reader and companion.
+
+The Android app has since added a **Continue listening** shelf, downloadable editions, on-device transcripts, Settings, chapter navigation, passage search, bookmarks with notes, and a character index. Tap a dotted name to open its character card. Tap elsewhere in a timed sentence to play it. The screen descriptions below refer to the original mockups.
 
 ## What is here
 
@@ -18,9 +20,9 @@ The pages open from the file system with no build and make no request: no web fo
 
 ## What the mockups are drawn with
 
-DistillPod is built with Jetpack Compose and Material 3, and Libretto will be too (proposal §8), so every screen uses only what Compose and Material 3 build without custom engines: top app bars, a navigation bar, cards, list items, filter chips, segmented tabs, modal bottom sheets, a snackbar with an action, sliders, switches and a `LazyColumn` of text. The two things that need custom drawing are named where they appear: the lit band (rounded rectangles drawn behind the sentence's lines from the `TextLayoutResult`) and the place bar in the margin. Nothing relies on blur, backdrop filters or CSS-only effects.
+Both Android apps use Jetpack Compose and Material 3. The mockups use familiar components including top app bars, a navigation bar, cards, list items, filter chips, segmented tabs, modal bottom sheets, a snackbar with an action, sliders, switches and a `LazyColumn` of text. The two things that need custom drawing are named where they appear: the lit band (rounded rectangles drawn behind the sentence's lines from the `TextLayoutResult`) and the place bar in the margin. Nothing relies on blur, backdrop filters or CSS-only effects.
 
-The fonts are the system's here (Roboto and Noto Serif on a phone). The app should bundle DistillPod's pair, Inter for the interface and Newsreader for reading, which ties the two apps together; Literata, designed for long reading on screens, is the alternative to look at for the book text.
+The mockups use system fonts. The Android app bundles [Inter and Newsreader](../app/src/main/res/font/) for the interface and book text respectively.
 
 ## How it relates to DistillPod
 
@@ -46,7 +48,7 @@ A person who has both should see siblings: the same warm ink and paper surfaces,
 
 At Android's largest font size (200%) text grows the way Android 14 grows it, less for large sizes than for small (the sizes in `libretto.css` are interpolated from the platform's table as I recall it; to be confirmed on the phone). Icons and touch targets stay 48 dp. Book text becomes 30 sp. The top bar of the reader drops the book title and lets the chapter take two lines; the player scrolls; the Continue card drops its cover; pills and chips wrap instead of cutting their words. Libretto's own text size adds to the phone's.
 
-## Matters of taste the owner should look at first
+## Original design review questions
 
 1. **How strong the lit band is.** The brief asks for 3:1 between the band and the text around it, and 4.5:1 for the sentence on the band. Only a middle tone meets both, so the band is a clear lapis block in both themes, and at the largest text a long sentence turns most of the page blue. A softer tint with a 3 dp lapis bar in the margin would meet 3:1 through the bar instead and be quieter over hours; it would need the rule to be read that way.
 2. **The colour.** Lapis blue for ink and evening reading, against DistillPod's amber. A blue band can be mistaken for text selection, so selection in the app should use a neutral colour.
@@ -61,4 +63,4 @@ At Android's largest font size (200%) text grows the way Android 14 grows it, le
 - The sample text of *Alice's Adventures in Wonderland* and *Frankenstein* is quoted from the public-domain editions; that of *The Crocodile* (Constance Garnett's translation) was written from memory and should be checked against the edition before it is used anywhere but here. Lengths, times, sizes and the transcript are illustrative; readers are "Reader A" and so on.
 - The lock screen in walk-through 1 is Android's own and is drawn roughly.
 - Animations are described, not shown.
-- TalkBack, bookmarks, highlights and notes are Phase 5 and are shown only as menu items.
+- The mockups do not exercise TalkBack or the app’s bookmark and note editor. Check those on Android.

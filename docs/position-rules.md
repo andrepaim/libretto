@@ -1,19 +1,25 @@
 # Position rules
 
-Status: Phase 1 draft, 1 December 2026, for the owner's approval. This writes down the rules that [proposal.md](proposal.md), section 8 "Position", asks Phase 1 for. The mockups in [`design/mockups/`](../design/mockups/index.html) follow them: every walk-through step that shows a place to resume names the rule that put it there.
+These rules began with the [Phase 1 design](../design/README.md), approved on 1 December 2026. The rule numbers are stable references for the [core implementation](../core/src/main/kotlin/libretto/core/PositionRules.kt), tests, and mockups. Screen quotations illustrate the intended feedback. Exact wording varies by screen and release.
 
-Each rule is written so that it can become a test: a starting state (**Given**), an action (**When**), the resulting state (**Then**) and what the screen shows (**Screen**). Where the plan gives a recommendation, the rule uses it. Where I had to choose, the choice is listed at the end under [For the owner to confirm](#for-the-owner-to-confirm).
+## Using the rules in the Android app
+
+- **Browse or play.** Reader chapter selection and passage search move the view. Selecting Play or tapping a timed sentence moves playback. In the player, chapter jumps preserve the current playing or paused state. Choosing a chapter from the book page starts playback.
+- **Return or undo.** The player’s **Return** action restores the previous audio position when it still applies to that recording and file. Reader and transcript taps use **Undo** (P12). See [AudioReturn](../app/src/main/java/io/github/andrepaim/libretto/ui/AudioReturn.kt).
+- **Names.** A dotted underline takes precedence over the sentence or phrase tap. It opens the character card and pauses active playback until dismissal. The local character index follows the current place, including rewinds. Looking ahead by scrolling does not add names.
+- **Bookmarks.** Saving or editing a bookmark does not move the resume place. Opening its text browses the passage. Playing it uses the resolved audio target. [Bookmark targets](formats.md#20-bookmarks-on-the-phone) preserve the exact audio time independently of the sentence start.
+- **Companion.** P36 limits the text submitted to the model. A bookmark or an open page does not grant access to later text. The model may still know the story and reveal later events.
 
 ## What is stored
 
-One Position per work, for the one person using the phone.
+The app saves [one Position per recording](formats.md#18-places-on-the-phone-filesplaces), keyed by LibriVox ID. A work groups recordings for display. When the listener changes narrator, the switching rules use the target recording’s own saved audio place when available (P31–P35).
 
 | Value | Holds | Source |
 |---|---|---|
 | Audio place | Recording, audio file (its index in the recording), the checksum of that file, milliseconds. Or none | Proposal §8 |
 | Text place | Edition version (the text checksum and the importer version, as in `formats.md` §1), sentence identifier, and a quote: the sentence's first twelve words with the twelve words before and after it. Or none | Proposal §8; the quote is added here (confirm 1) |
 | Last set | Which of the two was set last (audio or text), by what (listening, reading, switching recording, an update) and when | Proposal §8 |
-| Recording memory | For every other recording of the work played before: its last audio place | Added here (confirm 2) |
+| Recording memory | Audio places for other recordings used in the switching rules. The app also retains each recording’s own position file | Added here (confirm 2) |
 | View place | For each edition and each transcript: the sentence at the reading line when the reader was last left, and when. It is a view setting, like a scroll position. It never decides where Play starts, what the Continue card says, or where the AI companion stops | Added here (confirm 3) |
 
 The transcript place is never stored on its own. A transcript is made from the audio of one file, so its place is always worked out from the audio place.
@@ -21,7 +27,7 @@ The transcript place is never stored on its own. A transcript is made from the a
 ## Words used
 
 - **Timing map**: a prepared edition (`formats.md` §5) for one recording and one edition, installed and validated.
-- **Identity established**, for one audio file: the file is downloaded and its checksum equals the one in the timing map; or it is streamed and the stream can be tied to the strong validator the timing map records. Whether streaming can ever qualify is still open (proposal §7); until it is decided, only downloaded files qualify.
+- **Identity established** for an audio file means that the downloaded file matches the edition’s expected size and SHA-1. A stream alone never qualifies for read-along or checked skips.
 - **Linked file**: a file of the current recording that has a timing map and whose identity is established. A text place and an audio place are converted into each other only inside linked files.
 - **Timed sentence**: a sentence with a time in the timing map.
 - **Never read aloud**: a sentence of the text with no time in the timing map. This is the map's `unread` (a contents page, a footnote, a passage the reader left out) and any text outside the stretch the recording covers.
@@ -82,9 +88,9 @@ The transcript place is never stored on its own. A transcript is made from the a
 ### P7. A tap on a transcript phrase plays from it
 
 **Given** the Transcript view is shown.
-**When** the person taps a phrase.
+**When** the person taps a phrase outside a linked character name.
 **Then** the audio place is that file at the start of the phrase and playback runs from there. Last set is audio, by reading. The text place does not change unless the file is linked (then P4).
-**Screen**: the phrase is lit, follow is on, and an Undo chip shows for 5 seconds (P12).
+**Screen**: the phrase is lit, the view respects the follow setting, and an Undo chip shows for 5 seconds (P12).
 
 ## C. Reading by eye
 
@@ -98,16 +104,16 @@ The transcript place is never stored on its own. A transcript is made from the a
 ### P9. Choosing a chapter in the reader's contents moves only the view
 
 **Given** any state.
-**When** the person opens Contents in the reader and picks a chapter.
+**When** the person opens the chapter list in the reader and picks a chapter.
 **Then** the view moves to that chapter's heading. No place changes.
 **Screen**: as P8.
 
 ### P10. A tap on a timed sentence plays from it
 
 **Given** the book text is shown and sentence *s* is timed in a linked file of the current recording.
-**When** the person taps *s*, playing or paused.
+**When** the person taps *s* outside a linked character name, playing or paused.
 **Then** the audio place is audio(*s*), the text place is *s*, last set is text, by reading, and playback runs from the start of *s*.
-**Screen**: *s* is lit, follow is on, and a chip reads "Moved from Chapter II, 14:05 · Undo" for 5 seconds.
+**Screen**: *s* is lit, the view respects the follow setting, and a chip reads "Moved from Chapter II, 14:05 · Undo" for 5 seconds.
 
 ### P11. A tap on a sentence without timings changes nothing
 
@@ -141,7 +147,7 @@ The transcript place is never stored on its own. A transcript is made from the a
 
 **Given** a linked file is playing.
 **When** playback starts from Play, Resume, a tap on a sentence or "Back to the voice".
-**Then** follow is on: the view keeps the lit sentence in view, moving only when the sentence leaves the reading band (design/README.md, Read-along). A scroll by hand turns follow off (P8); pausing does not change it. Follow is a view setting and is not stored in the Position.
+**Then** with **Follow the voice** enabled, the reader moves the page when the highlighted sentence leaves the reading band. Scrolling by hand suspends following (P8). Pausing does not change the preference. The preference lives in `settings.properties`, separately from the Position. With the preference off, reader playback can continue without moving the page.
 **Screen**: with follow off, the "Back to the voice" pill; with it on, no pill.
 
 ## D. Resuming
@@ -185,16 +191,16 @@ The transcript place is never stored on its own. A transcript is made from the a
 
 ### P21. Read-along waits for the file
 
-**Given** a recording with a timing map, and the file to play is not downloaded and its stream cannot be tied to the timing map.
+**Given** a recording has a timing map but the current audio file has not downloaded.
 **When** the person plays it.
-**Then** P5 applies: the file plays as audio only and no skip is applied. The app downloads the file (on Wi-Fi, or on mobile data once allowed; confirm 13). The text place does not change. When playback starts from a text place (P3, P17, P31), it starts at the time the timing map gives the sentence if the checksum the recording lists for the stream is the timing map's (not yet checked, but expected to match); if the listed checksum is another one, the map's times are for other bytes, so the file starts at 0 ms and P23's line is shown instead.
+**Then** playback streams audio only when permitted (P5). Otherwise it waits. Starting a stream for a prepared recording with no download started also requests a download. The app respects Wi-Fi and mobile data settings and does not repeatedly restart a paused or canceled transfer. The text place does not change. When playback starts from a text place (P3, P17, P31), it starts at the time the timing map gives the sentence if the checksum the recording lists for the stream is the timing map's (not yet checked, but expected to match); if the listed checksum is another one, the map's times are for other bytes, so the file starts at 0 ms and P23's line is shown instead.
 **Screen**: the player says "Read-along starts when this part has downloaded · 3.1 of 15.6 MB". The reader opens at the first sentence of the stretch the timing map gives this file (a checked pairing), lights nothing and shows the same line.
 
 ### P22. The download is checked and read-along starts
 
 **Given** P21, and the file's download finishes with the checksum the timing map gives.
 **When** the check passes.
-**Then** the file is linked. Playback moves to the local file at the same millisecond without a gap; the text place is text(*a*); last set is audio, by listening. Checked skips apply from now on.
+**Then** the file is linked. Playback switches to the local file at the same position. The text place becomes text(*a*) and listening sets the audio place. Only skips approved during review can apply.
 **Screen**: the spoken sentence is lit. If the reader was following, it moves to it; if the person had scrolled away, follow stays off and "Back to the voice" shows. A line says "Read-along is on".
 
 ### P23. The download does not match
@@ -311,7 +317,7 @@ The audio place does not change: it belongs to the audio, not the text.
 **When** the person uses any companion feature.
 **Then** the limit is: with a timing map, the text place (P1); without one, the leading place (P2): the text place if it leads, or, if the audio place leads, the transcript of the current recording up to the audio place (or the text place when there is no transcript). With neither a text place nor a transcript, the companion is off for this recording. The view place is never the limit.
 The transcript up to the audio place is every phrase that ended at or before it; a phrase still being spoken there is not in it. As in P24, an audio place whose checksum is known and differs from the one its file has now is not trusted at the millisecond: the transcript of that part is taken up to 0 ms, as Play would start it again, even before Play is pressed; the same when the checksum is known and differs from that of the audio the part's transcript was made from (the file may be gone, and the catalog may not know its checksum). Parts before the place may have no transcript yet, or only some of it (recognition does the part being heard first): the companion uses what there is up to the place and names what it lacks. When no phrase is heard up to the place, there is no limit and the companion is off for now. A part's title from the catalog is not text the listener has heard: what is sent names a part by its number, and adds its title only for a part before the place's, or, for the place's own part, once the title's words, in order, are in its phrases heard (the sheets may show the title). A recording with a prepared edition is always followed from its text, never from a transcript.
-**Screen**: every companion sheet names its limit: "Up to your place: Chapter II, ‘…’" or "Up to what you have heard: Part 2, 4:10, from the transcript". When the other place exists, a link offers it: "Use where you read instead". With neither: "The companion needs a place in the text. This recording has none yet." With a transcript that does not reach the place yet: "The transcript has not reached your place yet." When parts up to the place are missing from the transcript, the sheet and every answer say which ("Part 2 has no transcript yet, so this leaves it out").
+**Screen** The companion shows the applicable chapter or listening limit. Missing transcript sections can leave gaps in the answer. If no usable place exists, the companion explains what is missing. The offline character card can still show the first mention without asking the companion.
 
 ## Coverage
 
@@ -333,7 +339,7 @@ The transcript up to the audio place is every phrase that ended at or before it;
 
 ## For the owner to confirm
 
-Confirmed by the owner on 1 December 2026, each as recommended, with the mockups.
+The owner confirmed these original recommendations with the mockups on 1 December 2026. The numbered references above refer to this list. Current download settings can further restrict mobile data.
 
 1. **A quote stored with the text place.** Recommendation: store the sentence's first words with the words around it, as marks already do, so a place survives an edition update (P27).
 2. **Each recording remembers its own audio place.** Recommendation: yes, so switching back to a recording that has no timing map does not lose where it was (P32, P34).
@@ -358,4 +364,4 @@ Things in the plan these rules had to read one way or found unsettled:
 - The decision of 1 December 2026 makes a transcript the base for every recording, but section 7's label table still has three labels and lists "transcript" only as a state of the phone route, and Phase 4's check names only "Read-along ready" and "Audio only". The mockups show four labels: "Read-along ready", "Text available", "Transcript" and "Audio only", where "Audio only" means no transcript has been made yet. Section 1 still says the text is "not a machine transcript".
 - Section 6 says the companion is off "for a recording that plays as audio only", and section 7 says it works from a transcript. P36 follows section 7 for recordings with a transcript.
 - Section 8 lists what the Position stores but not the quote, the recording memory or the view place, which these rules need (confirm 1 to 3).
-- Whether a stream can ever be tied to the prepared bytes is still open (proposal §7), so the rules treat only downloaded files as linked until it is decided.
+- The proposal considered verifying a stream against the prepared bytes. Android currently requires a matching local file (P21–P23).

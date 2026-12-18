@@ -128,6 +128,8 @@ LIBRETTO_CATALOG=data/release/published/2026-11-30 \
 
 ## Project documentation
 
+The [documentation index](docs/README.md) separates current guides from design history and research.
+
 - [Android build and device tests](app/README.md) · [Release process](docs/releases.md)
 - [Preparing read-along editions](docs/book-packs.md) · [Tool commands](docs/formats.md#commands) · [File formats](docs/formats.md)
 - [Position rules](docs/position-rules.md) · [Design and mockups](design/README.md) · [Original proposal](docs/proposal.md)

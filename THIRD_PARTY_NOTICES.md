@@ -45,4 +45,6 @@ The icon (`design/icon.svg`, `design/icon-monochrome.svg`), the palette and the 
 
 ## Books and recordings
 
-No book text, audio, recognition output or prepared edition is part of the source distribution. A build may carry one prepared edition, copied from the builder's own `data/` folder at build time (see `app/README.md`); its text comes from Project Gutenberg and its timings from a LibriVox recording, both in the public domain in the USA.
+The source includes short excerpts in examples and screenshots. The pinned whisper.cpp submodule includes sample audio used by tests. The [release build](docs/releases.md#the-build-data) bundles the catalog and one prepared edition from a separate public archive. Additional [read-along editions](docs/book-packs.md) and audiobook recordings download separately.
+
+The prepared text comes from Project Gutenberg and the recordings from LibriVox. Public-domain status in the United States does not determine the status in other countries.

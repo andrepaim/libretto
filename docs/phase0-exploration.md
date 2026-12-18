@@ -1,5 +1,7 @@
 # Phase 0 exploration set
 
+> **Research archive.** These automated observations cover selected recordings. They do not certify a downloadable edition. See the [documentation index](README.md) for current guides.
+
 The exploration set of the proposal (section 11, "Books"): "a play, a poetry collection, a many-reader novel, a Portuguese book, a German or Spanish book, and one whose only text is an Internet Archive scan", reported separately and **not part of the decision**. The first product is English prose read by one reader with a Project Gutenberg text; this shows what the tools do outside that.
 
 **Nobody listened.** Everything below is what the tools say about their own output, and what reading the recognised words against the text shows. Nothing here says that a highlight is right, that a proposed skip holds no book text, or how far a sentence start is from the truth. Where this report says "placed", it means the tools gave the sentence a time, not that the time is right.

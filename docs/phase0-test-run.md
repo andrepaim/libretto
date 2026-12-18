@@ -1,5 +1,7 @@
 # Phase 0 test run: the procedure
 
+> **Research archive.** This procedure was rehearsed on tuning material. Phase 0 ended before the planned test ran. See the [documentation index](README.md) for current guides.
+
 The Phase 0 test (proposal, section 11) as one fixed procedure, run by `python -m libretto_tools.testrun`. Each step refuses to run before the one it depends on and says what is missing, so the test cannot go out of order: nothing is opened before the configuration is fixed, no label is made before the check of every work of its batch is finished and sealed, and the rule is applied only to sealed, labelled batches whose files still have the checksums of the seal. The files it writes are in [formats.md](formats.md), section 13.
 
 This document has four parts: the commands in order, the decisions taken to make the procedure mechanical, the controls for the ten test works, and what a rehearsal on the tuning recordings showed. The owner confirmed the decisions and the controls on 1 December 2026, with the rule.

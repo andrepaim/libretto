@@ -1,5 +1,7 @@
 # Phase 0 screening survey
 
+> **Research archive.** These screening results describe the sampled catalog copy. They do not count the editions available in the app. See the [documentation index](README.md) for current guides.
+
 The screening survey of the proposal (section 11, "Also in this phase"): the tools run, with no listening, on 60 recordings nobody chose. It screens the tools on books picked at random. **It is not a measure of how much of the catalog can have read-along**: a clear winner can be wrong, and only the first audio file of each recording is tried.
 
 ## The group and the draw
