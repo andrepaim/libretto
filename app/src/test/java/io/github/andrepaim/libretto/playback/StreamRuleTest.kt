@@ -80,6 +80,26 @@ class StreamRuleTest {
         assertNull(StreamAddress.of(null))
     }
 
+    @Test fun aPlainHttpArchiveAddressIsDownloadedOverHttpsAsItIsStreamed() {
+        // Android refuses plain HTTP in a release build; the download must ask what streaming asks.
+        val plain = "http://archive.org/download/a/b.mp3"
+        val info = io.github.andrepaim.libretto.recordings.RecordingInfo(
+            "70009", "T", emptyList(), emptyList(),
+            listOf(io.github.andrepaim.libretto.recordings.PartInfo("b.mp3", null, plain, 1_000)),
+        )
+        val audioOnly = io.github.andrepaim.libretto.download.DownloadTarget.of(info)
+        assertNull(audioOnly.refusal)
+        assertEquals(StreamAddress.of(plain), audioOnly.files.single().url)
+        val pack = io.github.andrepaim.libretto.download.Fixtures.pack()
+        val list = io.github.andrepaim.libretto.download.RecordingList.parse(
+            io.github.andrepaim.libretto.download.Fixtures.recordingJson(listOf(plain, "http://ia800.us.archive.org/x/c.mp3")),
+        )
+        assertEquals(
+            listOf("https://archive.org/download/a/b.mp3", "https://ia800.us.archive.org/x/c.mp3"),
+            io.github.andrepaim.libretto.download.DownloadTarget.prepared(pack, list).files.map { it.url },
+        )
+    }
+
     @Test fun anAddressThatIsNotAWebAddressIsNeverStreamed() {
         // Review round 1, area A, finding 14. PartSources gives every scheme but http and https to
         // the player's local-file source; only web addresses may come from the catalog.

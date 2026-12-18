@@ -1,6 +1,7 @@
 package io.github.andrepaim.libretto.download
 
 import io.github.andrepaim.libretto.data.DownloadProblem
+import io.github.andrepaim.libretto.playback.StreamAddress
 import io.github.andrepaim.libretto.recordings.RecordingInfo
 import libretto.core.FileFit
 import libretto.core.Fit
@@ -68,7 +69,8 @@ data class DownloadTarget(
          */
         fun prepared(pack: Pack, list: RecordingList): DownloadTarget {
             // An address that is not a web address is no address: never handed to the HTTP client.
-            val urls = list.files.associate { it.index to it.url.takeIf(io.github.andrepaim.libretto.playback.StreamAddress::isWeb) }
+            // A plain-HTTP Archive address is asked over HTTPS, as streaming asks it (StreamAddress).
+            val urls = list.files.associate { it.index to StreamAddress.of(it.url) }
             val fit = list.fit(pack)
             val refusal = if (fit.verdict == PackFit.Verdict.DOES_NOT_FIT) {
                 DownloadProblem.NotForThisRecording(fit.reasons, pack.recording.librivoxId, list.librivoxId, pack.recording.files.size, list.files.size)
@@ -78,6 +80,9 @@ data class DownloadTarget(
 
         /** The pack's files with no addresses: what the audio store needs to find them on the phone. */
         fun layout(pack: Pack): DownloadTarget = DownloadTarget(pack.recording.librivoxId, packFiles(pack) { "" }, pack)
+
+        /** [url] as streaming asks it (plain-HTTP Archive addresses over HTTPS); kept as given when it is no web address, which refuses the download. */
+        private fun web(url: String) = StreamAddress.of(url) ?: url
 
         private fun packFiles(pack: Pack, url: (Int) -> String) =
             pack.recording.files.mapIndexed { i, f -> TargetFile(i, f.name, url(i), f.size, f.sha1) }
@@ -89,14 +94,14 @@ data class DownloadTarget(
          */
         fun of(info: RecordingInfo, pack: Pack? = null): DownloadTarget {
             val files = if (pack != null && pack.recording.files.size == info.parts.size) {
-                packFiles(pack) { info.parts[it].url }
+                packFiles(pack) { web(info.parts[it].url) }
             } else {
-                info.parts.mapIndexed { i, p -> TargetFile(i, p.name, p.url, p.sizeBytes, p.sha1?.lowercase()) }
+                info.parts.mapIndexed { i, p -> TargetFile(i, p.name, web(p.url), p.sizeBytes, p.sha1?.lowercase()) }
             }
             val refusal = when {
                 files.isEmpty() -> DownloadProblem.NoList("the recording lists no audio files")
                 files.any { it.url.isEmpty() } -> DownloadProblem.NoList("the address of a part is not known")
-                files.any { !io.github.andrepaim.libretto.playback.StreamAddress.isWeb(it.url) } -> DownloadProblem.NoList("the address of a part is not a web address")
+                files.any { !StreamAddress.isWeb(it.url) } -> DownloadProblem.NoList("the address of a part is not a web address")
                 else -> null
             }
             return DownloadTarget(info.id, files, pack?.takeIf { files.size == it.recording.files.size }, refusal)

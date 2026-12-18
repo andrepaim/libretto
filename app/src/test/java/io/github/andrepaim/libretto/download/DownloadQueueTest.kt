@@ -270,6 +270,55 @@ class DownloadQueueTest {
         assertTrue("the paused recording was downloaded: $paths", paths.none { it.startsWith("/1-") })
     }
 
+    @Test fun anUnexpectedErrorForOneRecordingLeavesTheOthersQueuedAndDownloading() {
+        // Code review 18 December 2026: anything but NotYet or a DownloadFailure escaped runAll,
+        // the worker failed, and the app then emptied the whole queue without a word.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+        val engines = ConcurrentHashMap<String, AudioDownloads>()
+        val queue = DownloadQueue(null, scope, { network }, runner = null) { id ->
+            if (id == "70001") throw IllegalStateException("a bug looking up 70001") else engines[id]
+        }
+        for (id in listOf("1", "2")) {
+            engines["7000$id"] = AudioDownloads(
+                { RecordingSource.of(info(id)) }, AudioStore(File(tmp.root, "audio")), FileTransfer(LibrettoHttp.client("test"), sleep = {}),
+                { network }, MobileDataAnswers(File(tmp.root, "answers.properties")), scope, queue.backgroundFor("7000$id"),
+            )
+        }
+        engines.values.forEach { it.await { s -> s != DownloadState.Checking } }
+        engines.getValue("70001").start(emptyList())
+        engines.getValue("70002").start(emptyList())
+        engines.getValue("70002").await { it == DownloadState.Downloaded }
+        runBlocking { withTimeout(5_000) { queue.queued.first { it.isEmpty() } } }
+    }
+
+    @Test fun aPartWhoseAddressTheHttpClientRefusesFailsThatRecordingOnly() {
+        // An address isWeb accepts but OkHttp cannot parse (a space in the host): the recording
+        // says it cannot be fetched, and the next one in the queue still downloads.
+        val r = Rig()
+        val bad = AudioDownloads(
+            source = {
+                RecordingSource.of(
+                    RecordingInfo("70001", "Book 1", listOf("Author"), emptyList(), listOf(PartInfo("a.mp3", null, "http://exa mple.org/a.mp3", 1_000))),
+                )
+            },
+            store = r.store,
+            transfer = FileTransfer(LibrettoHttp.client("test"), sleep = {}),
+            network = { network },
+            answers = MobileDataAnswers(File(tmp.root, "answers.properties")),
+            scope = r.scope,
+            background = r.queue.backgroundFor("70001"),
+        ).also { r.engines["70001"] = it }
+        val two = r.add("2")
+        bad.await { it != DownloadState.Checking }
+        two.await { it != DownloadState.Checking }
+        bad.start(emptyList())
+        two.start(emptyList())
+        two.await { it == DownloadState.Downloaded }
+        val failed = bad.await { it is DownloadState.Failed }
+        assertEquals(DownloadState.Failed(io.github.andrepaim.libretto.data.DownloadProblem.ArchiveAnswered(listOf(0), 0)), failed)
+        runBlocking { withTimeout(5_000) { r.queue.queued.first { it.isEmpty() } } }
+    }
+
     @Test fun theQueueSurvivesARestart() {
         network = null
         val r = Rig()

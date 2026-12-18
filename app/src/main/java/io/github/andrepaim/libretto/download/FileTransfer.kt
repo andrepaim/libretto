@@ -21,6 +21,7 @@ import libretto.core.FileFit
 import libretto.core.LocalFile
 import libretto.core.Pack
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -28,6 +29,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.net.UnknownServiceException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Properties
@@ -177,7 +179,9 @@ class FileTransfer(
             if (usableSpace(store.dir(target)) < needed) throw DownloadFailure.Storage(index, noSpace = true, neededBytes = needed)
         }
 
-        val request = Request.Builder().url(expected.url).header("Accept-Encoding", "identity").apply {
+        // An address isWeb accepts but the HTTP client cannot parse (a space in the host) cannot be fetched.
+        val url = expected.url.toHttpUrlOrNull() ?: throw DownloadFailure.Unavailable(index, 0)
+        val request = Request.Builder().url(url).header("Accept-Encoding", "identity").apply {
             if (meta != null) {
                 header("Range", "bytes=$offset-")
                 header("If-Range", meta.validator!!)
@@ -187,6 +191,9 @@ class FileTransfer(
         return cancellable(call) {
             try {
                 call.execute().use { response -> answer(response, target, expected, store, meta, offset, progress, call) }
+            } catch (e: UnknownServiceException) {
+                // Android refuses plain HTTP to this host: trying again cannot help.
+                throw DownloadFailure.Unavailable(index, 0)
             } catch (e: IOException) {
                 if (call.isCanceled()) throw CancellationException("the download was stopped").apply { initCause(e) }
                 Attempt.Interrupted(e)

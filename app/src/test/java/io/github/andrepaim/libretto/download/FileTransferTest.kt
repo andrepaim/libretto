@@ -224,6 +224,21 @@ class FileTransferTest {
     }
 
     @Test
+    fun `an address Android refuses as plain HTTP is not available, without retrying`() {
+        // A release build refuses cleartext to any host (no network security exception): OkHttp
+        // throws UnknownServiceException, which is no broken connection to try again.
+        val client = LibrettoHttp.client("9.9.9-test").newBuilder()
+            .addInterceptor { throw java.net.UnknownServiceException("CLEARTEXT communication to example.org not permitted by network security policy") }
+            .build()
+        val e = fails<DownloadFailure.Unavailable> {
+            runBlocking { FileTransfer(client, Politeness(), sleep = { waits += it }).fetch(pack, remote(), store) }
+        }
+        assertEquals(0, e.code)
+        assertTrue(waits.isEmpty())
+        nothingLeftFor(0)
+    }
+
+    @Test
     fun `429 waits as long as Retry-After asks, then continues`() {
         archive.scripted += MockResponse().setResponseCode(429).setHeader("Retry-After", "7")
         val local = fetch()

@@ -172,6 +172,12 @@ class DownloadQueue(
                 waiting += next.token
                 notYet = true
                 continue
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A fault in one recording's lookup takes it out of the queue; the others go on.
+                change { list -> list.filterNot { it == next } }
+                continue
             }
             if (eng == null) {
                 change { list -> list.filterNot { it.id == next.id } }
@@ -196,6 +202,11 @@ class DownloadQueue(
                     throw e
                 }
                 null // this recording was paused; the others go on
+            } catch (e: Exception) {
+                // Anything but a DownloadFailure (which the engine reports itself) must not end the
+                // run: the worker would fail, and the queue be emptied for every recording. This
+                // one leaves the queue, as a recording that failed does.
+                RunOutcome.FAILED
             } finally {
                 running = null
                 runningId = null
