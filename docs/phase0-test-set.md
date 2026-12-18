@@ -1,5 +1,7 @@
 # Phase 0 test set
 
+> **Research archive.** This selection was fixed for a planned evaluation. The ten-work listening test did not run. See the [documentation index](README.md) for current guides.
+
 The ten works the Phase 0 decision is made on (proposal, section 11, "Books"), chosen by a written rule from a dated copy of the LibriVox catalog before any of them was opened. Ranks 1 to 6 are the test and ranks 7 to 10 the reserve. Nothing but catalog metadata was read to make this list: no audio, no text and no recognition of any candidate.
 
 The rule below is version 1 as implemented by `libretto_tools.testset`. **The owner confirmed it and the ten works on 1 December 2026**, with the plain reading of every open choice listed at the end, before the test set was opened. Until then the owner could change one of those choices. The test itself was not run: the owner ended Phase 0 without it the same day (proposal, section 11, "How it ended"), and the ten works remain unopened. Changing a choice and rerunning the command on the same copy gives the new list; the section "Open choices" says what each one changes.

@@ -1,10 +1,12 @@
-# Phase 0 file formats
+# Libretto file formats
 
-These are the files the Phase 0 tools pass to each other. The plan they serve is in [proposal.md](proposal.md), sections 7 and 11. A tool may add fields; it must not change the meaning of the ones listed here without changing this document in the same commit.
+Sections 1–13 describe desktop preparation and evaluation. Sections 14–22 describe companion history, catalogs, device storage, and the release bundle. See [Commands](#commands) for tool setup and [the Android guide](../app/README.md#storage) for a storage map.
+
+A tool may add fields. Changes to the meaning of a field must update this document in the same commit.
 
 ## Conventions
 
-- JSON, UTF-8, with a top-level `"format": 1`.
+- Unless a section specifies another format, files use UTF-8 JSON with a top-level `"format": 1`.
 - **Text offsets** count UTF-16 code units into the edition's `text`, as Kotlin and JavaScript string indexes do. Python tools convert with `libretto_tools.text16`.
 - **Times** are whole milliseconds from the start of one audio file.
 - **Checksums** are lower-case hex.
@@ -13,7 +15,7 @@ These are the files the Phase 0 tools pass to each other. The plan they serve is
 
 ## Where files live
 
-Everything below sits under the data directory (`$LIBRETTO_DATA`, by default `data/` in the repository), which is never committed.
+Desktop preparation files use `$LIBRETTO_DATA`, which defaults to the ignored `data/` directory in the repository. Device paths beginning with `files/` refer to Android’s private app storage. The release manifests in `release/` are tracked separately.
 
 ```
 data/
@@ -157,7 +159,7 @@ The default file name is `timing/<recognition config>-<method>.json`. The matche
 
 ## 5. Prepared edition: `pack/<librivox_id>.edition-pack.json`
 
-One file per recording-and-edition pair, built by `pack build` from a timing file and the review record (7) of its check. This is what a phone will install. It is never changed after it is published; a correction is a new `version`.
+A pack pairs one recording with one edition. A reviewed pack requires the timing file and an accepted review record (7). The only downloadable exception is a listening preview, described below. Publish corrections as new assets and keep older hashes available to devices with cached indexes.
 
 | Field | Meaning |
 |---|---|
@@ -523,7 +525,7 @@ Compact JSON (no spaces, no indentation), UTF-8 without escapes for non-ASCII ch
 | `rank` | The recording's place by popularity, 1 the most popular: by `downloads`, highest first, recordings without a count last, ties by `id`. Unique within the catalog of every recording; the catalog of the prepared recordings keeps the full catalog's ranks, so it has gaps. The phone orders by `rank` and does not rank on its own, so the ranking rule can change in the builder alone |
 | `work` | The work the recording reads, as grouped (see "Works" below): a whole number, equal for every recording of one work. It is the smallest `id` among that work's recordings in the catalog of every recording, so it can change when recordings come and go; nothing on the phone may be stored against it |
 | `text_source` | The text LibriVox says the reader used: `{ "url", "kind", "gutenberg_id" }`, or null when LibriVox gives none. `url` is as LibriVox gives it. `kind` is `"gutenberg"` (an address at `gutenberg.org`), `"archive"` (at `archive.org`) or `"other"`. `gutenberg_id` is the Project Gutenberg book number read from a `gutenberg.org` address (`/ebooks/<n>`, `/etext/<n>`, `/files/<n>/`, `/cache/epub/<n>/`, `/<n>`), or null |
-| `offers` | `{ "read_along", "transcript", "text" }`, each true or false. `read_along` is true when a prepared edition (5) exists for this recording, under `recordings/<id>/pack/` when the catalog was built. `transcript` and `text` are false for every recording today: nothing makes transcripts yet, and opening a text comes in Phase 5. A recording with all three false is "Audio only" |
+| `offers` | `{ "read_along", "transcript", "text" }`, each true or false. `read_along` is true when a prepared edition (5) exists for this recording, under `recordings/<id>/pack/` when the catalog was built. The catalog builder sets `transcript` and `text` to false. The app determines transcript availability locally. It combines the bundled and installed editions with a separate download index (21) to distinguish ready, downloadable, and audio-only recordings |
 | `librivox_url` | The recording's page on LibriVox, as LibriVox gives it, for credit and a link out |
 
 **An audio file**: `{ "title", "seconds", "readers", "name" | "url", "size", "sha1" }`, in listening order: by LibriVox's `section_number`, sections with the same number in the order LibriVox lists them, sections without a readable number last (`fetch.section_order`, the same rule `recording.json` follows).
@@ -605,7 +607,7 @@ A search puts each word of the query in N1's form, takes the recordings with a w
 
 ## 17. Transcripts on the phone: `files/transcripts/`
 
-Not under `data/`: transcripts the phone makes from a recording's downloaded audio (proposal, section 11, "Transcripts on the phone, brought forward"), kept in the app's private storage and sent nowhere. Written by the app's `TranscriptStore` and `TranscriptQueue` (package `transcripts`) in the forms of core's `TranscriptJson` and `TranscriptQueueJson` (package `libretto.core.transcript`). Compact JSON, UTF-8, without the top-level `format`: as in (14), the version is the value of the first key. Read back all or nothing: a file that is damaged, of another version or of another kind is refused with a reason, never half read. A file that cannot be read at all (an input or output error, tried twice) is kept as it is and never written over: its part is not made again, and it is read again at the next start or "Try again".
+Not under `data/`: transcripts the phone makes from a recording's downloaded audio (proposal, section 11, "Transcripts on the phone, brought forward"), stored privately on the device. Transcription runs locally. The optional companion may send completed phrases up to the listening position to OpenAI (14). The audio stays on the device. Written by the app's `TranscriptStore` and `TranscriptQueue` (package `transcripts`) in the forms of core's `TranscriptJson` and `TranscriptQueueJson` (package `libretto.core.transcript`). Compact JSON, UTF-8, without the top-level `format`: as in (14), the version is the value of the first key. Read back all or nothing: a file that is damaged, of another version or of another kind is refused with a reason, never half read. A file that cannot be read at all (an input or output error, tried twice) is kept as it is and never written over: its part is not made again, and it is read again at the next start or "Try again".
 
 ```
 files/transcripts/<librivox id>/part-<NNN>.json   one part's transcript; NNN its index from 0, at least three digits
@@ -681,9 +683,55 @@ The first two lines are always these; then one line per recording on the shelf w
 
 **What the worker does with it.** A queued recording is downloaded only when its listing is known: in the app's own process from the catalog in use (waiting up to 30 seconds for it), else from this file. One the file says `unlisted` is taken out of the queue and nothing of it is fetched. One it does not name, or with no file (a first launch, a new build not yet opened), stays queued and nothing of it is fetched; the worker tries again later, and at once when the app has worked out the listing. The build's own prepared recording is described by the build, not the catalog, and is never held back.
 
+## 20. Bookmarks on the phone
+
+[`BookmarkStore`](../app/src/main/java/io/github/andrepaim/libretto/ui/bookmarks/Bookmark.kt) keeps one file per recording in `files/bookmarks/<id>.json`. The envelope is `{ "version": 1, "recording": "<id>", "bookmarks": [...] }`. The recording ID is a string. Each row has a stable string `id`, a string `note`, and at least one target.
+
+| Target | Fields | Resolution |
+| --- | --- | --- |
+| `audio` | `file` (zero-based), `ms`, `sha1` | Preserve the exact listening time. An empty hash means unknown. Reject a known hash that no longer matches. |
+| `text` | `sentence`, `sha256`, `importer` | The sentence belongs to this text checksum and importer version. Never apply the ID to a different edition. |
+
+A later download can supply the missing side of a bookmark. If both sides resolve, the saved audio time takes precedence over the sentence start for playback. The store reloads before editing, prepends new bookmarks, and atomically replaces the file. Notes stay local. The companion uses the selected passage and the user’s editable question.
+
+## 21. Downloaded editions and settings
+
+[`PackStore`](../app/src/main/java/io/github/andrepaim/libretto/data/BookPacks.kt) caches `index.json` and hash-named packs under `files/editions/`. See [Files and trust](book-packs.md#files-and-trust) for the exact index fields, validation, and distinction between reviewed editions and previews. A refresh changes the list of offers. It does not replace installed text or the full catalog.
+
+[`FileSettings`](../app/src/main/java/io/github/andrepaim/libretto/data/Settings.kt) writes Java properties to `files/settings.properties` via a temporary file and atomic move.
+
+| Group | Keys |
+| --- | --- |
+| Library | `autoRefresh`, `wifiOnly`, `seen.<id>` (last viewed offer’s SHA-256) |
+| Playback and reader | `defaultSpeed`, `skipNotices`, `readerTextSize`, `theme`, `highlightCharacters`, `followVoice` |
+| Companion and transcription | `companionNotNow`, `speechModel` when selected, `speechModelMobileData` |
+
+The character list is derived from the edition or transcript up to the saved place. It has no separate persistent character file.
+
+## 22. Release inputs
+
+The tracked [build-data manifest](../release/build-data.json) identifies the public bundle by tag, asset name, size, and SHA-256. It records the relative pack and catalog paths, individual file hashes and sizes, the catalog date, the expected compact store digest, and the recording count. The [release policy file](../release/release.json) separately pins the application ID, minimum version code, and signing certificate fingerprint. See [The build data](releases.md#the-build-data) for generation and validation.
+
 ## Commands
 
-Each tool is one module, run from `tools/` with the project's virtual environment.
+Run these examples from the repository root using Python 3.11 or newer. The editable installation makes the modules available from any directory. The Gradle and shell script paths in the table are relative to the root.
+
+```sh
+python3 -m venv tools/.venv
+. tools/.venv/bin/activate
+python -m pip install -e 'tools[dev]'
+(cd tools && python -m pytest -q)
+```
+
+For desktop speech recognition, initialize the pinned submodule and build the CPU recognizer and decoder with CMake and a C/C++ compiler. The Kotlin importer uses JDK 17. Method C also needs the alignment dependencies and acoustic model described in [Preparing an edition](book-packs.md#prepare-and-check). The optional `tools[transcribe]` extra is for faster-whisper configurations.
+
+```sh
+git submodule update --init third_party/whisper.cpp
+tools/scripts/build_whisper.sh
+python -m libretto_tools.fetch model tiny
+```
+
+Replace angle-bracket placeholders with actual values. Use `python -m libretto_tools.<module> --help` for options. The [release guide](releases.md) covers app publication, and [downloadable editions](book-packs.md) covers publishing a pack.
 
 | Command | Reads | Writes |
 |---|---|---|

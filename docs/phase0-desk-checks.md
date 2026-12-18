@@ -1,5 +1,7 @@
 # Phase 0 desk checks
 
+> **Research archive.** The source readings and policy observations below are dated. Recheck current terms before distribution. See the [documentation index](README.md) for current guides.
+
 Read on 30 November 2026. This checks, from primary sources where they could be reached, the facts that `docs/proposal.md` rests on and that nobody had verified (appendix A, "Not verified"). It is research, not legal advice. Where a point needs a lawyer, or a question to the organisation, it says so.
 
 How the sources were read, so you can weigh the quotations:

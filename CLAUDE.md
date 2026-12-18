@@ -1,14 +1,14 @@
 # Libretto
 
-Read-along audiobooks for Android: free LibriVox recordings with the book's text following the voice, and an AI companion. The plan and the decisions made so far are in `docs/proposal.md`. Phase 0 (feasibility) ended on 1 December 2026 without its test being run (proposal, section 11). Phase 1 (design) was approved the same day: the mockups are in `design/mockups/` and the position rules in `docs/position-rules.md`. Phase 2 (the first Android build, one prepared book) produced alpha 1, which is on the owner's phone; its check continues there. Phase 3 (the AI companion, on the user's own ChatGPT account) produced alpha 2, also on the phone. Phase 4 (the catalog and the full player) produced alpha 3, also on the phone. The owner then brought transcripts made on the phone forward, ahead of Phase 5 (proposal, section 11, "Transcripts on the phone, brought forward"); that work produced alpha 4, also on the phone. Since 3 December 2026 `main` holds all of it, and releases are made by the pipeline from a version tag (`docs/releases.md`), signed with the same development key as the hand-built alphas; the first is alpha 5. The repository, published alphas and build-data bundle are public. See `docs/releases.md` and `docs/book-packs.md` for distribution and publication checks.
+Libretto is an Android audiobook player with synchronized text, local transcription, and an optional ChatGPT companion. Start with [the documentation index](docs/README.md), the [Android guide](app/README.md), and the [current release notes](docs/releases/current.md). The proposal and mockups preserve earlier decisions. The public APK, release build data, and downloadable editions use separate GitHub releases.
 
 ## Layout
 
 - `docs/proposal.md`: the plan. Section 7 describes how matching works, section 11 the Phase 0 test.
 - `docs/formats.md`: the files the tools pass to each other. This is the contract between tools. Do not change the meaning of a field without changing the document in the same commit.
-- `importer/`: the text importer, Kotlin on the JVM with no Android dependencies. It later ships inside the app, so the same bytes must always give the same output on a desktop and on Android.
+- `importer/`: the text importer, Kotlin on the JVM with no Android dependencies. It also ships inside the app, so the same bytes must always give the same output on a desktop and on Android.
 - `core/`: the app's logic that needs no Android (reading and validating a prepared edition, timing lookups, the position rules), Kotlin on the JVM, tested on a desktop.
-- `app/`: the Android app. `gradle/build-logic/`: its build step that copies one prepared edition into the build.
+- `app/`: the Android app. `gradle/build-logic/`: the build tasks for the bundled edition, catalog, and license files.
 - `design/`: the approved mockups, palette and icon.
 - `tools/`: Python package `libretto_tools`, the desktop preparation tools. One module per command.
 - `testdata/`: small fixtures shared by the Kotlin and Python tests.
@@ -18,27 +18,18 @@ Read-along audiobooks for Android: free LibriVox recordings with the book's text
 
 ## Commands
 
+Run from the repository root with Python 3.11+, JDK 17, and the [Android build prerequisites](app/README.md#build). Set `ANDROID_HOME` to your SDK.
+
 ```sh
-# Python tools
-cd tools && uv venv .venv && uv pip install -e '.[dev]'
-.venv/bin/python -m pytest -q
-
-# Recogniser (once): the pinned whisper.cpp and the audio decoder, built into data/build/
-git submodule update --init third_party/whisper.cpp && tools/scripts/build_whisper.sh
-
-# Importer (JDK 17; on this machine: export JAVA_HOME=$HOME/.local/share/distillpod-tools/jdk-17.0.21+9)
-./gradlew :importer:test :core:test
-
-# App (also: export ANDROID_HOME=$HOME/.local/share/distillpod-tools/sdk)
-./gradlew :app:testDebugUnitTest :build-logic:test
-LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json ./gradlew :app:assembleDebug   # without it: no book
-LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json LIBRETTO_CATALOG=data/published/2026-11-30 ./gradlew :app:assembleDebug   # alpha 3 and 4: the book and the catalog of every recording; without LIBRETTO_CATALOG: no catalog
-ANDROID_SERIAL=emulator-<port> ./gradlew :app:connectedDebugAndroidTest   # emulators only; see app/README.md
-
-# Release (docs/releases.md): pushing tag v<version> on main publishes a signed alpha in the repository's Releases, which are public
-PYTHONPATH=tools python3 -m libretto_tools.release_metadata --tag v<version>   # tag, version and floor
-LIBRETTO_PACK=data/recordings/11117/pack/11117.edition-pack.json LIBRETTO_CATALOG=data/published/2026-11-30 ./gradlew :app:lintRelease :app:assembleRelease   # unsigned release APK
+git submodule update --init --recursive
+python3 -m venv tools/.venv
+tools/.venv/bin/python -m pip install -e 'tools[dev]'
+(cd tools && .venv/bin/python -m pytest -q)
+./gradlew :importer:test :core:test :app:testDebugUnitTest :build-logic:test
+./gradlew :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 ```
+
+The default build has no catalog or prepared edition. See [building with data](README.md#include-the-release-catalog-and-book) and [device tests](app/README.md#device-tests). For the desktop recognizer, run `tools/scripts/build_whisper.sh` after initializing the submodule. See [release checks](docs/releases.md#cutting-a-release) before publishing a version.
 
 ## Rules
 

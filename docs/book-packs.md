@@ -1,37 +1,43 @@
 # Downloadable read-along editions
 
-Alpha 7 keeps the bundled edition and catalog. It checks the public release
-[`read-along-v1`](https://github.com/andrepaim/libretto/releases/tag/read-along-v1)
-when the app comes to the foreground. The app uses no GitHub credentials.
-After success it waits six hours within that process, after failure at least one minute.
-The network request contains no shelf or position. The next request for a pack
-identifies the recording the listener chose.
+The Android app ships with one reviewed edition. Other synchronized texts come from the public [read-along release](https://github.com/andrepaim/libretto/releases/tag/read-along-v1). Its index is independent of the [full catalog bundled with the app](releases.md#the-build-data).
 
-In alpha 9, **Settings → Library** controls automatic checks and shows the
-last successful refresh from the cached index. **Refresh** on Home and
-**Refresh available books** in Settings bypass the timer. **Available for
-read-along** stays visible even when empty. A recording’s New badge compares
-its asset hash with the last one viewed on this device. **Download complete
-book** installs and verifies the matching text first, then hands the recording
-to the existing audio queue. If audio is already downloaded, only the text
-action is needed.
+## On the phone
+
+- **Read-along ready** lists installed text. **Available for read-along** lists editions the phone can download, including listening previews. A **New** badge compares the offered hash with the last one viewed on this device.
+- Select the right narrator. **Download complete book** verifies the text and queues missing audio. **Download read-along** installs the text alone. A part can stream as audio only while the matching local file is missing.
+- A **Read-along preview** uses automatic timing without a listening review. The highlight can drift. Previews skip no audio. See [the Mark Twain example](../README.md#follow-the-passage-in-the-screenshots).
+- **Settings → Library** controls automatic refresh and Wi-Fi downloads. With automatic refresh on, the app checks on foreground entry. Within a process it waits six hours after success or at least one minute after failure. **Refresh** on Home and **Refresh available books** in Settings bypass that timer.
+
+Index checks need no GitHub account and send no shelf or position. A request for a pack identifies the selected recording. The last readable index remains available offline.
 
 ## Prepare and check
 
-For John Greenman's *The Mysterious Stranger* use LibriVox **6581** and
-Gutenberg **3186**. Only the first story of the collection is recorded, in 11 files.
-From the repository root with the preparation environment in [formats.md](formats.md#commands),
-the two models, recognizer and a catalog copy installed, run
+Start with the [desktop tools](formats.md#commands), including the native recognizer, decoder, and Tiny model. Use the activated virtual environment from the repository root. These examples assume the default `data/` directory. Method C needs the alignment dependencies and a separate acoustic model.
 
 ```sh
-export PYTHONPATH=tools
-python -m libretto_tools.prepare 6581 --config tiny-phone --method C
-python -m libretto_tools.web
+python -m pip install -e 'tools[align]'
+python -m libretto_tools.forced fetch
+python -m libretto_tools.forced check
 ```
 
-Open [checklist 2](http://localhost:8765/check/?id=6581&timing=tiny-phone-C&checklist=2).
-Listen to each excerpt and record the answers. After an accepted check, build the
-edition with its text and validate it. Reviewed publication remains the default.
+The pack builder reads the original catalog copy under `data/catalog/<date>/` for titles and authors. The compact catalog supplied to the APK build cannot substitute for it. Reuse a complete copy when possible. If you need to create one, use the same date for both sources and allow time for the rate-limited requests.
+
+```sh
+day=$(date -u +%F)
+python -m libretto_tools.catalog librivox --date "$day"
+python -m libretto_tools.catalog downloads --date "$day"
+python -m libretto_tools.catalog summary --date "$day"
+```
+
+John Greenman’s recording of *The Mysterious Stranger* (LibriVox 6581) covers the first story of Gutenberg 3186 in eleven files. To prepare the timings and start the local review server, run the following.
+
+```sh
+python -m libretto_tools.prepare 6581 --gutenberg-id 3186 --config tiny-phone --method C
+python -m libretto_tools.web --edition 6581=3186
+```
+
+Open `http://127.0.0.1:8765/check/` while the server is running. Select recording 6581 and timing `tiny-phone-C`. [Checklist 1](checklist.md) is the default. Select [checklist 2](checklist-2.md) before starting if you want that procedure. Listen to each excerpt and record the answers. Once the verdict is accepted, stop the server or use another activated shell.
 
 ```sh
 python -m libretto_tools.pack build 6581 --timing tiny-phone-C --review
@@ -39,57 +45,52 @@ pack=data/recordings/6581/pack/6581.edition-pack.json
 python -m libretto_tools.pack validate "$pack"
 ```
 
-## Listening previews (alpha 8 and later)
+## Listening previews
 
-For a listening test before a human check, build a separate inspection copy.
-Do this only when the timing has no review record. Never omit a failed or incomplete
-review to publish a preview.
+Only prepare a preview when no review has started for the timing file. Never omit a failed or incomplete record. The following alternative creates an inspection file without overwriting the reviewed-pack directory.
 
 ```sh
 pack=data/recordings/6581/preview/6581.edition-pack.json
 python -m libretto_tools.pack build 6581 --timing tiny-phone-C --force --out "$pack"
+python -m libretto_tools.pack validate "$pack" --allow-unreviewed
 ```
 
-Add `--preview` to the `book_release` command below for that file. This option
-requires a match for every part and no skips, review edits or matching problems.
-The pack keeps `reviewed: false`. The index lists it under `previews`, which
-alpha 7 ignores. Only that list allows this opt-in installation. The player
-labels the edition as a preview. Staging a reviewed edition moves the listing
-to `books`. A preview cannot replace a reviewed listing.
+Inspection validation alone does not authorize publication. The staging command’s `--preview` flag requires every file to be matched with timed sentences, no skips or review edits, and no problem except the absence of a review. Staging a reviewed pack moves the listing from `previews` to `books`. The reverse is refused.
 
 ## Publish to GitHub Releases
 
-Publish only editions cleared for public distribution. Keep audio, book text,
-reviews and generated assets out of Git. Run one publication at a time.
-The tag below is reserved for the book index. It does not trigger the APK workflow.
-For the first edition only, create a prerelease with both assets together.
+Check distribution rights before publishing. Keep books, audio, review records, and generated packs out of Git. The existing `read-along-v1` release uses a replaceable index and immutable hash-named assets. Updating it does not trigger the APK workflow. Coordinate with other publishers so only one update runs at a time.
 
-```sh
-stage=$(mktemp -d data/release.XXXXXX)
-asset=$(python -m libretto_tools.book_release "$pack" "$stage" --first) &&
-gh release create read-along-v1 "$asset" "$stage/index.json" --target main \
-  --prerelease --title 'Read-along editions' --notes 'Synchronized public-domain texts for Libretto alpha 7 and later. Audio downloads separately.'
-```
+### Stage and inspect locally
 
-For another recording, set `pack` to its reviewed file. Merge into the current index.
-Stop on any error. Never start over with `--first` after a failed fetch.
+With the validated `pack` path from above, download the current index using GitHub CLI. Stop on any error. For a listening preview, add `--preview` immediately after `libretto_tools.book_release` in the command below. Omit it for a reviewed edition.
 
 ```sh
 set -e
 stage=$(mktemp -d data/release.XXXXXX)
 gh release download read-along-v1 -p index.json -D "$stage/previous"
 asset=$(python -m libretto_tools.book_release "$pack" "$stage" --index "$stage/previous/index.json")
+python -m json.tool "$stage/index.json"
+```
+
+Confirm the recording ID, list, size, and SHA-256. If the release exists but the index cannot be downloaded, stop. The `--first` option creates a new index only for initial setup in a repository with no read-along release.
+
+### Publish the staged files
+
+Use the same shell. Upload the asset first, check the downloaded bytes, and confirm that the remote index still matches the one used for staging. If it changed, rebuild from the new index before publishing. A retry can reuse an existing hash-named asset after the same byte comparison.
+
+```sh
 gh release upload read-along-v1 "$asset"
 gh release download read-along-v1 -p "$(basename "$asset")" -D "$stage/verify"
 cmp "$asset" "$stage/verify/$(basename "$asset")"
+gh release download read-along-v1 -p index.json -D "$stage/latest"
+cmp "$stage/previous/index.json" "$stage/latest/index.json"
 gh release upload read-along-v1 "$stage/index.json" --clobber
+gh release download read-along-v1 -p index.json -D "$stage/published"
+cmp "$stage/index.json" "$stage/published/index.json"
 ```
 
-Keep older hashed assets for phones with cached indexes. If replacing the index
-fails, retry the last upload from the same staging folder or restore the previous
-index. The release must allow asset updates. Enabling immutable releases requires
-a different index publication mechanism. Replacing a pack in the index only
-affects new installs. Existing local copies remain in use.
+Keep old assets for devices with cached indexes. If index replacement fails, check the remote state before retrying. Recover a missing index from the verified staging copy or the previous copy. Refreshing the list does not silently replace an installed edition. Repository-wide release immutability would require a new index distribution method.
 
 ## Files and trust
 
@@ -97,9 +98,9 @@ The HTTPS address is fixed to
 `https://github.com/andrepaim/libretto/releases/download/read-along-v1/`.
 The phone reads `index.json` (up to 512 KiB). Format 1 is a JSON object with
 `format` equal to 1 and `books` an array. The optional `previews` array uses the same entry shape. An ID can occur only once across both lists. Each entry has a unique positive integer
-`id` (LibriVox recording), positive integer `size` in bytes (up to 32 MiB), and
+`id` (LibriVox recording, at most 2,147,483,647), positive integer `size` in bytes (up to 32 MiB), and
 `sha256` (64 lowercase hex digits). The asset is
-`<id>-<sha256>.edition-pack.json` for a reviewed book or `<id>-<sha256>.preview.edition-pack.json` for a preview, the unmodified [edition pack](formats.md).
+`<id>-<sha256>.edition-pack.json` for a reviewed book or `<id>-<sha256>.preview.edition-pack.json` for a preview, the unmodified [edition pack](formats.md#5-prepared-edition-packlibrivox_idedition-packjson).
 GitHub repository maintainers are trusted to publish this index. The digest
 guards against corruption and mixed versions. It is not a separate signature.
 
