@@ -13,6 +13,31 @@
 
 Libretto plays the free public-domain audiobooks of LibriVox, read by human volunteers. For a prepared book, the real text from Project Gutenberg follows the voice sentence by sentence. For any other book, a transcript made on your phone follows it phrase by phrase. Sign in with ChatGPT, and an AI companion answers questions about the book using only the part you have reached.
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <strong>Read along</strong><br>
+      <a href="docs/demos/read-along.png"><img src="docs/demos/read-along.png" width="320" alt="Seppi, Nikolaus and Satan are underlined as the reader highlights the sentence being spoken"></a>
+    </td>
+    <td align="center" width="50%">
+      <strong>Who is Satan?</strong><br>
+      <a href="docs/demos/who-is-satan.png"><img src="docs/demos/who-is-satan.png" width="320" alt="Satan’s first mention and a character explanation up to Chapter 2"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>The story so far</strong><br>
+      <a href="docs/demos/story-so-far.png"><img src="docs/demos/story-so-far.png" width="320" alt="A recap of the boys’ meeting with the stranger in the woods"></a>
+    </td>
+    <td align="center" width="50%">
+      <strong>Ask about the book</strong><br>
+      <a href="docs/demos/ask-about-the-book.png"><img src="docs/demos/ask-about-the-book.png" width="320" alt="The companion answers “Why do the boys trust Satan so easily?”"></a>
+    </td>
+  </tr>
+</table>
+
+All four screens show the same point in Chapter 2 of Mark Twain’s *The Mysterious Stranger*. The companion replies are examples written for these screenshots.
+
 For example: open *The Crocodile* by Dostoevsky, tap **Play**, then **Read along**. The sentence being spoken is lit and the page follows it. Tap another sentence and the audio moves there. Close the app, and it reopens at the same sentence.
 
 [Watch the one-minute tour](docs/demos/tour.mp4)
