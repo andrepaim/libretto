@@ -26,7 +26,7 @@ import java.io.InputStream
  * it is skipped. Run one class at a time, on an idle device:
  *
  *     adb -s <device> shell am instrument -w -e class io.github.andrepaim.libretto.catalog.CompactCatalogBenchmark \
- *         io.github.andrepaim.libretto.test/androidx.test.runner.AndroidJUnitRunner
+ *         io.github.andrepaim.libretto.debug.test/androidx.test.runner.AndroidJUnitRunner
  *     (and SqliteCatalogBenchmark, ReadOnlyCatalogBenchmark)
  *
  * It writes only under the app's own cache and external files folders, and removes the stores it built.

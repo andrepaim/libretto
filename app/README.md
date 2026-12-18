@@ -2,7 +2,7 @@
 
 This guide covers the Android module, how it gets its data, and how to test it. For a signed APK and a first read-along, see [Install](../README.md#install) and [Try read-along](../README.md#try-read-along). See the [release notes](../docs/releases/current.md) for the latest published changes.
 
-Libretto uses Kotlin, Jetpack Compose, Material 3, and Media3. The application ID is `io.github.andrepaim.libretto`. The [Android build](build.gradle.kts) targets API 35 and supports API 29 and later on `arm64-v8a` and `x86_64`. [gradle.properties](../gradle.properties) sets the version name and code.
+Libretto uses Kotlin, Jetpack Compose, Material 3, and Media3. The application ID is `io.github.andrepaim.libretto`; debug builds are `io.github.andrepaim.libretto.debug`, so they install beside a published alpha and never over it. The [Android build](build.gradle.kts) targets API 35 and supports API 29 and later on `arm64-v8a` and `x86_64`. [gradle.properties](../gradle.properties) sets the version name and code.
 
 ## Build
 
@@ -76,8 +76,9 @@ ANDROID_SERIAL="$serial" ./gradlew :app:connectedDebugAndroidTest
 For a slow emulator or a single test, install both APKs as above and call the runner directly.
 
 ```sh
-package=io.github.andrepaim.libretto
-runner="$package.test/androidx.test.runner.AndroidJUnitRunner"
+app=io.github.andrepaim.libretto.debug   # the debug build's application ID
+package=io.github.andrepaim.libretto     # the test classes' package
+runner="$app.test/androidx.test.runner.AndroidJUnitRunner"
 "$adb" -s "$serial" shell am instrument -w -e class "$package.playback.PlaybackServiceTest" "$runner"
 ```
 
@@ -94,7 +95,7 @@ runner="$package.test/androidx.test.runner.AndroidJUnitRunner"
 
 ### Speech and restart tests
 
-Activate the [tools environment](../docs/formats.md#commands) in the same shell. The next commands use the default `data/` directory and fetch the Tiny model for the emulator. The recognition tests skip without a readable model. Use the same serial, package, and runner throughout.
+Activate the [tools environment](../docs/formats.md#commands) in the same shell. The next commands use the default `data/` directory and fetch the Tiny model for the emulator. The recognition tests skip without a readable model. Use the same serial, `app`, `package`, and runner throughout.
 
 ```sh
 python -m libretto_tools.fetch model tiny
@@ -108,7 +109,7 @@ python -m libretto_tools.fetch model tiny
 ```sh
 test_class="$package.transcripts.TranscriptEndToEndTest"
 "$adb" -s "$serial" shell am instrument -w -e class "$test_class#aMadeTranscriptFollowsTheVoice" "$runner"
-"$adb" -s "$serial" shell am force-stop "$package"
+"$adb" -s "$serial" shell am force-stop "$app"
 "$adb" -s "$serial" shell am instrument -w -e class "$test_class#theTranscriptGoesOnAfterTheAppWasKilled" "$runner"
 ```
 
@@ -118,7 +119,7 @@ test_class="$package.transcripts.TranscriptEndToEndTest"
 
 ```sh
 "$adb" -s "$serial" shell am instrument -w -e class "$package.ScreenshotTour" -e screenshots smoke "$runner"
-"$adb" -s "$serial" pull "/sdcard/Android/data/$package/files/screens" app/build/screens
+"$adb" -s "$serial" pull "/sdcard/Android/data/$app/files/screens" app/build/screens
 ```
 
 ## Troubleshooting
