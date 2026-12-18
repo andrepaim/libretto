@@ -38,9 +38,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-PACKAGE = "io.github.andrepaim.libretto"
+# The debug build's application ID (app/build.gradle.kts); its classes keep the source package.
+PACKAGE = "io.github.andrepaim.libretto.debug"
 RUNNER = PACKAGE + ".test/androidx.test.runner.AndroidJUnitRunner"
-WALKTHROUGH = PACKAGE + ".DocsTourWalkthrough"
+WALKTHROUGH = "io.github.andrepaim.libretto.DocsTourWalkthrough"
 BOOK, OTHER = "11117", "16158"
 DEVICE_RAW = "/sdcard/Download/libretto-tour"
 DEVICE_MARKS = f"/sdcard/Android/data/{PACKAGE}/files/tour"

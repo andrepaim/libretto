@@ -72,7 +72,7 @@ import java.io.InputStream
  * kill the app, then run [theTranscriptGoesOnAfterTheAppWasKilled]:
  *
  *     am instrument -w -e class io.github.andrepaim.libretto.transcripts.TranscriptEndToEndTest#aMadeTranscriptFollowsTheVoice …
- *     am force-stop io.github.andrepaim.libretto
+ *     am force-stop io.github.andrepaim.libretto.debug
  *     am instrument -w -e class io.github.andrepaim.libretto.transcripts.TranscriptEndToEndTest#theTranscriptGoesOnAfterTheAppWasKilled …
  *
  * Everything lives in `files/transcript-e2e/`, kept between the two and deleted at the end of the second.

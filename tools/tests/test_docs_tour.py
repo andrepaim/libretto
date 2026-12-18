@@ -135,7 +135,7 @@ mkdir -p ROOT && cd ROOT || exit 1
 shift
 line="$*"
 line=${line//\/data\/local\/tmp/ROOT\/data\/local\/tmp}
-prefix="run-as io.github.andrepaim.libretto "
+prefix="run-as PACKAGE "
 if [[ "$line" == "$prefix"* ]]; then mkdir -p "ROOT/app"; cd "ROOT/app" || exit 1; line=${line#"$prefix"}; fi
 exec sh -c "$line"
 """
@@ -145,7 +145,7 @@ exec sh -c "$line"
 def test_an_audio_file_whose_name_has_a_space_or_a_quote_is_placed_as_it_is(tmp_path, name):
     root = tmp_path / "device"
     adb = tmp_path / "adb"
-    adb.write_text(REMOTE_SHELL_ADB.replace("ROOT", str(root)))
+    adb.write_text(REMOTE_SHELL_ADB.replace("ROOT", str(root)).replace("PACKAGE", docs_tour.PACKAGE))
     adb.chmod(0o755)
     source = tmp_path / name
     source.write_bytes(b"audio")
@@ -157,7 +157,7 @@ def test_an_audio_file_whose_name_has_a_space_or_a_quote_is_placed_as_it_is(tmp_
 def test_a_plain_audio_file_name_is_placed_by_the_remote_shell_stand_in(tmp_path):
     root = tmp_path / "device"
     adb = tmp_path / "adb"
-    adb.write_text(REMOTE_SHELL_ADB.replace("ROOT", str(root)))
+    adb.write_text(REMOTE_SHELL_ADB.replace("ROOT", str(root)).replace("PACKAGE", docs_tour.PACKAGE))
     adb.chmod(0o755)
     source = tmp_path / "part_01.mp3"
     source.write_bytes(b"audio")

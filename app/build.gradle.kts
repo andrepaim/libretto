@@ -45,6 +45,12 @@ android {
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
 
     buildTypes {
+        // A debug build is another app: the alphas are signed with this machine's debug key
+        // (docs/releases.md), so under the same ID a debug install, or a device-test run that then
+        // uninstalls it, would replace a published alpha on a phone and delete its data.
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+        }
         // The published alphas (docs/releases.md): built unsigned, signed by the release workflow.
         // Not minified: no R8 rules have been written or tested. src/debug/ (plain HTTP to the
         // loopback interface, for the device tests) is not part of it.
