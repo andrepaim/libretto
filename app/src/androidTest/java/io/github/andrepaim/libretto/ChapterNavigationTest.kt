@@ -70,6 +70,17 @@ class ChapterNavigationTest {
         }
     }
 
+    @Test fun bookTimeIsGroupedWithTheBookAndFollowsUsIntoReadAlong() {
+        openPlayer()
+        // 150 s + 95 s, paused at 44.5 s. The chapter clock has a different end.
+        val time = compose.onNodeWithText("3:20 left").performScrollTo().assertIsDisplayed()
+        val chapter = node("player-chapter")
+        assertTrue(time.fetchSemanticsNode().boundsInRoot.bottom <= chapter.fetchSemanticsNode().boundsInRoot.top)
+        compose.onNodeWithText("Read along").performScrollTo().performClick()
+        node("dock").assertIsDisplayed()
+        compose.onNodeWithText("3:20 left in book").assertIsDisplayed()
+    }
+
     @Test fun nextPreviousAndTheChapterListPreservePauseAndUndoRestoresTheExactTime() {
         openPlayer()
         click("player-next-chapter")

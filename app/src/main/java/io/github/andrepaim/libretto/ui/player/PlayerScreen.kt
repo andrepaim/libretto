@@ -198,22 +198,9 @@ fun PlayerScreen(
                         )
                     }
                 }
+                BookProgress(ready)
             }
             Scrubber(ready, actions, onSeek) { partsOpen = true }
-            if (ready.bookTimeLeftMs != null) Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp)) {
-                Text(
-                    if (ready.knownDuration) stringResource(
-                        R.string.whole_book,
-                        Format.percent(ready.bookPositionMs, ready.bookDurationMs),
-                        Format.clock(ready.bookTimeLeftMs),
-                    ) else stringResource(R.string.book_time_left, Format.clock(ready.bookTimeLeftMs)),
-                    style = MaterialTheme.typography.bodySmall, color = c.muted,
-                )
-                if (ready.knownDuration) ProgressLine(
-                    ready.bookPositionMs.toFloat() / ready.bookDurationMs,
-                    Modifier.padding(top = 4.dp), height = 2.dp,
-                )
-            }
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -343,6 +330,34 @@ private fun ChapterButton(state: PlayerUiState.Ready, actions: PlayerActions, fo
             tint = if (enabled) Libretto.colors.text else Libretto.colors.muted.copy(alpha = 0.4f),
         )
     }
+}
+
+@Composable
+private fun BookProgress(state: PlayerUiState.Ready) {
+    val timeLeftMs = state.bookTimeLeftMs ?: return
+    val c = Libretto.colors
+    val known = state.knownDuration
+    FlowRow(
+        Modifier.fillMaxWidth().padding(top = 16.dp).semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (known) stringResource(R.string.whole_book_percent, Format.percent(state.bookPositionMs, state.bookDurationMs))
+            else stringResource(R.string.whole_book),
+            modifier = Modifier.padding(end = 12.dp),
+            style = MaterialTheme.typography.bodySmall, color = c.muted,
+        )
+        Text(
+            stringResource(R.string.time_left, Format.clock(timeLeftMs)),
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = c.accent,
+        )
+    }
+    if (known) ProgressLine(
+        state.bookPositionMs.toFloat() / state.bookDurationMs,
+        Modifier.padding(top = 6.dp),
+    )
 }
 
 @Composable

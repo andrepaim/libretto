@@ -235,7 +235,7 @@ class CompanionLargeTextTest {
                 PlayerUiState.Ready(
                     book = card, readBy = "Read by Reader A", readAlong = ReadAlong.READY, partTitle = "Chapter One",
                     partNumber = 1, partCount = 4, positionMs = 101_000, partDurationMs = 1_947_000, bookPositionMs = 101_000,
-                    bookDurationMs = 5_460_000, isPlaying = true, speed = 1f, download = DownloadState.Downloaded,
+                    bookDurationMs = 5_460_000, bookTimeLeftMs = 5_359_000, isPlaying = true, speed = 1f, download = DownloadState.Downloaded,
                 ),
                 onBack = {}, onTogglePlay = {}, onBack15 = {}, onForward30 = {}, onSeek = {}, onReadAlong = {}, onCompanion = {},
             )
@@ -250,7 +250,7 @@ class CompanionLargeTextTest {
             ReaderScreen(
                 ReaderUiState.Ready(
                     "The Lantern", text, io.github.andrepaim.libretto.ui.reader.ReadAlongMode.LINKED, DownloadState.Downloaded,
-                    partNumber = 1, partCount = 2, positionMs = 44_000, partDurationMs = 150_000, isPlaying = false, offerMoveHere = true,
+                    partNumber = 1, partCount = 2, positionMs = 44_000, partDurationMs = 150_000, bookTimeLeftMs = 201_000, isPlaying = false, offerMoveHere = true,
                     menu = SentenceMenu(5, "The children said it was listening.", listOf(SentenceAction.PLAY_FROM_HERE, SentenceAction.MARK_MY_PLACE)),
                 ),
                 lit, NoReaderActions, onBack = {}, companion = ReaderCompanion.of(r.vm),
