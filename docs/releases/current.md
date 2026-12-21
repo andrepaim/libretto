@@ -1,15 +1,15 @@
-# Libretto 0.1.0-alpha.12
+# Libretto 0.1.0-alpha.13
 
-## Who is this?
+## Time left in the book
 
-Tap a name with a dotted underline in the reader or transcript to see its first mention and known aliases. If the ChatGPT companion is on, it also explains who that person is up to your place. If audio was playing, it pauses while you look and resumes when you close the card. Tap elsewhere in the sentence or phrase to play from there.
+In Read Along, look below the current part’s time to see how much listening time remains in the entire book. On Listen, the whole-book estimate appears below the chapter slider. Both estimates adjust when you change playback speed or skip ahead.
 
-## Browse the characters
+If Libretto doesn’t know the length of the current part or a later one, it hides the estimate until those lengths are available.
 
-Open **More → Characters** in the player, reader or transcript. Search by name or nickname, or browse in order of appearance. The index works offline and follows your place, even when you rewind. Scrolling ahead won’t add anyone.
+## Downloads
 
-Name detection works best with capitalized names in English. It can miss people or mistake other words for names. You can still long-press a name to ask the companion. To hide the underlines and keep the list, turn off **Highlight character names** in the text settings.
+If one recording fails unexpectedly, the rest of the download queue now continues. Libretto also tries HTTPS for recordings listed with plain HTTP addresses.
 
-## Update from alpha 11
+## Update from alpha 12
 
-Download `libretto-0.1.0-alpha.12.apk`, open it on your phone and choose **Update**. Keep your existing installation to preserve your downloads, bookmarks, reading positions and settings.
+Download `libretto-0.1.0-alpha.13.apk`, open it on your phone and choose **Update**. Keep your existing installation to preserve your downloads, bookmarks, reading positions and settings.
