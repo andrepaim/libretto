@@ -72,6 +72,7 @@
     <string name="now_playing">Now playing</string>
     <string name="by_read_by">%1$s · read by %2$s</string>
     <string name="read_by_lower">read by %1$s</string>
+    <string name="book_time_left">%1$s left in book</string>
     <string name="whole_book">Whole book · %1$d%% · %2$s left</string>
     <string name="on_this_phone">On this phone</string>
     <string name="status_not_downloaded">Not downloaded yet</string>

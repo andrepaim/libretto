@@ -279,7 +279,10 @@ class ViewModelsTest {
         assertEquals(1_947_000L, state.partDurationMs)
         assertEquals(101_000L, state.bookPositionMs)
         assertEquals(3_415_000L, state.bookDurationMs)
+        assertEquals(3_314_000L, state.bookTimeLeftMs)
         assertFalse(state.isPlaying)
+        player.setSpeed(2f)
+        assertEquals(1_657_000L, (vm.state.value as PlayerUiState.Ready).bookTimeLeftMs)
     }
 
     @Test fun playerControlsGoToThePlayer() = runTest {
@@ -368,8 +371,10 @@ class ViewModelsTest {
         assertEquals(1, state.partNumber)
         assertEquals(2, state.partCount)
         assertEquals(101_000L, state.positionMs)
+        assertEquals(3_314_000L, state.bookTimeLeftMs)
         vm.forward30()
         assertEquals(131_000L, (vm.state.value as ReaderUiState.Ready).positionMs)
+        assertEquals(3_284_000L, (vm.state.value as ReaderUiState.Ready).bookTimeLeftMs)
     }
 
     /**

@@ -200,17 +200,17 @@ fun PlayerScreen(
                 }
             }
             Scrubber(ready, actions, onSeek) { partsOpen = true }
-            if (ready.knownDuration) Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp)) {
+            if (ready.bookTimeLeftMs != null) Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp)) {
                 Text(
-                    stringResource(
+                    if (ready.knownDuration) stringResource(
                         R.string.whole_book,
                         Format.percent(ready.bookPositionMs, ready.bookDurationMs),
-                        Format.clock(ready.bookDurationMs - ready.bookPositionMs),
-                    ),
+                        Format.clock(ready.bookTimeLeftMs),
+                    ) else stringResource(R.string.book_time_left, Format.clock(ready.bookTimeLeftMs)),
                     style = MaterialTheme.typography.bodySmall, color = c.muted,
                 )
-                ProgressLine(
-                    if (ready.bookDurationMs > 0) ready.bookPositionMs.toFloat() / ready.bookDurationMs else 0f,
+                if (ready.knownDuration) ProgressLine(
+                    ready.bookPositionMs.toFloat() / ready.bookDurationMs,
                     Modifier.padding(top = 4.dp), height = 2.dp,
                 )
             }
