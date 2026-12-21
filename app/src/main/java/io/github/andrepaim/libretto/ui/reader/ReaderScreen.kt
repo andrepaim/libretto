@@ -521,31 +521,43 @@ private fun Dock(state: ReaderUiState.Ready, actions: ReaderActions, companion: 
     Box(Modifier.fillMaxWidth().background(c.s1).testTag("dock")) {
         ProgressLine(if (state.partDurationMs > 0) state.positionMs.toFloat() / state.partDurationMs else 0f)
         Column(Modifier.navigationBarsPadding().padding(start = 8.dp, end = 8.dp, bottom = 4.dp)) {
-            FlowRow(
+            if (state.offerMoveHere) {
+                TextButton(onClick = actions::moveMyPlaceHere, modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp), colors = ButtonDefaults.textButtonColors(contentColor = c.accent)) {
+                    SpriteIcon(R.drawable.ic_pin, null, size = 18.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.move_my_place_here), style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 10.dp, top = 4.dp),
-                verticalArrangement = Arrangement.Center,
-                itemVerticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 val part = stringResource(R.string.reader_part, state.partNumber)
                 val at = if (state.isPlaying) stringResource(R.string.reader_at_of, Format.clock(state.positionMs), Format.clock(state.partDurationMs))
                 else stringResource(R.string.reader_paused_at, Format.clock(state.positionMs))
                 val audioOnly = state.readAlong == ReadAlongMode.WAITING
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = c.text, fontWeight = FontWeight.SemiBold)) { append(part) }
-                        append(" · $at")
-                        if (audioOnly) append(" · " + stringResource(R.string.reader_audio_only))
-                        state.bookTimeLeftMs?.let { append("\n" + stringResource(R.string.book_time_left, Format.clock(it))) }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.muted,
-                    modifier = Modifier.weight(1f).padding(vertical = 4.dp),
-                )
-                if (state.offerMoveHere) {
-                    TextButton(onClick = actions::moveMyPlaceHere, modifier = Modifier.heightIn(min = 48.dp), colors = ButtonDefaults.textButtonColors(contentColor = c.accent)) {
-                        SpriteIcon(R.drawable.ic_pin, null, size = 18.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.move_my_place_here), style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    Modifier.weight(1f).padding(end = if (companion == null) 10.dp else 0.dp, top = 4.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = c.text, fontWeight = FontWeight.SemiBold)) { append(part) }
+                            append(" · $at")
+                            if (audioOnly) append(" · " + stringResource(R.string.reader_audio_only))
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.muted,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                    state.bookTimeLeftMs?.let {
+                        Text(
+                            stringResource(R.string.book_time_left, Format.clock(it)),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = c.accent,
+                        )
                     }
                 }
                 if (companion != null) CompanionSpark(companion.open)
