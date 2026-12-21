@@ -535,6 +535,7 @@ private fun Dock(state: ReaderUiState.Ready, actions: ReaderActions, companion: 
                         withStyle(SpanStyle(color = c.text, fontWeight = FontWeight.SemiBold)) { append(part) }
                         append(" · $at")
                         if (audioOnly) append(" · " + stringResource(R.string.reader_audio_only))
+                        state.bookTimeLeftMs?.let { append("\n" + stringResource(R.string.book_time_left, Format.clock(it))) }
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = c.muted,

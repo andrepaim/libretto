@@ -12,6 +12,7 @@ import io.github.andrepaim.libretto.reader.LitTracker
 import io.github.andrepaim.libretto.reader.LitView
 import io.github.andrepaim.libretto.reader.Playhead
 import io.github.andrepaim.libretto.reader.ReaderText
+import io.github.andrepaim.libretto.ui.bookTimeLeftMs
 import io.github.andrepaim.libretto.ui.isEditionUpdate
 import io.github.andrepaim.libretto.ui.snapshots
 import kotlinx.coroutines.Job
@@ -122,6 +123,7 @@ sealed interface ReaderUiState {
         val searchOpen: Boolean = false,
         val browsing: Int? = null,
         val scroll: ScrollRequest? = null,
+        val bookTimeLeftMs: Long? = null,
     ) : ReaderUiState
 }
 
@@ -248,6 +250,7 @@ class ReaderViewModel(
                     else -> null
                 }
                 val offer = text != null && (PositionRules.offerMoveHere(voice, v.viewport.screensAway) || (v.openedAway && !voice && !v.viewport.placeOnScreen))
+                val lengths = io.github.andrepaim.libretto.ui.player.partLengths(b.book.files, s.player)
                 ReaderUiState.Ready(
                     bookTitle = b.book.title,
                     text = text,
@@ -263,7 +266,8 @@ class ReaderViewModel(
                     partNumber = index + 1,
                     partCount = b.book.files.size,
                     positionMs = s.player.positionMs,
-                    partDurationMs = io.github.andrepaim.libretto.ui.player.partLengths(b.book.files, s.player)[index],
+                    partDurationMs = lengths[index],
+                    bookTimeLeftMs = bookTimeLeftMs(lengths, index, s.player.positionMs, s.player.speed),
                     isPlaying = playing,
                     place = placeSentence?.let { PlaceMarkView(it, PositionRules.placeMark(p, rules)) },
                     following = v.following,

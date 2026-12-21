@@ -16,6 +16,7 @@ import io.github.andrepaim.libretto.playback.PlaybackIssue
 import io.github.andrepaim.libretto.playback.SkippedNotice
 import io.github.andrepaim.libretto.playback.SleepStatus
 import io.github.andrepaim.libretto.ui.Format
+import io.github.andrepaim.libretto.ui.bookTimeLeftMs
 import io.github.andrepaim.libretto.ui.home.BookCard
 import io.github.andrepaim.libretto.ui.snapshots
 import kotlinx.coroutines.flow.SharingStarted
@@ -77,6 +78,7 @@ sealed interface PlayerUiState {
         /** The catalog still lists the recording (the screen sets it from the shelf): its parts can be downloaded. */
         val listed: Boolean = true,
         val chapters: List<AudioChapter> = AudioChapters.build(parts, emptyList(), emptySet()),
+        val bookTimeLeftMs: Long? = null,
     ) : PlayerUiState {
         val chapterIndex: Int get() = AudioChapters.current(chapters, partNumber - 1, positionMs)
         val chapter: AudioChapter? get() = chapters.getOrNull(chapterIndex)
@@ -171,6 +173,7 @@ class PlayerViewModel(private val books: BookRepository, private val player: Pla
                     partDurationMs = lengths[index],
                     bookPositionMs = lengths.take(index).sum() + p.positionMs,
                     bookDurationMs = lengths.sum(),
+                    bookTimeLeftMs = bookTimeLeftMs(lengths, index, p.positionMs, p.speed),
                     isPlaying = p.isPlaying,
                     speed = p.speed,
                     download = s.download,
