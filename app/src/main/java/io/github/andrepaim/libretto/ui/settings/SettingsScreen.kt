@@ -145,7 +145,7 @@ private fun LibraryPanel(container: AppContainer, manage: () -> Unit) {
         }
     }
     val wifi by settings.wifiOnly.collectAsStateWithLifecycle()
-    Toggle("Wi-Fi only downloads", "Require unmetered Wi-Fi for audio, synchronized text and speech models. Streaming keeps its own rules.", wifi, settings::setWifiOnly)
+    Toggle("Wi-Fi only downloads", "Require unmetered Wi-Fi for audio, covers, synchronized text and speech models. Streaming keeps its own rules.", wifi, settings::setWifiOnly)
     HorizontalDivider(color = Libretto.colors.divider)
     val storage by container.library.storage.collectAsStateWithLifecycle()
     val text = packs?.installedBytes?.collectAsStateWithLifecycle()?.value ?: 0L

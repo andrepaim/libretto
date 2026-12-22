@@ -1,13 +1,13 @@
-# Libretto 0.1.0-alpha.14
+# Libretto 0.1.0-alpha.15
 
-## Find the time left at a glance
+## LibriVox covers, online and offline
 
-On **Listen**, look under the book title and author for the whole-book progress bar. The percentage is on the left and the time left is highlighted on the right. The slider below the chapter title still controls the current chapter.
+Home, Search, My Books and the player now show the artwork for each LibriVox recording. A book with multiple narrators can have a different cover for each recording. Playback controls can show the same art.
 
-In **Read Along**, the time left in the book now sits beside the current part’s time. On narrow screens or with larger text, the estimate moves to its own line when needed. **Move my place here** has its own row so it no longer crowds the clocks.
+Libretto fetches covers from the Internet Archive on an unmetered connection and keeps recently viewed covers on your phone. With **Wi-Fi only downloads** enabled, new covers wait for unmetered Wi-Fi. You can still browse and listen while images load.
 
-Both screens still account for playback speed. If a remaining part has no known duration, the estimate appears once that information is available.
+When artwork is missing or unavailable, Libretto shows the title on a colored cover. Android may clear cached images to reclaim space. Your audio, reading positions and bookmarks are stored separately.
 
-## Update from alpha 13
+## Update from alpha 14
 
-Download `libretto-0.1.0-alpha.14.apk`, open it on your phone and choose **Update**. Keep Libretto installed to preserve your downloads, bookmarks, reading positions and settings.
+Download `libretto-0.1.0-alpha.15.apk`, open it on your phone and choose **Update**. Keep Libretto installed to preserve your downloads, bookmarks, reading positions and settings.

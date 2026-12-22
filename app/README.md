@@ -202,3 +202,16 @@ Paths below are relative to Android’s private `filesDir`. See [File formats](.
 | `transcripts/`, `speech/models/` | Transcript data, queue, and speech models |
 | `companion/<id>/`, `companion/reports.jsonl` | Recaps, conversations, and local reports |
 | `settings.properties` | Library, playback, reader, companion, and speech preferences |
+
+## Recording covers
+
+The APK includes a separate [cover index](src/main/assets/covers.tsv) for the released catalog. Each line pairs a numeric LibriVox recording ID with a tab and an Internet Archive download path. The app can use the reviewed catalog unchanged. It never searches the web by title or sends search terms to a cover service.
+
+When preparing a new catalog, use a fresh [LibriVox snapshot](https://librivox.org/api/info) with `coverart=1` and regenerate the index from the repository root. Check the reported coverage and commit the updated table with the catalog manifest.
+
+```sh
+PYTHONPATH=tools python3 -m libretto_tools.covers \
+  "data/catalog/$date/librivox" "data/published/$date/one-file/catalog.json"
+```
+
+The library, player and media session share one JPEG per recording across display sizes. On an unmetered connection, visible covers load from the Internet Archive. Wi-Fi only downloads also require Wi-Fi. Recent images occupy up to 64 MiB under `cache/covers/`, separate from saved audio. Android may reclaim this space. A title tile takes the same space as a loaded cover.

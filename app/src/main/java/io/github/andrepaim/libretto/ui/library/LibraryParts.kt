@@ -80,7 +80,7 @@ fun OfferLabels(labels: List<Label>, modifier: Modifier = Modifier) {
 
 @Composable
 fun WorkCover(work: WorkSummary, size: CoverSize, modifier: Modifier = Modifier, mark: Boolean = false) {
-    Cover(work.title, work.authorShort ?: work.author, Libretto.colors.tile(work.coverKey), size, modifier, ready = mark && work.offers.readAlong)
+    Cover(work.title, work.authorShort ?: work.author, work.coverKey, size, modifier, ready = mark && work.offers.readAlong)
 }
 
 /** A search result (`.row`): the cover, the title, "Dostoevsky · 2 recordings · from 1 h 24 min" and the labels. */

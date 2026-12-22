@@ -47,4 +47,4 @@ The icon (`design/icon.svg`, `design/icon-monochrome.svg`), the palette and the 
 
 The source includes short excerpts in examples and screenshots. The pinned whisper.cpp submodule includes sample audio used by tests. The [release build](docs/releases.md#the-build-data) bundles the catalog and one prepared edition from a separate public archive. Additional [read-along editions](docs/book-packs.md) and audiobook recordings download separately.
 
-The prepared text comes from Project Gutenberg and the recordings from LibriVox. Public-domain status in the United States does not determine the status in other countries.
+The prepared text comes from Project Gutenberg. Recordings and cover art come from [LibriVox](https://librivox.org/pages/public-domain/), which places its catalog artwork in the U.S. public domain. The Internet Archive hosts the images. Public-domain status in the United States does not determine the status in other countries.

@@ -125,7 +125,7 @@ data class WorkSummary(
     /** The best its recordings offer ([Offers.best]). */
     val offers: Offers,
     /**
-     * The cover's colour: fixed per work. In the app, the LibriVox id of its leading recording, so
+     * The cover and its fallback colour: fixed per work. In the app, the LibriVox id of its leading recording, so
      * that the cover is the one Home and the player draw for that recording (a shelf row's: its own).
      */
     val coverKey: String = id,

@@ -293,6 +293,7 @@ class StreamingPlaybackTest {
         val item = PlaybackDirector.mediaItem(recording, 0, recording.files[0])
         assertEquals(archive.url("/one.mp3"), item.localConfiguration?.uri.toString())
         assertEquals("Silence", item.mediaMetadata.title.toString())
+        assertEquals(recording.id, item.mediaMetadata.artworkUri?.schemeSpecificPart)
         val p = ServicePlayer(context, { recording })
         io.github.andrepaim.libretto.TestContainers.install(io.github.andrepaim.libretto.TestContainers.noPack)
         val activity = ActivityScenario.launch(MainActivity::class.java)
