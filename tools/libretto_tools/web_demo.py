@@ -22,13 +22,13 @@ import random
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .pack import build_pack
 from .norm import normalize_word, word_spans
 from .text16 import length16
 
 DEMO_LIBRIVOX_ID = 900001
 DEMO_GUTENBERG_ID = 900001
 RATE = 8000
-TOOL = {"name": "libretto_tools.web --demo", "version": "0.1.0"}
 
 
 # --- an edition by formats.md section 1 ------------------------------------------------------
@@ -250,7 +250,7 @@ def write_demo(data_dir: Path) -> dict:
         s = sentences[index]
         return text.encode("utf-16-le")[s["start"] * 2 : s["end"] * 2].decode("utf-16-le")
 
-    files_out, timing_files, pack_files = [], [], []
+    files_out, timing_files = [], []
     audio_dir = data_dir / "recordings" / str(lid) / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
     all_ids_two = [i for b in plan[1] for i in by_block[b]]
@@ -304,7 +304,6 @@ def write_demo(data_dir: Path) -> dict:
             "audio_without_text": [dict(n, conf=0.9) for n in notices + other],
             "proposed_skips": notices,
         })
-        pack_files.append({"name": name, "sentences": timed, "skips": notices})
 
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     recording = {
@@ -324,19 +323,9 @@ def write_demo(data_dir: Path) -> dict:
     }
     (rec_dir / "timing").mkdir(exist_ok=True)
     _write_json(rec_dir / "timing" / "demo.json", timing)
-    pack = {
-        "format": 1, "version": 1, "tool": TOOL,
-        "recording": {"librivox_id": lid, "ia_identifier": recording["ia_identifier"],
-                      "files": [{k: f[k] for k in ("name", "size", "sha1", "duration_ms", "etag")}
-                                for f in files_out]},
-        "text": {"source_url": source_url, "source_sha256": edition["source"]["sha256"],
-                 "importer": edition["importer"], "text_sha256": edition["text_sha256"],
-                 "included": True,
-                 **{k: edition[k] for k in ("text", "blocks", "chapters", "sentences", "notices")}},
-        "timing": {"method": "A", "files": pack_files},
-        "review": {"checklist": ["Invented demo: nothing was checked by a person."],
-                   "reviewed_at": now, "minutes": 0},
-    }
+    # Use the real builder so the demo can also exercise the optional highlights export.
+    skips = [(f["name"], row["start_ms"], row["end_ms"]) for f in timing_files for row in f["proposed_skips"]]
+    pack = build_pack(edition, recording, timing, force=True, confirmed_skips=skips)
     (rec_dir / "pack").mkdir(exist_ok=True)
     _write_json(rec_dir / "pack" / f"{lid}.edition-pack.json", pack)
     return {"librivox_id": lid, "gutenberg_id": gid, "files": [f["name"] for f in files_out],

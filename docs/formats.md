@@ -167,6 +167,7 @@ A pack pairs one recording with one edition. A reviewed pack requires the timing
 | `version` | A whole number, starting at 1 |
 | `tool` | `{ "name", "version" }` of the tool that built it |
 | `work` | `{ "title", "authors" }`: the work the recording reads, as the app shows it. `title` is the recording's LibriVox title as `recording.json` (2) has it (the catalog record's when that has none), without LibriVox's version marker (`"Crocodile (Version 2)"` gives `"Crocodile"`); `authors` lists the names of the authors in the LibriVox catalog record of the recording, each `"<first_name> <last_name>"`, from the catalog copy (8) `pack build` is given (`--catalog <date>`, by default the latest). `pack build` refuses to build when the catalog copy has no record of the recording, except with `--force`, which then leaves `work` out. Optional: packs built before 2 December 2026 have no `work`, and the app then falls back on what it finds in the text |
+| `highlights` | Optional list of approved literary passages. Requires included text. See below for the ranges and selection sources. |
 | `recording` | `{ "librivox_id", "ia_identifier", "files": [{ "name", "size", "sha1", "duration_ms", "etag" }] }`, in listening order, copied from the recording (2). `etag` is the ETag the server sent with the bytes the timings were made from if it was a strong one, otherwise `null` |
 | `text` | `{ "source_url", "source_sha256", "importer", "text_sha256", "gutenberg_id", "sentence_count", "included" }`. These name the whole edition: `text_sha256` is the checksum of the edition's whole `text`, and `sentence_count` the length of its `sentences`, so that sentence identifiers can be checked when the text is not included. When `included` is true the pack also carries the part of the text the recording covers, described below, as `start`, `end`, `included_sha256`, `text`, `blocks`, `chapters`, `sentences` and `notices`. Words are not included |
 | `timing` | `{ "method", "config", "files", "unread" }`. `config` is copied from the timing file (4), and so is `unread`, less the sentences the check restored. `files` has one entry per audio file of the timing, in the recording's listening order (the order of `recording.files`; the app places each entry by its `name`): `{ "name", "state", "sentences": [{ "id", "start_ms", "end_ms" }], "skips": [{ "start_ms", "end_ms", "kind" }] }`. `state` is copied from the timing file. `sentences` are the timing's, with the sentences the check restored (`review.restored`) put in their place in time. `skips` holds only proposed skips a person has listened to and confirmed (`confirmed_skips` of the review record) |
@@ -202,9 +203,26 @@ Two validators implement the rules below, `libretto_tools.pack_validate` (Python
 - `review.reviewed` is true and `checklist`, `reviewed_at` or `minutes` is missing;
 - `review.reviewed` is not true, unless the caller asked to accept a pack built for inspection.
 
+After the ordinary checks pass, both validators check an optional `highlights` field and return problem code `highlights` for any violation of the rules below.
+
 Nothing else is checked. In particular a validator does not compare `review.reviewed` with `verdict`, `restored` and `refused_skips` with the timing, `unread` with the timed sentences, or a recording file's `size` and `duration_ms` with the audio; the app refuses, besides, an identifier or count it cannot hold (above 2,147,483,647).
 
 **Listening previews.** From alpha 8, the [download index](book-packs.md) can explicitly offer a pack with no review record for a listening test. This leaves the review fields unchanged. The sole problem must be “No check was done: there is no review record for this timing file.” The verdict, record checksum, checklist, minutes and review time are null. All files must be matched with timed sentences. There are no skips or review edits. The bundled edition and ordinary downloads still require review.
+
+### Literary highlights
+
+A format-1 pack may include up to 50 non-overlapping selections. The reader takes every word from the included edition. It can ignore the field entirely when it has no support for this feature. An example array follows.
+
+```json
+[
+  {"start_sentence": 5, "end_sentence": 5, "sources": ["wikiquote"]},
+  {"start_sentence": 9, "end_sentence": 11, "sources": ["manual", "ai"], "significance": 0.85}
+]
+```
+
+- Both endpoints are inclusive whole-number edition sentence IDs. Every selection covers one to three consecutive timed sentences in one paragraph or verse block and one audio file. The pack must include the text.
+- Each item has only the three required fields shown above and the conditional `significance` field. The nonempty `sources` list has distinct entries drawn from `wikiquote`, `wikipedia`, `manual` and `ai`. A numeric `significance` between 0 and 1 inclusive is required exactly when `ai` is present. It estimates literary merit. There are no reader counts.
+- The desktop tool stores `highlights-draft.json` and `highlights.json` beside `recording.json`. Both contain `format` 1, `edition` with the recording ID as a string in `recording`, the whole edition’s `text_sha256` and `importer`, and an `items` array. The draft also records the public pages and configured model used for discovery. Only saved items enter a pack. The builder rechecks identity and ranges against the final timing. A stale or invalid selection file produces a warning and the builder omits it.
 
 ## 6. Labels: `labels/<librivox_id>.json`
 

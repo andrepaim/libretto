@@ -108,6 +108,7 @@ def pack_view(data_dir: Path, librivox_id) -> dict:
     title = _recording(data_dir, librivox_id).get("title", "")
     view = _view(librivox_id, title, f"prepared edition {path.name}, version {pack.get('version')}",
                  text, files)
+    view["pack_name"] = path.name
     view["sentence_ids"] = sorted(local, key=local.get)
     return view
 

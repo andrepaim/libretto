@@ -70,6 +70,7 @@ class IncludedText internal constructor(
     val chapters: List<Chapter>,
     val sentences: Sentences,
     val notices: List<String>,
+    val highlights: List<LiteraryHighlight> = emptyList(),
 ) {
     private val chapterIndex: Map<Int, Chapter> = chapters.associateBy { it.id }
 

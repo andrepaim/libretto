@@ -45,6 +45,25 @@ pack=data/recordings/6581/pack/6581.edition-pack.json
 python -m libretto_tools.pack validate "$pack"
 ```
 
+## Optional literary highlights
+
+Once timing exists, run `python -m libretto_tools.web`. In **Check** or **Preview**, choose **Highlights** beside the recording. You can also open [the local highlights page](http://127.0.0.1:8765/highlights/) and select a timing file or an existing pack that includes text. An existing pack can be placed under `data/recordings/<id>/pack/<id>.edition-pack.json` without the audio or recognition files.
+
+1. Enter an English Wikiquote or Wikipedia page title for each checked source. For *Ward No. 6*, try **Anton Chekhov** on Wikiquote. You can also paste one quotation per line. Uncheck both sites for offline matching.
+2. Optionally enable **Include AI selections**. The page identifies the model and shows how many requests the book needs. Choose **Generate highlights**. This replaces the draft on success. A failed search leaves your selections intact.
+3. Use **Read in context** where available. Check the passages to keep, then choose **Save selection**. Saved selections apply to that recording and edition across compatible timing files. Generating a draft alone never approves a passage.
+4. For a new book, build the pack as usual. Pass `--no-highlights` to `pack build` to omit the selections. For an existing pack, choose **Download saved pack** to get a separate copy. Verify and stage the new file with its new checksum as usual. The listening review, preview status and alignment stay unchanged.
+
+The matcher looks for a unique run of at least four words in timed text, ignoring case and punctuation. It expands a match to full sentences, collapses duplicates and prioritizes quotation matches. A different translation may yield no match. Public pages are cached locally for seven days. A page citation means the wording was found there. It makes no claim about how many people marked a passage.
+
+AI is off by default. Before starting the server, set `LIBRETTO_OLLAMA_MODEL` to an installed model served by Ollama at `127.0.0.1:11434` for local selection. This takes precedence over `OPENAI_API_KEY`, which enables the hosted OpenAI API (default `gpt-4.1-mini`, override with `LIBRETTO_HIGHLIGHT_MODEL`). Enabling hosted selection sends batches of timed book text and sentence IDs to that provider and can incur API charges. The model proposes sentence ranges and significance scores. The desktop tool validates every range and uses the edition’s wording. The pack contains no keys or model prompts.
+
+For batch preparation, append `--highlights` to the `prepare` command above to try both public sites using the recording title. Use `--highlight-ai` to also run the configured model. Both options leave a draft for review. A failed optional step does not invalidate timing.
+
+For a quick offline trial, run `python -m libretto_tools.web --demo`, choose the invented Hollow Bay recording, uncheck Wikiquote and paste `The Tower stood above Hollow Bay`. The demo uses temporary storage. Download a copy before stopping the server if you want to keep it.
+
+On Android, open **Read Along → More → Notable passages** in an edition with saved selections. The list follows your place to avoid showing future passages. Tap a passage to browse it without moving playback.
+
 ## Listening previews
 
 Only prepare a preview when no review has started for the timing file. Never omit a failed or incomplete record. The following alternative creates an inspection file without overwriting the reviewed-pack directory.

@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import paths, web_audio, web_check, web_labels, web_preview
+from . import paths, web_audio, web_check, web_highlights, web_labels, web_preview
 from .web_labels import LabelError, valid_id
 
 STATIC_DIR = Path(__file__).resolve().parent / "web_static"
@@ -46,7 +46,7 @@ CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json",
 }
-PAGES = {"label": "label.html", "preview": "preview.html", "check": "check.html"}
+PAGES = {"label": "label.html", "preview": "preview.html", "check": "check.html", "highlights": "highlights.html"}
 CHUNK = 64 * 1024
 
 
@@ -399,6 +399,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _api_get(self, parts, query, head):
         app = self.app
+        if parts and parts[0] == "highlights":
+            result = web_highlights.handle(app.data_dir, parts[1:])
+            if len(parts) == 5 and parts[-1] == "export":
+                body = (json.dumps(result, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+                return self._send_bytes(200, body, CONTENT_TYPES[".json"], {
+                    "Content-Disposition": f'attachment; filename="{parts[1]}.edition-pack.json"'
+                }, head)
+            return self._json(result, head=head)
         if parts == ["label"]:
             return self._json(app.label_list(), head=head)
         if len(parts) >= 2 and parts[0] == "label":
@@ -449,6 +457,8 @@ class Handler(BaseHTTPRequestHandler):
             raise LabelError("the request is not valid JSON")
         if not isinstance(payload, dict):
             raise LabelError("the request is not a JSON object")
+        if parts[:2] == ["api", "highlights"]:
+            return self._json(web_highlights.handle(self.app.data_dir, parts[2:], payload))
         if len(parts) == 5 and parts[:2] == ["api", "check"]:
             return self._post_check(parts[2], parts[3], parts[4], payload)
         if len(parts) != 4 or parts[:1] != ["api"] or parts[1] != "label":
@@ -551,6 +561,7 @@ def main(argv=None) -> int:
     print(f"Labelling tool: http://localhost:{port}/label/")
     print(f"Preview:        http://localhost:{port}/preview/")
     print(f"Check:          http://localhost:{port}/check/")
+    print(f"Highlights:     http://localhost:{port}/highlights/")
     print("Stop with Ctrl+C.", flush=True)
     try:
         server.serve_forever()

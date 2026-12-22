@@ -192,6 +192,7 @@ internal class Document {
     val top = HashMap<String, JsonValue>()
     var text: TextSection? = null
     var timing: TimingSection? = null
+    var highlights: List<LiteraryHighlight> = emptyList()
 
     companion object {
         private val TEXT_FIELDS = setOf(
@@ -209,6 +210,20 @@ internal class Document {
             while (r.hasNext()) {
                 when (val name = r.nextName()) {
                     "format", "version", "tool", "recording", "review", "work" -> d.top[name] = r.readValue()
+                    "highlights" -> {
+                        if (r.peek() == JsonReader.Kind.BEGIN_ARRAY) {
+                            val rows = ArrayList<JsonValue>()
+                            r.beginArray()
+                            while (r.hasNext()) {
+                                if (rows.size <= 50) rows.add(r.readValue()) else r.skipValue()
+                            }
+                            r.endArray()
+                            d.top[name] = JsonValue.Arr(rows)
+                        } else {
+                            r.skipValue()
+                            d.top[name] = JsonValue.Null
+                        }
+                    }
                     "text" -> d.text = readText(r)
                     "timing" -> d.timing = readTiming(r)
                     else -> r.skipValue()
@@ -386,6 +401,10 @@ internal class Validator(private val d: Document, private val allowUnreviewed: B
         checkTiming(d.timing, durations, count, included)
         checkReview(top["review"])
         if (problems.isEmpty()) checkSizes()
+        if (problems.isEmpty() && "highlights" in top) {
+            val items = d.readHighlights()
+            if (items == null) p("highlights", "Invalid literary highlights.") else d.highlights = items
+        }
     }
 
     private fun checkRecording(value: JsonValue?): Map<String, Long?> {
@@ -884,7 +903,7 @@ internal class Builder(private val d: Document) {
         val notices = (t.fields["notices"] as JsonValue.Arr).items.map { it.str() ?: repr(it) }
         return IncludedText(
             t.fields["start"].intOrNull()!!.toInt(), t.fields["end"].intOrNull()!!.toInt(),
-            t.fields["included_sha256"].str()!!, t.body.str()!!, blocks, chapters, sentences, notices,
+            t.fields["included_sha256"].str()!!, t.body.str()!!, blocks, chapters, sentences, notices, d.highlights,
         )
     }
 

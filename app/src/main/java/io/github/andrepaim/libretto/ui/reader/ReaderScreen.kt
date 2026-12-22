@@ -228,7 +228,15 @@ fun ReaderScreen(
         }
         when (sheet) {
             ReaderSheet.TEXT -> TextSheet(settings) { sheet = null }
+            ReaderSheet.HIGHLIGHTS -> if (text != null) {
+                HighlightsSheet(text, ready, onClose = { sheet = null }) { sentence ->
+                    sheet = null
+                    actions.browseSentence(sentence)
+                }
+            }
             ReaderSheet.MORE -> MoreSheet(
+                onHighlights = if (text?.edition?.included?.highlights.isNullOrEmpty()) null
+                    else ({ sheet = ReaderSheet.HIGHLIGHTS }),
                 onContents = if (text != null && text.contents.isNotEmpty()) actions::openContents else null,
                 onCharacters = onCharacters,
                 onOpenPlayer = onOpenPlayer,
@@ -239,7 +247,7 @@ fun ReaderScreen(
     }
 }
 
-private enum class ReaderSheet { TEXT, MORE }
+private enum class ReaderSheet { TEXT, MORE, HIGHLIGHTS }
 
 /** Where a block's text and a sentence in it are in the list's viewport, from the layouts the blocks keep. */
 private class Placer(val text: ReaderText, val listState: LazyListState, val geometry: BlockGeometry, val list: Array<LayoutCoordinates?>, val offset: Int) {
@@ -677,11 +685,17 @@ private fun ReadingSwitch(title: String, sub: String, on: Boolean, tag: String, 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MoreSheet(onContents: (() -> Unit)?, onOpenPlayer: (() -> Unit)?, onOpenBook: (() -> Unit)?, onCharacters: (() -> Unit)? = null, onClose: () -> Unit) {
+internal fun MoreSheet(onContents: (() -> Unit)?, onOpenPlayer: (() -> Unit)?, onOpenBook: (() -> Unit)?, onCharacters: (() -> Unit)? = null, onHighlights: (() -> Unit)? = null, onClose: () -> Unit) {
     val c = Libretto.colors
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = c.s2, modifier = Modifier.testTag("more-sheet")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp).navigationBarsPadding()) {
+            onHighlights?.let {
+                SheetRow(R.drawable.ic_book, "Notable passages", "Selections up to your place", Modifier.testTag("reader-highlights")) {
+                    onClose()
+                    it()
+                }
+            }
             onCharacters?.let { SheetRow(R.drawable.ic_person, stringResource(R.string.characters), "Who you’ve met so far") { onClose(); it() } }
             onContents?.let { SheetRow(R.drawable.ic_contents, stringResource(R.string.contents), null) { onClose(); it() } }
             onOpenPlayer?.let { SheetRow(R.drawable.ic_play, stringResource(R.string.now_playing), null) { onClose(); it() } }
