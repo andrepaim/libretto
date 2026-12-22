@@ -1,6 +1,7 @@
 package io.github.andrepaim.libretto.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,16 +30,19 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -48,10 +53,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andrepaim.libretto.R
+import io.github.andrepaim.libretto.covers.CoverArt
 import io.github.andrepaim.libretto.data.ReadAlong
 import io.github.andrepaim.libretto.ui.theme.Libretto
 import io.github.andrepaim.libretto.ui.theme.LibrettoFonts
+import kotlinx.coroutines.flow.map
 
 /** An icon of the mockups' sprite (res/drawable/ic_*.xml), tinted by the content colour. */
 @Composable
@@ -105,65 +113,78 @@ fun TopBar(
     }
 }
 
-/** The test tag of every [Cover]: its type is fixed and clips a long title on purpose, as a printed cover would. */
+/** The test tag of every [Cover]: its fallback uses fixed typography even at large font scales. */
 const val COVER_TAG = "cover"
 
-enum class CoverSize(val width: Dp, val height: Dp) {
-    /** The mini player. */
-    Small(48.dp, 68.dp),
-
-    /** The Continue card and the book page. */
-    Medium(96.dp, 136.dp),
-
-    /** Home's shelf. */
-    Shelf(104.dp, 148.dp),
-
-    /** The player. */
-    Large(164.dp, 232.dp),
+enum class CoverSize(val width: Dp) {
+    Small(48.dp), Medium(96.dp), Shelf(104.dp), Large(164.dp),
 }
 
-/**
- * A typographic cover: the title in the reading serif and the author in capitals on a tile of the
- * palette. Its type does not grow with the phone's font size, as a printed cover would not.
- */
+internal val LocalCovers = staticCompositionLocalOf<CoverArt?> { null }
+
+/** Square like the original CD art. Keep the same footprint while loading and offline. */
 @Composable
-fun Cover(title: String, author: String?, tile: Color, size: CoverSize, modifier: Modifier = Modifier, ready: Boolean = false) {
+fun Cover(title: String, author: String?, recordingId: String, size: CoverSize, modifier: Modifier = Modifier, ready: Boolean = false) {
     val c = Libretto.colors
-    val density = LocalDensity.current
-    fun fixed(dp: Float) = with(density) { dp.dp.toSp() }
-    val (pad, titleSize, authorSize, radius) = when (size) {
-        CoverSize.Small -> listOf(5f, 8.5f, 0f, 6f)
-        CoverSize.Medium, CoverSize.Shelf -> listOf(10f, 14f, 9.5f, 8f)
-        CoverSize.Large -> listOf(18f, 26f, 12f, 16f)
+    val covers = LocalCovers.current
+    // A recycled result must never show the previous recording while its own cover loads.
+    val image = if (covers == null) null else key(covers, recordingId) {
+        remember(covers, recordingId) {
+            covers.connected.map { online -> covers.load(recordingId, online)?.asImageBitmap() }
+        }.collectAsStateWithLifecycle(initialValue = null).value
     }
+    val radius = if (size == CoverSize.Small) 6.dp else 8.dp
     Box(
-        // Nothing for a screen reader: the title and author are said beside it. Tagged for the large-text checks.
-        modifier.size(size.width, size.height).clip(RoundedCornerShape(radius.dp)).background(tile).testTag(COVER_TAG).clearAndSetSemantics { },
+        // Nothing for a screen reader: the title and author are said beside it.
+        modifier.size(size.width).clip(RoundedCornerShape(radius)).background(c.tile(recordingId))
+            .testTag(COVER_TAG).clearAndSetSemantics { },
     ) {
-        Box(Modifier.padding(horizontal = pad.dp).padding(top = (pad * 0.8f).dp).fillMaxWidth().height(1.dp).alpha(0.5f).background(c.tileText))
-        Column(Modifier.padding(start = pad.dp, end = pad.dp, top = (pad * 1.2f + 6).dp, bottom = pad.dp).fillMaxWidth(), verticalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                title,
-                color = c.tileText,
-                style = TextStyle(fontFamily = LibrettoFonts.Newsreader, fontWeight = FontWeight.SemiBold, fontSize = fixed(titleSize), lineHeight = fixed(titleSize * 1.12f)),
-                maxLines = if (size == CoverSize.Small) 2 else 4,
-                overflow = TextOverflow.Clip,
-            )
-        }
-        if (author != null && authorSize > 0f) {
-            Text(
-                author.uppercase(),
-                color = c.tileText,
-                style = TextStyle(fontFamily = LibrettoFonts.Inter, fontWeight = FontWeight.SemiBold, fontSize = fixed(authorSize), letterSpacing = 0.05.em, lineHeight = fixed(authorSize * 1.25f)),
-                maxLines = 2,
-                modifier = Modifier.align(Alignment.BottomStart).padding(pad.dp),
-            )
+        if (image != null) {
+            Image(image, contentDescription = null, modifier = Modifier.fillMaxSize().testTag("cover-art"))
+        } else {
+            LetteredCover(title, author, size)
         }
         if (ready) {
             Box(
                 Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp).clip(CircleShape).background(c.accentContainer),
                 contentAlignment = Alignment.Center,
             ) { SpriteIcon(R.drawable.ic_check, null, size = 14.dp, tint = c.onAccentContainer) }
+        }
+    }
+}
+
+/** A cloth binding, fine rules and a serif title. The author's space is reserved even for long titles. */
+@Composable
+private fun LetteredCover(title: String, author: String?, size: CoverSize) {
+    val ink = Libretto.colors.tileText
+    val density = LocalDensity.current
+    fun fixed(dp: Float) = with(density) { dp.dp.toSp() }
+    val small = size == CoverSize.Small
+    val pad = size.width * 0.09f
+    val type = when (size) {
+        CoverSize.Small -> 8.5f
+        CoverSize.Large -> 21f
+        else -> 14f
+    }
+    Box(Modifier.fillMaxSize().padding(start = 3.dp).border(
+        width = 1.dp, color = ink.copy(alpha = 0.16f), shape = RoundedCornerShape(4.dp),
+    ))
+    Column(Modifier.fillMaxSize().padding(start = pad + 3.dp, end = pad, top = pad, bottom = pad)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = 0.65f)))
+        Text(
+            title, color = ink,
+            style = TextStyle(fontFamily = LibrettoFonts.Newsreader, fontWeight = FontWeight.SemiBold,
+                fontSize = fixed(type), lineHeight = fixed(type * 1.12f)),
+            maxLines = if (small) 3 else 4, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(top = pad / 2),
+        )
+        if (!small && !author.isNullOrBlank()) {
+            Text(
+                author.uppercase(), color = ink,
+                style = TextStyle(fontFamily = LibrettoFonts.Inter, fontWeight = FontWeight.SemiBold,
+                    fontSize = fixed(type * 0.62f), letterSpacing = 0.05.em, lineHeight = fixed(type * 0.8f)),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

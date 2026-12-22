@@ -734,6 +734,7 @@ internal class PlaybackDirector(
                 .setArtist(listOfNotNull(file.title, rec.author).joinToString(" · "))
                 .setAlbumTitle(rec.title)
                 .setAlbumArtist(rec.author)
+                .setArtworkUri(Uri.fromParts("libretto-cover", rec.id, null))
                 .setSubtitle(file.title)
                 .setTrackNumber(index + 1)
                 .setTotalTrackCount(rec.files.size)

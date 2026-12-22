@@ -122,7 +122,7 @@ fun HomeScreen(
                 for (entry in library.continuing.take(3)) item(key = "resume-" + entry.recording.id) {
                     Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { library.onContinue(entry) }.padding(16.dp, 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Cover(entry.work.title, entry.work.authorShort, c.tile(entry.work.coverKey), CoverSize.Small)
+                        Cover(entry.work.title, entry.work.authorShort, entry.work.coverKey, CoverSize.Small)
                         Column(Modifier.weight(1f)) {
                             Text(entry.work.title, style = MaterialTheme.typography.titleSmall)
                             Text(LibraryWords.placeLines(entry).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.muted)
@@ -178,7 +178,7 @@ private fun ContinueCard(
             Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenBook),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (!Libretto.largeText) Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Medium)
+            if (!Libretto.largeText) Cover(book.title, book.author, book.librivoxId, CoverSize.Medium)
             Column(Modifier.weight(1f)) {
                 Text(book.title, style = MaterialTheme.typography.titleMedium)
                 if (readBy != null) Text(readBy, style = MaterialTheme.typography.bodySmall, color = c.muted, modifier = Modifier.padding(top = 3.dp))
@@ -263,7 +263,7 @@ private fun BookTile(book: BookCard, onOpenBook: () -> Unit) {
                 Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenBook).testTag("shelf-book"),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Small)
+                Cover(book.title, book.author, book.librivoxId, CoverSize.Small)
                 Column(Modifier.weight(1f)) {
                     Text(book.title, style = MaterialTheme.typography.labelLarge)
                     if (book.author != null) Text(book.author, style = MaterialTheme.typography.bodySmall, color = c.muted)
@@ -274,7 +274,7 @@ private fun BookTile(book: BookCard, onOpenBook: () -> Unit) {
         Column(
             Modifier.width(CoverSize.Shelf.width).clickable(role = Role.Button, onClick = onOpenBook).testTag("shelf-book"),
         ) {
-            Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Shelf, ready = book.readAlongReady)
+            Cover(book.title, book.author, book.librivoxId, CoverSize.Shelf, ready = book.readAlongReady)
             Text(book.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             if (book.author != null) {
                 // Whole, on as many lines as it needs: one line of a 104 dp tile cuts "Fyodor Dostoyevsky".
@@ -297,7 +297,7 @@ fun MiniPlayerBar(book: BookCard, mini: MiniPlayer, onOpenPlayer: () -> Unit, on
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Cover(book.title, book.author, c.tile(book.librivoxId), CoverSize.Small)
+            Cover(book.title, book.author, book.librivoxId, CoverSize.Small)
             Column(Modifier.weight(1f)) {
                 Text(book.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(

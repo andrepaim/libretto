@@ -177,7 +177,7 @@ fun PlayerScreen(
         if (ready == null) return@Column
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp), contentAlignment = Alignment.Center) {
-                Cover(ready.book.title, ready.book.author, c.tile(ready.book.librivoxId), CoverSize.Shelf)
+                Cover(ready.book.title, ready.book.author, ready.book.librivoxId, CoverSize.Shelf)
             }
             Column(Modifier.padding(horizontal = 24.dp)) {
                 Text(ready.book.title, style = MaterialTheme.typography.titleLarge)

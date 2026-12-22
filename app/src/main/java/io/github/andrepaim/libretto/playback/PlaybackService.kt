@@ -7,6 +7,13 @@ package io.github.andrepaim.libretto.playback
 // recording as a playlist, no library browsing, Android Auto, queue or cloud.
 
 import android.app.PendingIntent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.media3.common.util.BitmapLoader
+import androidx.media3.datasource.DataSourceBitmapLoader
+import io.github.andrepaim.libretto.covers.CoverArt
+import kotlinx.coroutines.flow.first
+import java.io.IOException
 import android.content.Intent
 import android.os.Bundle
 import androidx.annotation.OptIn
@@ -70,6 +77,9 @@ class PlaybackService : MediaSessionService() {
                 ?: io.github.andrepaim.libretto.data.PlayDecision.Here
         }
         val builder = MediaSession.Builder(this, SessionPlayer(exo, director, outside)).setCallback(Callback(director))
+        (application as LibrettoApplication).container?.covers?.let { covers ->
+            builder.setBitmapLoader(SessionCovers(covers, scope, DataSourceBitmapLoader(this)))
+        }
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             builder.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         }
@@ -165,5 +175,27 @@ class PlaybackService : MediaSessionService() {
             val done = controller.packageName == packageName && director.handle(customCommand, args)
             return Futures.immediateFuture(SessionResult(if (done) SessionResult.RESULT_SUCCESS else SessionError.ERROR_NOT_SUPPORTED))
         }
+    }
+}
+
+/** Resolve the recording id locally. No image bytes are repeated in each chapter's metadata. */
+@OptIn(UnstableApi::class)
+internal class SessionCovers(
+    private val covers: CoverArt,
+    private val scope: CoroutineScope,
+    private val decoder: BitmapLoader,
+) : BitmapLoader {
+    override fun supportsMimeType(mimeType: String) = decoder.supportsMimeType(mimeType)
+    override fun decodeBitmap(data: ByteArray) = decoder.decodeBitmap(data)
+
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+        if (uri.scheme != "libretto-cover") return Futures.immediateFailedFuture(IOException("Unknown cover"))
+        val result = SettableFuture.create<Bitmap>()
+        scope.launch {
+            val image = covers.load(uri.schemeSpecificPart, covers.connected.first())
+            if (image == null) result.setException(IOException("No cached or available cover"))
+            else result.set(image)
+        }.invokeOnCompletion { if (it != null) result.cancel(false) }
+        return result
     }
 }

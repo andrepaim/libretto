@@ -1,5 +1,6 @@
 package io.github.andrepaim.libretto
 
+import io.github.andrepaim.libretto.covers.CoverArt
 import io.github.andrepaim.libretto.data.BookPacks
 import io.github.andrepaim.libretto.data.PackStore
 import android.content.Context
@@ -90,6 +91,8 @@ import java.io.File
  * use [library] and [catalog].
  */
 interface AppContainer {
+    val covers: CoverArt? get() = null
+
     /** The open recording's book and download. */
     val books: BookRepository
     /** The player the screens use: Play and Resume through the rules; every save point stored by one path. */
@@ -177,6 +180,7 @@ class DefaultAppContainer(
     /** Called when the activity comes to the front. */
     private val front: () -> Unit = {},
     override val bookPacks: BookPacks? = null,
+    override val covers: CoverArt? = null,
 ) : AppContainer {
     /**
      * One recording, the one of [source], with its place in [positions] and its download in
@@ -484,6 +488,7 @@ class DefaultAppContainer(
                 speech = { _, _ -> transcripts.work },
                 front = { transcripts.appInFront(app) },
                 bookPacks = library.bookPacks,
+                covers = library.covers,
             )
         }
     }

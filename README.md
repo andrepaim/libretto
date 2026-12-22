@@ -86,12 +86,14 @@ Libretto has no server of its own. Your shelf, listening positions, bookmarks, a
 
 | Service | When Libretto connects |
 | --- | --- |
-| Internet Archive | To stream or download a recording |
+| Internet Archive | To stream or download a recording, or fetch artwork for visible recordings |
 | GitHub | To check for app updates, refresh the read-along list, or download synchronized text |
 | Hugging Face | To download the speech model you choose |
 | OpenAI | To sign in and use the optional companion. Requests can include your question, previous answers you ask about, and book or transcript text up to your place. Bookmark notes are excluded. |
 
 In **Settings → Library**, you can disable **Automatic refresh**, restrict downloads to Wi-Fi, and manage storage. The Wi-Fi setting does not restrict streaming.
+
+Libretto downloads LibriVox covers on unmetered connections and keeps up to 64 MiB of artwork in the app cache for offline use. Wi-Fi only downloads also restrict covers to Wi-Fi. When a cover is missing or the cache has been cleared, the title appears on a colored tile.
 
 Libretto encrypts your ChatGPT sign-in tokens on the device. Signing out under **Settings → ChatGPT** removes local companion conversations and keeps your books, positions, and recaps. If you report an answer, Libretto saves the report locally. It does not send it to the developer.
 
