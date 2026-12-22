@@ -6,6 +6,7 @@ The Android app ships with one reviewed edition. Other synchronized texts come f
 
 - **Read-along ready** lists installed text. **Available for read-along** lists editions the phone can download, including listening previews. A **New** badge compares the offered hash with the last one viewed on this device.
 - Select the right narrator. **Download complete book** verifies the text and queues missing audio. **Download read-along** installs the text alone. A part can stream as audio only while the matching local file is missing.
+- To update installed text, refresh the list, open the book under **Read-along ready** and choose **Update read-along** for your recording. Libretto keeps your audio and position. It also checks for updates to the bundled edition.
 - A **Read-along preview** uses automatic timing without a listening review. The highlight can drift. Previews skip no audio. See [the Mark Twain example](../README.md#follow-the-passage-in-the-screenshots).
 - **Settings → Library** controls automatic refresh and Wi-Fi downloads. With automatic refresh on, the app checks on foreground entry. Within a process it waits six hours after success or at least one minute after failure. **Refresh** on Home and **Refresh available books** in Settings bypass that timer.
 
@@ -132,3 +133,5 @@ from the existing catalog. At startup it checks local file hashes. The app keeps
 its last readable index offline. Home and Search distinguish downloads from
 read-along editions already on the phone, regardless of the bundled catalog's
 original availability flags.
+
+The app compares the offered SHA-256 with the installed file or, for the bundled book, the asset in the APK. A different hash enables a manual update. A preview cannot replace a reviewed edition. Libretto opens the verified download first and falls back to the bundled edition if the download is missing or damaged.

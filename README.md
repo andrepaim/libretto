@@ -39,7 +39,7 @@ Tap a sentence to play from there. Tap a name with a dotted underline to see its
 <p align="center">
   <a href="docs/demos/read-along.png"><img src="docs/demos/read-along.png" width="46%" alt="The reader highlights the sentence being spoken in Chapter 2. Seppi, Nikolaus and Satan have dotted underlines."></a>&emsp;<a href="docs/demos/notable-passages.png"><img src="docs/demos/notable-passages.png" width="46%" alt="Notable passages lists three earlier selections from Chapters 1 and 2, with the most recent first."></a>
 </p>
-<p align="center"><sub>The blue highlight follows the voice. The three passages on the right are editor selections from a demo edition.</sub></p>
+<p align="center"><sub>The blue highlight follows the voice. The three editor selections on the right are included in the updated Twain preview.</sub></p>
 
 ### Follow the passage in the screenshots
 
@@ -51,7 +51,9 @@ Greenman reads the first story in the collection. This download is a **Read-alon
 
 ### Revisit notable passages
 
-In editions with saved selections, open **More options → Notable passages** in the reader. The list shows passages you’ve reached, most recent first. Tap one to read it in context without changing where the audio resumes. The bundled book and the original Twain preview don’t include the demo selections.
+In editions with saved selections, open **More options → Notable passages** in the reader. The list shows passages you’ve reached, most recent first. Tap one to read it in context without changing where the audio resumes.
+
+All [ten published editions](https://github.com/andrepaim/libretto/releases/tag/read-along-v1) include notable passages. If you already have the book, tap **Refresh** on Home, open it under **Read-along ready** and choose **Update read-along** for your narrator. This also works for the bundled copy of *The Crocodile*. Your place and downloaded audio stay on the phone.
 
 To [prepare highlights on your computer](docs/book-packs.md#optional-literary-highlights), open **Check** or **Preview** and choose **Highlights** beside a timing file or edition pack. Use Wikiquote, Wikipedia or pasted quotations. AI suggestions are optional. Click **Generate highlights**, review the sentences in this edition and choose **Save selection**. [View the desktop screen](docs/demos/prepare-highlights.png).
 

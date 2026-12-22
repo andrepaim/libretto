@@ -1,17 +1,17 @@
-# Libretto 0.1.0-alpha.16
+# Libretto 0.1.0-alpha.17
 
-## Revisit notable passages
+## Update a read-along
 
-In a read-along edition with saved highlights, open **More → Notable passages**. The list shows passages up to your place. Tap one to read it in context without moving playback.
+On Home, tap **Refresh**, open a book under **Read-along ready** and find the narrator you use. Tap **Update read-along** to get the new text edition without downloading the audio again. This also works for the copy of *The Crocodile* that comes with Libretto.
 
-This update adds support for highlighted editions. The bundled book and existing downloads stay as they are. The menu appears only in editions prepared with saved highlights.
+Refreshing the list leaves your books alone. The button appears only when a different edition is available. Libretto checks it before replacing your copy and keeps your place.
 
-## Select passages on your computer
+## Revisit 116 notable passages
 
-In the desktop preparation tool, choose **Highlights** beside a timing file or edition pack in **Check** or **Preview**. Match quotations from Wikiquote, Wikipedia or your own list against the timed text. You can also enable AI suggestions using local Ollama or the OpenAI API. Hosted AI sends timed book text to OpenAI and may incur charges.
+The [ten published read-alongs](https://github.com/andrepaim/libretto/releases/tag/read-along-v1) now include notable passages. *Ward No. 6* has nine, and John Greenman’s recording of *The Mysterious Stranger* has ten. Open **More options → Notable passages** in the reader to revisit passages you’ve reached without moving playback.
 
-Choose **Generate highlights**, review the passages and **Save selection**. The next pack build includes your selections. For an existing pack, choose **Download saved pack** to save a new copy. No new audio alignment is needed.
+Selections come from public quotations matched to the edition, AI suggestions and editor choices. The nine listening previews still use automatic timing, which can drift.
 
-## Update from alpha 15
+## Install over alpha 16
 
-Download `libretto-0.1.0-alpha.16.apk`, open it on your phone and choose **Update**. Keep Libretto installed to preserve your downloads, bookmarks, reading positions and settings.
+Download `libretto-0.1.0-alpha.17.apk`, open it on your phone and choose **Update**. Keep Libretto installed to preserve your downloads, bookmarks, positions and settings.

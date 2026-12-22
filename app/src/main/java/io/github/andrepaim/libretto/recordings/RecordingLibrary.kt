@@ -221,7 +221,7 @@ class RecordingLibrary(
 
     private suspend fun bookOf(entry: StoredRecording): BookState {
         // The shelf can predate the pack, including after an interrupted install.
-        val prepared = (if (entry.recording.prepared) packs.load(entry.id) else null) ?: downloaded(entry.recording)
+        val prepared = downloaded(entry.recording) ?: if (entry.recording.prepared) packs.load(entry.id) else null
         return when (prepared) {
             // Under the name kept on the shelf, as everywhere else.
             is BookState.Ready -> prepared.titled(entry.recording.title)

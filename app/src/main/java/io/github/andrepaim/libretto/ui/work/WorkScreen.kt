@@ -5,6 +5,7 @@ package io.github.andrepaim.libretto.ui.work
 import androidx.compose.foundation.background
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andrepaim.libretto.data.BookPacks
+import io.github.andrepaim.libretto.data.PackOffer
 import io.github.andrepaim.libretto.data.PackStatus
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -99,7 +100,7 @@ class WorkActions(
     val onDismissChooser: () -> Unit = {},
     val onDownloadPack: (String) -> Unit = {},
     val onComplete: (String) -> Unit = {},
-    val onSeen: (io.github.andrepaim.libretto.data.PackOffer) -> Unit = {},
+    val onSeen: (PackOffer) -> Unit = {},
     /** Play the exact recording and source file (zero-based) at the chapter offset. */
     val onChapter: (RecordingSummary, WorkSummary, Int, Long) -> Unit = { _, _, _, _ -> },
 )
@@ -125,6 +126,9 @@ fun WorkScreen(
     var labelsSheet by remember { mutableStateOf(false) }
     var chapterId by rememberSaveable { mutableStateOf<String?>(null) }
     val ask = rememberNotificationAsk()
+    val copies = packs?.copies?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val offers = packs?.offers?.collectAsStateWithLifecycle()?.value.orEmpty()
+        .filterValues { it.canInstallOver(copies[it.id]) }
     Column(Modifier.fillMaxSize().background(c.bg).testTag("work")) {
         TopBar(title = null, navigation = { IconBtn(R.drawable.ic_back, stringResource(R.string.back), actions.onBack) }, actions = {
             IconBtn(R.drawable.ic_search, stringResource(R.string.search_title), actions.onSearch)
@@ -145,7 +149,7 @@ fun WorkScreen(
                 if (state.selected.recording.partCount > 0) item {
                     ChaptersButton(state.selected.recording) { chapterId = state.selected.recording.id }
                 }
-                val featured = state.work.summary.availableIds
+                val featured = state.work.summary.availableIds + state.rows.map { it.recording.id }.filter { it in offers && it in copies }
                 if (featured.isEmpty()) state.work.description?.let { d ->
                     item {
                         Text(
@@ -157,7 +161,8 @@ fun WorkScreen(
                 }
                 item { RecordingsHead(state.rows.size) { labelsSheet = true } }
                 items(state.rows.sortedByDescending { it.recording.id in featured }, key = { it.recording.id }) { row ->
-                    RecordingCard(row, { actions.onSelect(row.recording.id) }, transcripts, packs, actions,
+                    val id = row.recording.id
+                    RecordingCard(row, { actions.onSelect(id) }, transcripts, packs, offers[id], id in copies, actions,
                         { chapterId = row.recording.id },
                         { ask { actions.onComplete(row.recording.id) } }) { action ->
                         if (action == RecordingAction.DOWNLOAD || action == RecordingAction.CONTINUE || action == RecordingAction.TRY_AGAIN || action == RecordingAction.USE_MOBILE_DATA) ask { actions.onAction(row.recording.id, action) }
@@ -233,11 +238,21 @@ private fun RecordingsHead(count: Int, onLabels: () -> Unit) {
 
 /** A recording (`.rec`), chosen with its radio; the chosen one has the accent outline. */
 @Composable
-private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: TranscriptUi?, packs: BookPacks?, actions: WorkActions, onChapters: () -> Unit, complete: () -> Unit, onAction: (RecordingAction) -> Unit) {
+private fun RecordingCard(
+    row: RecordingRow,
+    onSelect: () -> Unit,
+    transcripts: TranscriptUi?,
+    packs: BookPacks?,
+    offer: PackOffer?,
+    installed: Boolean,
+    actions: WorkActions,
+    onChapters: () -> Unit,
+    complete: () -> Unit,
+    onAction: (RecordingAction) -> Unit,
+) {
     val c = Libretto.colors
     val name = LibraryWords.readersName(row.recording)
     val id = row.recording.id
-    val offer = packs?.offers?.collectAsStateWithLifecycle()?.value?.get(id)?.takeUnless { row.recording.offers.readAlong }
     if (offer != null) androidx.compose.runtime.LaunchedEffect(offer) { actions.onSeen(offer) }
     // A recording with a prepared edition keeps it: no transcript is offered there. One not on the
     // shelf has none to show (its audio is not on the phone): it is not asked of the queue, which
@@ -265,7 +280,12 @@ private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: 
                 Text(name, style = MaterialTheme.typography.titleSmall)
                 Text(LibraryWords.recordingLine(row.recording), style = MaterialTheme.typography.bodySmall, color = c.muted)
                 if (offer != null) {
-                    Text(if (offer.preview) "Read-along preview available" else "Read-along available",
+                    val label = when {
+                        installed -> "Read-along update available"
+                        offer.preview -> "Read-along preview available"
+                        else -> "Read-along available"
+                    }
+                    Text(label,
                         style = MaterialTheme.typography.labelLarge, color = c.accent)
                 } else OfferLabels(transcript?.labels(row.recording.offers) ?: row.labels, Modifier.padding(top = 4.dp))
                 if (offer == null) note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(top = 6.dp)) }
@@ -288,18 +308,22 @@ private fun RecordingCard(row: RecordingRow, onSelect: () -> Unit, transcripts: 
                     if (status == PackStatus.WIFI_REQUIRED) Text("Connect to Wi-Fi and try again.", color = c.error)
                     if (offer.preview) Text("Automatic timing. No listening review yet.", style = MaterialTheme.typography.bodySmall, color = c.muted)
                     val kb = (offer.size + 1023) / 1024
-                    if (row.canComplete) {
+                    if (installed) {
+                        Text("Synchronized text · $kb KB. Keeps your audio and place.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                        ActionButton("Update read-along", R.drawable.ic_download, ActionKind.Neutral, { actions.onDownloadPack(id) },
+                            Modifier.fillMaxWidth().padding(top = 8.dp).testTag("update-$id"))
+                    } else if (row.canComplete) {
                         val size = row.recording.sizeBytes.takeIf { it > 0 }?.let { " · " + Format.megabytes(it + offer.size) }.orEmpty()
                         Text("Audio and synchronized text$size", style = MaterialTheme.typography.bodySmall, color = c.muted)
                         ActionButton("Download complete book", R.drawable.ic_download, ActionKind.Filled, complete,
                             Modifier.fillMaxWidth().padding(top = 8.dp).testTag("complete-$id"))
                     }
-                    TextAction("Download read-along · $kb KB", { actions.onDownloadPack(id) })
+                    if (!installed) TextAction("Download read-along · $kb KB", { actions.onDownloadPack(id) })
                 }
             }
         }
         RecordingActions(row.actions, name, row.entry?.bytesOnPhone ?: 0L, onAction,
-            canDownloadAgain = row.entry?.canStream != false, audioOnlyLabel = offer != null,
+            canDownloadAgain = row.entry?.canStream != false, audioOnlyLabel = offer != null && !installed,
             chapters = if (row.recording.partCount > 0) {
                 { TextAction(stringResource(R.string.work_chapters), onChapters, Modifier.testTag("chapters-$id")) }
             } else null)
