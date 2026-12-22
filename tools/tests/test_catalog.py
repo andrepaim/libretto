@@ -29,6 +29,7 @@ def test_librivox_copy_pages_until_a_short_page_and_keeps_every_response(data):
     for url, headers in http.requests:
         q = parse_qs(urlparse(url).query)
         assert q["limit"] == ["3"] and q["extended"] == ["1"] and q["format"] == ["json"]
+        assert q["coverart"] == ["1"]
         assert headers["User-Agent"] == fetch.USER_AGENT
     manifest = json.loads((folder / "manifest.json").read_text())
     assert manifest["format"] == 1

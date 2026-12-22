@@ -59,7 +59,7 @@ def catalog_dir(date: str) -> Path:
 
 
 def librivox_page_url(offset: int, limit: int) -> str:
-    return LIBRIVOX_FEED + "?" + urlencode({"format": "json", "extended": 1, "limit": limit, "offset": offset})
+    return LIBRIVOX_FEED + "?" + urlencode({"format": "json", "extended": 1, "coverart": 1, "limit": limit, "offset": offset})
 
 
 def scrape_url(count: int, cursor: str | None = None) -> str:
