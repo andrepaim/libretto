@@ -1,13 +1,17 @@
-# Libretto 0.1.0-alpha.15
+# Libretto 0.1.0-alpha.16
 
-## LibriVox covers, online and offline
+## Revisit notable passages
 
-Home, Search, My Books and the player now show the artwork for each LibriVox recording. A book with multiple narrators can have a different cover for each recording. Playback controls can show the same art.
+In a read-along edition with saved highlights, open **More → Notable passages**. The list shows passages up to your place. Tap one to read it in context without moving playback.
 
-Libretto fetches covers from the Internet Archive on an unmetered connection and keeps recently viewed covers on your phone. With **Wi-Fi only downloads** enabled, new covers wait for unmetered Wi-Fi. You can still browse and listen while images load.
+This update adds support for highlighted editions. The bundled book and existing downloads stay as they are. The menu appears only in editions prepared with saved highlights.
 
-When artwork is missing or unavailable, Libretto shows the title on a colored cover. Android may clear cached images to reclaim space. Your audio, reading positions and bookmarks are stored separately.
+## Select passages on your computer
 
-## Update from alpha 14
+In the desktop preparation tool, choose **Highlights** beside a timing file or edition pack in **Check** or **Preview**. Match quotations from Wikiquote, Wikipedia or your own list against the timed text. You can also enable AI suggestions using local Ollama or the OpenAI API. Hosted AI sends timed book text to OpenAI and may incur charges.
 
-Download `libretto-0.1.0-alpha.15.apk`, open it on your phone and choose **Update**. Keep Libretto installed to preserve your downloads, bookmarks, reading positions and settings.
+Choose **Generate highlights**, review the passages and **Save selection**. The next pack build includes your selections. For an existing pack, choose **Download saved pack** to save a new copy. No new audio alignment is needed.
+
+## Update from alpha 15
+
+Download `libretto-0.1.0-alpha.16.apk`, open it on your phone and choose **Update**. Keep Libretto installed to preserve your downloads, bookmarks, reading positions and settings.
