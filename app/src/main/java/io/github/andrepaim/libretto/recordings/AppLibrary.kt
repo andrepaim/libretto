@@ -1,5 +1,7 @@
 package io.github.andrepaim.libretto.recordings
 
+import io.github.andrepaim.libretto.covers.ArchiveCovers
+import io.github.andrepaim.libretto.covers.CoverArt
 import io.github.andrepaim.libretto.data.BookPacks
 import io.github.andrepaim.libretto.data.PackStore
 import io.github.andrepaim.libretto.data.githubAssets
@@ -63,6 +65,7 @@ class AppLibrary private constructor(app: Context) {
 
     /** One network callback for every recording's download, not one each. */
     private val networkChanges = SystemNetwork.changes(app).shareIn(work, SharingStarted.WhileSubscribed(5_000), replay = 1)
+    val covers: CoverArt = ArchiveCovers(app, client, settings, networkChanges, work)
 
     lateinit var library: RecordingLibrary
         private set

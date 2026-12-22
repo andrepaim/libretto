@@ -1,5 +1,6 @@
 package io.github.andrepaim.libretto.ui
 
+import io.github.andrepaim.libretto.ui.components.LocalCovers
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -202,6 +203,7 @@ fun LibrettoApp(container: AppContainer) {
     val characters = rememberCharacters(container, stack.current, companion, reader::markPlace, transcriptPage::moveHereToAsk)
     LibrettoTheme(dark = dark) {
         androidx.compose.runtime.CompositionLocalProvider(
+            LocalCovers provides container.covers,
             LocalWifiOnly provides settings.wifiOnly.collectAsStateWithLifecycle().value,
             LocalCharacters provides characters,
         ) {
