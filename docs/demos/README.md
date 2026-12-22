@@ -18,7 +18,7 @@ The [main README](../../README.md) follows John Greenman’s recording of Mark T
 
 ## Preparing the sample edition
 
-The published Twain preview contains the text and timings. For the screenshots, we saved three selections in a separate copy. To reproduce them in the [desktop highlights tool](../book-packs.md#optional-literary-highlights), select recording 6581, uncheck both websites, leave AI off and paste these lines.
+The updated Twain preview includes the three editor selections shown here. We originally saved them in a separate copy for the screenshots. To reproduce them in the [desktop highlights tool](../book-packs.md#optional-literary-highlights), select recording 6581, uncheck both websites, leave AI off and paste these lines.
 
 ```text
 our village was in the middle of that sleep

@@ -71,6 +71,7 @@ class LibraryContainerTest {
         wrap: (FakePlayer) -> io.github.andrepaim.libretto.playback.AudiobookPlayer = { it },
         catalog: io.github.andrepaim.libretto.library.Catalog? = null,
         storedListing: ListingStore? = null,
+        downloaded: suspend (RecordingInfo) -> BookState.Ready? = { null },
     ): App {
         val source = BookSource.once(files, dispatcher)
         val made = HashMap<String, Downloads>()
@@ -85,6 +86,7 @@ class LibraryContainerTest {
             downloadsFor = { id, _ -> SimulatedDownloads(process).also { made[id] = it } },
             clock = { testScheduler.currentTime },
             storedListing = storedListing,
+            downloaded = downloaded,
         )
         val player = FakePlayer()
         val c = if (catalog == null) DefaultAppContainer(library, process, wrap(player), clock = { testScheduler.currentTime })
@@ -94,6 +96,29 @@ class LibraryContainerTest {
     }
 
     private fun TestScope.process() = CoroutineScope(coroutineContext + Job())
+
+    @Test fun updatedEditionKeepsBundledBooksPlaceAndTakesPrecedenceAfterRestart() = test.run {
+        val updatedFiles = object : PackFiles {
+            override fun list() = files.list()
+            override fun read(name: String) = files.read(name)?.replaceFirst("\"version\": 1", "\"version\": 2")
+        }
+        val update = io.github.andrepaim.libretto.data.BundledPack.load(updatedFiles) as BookState.Ready
+        assertEquals(2, update.installed!!.pack.version)
+        val first = process()
+        val a = app(first)
+        a.container.player.play()
+        a.player.advance(5_000)
+        advanceUntilIdle()
+        launch { a.recordings.activate(update) }
+        advanceUntilIdle()
+        assertEquals(5_000L, a.player.state.value.positionMs)
+        first.cancel()
+
+        val b = app(process(), downloaded = { info -> update.takeIf { info.id == "90001" } })
+        val current = b.recordings.opened.value!!.book as BookState.Ready
+        assertEquals(2, current.installed!!.pack.version)
+        assertEquals(5_000L, b.player.state.value.positionMs)
+    }
 
     @Test fun installWhileOpenKeepsThePlaceAndEnablesTheReader() = test.run {
         val a = app(process())

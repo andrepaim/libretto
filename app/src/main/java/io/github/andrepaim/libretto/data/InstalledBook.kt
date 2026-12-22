@@ -39,6 +39,8 @@ class InstalledBook(
     val list: RecordingList? = null,
     /** Why [list] is null, in the parser's words; null when there was no `recording.json` at all. */
     val listProblem: String? = null,
+    /** Digest of the APK asset, when this copy came from the build. */
+    val bundledSha256: String? = null,
 ) {
     /** The LibriVox id, as core has it. */
     val recording: String get() = pack.recording.librivoxId
@@ -47,7 +49,7 @@ class InstalledBook(
 
     /** The same book under the name the shelf keeps for it (the catalog's, once it has said). */
     fun titled(name: String): InstalledBook =
-        if (name.isBlank() || name == info.title) this else InstalledBook(pack, timeline, edition, info.copy(title = name), list, listProblem)
+        if (name.isBlank() || name == info.title) this else InstalledBook(pack, timeline, edition, info.copy(title = name), list, listProblem, bundledSha256)
 
     /** The recording's audio files in listening order: name, URL (or null), size, SHA-1, duration. */
     val files: List<AudioFile> get() = info.files

@@ -56,7 +56,7 @@ class AppLibrary private constructor(app: Context) {
     private val client = LibrettoHttp.client(version)
     private val transfer = FileTransfer(client)
     private val settings = io.github.andrepaim.libretto.data.AppSettings.get(app)
-    val editions = PackStore(File(files, "editions"), githubAssets(client, allowBook = {
+    val editions = PackStore(File(files, "editions"), book, githubAssets(client, allowBook = {
         settings.loaded.value && (!settings.wifiOnly.value || SystemNetwork.current(app)?.let { it.wifi && !it.blocked && !it.metered } == true)
     }))
     val bookPacks = BookPacks(editions, scope)

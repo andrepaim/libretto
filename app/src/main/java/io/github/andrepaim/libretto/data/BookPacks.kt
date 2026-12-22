@@ -58,7 +58,13 @@ internal fun githubAssets(http: OkHttpClient, base: String = BASE, allowBook: ()
     }
 }
 
+data class LocalEdition(val sha256: String, val preview: Boolean)
+
 data class PackOffer(val id: String, val size: Long, val sha256: String, val preview: Boolean = false) {
+    /** A preview may replace another preview, never a reviewed edition. */
+    fun canInstallOver(copy: LocalEdition?) =
+        copy == null || (copy.sha256 != sha256 && (!preview || copy.preview))
+
     fun isNew(seen: Map<String, String>) = seen[id] != sha256
     val name get() = "$id-$sha256" + (if (preview) ".preview" else "") + BundledPack.SUFFIX
 }
@@ -101,7 +107,11 @@ private fun File.digest(): String {
 }
 
 /** One content-addressed file per recording. An interrupted transfer cannot replace a good copy. */
-class PackStore(private val dir: File, private val fetch: (String, Long, OutputStream) -> Unit) {
+class PackStore(
+    private val dir: File,
+    private val bundled: BookSource? = null,
+    private val fetch: (String, Long, OutputStream) -> Unit,
+) {
     private val mutex = Mutex()
     private val installed = mutableMapOf<String, File>()
     private var scanned = false
@@ -111,12 +121,29 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
     val installedBytes = bytes.asStateFlow()
     private val ids = MutableStateFlow(emptySet<String>())
     val local = ids.asStateFlow()
+    private var asset: Pair<String, LocalEdition>? = null
+    private val current = MutableStateFlow(emptyMap<String, LocalEdition>())
+    val copies = current.asStateFlow()
     private val available = MutableStateFlow(emptyMap<String, PackOffer>())
     val offers = available.asStateFlow()
+
+    // A new digest must reach the UI even when the set of downloaded IDs stays the same.
+    private fun publishInstalled() {
+        current.value = buildMap {
+            asset?.let { put(it.first, it.second) }
+            for ((id, file) in installed) {
+                put(id, LocalEdition(file.name.substringAfter('-').substringBefore('.'), file.name.endsWith(".preview" + BundledPack.SUFFIX)))
+            }
+        }
+        bytes.value = installed.values.sumOf { it.length() }
+        ids.value = installed.keys.toSet()
+    }
 
     suspend fun scan() = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (scanned) return@withLock
+            val book = (bundled?.load() as? BookState.Ready)?.installed
+            asset = book?.bundledSha256?.let { book.recording to LocalEdition(it, preview = false) }
             val pattern = Regex("""([1-9][0-9]{0,9})-([a-f0-9]{64})(?:\.preview)?\.edition-pack\.json""")
             val files = dir.listFiles().orEmpty().sortedByDescending { it.lastModified() }
             for (file in files) {
@@ -127,10 +154,9 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
                     installed[id] = file
                 }
             }
+            publishInstalled()
             val cached = File(dir, INDEX)
             available.value = runCatching { index(cached).also { last.value = cached.lastModified() } }.getOrDefault(emptyMap())
-            bytes.value = installed.values.sumOf { it.length() }
-            ids.value = installed.keys.toSet()
             scanned = true
         }
     }
@@ -157,6 +183,7 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
     suspend fun install(info: RecordingInfo): BookState.Ready = withContext(Dispatchers.IO) {
         scan()
         val offer = requireNotNull(offers.value[info.id])
+        require(offer.canInstallOver(copies.value[info.id]))
         val book = transfer(offer.name, offer.size) {
             require(it.length() == offer.size && it.digest() == offer.sha256)
             read(it, info, offer.preview)
@@ -164,8 +191,7 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
         mutex.withLock {
             val file = File(dir, offer.name)
             installed.put(info.id, file)?.takeUnless { it == file }?.delete()
-            bytes.value = installed.values.sumOf { it.length() }
-            ids.value = installed.keys.toSet()
+            publishInstalled()
         }
         book
     }
@@ -181,8 +207,7 @@ class PackStore(private val dir: File, private val fetch: (String, Long, OutputS
                 throw e
             } catch (_: Exception) {
                 installed.remove(info.id)
-                bytes.value = installed.values.sumOf { it.length() }
-                ids.value = installed.keys.toSet()
+                publishInstalled()
                 null
             }
         }
@@ -220,6 +245,7 @@ internal class WifiRequired : java.io.IOException()
 /** The foreground checks the small index at most every six hours after success. Packs are opt-in. */
 class BookPacks(private val store: PackStore, private val scope: CoroutineScope) {
     val offers = store.offers
+    val copies = store.copies
     private val jobs = MutableStateFlow(emptyMap<String, PackStatus>())
     val status = jobs.asStateFlow()
     private var nextCheck = 0L
@@ -257,7 +283,7 @@ class BookPacks(private val store: PackStore, private val scope: CoroutineScope)
         scope.launch {
             try {
                 val info = requireNotNull(lookup(id))
-                require(info.id == id && !info.prepared)
+                require(info.id == id)
                 activate(store.install(info))
                 jobs.update { it - id }
             } catch (e: CancellationException) {

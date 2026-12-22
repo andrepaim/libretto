@@ -13,6 +13,8 @@ import libretto.core.PackResult
 import libretto.core.Timeline
 import java.io.FileNotFoundException
 import java.io.InputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
 
 /** The files in the app's `pack/` assets folder, where the build's `bundlePack` step puts them. */
 interface PackFiles {
@@ -52,7 +54,8 @@ object BundledPack {
         if (packs.size > 1) return BookState.Unreadable("The build holds ${packs.size} prepared editions (${packs.joinToString()}); it should hold one.")
         val name = packs.single()
         val stream = files.open(name) ?: return BookState.Unreadable("$name could not be opened.")
-        val pack = when (val result = stream.use { PackReader.read(it) }) {
+        val hash = MessageDigest.getInstance("SHA-256")
+        val pack = when (val result = DigestInputStream(stream, hash).use { PackReader.read(it) }) {
             is PackResult.Refused -> return BookState.Unreadable("$name cannot be installed: " + reasons(result.problems.map { it.message }))
             is PackResult.Valid -> result.pack
         }
@@ -66,12 +69,12 @@ object BundledPack {
                 null
             }
         }
-        return ready(pack, list, listProblem)
+        return ready(pack, list, listProblem, hash.digest().joinToString("") { "%02x".format(it) })
     }
 
-    internal fun ready(pack: Pack, list: RecordingList?, listProblem: String? = null): BookState.Ready {
+    internal fun ready(pack: Pack, list: RecordingList?, listProblem: String? = null, bundledSha256: String? = null): BookState.Ready {
         val info = info(pack, list)
-        return BookState.Ready(info, InstalledBook(pack, Timeline(pack), EditionText.of(pack)?.also(::prepare), info, list, listProblem))
+        return BookState.Ready(info, InstalledBook(pack, Timeline(pack), EditionText.of(pack)?.also(::prepare), info, list, listProblem, bundledSha256))
     }
 
     /**

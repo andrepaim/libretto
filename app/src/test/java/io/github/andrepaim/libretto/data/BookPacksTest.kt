@@ -1,6 +1,7 @@
 package io.github.andrepaim.libretto.data
 
 import io.github.andrepaim.libretto.recordings.RecordingInfo
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -26,6 +27,56 @@ class BookPacksTest {
     private var body = bytes
     private fun store() = PackStore(folder.root) { name, _, sink ->
         sink.write(if (name == "index.json") manifest else body)
+    }
+
+    @Test fun updatingPreparedRecordingReplacesOnlyVerifiedTextAndSurvivesRestart() = runBlocking {
+        val s = store()
+        s.refresh()
+        s.install(info)
+        body = bytes.decodeToString().replaceFirst("\"version\": 1", "\"version\": 2").encodeToByteArray()
+        manifest = index(body)
+        s.refresh()
+        val packs = BookPacks(s, this)
+        var activated: BookState.Ready? = null
+        packs.download(info.id, { info.copy(prepared = true) }) { activated = it }
+        packs.status.first { it[info.id] != PackStatus.DOWNLOADING }
+        assertEquals(2, activated?.installed?.pack?.version)
+        assertEquals(2, store().load(info)?.installed?.pack?.version)
+        assertEquals(1, folder.root.listFiles()!!.count { it.name.endsWith(BundledPack.SUFFIX) })
+    }
+
+    @Test fun matchingBundleNeedsNoDownloadAndFailedUpdateLeavesItAvailable() = runBlocking {
+        val bundle = BookSource { BundledPack.load(object : PackFiles {
+            override fun list() = listOf("90001.edition-pack.json")
+            override fun read(name: String) = resource(name).decodeToString()
+        }) }
+        val s = PackStore(folder.root, bundle) { name, _, sink ->
+            sink.write(if (name == "index.json") manifest else body)
+        }
+        s.refresh()
+        val original = s.copies.value.getValue(info.id)
+        val offer = s.offers.value.getValue(info.id)
+        assertFalse(offer.canInstallOver(original))
+        assertTrue(offer.canInstallOver(null))
+        assertTrue(s.local.value.isEmpty())
+        val replacement = bytes + "\n".encodeToByteArray()
+        manifest = index(replacement)
+        s.refresh()
+        val update = s.offers.value.getValue(info.id)
+        assertTrue(update.canInstallOver(original))
+        assertFalse(update.copy(preview = true).canInstallOver(original))
+        assertTrue(update.copy(preview = true).canInstallOver(original.copy(preview = true)))
+        assertTrue(runCatching { s.install(info) }.isFailure)
+        assertEquals(original, s.copies.value[info.id])
+        body = replacement
+        s.install(info)
+        assertFalse(update.canInstallOver(s.copies.value[info.id]))
+        val offline = store()
+        offline.scan()
+        assertEquals(update.sha256, offline.copies.value[info.id]?.sha256)
+        folder.root.resolve(update.name).appendText("damaged")
+        assertNull(s.load(info))
+        assertEquals(original, s.copies.value[info.id])
     }
 
     @Test fun manualRefreshBypassesIntervalAndRetainsLastSuccessOnError() = runBlocking {
@@ -61,9 +112,12 @@ class BookPacksTest {
         next.scan()
         assertEquals(info.id, next.load(info)!!.book.librivoxId)
         assertEquals(info.parts.first().url, next.load(info)!!.book.files.first().url)
+        manifest = index(bytes + 1.toByte())
+        next.refresh()
         body = bytes.reversedArray()
         assertTrue(runCatching { next.install(info) }.isFailure)
         assertNotNull(next.load(info))
+        assertTrue(next.offers.value.getValue(info.id).canInstallOver(next.copies.value[info.id]))
         manifest = "broken".encodeToByteArray()
         assertTrue(runCatching { next.refresh() }.isFailure)
         assertNotNull(next.offers.value[info.id])
@@ -73,7 +127,7 @@ class BookPacksTest {
         val server = io.github.andrepaim.libretto.download.TestArchive()
         try {
             val client = io.github.andrepaim.libretto.download.LibrettoHttp.client("test")
-            val s = PackStore(folder.root, githubAssets(client, server.url("/")))
+            val s = PackStore(folder.root, fetch = githubAssets(client, server.url("/")))
             server.put("/index.json", manifest, etag = null)
             s.refresh()
             val name = s.offers.value.getValue(info.id).name
