@@ -1,22 +1,49 @@
-# Android screenshots
+# Libretto screenshots
 
-The [main gallery](../../README.md) shows four views of the same listening position in Mark Twain’s *The Mysterious Stranger*. The images use Libretto’s dark theme. Select a filename below for the full-resolution PNG.
+The [main README](../../README.md) follows John Greenman’s recording of Mark Twain’s *The Mysterious Stranger* from the shelf to Chapter 2. Select any screenshot to see it at full resolution.
 
-| Screen | What to check |
-| --- | --- |
-| [Read along](read-along.png) | Seppi, Nikolaus, and Satan have dotted underlines. The spoken sentence is highlighted. |
-| [Who is Satan?](who-is-satan.png) | The character card shows the first mention and a separate explanation. The highlighted passage stays visible above it. |
-| [The story so far](story-so-far.png) | The recap shows the Chapter 2 reading limit. |
-| [Ask about the book](ask-about-the-book.png) | The answer to “Why do the boys trust Satan so easily?” uses the same limit. |
+## From Home to the reader
+
+<p align="center">
+  <a href="library.png"><img src="library.png" width="46%" alt="Home shows Continue listening, Read-along ready and Available for read-along."></a>&emsp;<a href="player.png"><img src="player.png" width="46%" alt="The player shows the recording’s cover, whole-book progress and the Chapter 2 slider."></a>
+</p>
+
+**Home** shows a sample library with three installed texts. **Now playing** shows 11:39 in Part 2, with 3:26:06 left in the book at normal speed.
+
+<p align="center">
+  <a href="read-along.png"><img src="read-along.png" width="46%" alt="The reader follows the sentence beginning “It is a good family”."></a>&emsp;<a href="notable-passages.png"><img src="notable-passages.png" width="46%" alt="Notable passages shows three editor selections up to the same listening position."></a>
+</p>
+
+**Read along** marks the spoken sentence in blue. The dotted underlines open character cards. **Notable passages** shows sentences selected when preparing the edition. To hear this passage, [follow the steps for the Twain preview](../../README.md#follow-the-passage-in-the-screenshots). The preview’s timing can change.
+
+## Preparing the sample edition
+
+The published Twain preview contains the text and timings. For the screenshots, we saved three selections in a separate copy. To reproduce them in the [desktop highlights tool](../book-packs.md#optional-literary-highlights), select recording 6581, uncheck both websites, leave AI off and paste these lines.
+
+```text
+our village was in the middle of that sleep
+the tobacco glowed red
+He made birds out of clay
+```
+
+Choose **Generate highlights**, check all three matches, then choose **Save selection** and **Download saved pack**. In the edition shown here, the matches expand to sentences 17, 90 and 123. The reader lists the most recent one first.
+
+[![Desktop tool with three pasted quotations matched to the full sentences and their audio times.](prepare-highlights.png)](prepare-highlights.png)
+
+## Companion examples
+
+These examples from the earlier gallery use scripted replies at the same point in Chapter 2. No ChatGPT account or live request was used.
+
+<p align="center">
+  <a href="who-is-satan.png"><img src="who-is-satan.png" width="31%" alt="The character card shows Satan’s first mention and an example explanation."></a>
+  <a href="story-so-far.png"><img src="story-so-far.png" width="31%" alt="The story so far recaps the boys’ meeting with the stranger."></a>
+  <a href="ask-about-the-book.png"><img src="ask-about-the-book.png" width="31%" alt="An example answer to “Why do the boys trust Satan so easily?”"></a>
+</p>
 
 ## Capture details
 
-The gallery was rendered from the Android Compose screens using Robolectric native graphics at API 35, 390 × 746 dp, xxhdpi (1170 × 2238 pixels). The capture used a simulated player and scripted companion replies. No ChatGPT account or live request was involved. The temporary capture test is not part of the repository.
+The four main images use the Android Compose screens from [alpha 16](https://github.com/andrepaim/libretto/tree/v0.1.0-alpha.16). They were rendered with Robolectric native graphics at API 35 in the dark theme, 390 × 746 dp at xxhdpi (1170 × 2238 pixels). The capture used a simulated player, the recording’s [published preview](https://github.com/andrepaim/libretto/releases/tag/read-along-v1), and LibriVox covers from the [app’s cover index](../../app/src/main/assets/covers.tsv). The desktop screenshot comes from the local preparation server in Chromium. The temporary capture harness and sample pack are outside the repository.
 
-To find the passage in a published build, follow the [read-along steps](../../README.md#follow-the-passage-in-the-screenshots). Select John Greenman’s recording (LibriVox 6581) and use the [listening preview](../book-packs.md). In the version used for these images, Part 2 at 11:39 highlights the sentence beginning “It is a good family”. Preview timing can change.
-
-## Updating the gallery
-
-Use one screen size, theme, and reading position for all four views. Check that replies fit, the position is visible, and the screenshots contain no account details. Label sample responses in the main gallery. Keep the four linked images in two centered rows and check the rendered README at phone and desktop widths.
+When refreshing the images, check that the chapter, elapsed time and time left agree across screens. Keep account details out of the images, label any sample content and check the rendered pages at phone and desktop widths.
 
 The older light-theme files for *The Crocodile* and their capture tools document an earlier interface. The [emulator screenshot test](../../app/README.md#screenshots) covers the basic flow separately.
