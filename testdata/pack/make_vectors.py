@@ -186,6 +186,17 @@ def vectors():
     @v("valid-without-work", [])
     def _(p): del p["work"]
 
+    @v("valid-highlights", [])
+    def _(p):
+        p["highlights"] = [
+            {"start_sentence": 5, "end_sentence": 5, "sources": ["wikiquote"]},
+            {"start_sentence": 9, "end_sentence": 11, "sources": ["manual", "ai"], "significance": 0.85},
+        ]
+
+    @v("highlights-untimed", ["highlights"])
+    def _(p):
+        p["highlights"] = [{"start_sentence": 6, "end_sentence": 7, "sources": ["manual"]}]
+
     @v("valid-work-without-authors", [])
     def _(p): p["work"]["authors"] = []
 
@@ -402,6 +413,12 @@ def vectors():
     def _(p): files(p)["a.mp3"]["skips"][0]["end_ms"] = 5_000
 
     @v("files-not-in-text-order", ["file_order"])
+    def _(p):
+        for section in ("recording", "timing"):
+            rows = p[section]["files"]
+            rows[0], rows[1] = rows[1], rows[0]
+
+    @v("timing-files-not-in-recording-order", ["timing_file_order"])
     def _(p):
         rows = p["timing"]["files"]
         rows[0], rows[1] = rows[1], rows[0]

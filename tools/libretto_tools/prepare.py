@@ -326,6 +326,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="method C: the pass it starts from (default B when the config has token times)")
     parser.add_argument("--gutenberg-id", type=int, help="the text to use (default: the one the catalog links)")
     parser.add_argument("--redo", choices=STEPS, help="run this step and every later one whatever their state")
+    parser.add_argument("--highlights", action="store_true", help="draft public quotation matches for review")
+    parser.add_argument("--highlight-ai", action="store_true", help="also send timed prose to the configured model")
     args = parser.parse_args(argv)
     try:
         out = prepare(args.librivox_id, args.config, args.method, gutenberg_id=args.gutenberg_id, redo=args.redo,
@@ -334,6 +336,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"prepare: {error}", file=sys.stderr)
         return 1
     print(f"timing: {out}")
+    if args.highlights or args.highlight_ai:
+        from . import web_highlights
+        from .web_labels import LabelError
+
+        try:
+            session = web_highlights.Session(paths.data_dir(), args.librivox_id, "timing", out.stem)
+            warnings = session.generate({"wikiquote": session.title, "wikipedia": session.title,
+                                         "ai": args.highlight_ai})
+            for warning in warnings:
+                print(warning, file=sys.stderr)
+            print(f"Review optional highlights at /highlights/?id={args.librivox_id}&timing={out.stem}")
+        except (LabelError, OSError, ValueError, KeyError, TypeError, IndexError) as error:
+            print(f"Skipping optional highlights: {error}", file=sys.stderr)
     return 0
 
 

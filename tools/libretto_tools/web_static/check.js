@@ -461,6 +461,9 @@ function renderResult() {
     E("p", {}, `Skips confirmed: ${s.confirmed_skips.length}; refused: ${s.refused_skips.length}. ` +
       `Sentences restored: ${s.restored.length}.`),
     E("p", { class: "small muted" }, `Review record: ${s.record_path}`),
+    verdict === "accepted" ? E("p", {}, E("a", {
+      href: "/highlights/?" + new URLSearchParams({id:C.id, timing:C.config})
+    }, "Prepare literary highlights (optional)")) : null,
     verdict === "accepted"
       ? E("p", {}, "Build the prepared edition from this record: ", E("code", { class: "mono" }, s.pack_command))
       : E("p", { class: "small" }, "A rejected recording builds no pack (pack build --review --force builds one for inspection only)."),
@@ -491,7 +494,9 @@ async function renderHome() {
         E("td", {}, c.record === null ? "not checked" : c.record.error ? c.record.error
           : `checklist ${c.record.checklist}: ${c.record.verdict || "in progress"}, ${c.record.answered}/${c.record.total}, ` +
             `${c.record.minutes} min` + (c.record.current ? "" : " (timing changed since)")),
-        E("td", {}, ...openLinks(c))))))
+        E("td", {}, ...openLinks(c), " · ", E("a", {
+          href: "/highlights/?" + new URLSearchParams({id:c.librivox_id, timing:c.config})
+        }, "Highlights"))))))
         : E("p", { class: "muted" }, "No timing files in the data directory.")));
   } catch (error) {
     app.replaceChildren(E("p", { class: "error" }, error.message));

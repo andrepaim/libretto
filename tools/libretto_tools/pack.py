@@ -512,6 +512,17 @@ def _build(args) -> int:
         include_text=not args.no_text,
         work=work,
     )
+    saved = folder / "highlights.json"
+    if not args.no_highlights and not args.no_text and saved.is_file():
+        from . import highlights
+
+        try:
+            items = highlights.read_items(saved, highlights.Edition.from_pack(result))
+            if items:
+                result["highlights"] = items
+                print(f"Included {len(items)} approved literary highlights.")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"Skipping optional highlights: {error}", file=sys.stderr)
     out = Path(args.out) if args.out else folder / "pack" / f"{args.librivox_id}.edition-pack.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     # Compact: this is what a phone downloads. `python -m json.tool` shows it laid out.
@@ -567,6 +578,7 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--catalog", metavar="DATE", help="the catalog copy that gives the work's authors "
                        "(default: the latest in catalog/)")
     build.add_argument("--out", help="output path (default: recordings/<id>/pack/<id>.edition-pack.json)")
+    build.add_argument("--no-highlights", action="store_true", help="omit approved literary highlights")
     build.add_argument("--no-text", action="store_true", help="leave the book text out of the pack")
     build.add_argument(
         "--force", action="store_true", help="build anyway for inspection; the pack is marked not reviewed"

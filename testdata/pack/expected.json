@@ -15,6 +15,16 @@
   "allow_unreviewed": false,
   "problems": []
  },
+ "valid-highlights": {
+  "allow_unreviewed": false,
+  "problems": []
+ },
+ "highlights-untimed": {
+  "allow_unreviewed": false,
+  "problems": [
+   "highlights"
+  ]
+ },
  "valid-work-without-authors": {
   "allow_unreviewed": false,
   "problems": []

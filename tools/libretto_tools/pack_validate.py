@@ -135,6 +135,13 @@ def _validate(pack, allow_unreviewed: bool, problems: list[str]) -> None:
     sentence_count, included = _check_text(pack.get("text"), problems)
     _check_timing(pack.get("timing"), durations, sentence_count, included, problems)
     _check_review(pack.get("review"), allow_unreviewed, problems)
+    if not problems and "highlights" in pack:
+        from .highlights import Edition
+
+        try:
+            Edition.from_pack(pack).validate(pack["highlights"])
+        except (KeyError, TypeError, ValueError, IndexError) as error:
+            problems.append(f"Invalid highlights: {error}")
 
 
 def _check_recording(recording, problems: list[str]) -> dict[str, int | None]:

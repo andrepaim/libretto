@@ -1,0 +1,19 @@
+main { max-width: 1080px; }
+#editor:not([hidden]) { display: grid; grid-template-columns: minmax(270px, 1fr) minmax(0, 2fr); gap: 26px; }
+@media (max-width: 760px) { #editor:not([hidden]) { grid-template-columns: minmax(0, 1fr); } }
+section, .panel { overflow-wrap: anywhere; }
+fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+legend { font-weight: 600; padding: 0; }
+form label { display: block; margin: 12px 0 4px; }
+form button { width: 100%; margin-top: 14px; }
+textarea { width: 100%; resize: vertical; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); font: inherit; padding: 7px; }
+#source { margin-bottom: 16px; }
+.bar { position: sticky; top: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+#count { margin-right: auto; }
+#rows label { display: block; cursor: pointer; }
+#rows .passage { display: block; font: 1.17rem/1.5 Georgia, serif; margin: 8px 0; white-space: pre-line; }
+#rows input { margin: 0 8px 0 0; }
+#rows .panel:has(input:checked) { border-color: var(--accent); }
+#status { margin: 6px 0 16px; }
+#rows details { margin-top: 8px; }
+#rows summary { cursor: pointer; color: var(--accent); }

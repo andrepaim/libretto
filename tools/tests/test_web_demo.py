@@ -32,8 +32,12 @@ def test_demo_files_are_valid(demo):
     check_recording(recording, rec_dir / "audio")
     pack = load(rec_dir / "pack" / f"{lid}.edition-pack.json")
     check_pack(pack, recording)
-    for key in ("text", "blocks", "chapters", "sentences", "notices"):
+    for key in ("text", "notices"):
         assert pack["text"][key] == edition[key]
+    for key in ("blocks", "chapters", "sentences"):
+        assert pack["text"][key] == [dict(row, id=i) for i, row in enumerate(edition[key])]
+    from libretto_tools.pack import validate_pack
+    assert validate_pack(pack, allow_unreviewed=True) == []
     assert pack["text"]["text_sha256"] == edition["text_sha256"]
     timing = load(rec_dir / "timing" / "demo.json")
     assert timing["edition"]["text_sha256"] == edition["text_sha256"]

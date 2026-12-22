@@ -19,6 +19,7 @@ VECTORS = Path(__file__).resolve().parents[2] / "testdata" / "pack"
 
 # In order: the first pattern that matches names the problem.
 CODES = [
+    ("highlights", r"^Invalid highlights:"),
     ("not_object", r"^The file is not a JSON object"),
     ("format", r"^Unknown format "),
     ("version", r"^`version` is "),

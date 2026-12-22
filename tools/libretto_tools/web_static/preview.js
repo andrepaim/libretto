@@ -67,6 +67,8 @@ function build() {
   P.noteList = E("ol", { class: "notes" });
   const proposed = v.files.some((f) => f.skips.some((s) => s.proposed));
   const side = E("aside", { class: "side" },
+    E("a", {href:"/highlights/?" + new URLSearchParams({id:v.librivox_id,
+      [Lib.param("timing") ? "timing" : "pack"]:Lib.param("timing") || v.pack_name})}, "Literary highlights"),
     P.timeLabel,
     E("div", { class: "row" },
       E("button", { onclick: () => jump(-5000), title: "←" }, "−5 s"), P.playButton,
@@ -328,7 +330,8 @@ async function renderHome() {
         ? E("table", {}, E("tbody", {}, listing.previews.map((p) => E("tr", {},
             E("td", { class: "mono" }, String(p.librivox_id)), E("td", {}, p.title),
             E("td", {}, p.kind === "pack" ? "prepared edition" : `timing file ${p.name}`),
-            E("td", {}, E("a", { href: p.url }, "Play"))))))
+            E("td", {}, E("a", { href: p.url }, "Play"), " · ",
+              E("a", {href:"/highlights/?" + new URLSearchParams({id:p.librivox_id, [p.kind]:p.name})}, "Highlights"))))))
         : E("p", { class: "muted" }, "Nothing to play yet: no prepared editions or timing files in the data directory.")));
   } catch (error) {
     app.replaceChildren(E("p", { class: "error" }, error.message));

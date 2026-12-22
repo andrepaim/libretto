@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Libretto · Literary highlights</title>
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/highlights.css">
+</head>
+<body>
+<header class="top">
+  <h1>Literary highlights</h1>
+  <a href="/check/">Check</a><a href="/preview/">Preview</a><a href="/highlights/">Change recording</a>
+</header>
+<main>
+  <p id="status" role="status">Loading…</p>
+  <div id="list"></div>
+  <div id="editor" hidden>
+    <section>
+      <h2 id="title"></h2>
+      <p class="muted small" id="source"></p>
+      <form class="panel">
+        <fieldset>
+          <legend>Find public quotations</legend>
+          <p class="small muted">Use English page titles. For a short story, try the author’s page. Only checked pages are requested.</p>
+          <label><input type="checkbox" id="use-wikiquote" checked> Wikiquote</label>
+          <input type="text" id="wikiquote" aria-label="Wikiquote page title" maxlength="200">
+          <label><input type="checkbox" id="use-wikipedia"> Wikipedia</label>
+          <input type="text" id="wikipedia" aria-label="Wikipedia page title" maxlength="200">
+          <label for="quotes">Paste quotations</label>
+          <textarea id="quotes" rows="4" maxlength="50000" placeholder="One quotation per line, at least four words"></textarea>
+          <p class="small muted">For offline matching, uncheck both sites and paste your own leads.</p>
+          <label><input type="checkbox" id="ai"> Include AI selections</label>
+          <p id="provider" class="small muted"></p>
+          <button class="primary" id="generate">Generate highlights</button>
+        </fieldset>
+      </form>
+      <p class="small muted">Generation replaces the draft. Saved choices stay until you save a new selection. Neither step changes audio alignment or the listening review.</p>
+    </section>
+    <section>
+      <h2>Review passages</h2>
+      <p class="small muted">Only timed sentences from this edition appear here. Check the context before saving.</p>
+      <div id="warnings" class="warn" role="alert"></div>
+      <p id="pages" class="small"></p>
+      <div class="panel bar">
+        <span id="count"></span>
+        <button type="button" id="save" class="primary">Save selection</button>
+        <a id="export" hidden>Download saved pack</a>
+      </div>
+      <div id="rows"></div>
+      <p id="hint" class="small muted"></p>
+    </section>
+  </div>
+</main>
+<script src="/static/common.js"></script>
+<script src="/static/highlights.js"></script>
+</body>
+</html>
