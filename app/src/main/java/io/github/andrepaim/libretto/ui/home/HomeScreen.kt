@@ -150,9 +150,12 @@ fun HomeScreen(
                             }
                         }
                     }
-                    item { ShelfHead("Explore audiobooks", library.explore) }
                 }
-                for (shelf in library.shelves) if (shelf != ready && shelf != available) catalogShelf(shelf, library, null)
+                val explore = library.shelves.firstOrNull { it.kind == ShelfKind.POPULAR }
+                if (explore != null) catalogShelf(explore, library, null)
+                for (shelf in library.shelves) {
+                    if (shelf != ready && shelf != available && shelf != explore) catalogShelf(shelf, library, null)
+                }
             }
             item { Spacer(Modifier.height(16.dp)) }
         }

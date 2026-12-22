@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
@@ -97,6 +98,19 @@ class LibraryScreensTest {
         waitForTag("result-w-verwandlung")
         compose.onNodeWithText("Filters · 1").assertIsDisplayed()
         compose.onNode(hasText("German") and isSelected()).assertIsDisplayed()
+    }
+
+    @Test fun exploreShowsBooksAndOpensTheFullCatalog() = launch {
+        val homeList = hasScrollToIndexAction() and hasAnyAncestor(hasScrollToIndexAction()).not()
+        val books = hasTestTag("shelf-items-POPULAR")
+        compose.onNode(homeList).performScrollToNode(books)
+        val preview = hasTestTag("tile-w-pride") and hasAnyAncestor(books) and hasClickAction()
+        compose.onNode(preview).assertIsDisplayed()
+
+        val seeAll = hasContentDescription("See all: Explore audiobooks")
+        compose.onNode(homeList).performScrollToNode(seeAll)
+        compose.onNode(seeAll).performClick()
+        waitForTag("result-w-pride")
     }
 
     @Test fun aShelfsSeeAllOpensItsSearch() = launch {

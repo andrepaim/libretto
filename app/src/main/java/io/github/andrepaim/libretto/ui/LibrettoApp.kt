@@ -271,7 +271,6 @@ fun LibrettoApp(container: AppContainer) {
                         sync = packs?.sync?.collectAsStateWithLifecycle()?.value,
                         lastSync = packs?.lastSync?.collectAsStateWithLifecycle()?.value ?: 0L,
                         refresh = { packs?.refresh(settings, manual = true) },
-                        explore = { search.show(io.github.andrepaim.libretto.library.SearchQuery(everything = true)); tab(Screen.Search) },
                         onOpenWork = { openWork(it.id) },
                         onSeeAll = { search.show(it.seeAll); tab(Screen.Search) },
                         bottomBar = bottomBar,

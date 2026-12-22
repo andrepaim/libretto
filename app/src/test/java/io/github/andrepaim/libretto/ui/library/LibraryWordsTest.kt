@@ -69,7 +69,7 @@ class LibraryWordsTest {
         fun name(kind: ShelfKind, n: String? = null) = LibraryWords.shelfTitle(HomeShelf(kind, n, emptyList(), SearchQuery()))
         assertEquals("Read-along ready", name(ShelfKind.READ_ALONG_READY))
         assertEquals("Short reads under 2 hours", name(ShelfKind.SHORT_READS))
-        assertEquals("Popular", name(ShelfKind.POPULAR))
+        assertEquals("Explore audiobooks", name(ShelfKind.POPULAR))
         assertEquals("By Fyodor Dostoevsky", name(ShelfKind.AUTHOR, "Fyodor Dostoevsky"))
         assertEquals("Gothic", name(ShelfKind.GENRE, "Gothic"))
         assertEquals("In German", name(ShelfKind.LANGUAGE, "German"))

@@ -30,7 +30,6 @@ class HomeLibrary(
     val sync: io.github.andrepaim.libretto.data.SyncStatus? = null,
     val lastSync: Long = 0L,
     val refresh: () -> Unit = {},
-    val explore: () -> Unit = {},
     val continuing: List<io.github.andrepaim.libretto.library.ShelfEntry> = emptyList(),
     val onContinue: (io.github.andrepaim.libretto.library.ShelfEntry) -> Unit = {},
     val myBooks: () -> Unit = {},
@@ -47,9 +46,8 @@ internal fun shelfKey(shelf: HomeShelf): String = if (shelf.name == null) shelf.
 private const val ROWS_AT_LARGE_TEXT = 4
 
 /**
- * One shelf of Home (home.html: Read-along ready, Short reads under 2 hours, Popular, by author,
- * by genre, by language): a row of tiles, or rows at the largest text. [leading] goes first: the
- * build's own book on the read-along shelf.
+ * One Home shelf with a row of tiles, or rows at the largest text.
+ * [leading] goes first for the build's own book on the read-along shelf.
  */
 fun LazyListScope.catalogShelf(shelf: HomeShelf, library: HomeLibrary, leading: (@Composable () -> Unit)?) {
     val key = shelfKey(shelf)
@@ -57,13 +55,14 @@ fun LazyListScope.catalogShelf(shelf: HomeShelf, library: HomeLibrary, leading: 
         ShelfHead(LibraryWords.shelfTitle(shelf), { library.onSeeAll(shelf) }, Modifier.testTag("shelf-${shelf.kind.name}"))
     }
     item(key = "shelf-$key") {
+        val itemsModifier = Modifier.testTag("shelf-items-$key")
         if (Libretto.largeText) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(itemsModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (leading != null) Row(Modifier.padding(horizontal = 16.dp)) { leading() }
                 for (w in shelf.works.take(ROWS_AT_LARGE_TEXT)) WorkLine(w, shelf.kind, { library.onOpenWork(w) }, fresh = w.availableIds.any(library.newIds::contains))
             }
         } else {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyRow(itemsModifier, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (leading != null) item { leading() }
                 items(shelf.works, key = { it.id }) { w -> WorkTile(w, shelf.kind, { library.onOpenWork(w) }, fresh = w.availableIds.any(library.newIds::contains)) }
             }

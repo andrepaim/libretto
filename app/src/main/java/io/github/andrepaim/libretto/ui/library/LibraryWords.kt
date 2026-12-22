@@ -138,7 +138,7 @@ object LibraryWords {
         ShelfKind.READ_ALONG_READY -> "Read-along ready"
         ShelfKind.DOWNLOADABLE -> "Available for read-along"
         ShelfKind.SHORT_READS -> "Short reads under 2 hours"
-        ShelfKind.POPULAR -> "Popular"
+        ShelfKind.POPULAR -> "Explore audiobooks"
         ShelfKind.AUTHOR -> "By ${s.name}"
         ShelfKind.GENRE -> s.name ?: "Genre"
         ShelfKind.LANGUAGE -> "In ${s.name}"
