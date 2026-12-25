@@ -1,0 +1,93 @@
+name: Publish Faust I read-along preview
+
+on:
+  push:
+    branches: [publish/faust-i-855]
+    paths:
+      - '.github/workflows/publish-faust.yml'
+      - 'tools/faust_preview/**'
+
+permissions:
+  contents: read
+concurrency:
+  group: publish-read-along-v1
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'andrepaim/libretto'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      PYTHONPATH: tools
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Build pinned recognizer and compile the importer and reader
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/scripts/build_whisper.sh
+          curl --retry 3 -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.2.21/kotlin-compiler-2.2.21.zip -o kotlin.zip
+          echo 'a623871f1cd9c938946948b70ef9170879f0758043885bbd30c32f024e511714  kotlin.zip' | sha256sum -c -
+          unzip -q kotlin.zip
+          kotlinc/bin/kotlinc -J-Xmx2g importer/src/main/kotlin core/src/main/kotlin tools/faust_preview/Verify.kt -jvm-target 17 -d data/check.jar
+      - name: Verify the source text, recording and release catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          retry() { "$@" || { sleep 15; "$@"; } || { sleep 45; "$@"; }; }
+          retry python3 -m libretto_tools.fetch text 14591
+          retry python3 -m libretto_tools.fetch model tiny
+          retry python3 -m libretto_tools.fetch recording 855
+          curl -fLsS --retry 3 -o data/build-data.tar.gz https://github.com/andrepaim/libretto/releases/download/build-data-2026-11-30/libretto-build-data-2026-11-30.tar.gz
+          python3 -m libretto_tools.build_data unpack --manifest release/build-data.json --archive data/build-data.tar.gz --dest data/release
+          src=data/texts/14591
+          url=$(python3 -c 'import json; print(json.load(open("data/texts/14591/source.json"))["url"])')
+          kotlinc/bin/kotlin -cp data/check.jar libretto.importer.MainKt "$src/source.txt" --source-url "$url" --out "$src/edition.json"
+          python3 tools/faust_preview/scenes.py
+      - name: Match all eight parts and verify the preview in Python and Kotlin
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m libretto_tools.recognise 855 --config tiny-phone
+          python3 -m libretto_tools.match 855 --gutenberg-id 14591 --edition data/texts/14591/scenes.json --recognition tiny-phone --method A
+          python3 tools/faust_preview/build.py
+          python3 -m libretto_tools.pack validate data/855.edition-pack.json --allow-unreviewed
+          kotlinc/bin/kotlin -cp data/check.jar VerifyKt data/855.edition-pack.json data/recordings/855/audio
+          sha256sum data/855.edition-pack.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: faust-i-preview
+          path: data/855.edition-pack.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: faust-i-preview
+          path: data
+      - name: Stage preview against current index and verify published bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: tools
+        run: python3 tools/faust_preview/publish.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: read-along-index-backup
+          path: data/stage/previous/index.json
+          if-no-files-found: ignore
+          retention-days: 14
