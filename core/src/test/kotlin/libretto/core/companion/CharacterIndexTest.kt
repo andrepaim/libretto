@@ -8,6 +8,61 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CharacterIndexTest {
+    @Test fun wardIntroductionsAreLinkedAsTheyAreRead() {
+        val names = CharacterNames()
+        val lines = listOf(
+            "The porter, Nikita, an old soldier wearing rusty good-conduct stripes, is always lying on the litter.",
+            "This is the Jew Moiseika, an imbecile, who went crazy twenty years ago.",
+            "He was dominated by Gromov, his neighbour on the right hand.",
+            "Ivan Dmitritch Gromov, a man of thirty-three, suffers from the mania of persecution.",
+        )
+        val expected = listOf("Nikita", "Moiseika", "Gromov", "Ivan Dmitritch Gromov")
+        val snapshots = lines.mapIndexed { id, line ->
+            names.add(id, line)
+            names.snapshot(id)
+        }
+        for ((id, index) in snapshots.withIndex()) {
+            val line = lines[id]
+            assertEquals(listOf(expected[id]), index.links(id, line).map { line.substring(it.range) })
+        }
+        assertEquals(expected.take(3), snapshots[2].people.map { it.name })
+        assertTrue(snapshots[2].links(3, lines[3]).isEmpty())
+        val ivan = snapshots.last().people.last()
+        assertEquals(listOf("Gromov"), ivan.aliases)
+        assertEquals(2, ivan.first)
+        assertEquals(2, ivan.mentions)
+    }
+
+    @Test fun shortFormsAndMedicalTitlesFollowOnlyUniqueFullNames() {
+        val names = CharacterNames()
+        names.add(1, "Doctor Andrey Yefimitch arrived.")
+        names.add(2, "Andrey Yefimitch waited.")
+        names.add(3, "Dr. Andrey Yefimitch Ragin entered.")
+        names.add(4, "Dr. Ragin nodded.")
+        val doctor = names.snapshot(4).people.single()
+        assertEquals("Dr. Andrey Yefimitch Ragin", doctor.name)
+        assertEquals(1, doctor.first)
+        assertEquals(4, doctor.mentions)
+        names.add(5, "Dr. Andrey Yefimitch Petrov entered.")
+        val later = names.snapshot(5)
+        assertEquals(2, later.people.size)
+        assertTrue(later.links(2, "Andrey Yefimitch waited.").isEmpty())
+        assertEquals(2, later.people.first { it.name.endsWith("Ragin") }.mentions)
+    }
+
+    @Test fun repeatedNamesNeedEvidenceAndDescriptorsAreNotPeople() {
+        val names = CharacterNames()
+        names.add(1, "Others said they wanted the Swedish 'Polar Star.'")
+        names.add(2, "They went to London, a city on the river.")
+        names.add(3, "They went to London again.")
+        names.add(4, "The porter, a man of forty, rang the bell.")
+        names.add(5, "He saw the Jew's coat and the Jew's shoes.")
+        assertTrue(names.snapshot(5).people.isEmpty())
+        names.add(6, "They watched Lena carry the books.")
+        names.add(7, "Lena put them on her desk.")
+        assertEquals("Lena", names.snapshot(7).people.single().name)
+    }
+
     @Test fun namesAndAliasesUseOnlyEvidenceSoFar() {
         val names = CharacterNames()
         names.add(10, "Rodion Raskolnikov smiled.")

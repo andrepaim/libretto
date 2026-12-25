@@ -45,12 +45,12 @@ private val skip = """
     Us His Hers Their Our Your My Yours This That These Those There Here What Who Whom Whose Which When Where Why How
     If As At In On Of From Into Onto Up Upon With By To Is Was Were Are Am Had Has Have Did Does Can Could May Might
     Will Would Shall Should Be Do Let Down Out All Some One Every Each Even Only Just Nobody Everybody Nothing Something
-    Somebody Anybody Someone Anyone Everyone Everything Anything Neither Another Both Many Several
+    Somebody Anybody Someone Anyone Everyone Everything Anything Neither Another Both Many Several Others
     Suddenly Somewhere Chapter Part Book Volume End Contents Line Recording Read Gutenberg January February March April
     June July August September October November December Monday Tuesday Wednesday Thursday Friday Saturday Sunday
     Good Dear Poor Old Young Little Very Great New Last First Next After Before While Though Although Since Again
     Come Go Look Please Really Said Sure Keep Pray Hold Suppose Think Stop Perhaps Indeed Quite Course
-    American English French German Russian Italian European Latin Egyptian Spanish Foreign British
+    American English French German Russian Italian European Latin Egyptian Spanish Foreign British Jew
 """.trim().split(Regex("""\s+""")).toSet()
 private val nonPeople = setOf(
     "Street", "Road", "Square", "Side", "Prospect", "City", "Ponds", "Palace", "River", "Sea", "House",
@@ -58,6 +58,13 @@ private val nonPeople = setOf(
 )
 private val personBefore = Regex("""\b(said|asked|answered|cried|replied|whispered|shouted|exclaimed|met|saw|told|greeted|introduced|named|called|nicknamed|friend|wife|husband|brother|sister|son|daughter|father|mother|uncle|aunt|cousin)\s+$""", RegexOption.IGNORE_CASE)
 private val personAfter = Regex("""^\s+(said|asked|answered|cried|replied|whispered|shouted|exclaimed|laughed|smiled|nodded|spoke|thought|sighed|looked|told|called|murmured|turned|arrived|entered|waited|listened|left|came|went|stood|sat|walked|ran|took|knew|felt|was born)\b""", RegexOption.IGNORE_CASE)
+// Appositives can introduce someone long before the first line of dialogue.
+private val roleBefore = Regex("""\b(porter|doctor|nurse|soldier|servant|teacher|barber|postmaster|friend|wife|husband|brother|sister|son|daughter|father|mother),\s+$""", RegexOption.IGNORE_CASE)
+private val descriptionAfter = Regex(
+    """^,\s+(?:(?:a|an|the|his|her|my|our|their)\s+(?:(?:old|young|little)\s+)?(?:man|woman|boy|girl|neighbou?r|friend|soldier|doctor|nurse|porter|teacher|barber)\b|(?:an?\s+\w+,\s+)?who\b)""",
+    RegexOption.IGNORE_CASE,
+)
+private val possiblePersonBefore = Regex("""\b(watched|heard|helped|followed|thanked)\s+$""", RegexOption.IGNORE_CASE)
 private val location = Regex("""\b(in|at|from|to|towards|town of|city of|street of|tower of)\s+$""", RegexOption.IGNORE_CASE)
 // "Anne called Nell" can describe two people. A comma, passive voice or a naming cue is needed.
 private val aliasBetween = Regex(
@@ -115,9 +122,13 @@ internal class CharacterNames {
             entry.count++
             val titled = name.substringBefore(' ').removeSuffix(".") in titles
             val personal = personBefore.containsMatchIn(before) || personAfter.containsMatchIn(after)
-            val full = ' ' in name && !location.containsMatchIn(before) && !before.endsWith("the ", ignoreCase = true)
+                || roleBefore.containsMatchIn(before) || descriptionAfter.containsMatchIn(after)
+            // A quoted title can look like a full name. Require independent evidence.
+            val quoted = before.lastOrNull() in listOf('‘', '“', '\'', '"') &&
+                after.trimStart('.', ',', '!', '?').firstOrNull() in listOf('’', '”', '\'', '"')
+            val full = ' ' in name && !quoted && !location.containsMatchIn(before) && !before.endsWith("the ", ignoreCase = true)
             if (personal || titled || full && before.any { it.isLetter() }) entry.strong = true
-            if (full || after.startsWith("’s ") || after.startsWith("'s ")) entry.possible = true
+            if (full || possiblePersonBefore.containsMatchIn(before) || after.startsWith("’s ") || after.startsWith("'s ")) entry.possible = true
             val prior = previous
             if (prior != null && aliasBetween.matches(line.substring(prior.last + 1, range.first).trimStart())) {
                 val original = line.substring(prior)
@@ -131,11 +142,35 @@ internal class CharacterNames {
 
     fun snapshot(through: Int): CharacterIndex {
         val targets = mutableMapOf<String, MutableSet<String>>()
-        for ((name, evidence) in seen) {
-            if (!evidence.recognized || ' ' !in name) continue
-            val parts = name.split(' ')
-            if (parts.first().removeSuffix(".") !in titles) targets.getOrPut(parts.first()) { mutableSetOf() } += name
-            targets.getOrPut(parts.last()) { mutableSetOf() } += name
+        fun target(alias: String, name: String) {
+            if (alias != name && alias in seen) targets.getOrPut(alias) { mutableSetOf() } += name
+        }
+
+        // Longest personal names claim their shorter forms first. A claimed form must
+        // not compete with its own expansion for e.g. "Ivan". Rebuild on each snapshot
+        // because a later introduction can make a surname or patronymic ambiguous.
+        val fullNames = seen.mapNotNull { (name, evidence) ->
+            if (!evidence.recognized || ' ' !in name) return@mapNotNull null
+            val titled = name.substringBefore(' ').removeSuffix(".") in titles
+            name to if (titled) name.substringAfter(' ') else name
+        }.sortedByDescending { (name, bare) ->
+            2 * bare.count { it == ' ' } + if (name != bare) 1 else 0
+        }
+        for ((name, bare) in fullNames) {
+            if (name in targets) continue
+            val surname = bare.substringAfterLast(' ')
+            target(surname, name)
+            if (' ' !in bare) continue
+            target(bare.substringBefore(' '), name)
+            val prefix = bare.substringBeforeLast(' ')
+            if (' ' in prefix) target(prefix, name)
+            if (bare == name || name.startsWith("Dr. ") || name.startsWith("Doctor ")) {
+                target(bare, name)
+                for (title in listOf("Doctor", "Dr.")) {
+                    target("$title $surname", name)
+                    if (' ' in prefix) target("$title $prefix", name)
+                }
+            }
         }
         for ((alias, owners) in nicknames) targets.getOrPut(alias) { mutableSetOf() }.addAll(owners)
         val groups = linkedMapOf<String, MutableList<String>>()
