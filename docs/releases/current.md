@@ -1,9 +1,9 @@
-# Libretto 0.1.0-alpha.18
+# Libretto 0.1.0-alpha.19
 
-## Browse audiobooks on Home
+## Recognize characters earlier
 
-**Explore audiobooks** now shows the books from the former **Popular** shelf. Tap a cover to open a book or **See all** to browse the full catalog. The book list comes from the catalog on your phone, so you can still browse if the read-along list fails to refresh.
+In *Ward No. 6*, you can now tap Nikita, Moiseika and Gromov as they appear in Chapter I. Libretto also groups short names with fuller introductions when the match is clear. Recognition uses the text up to your place and can still miss or misidentify names.
 
-## Install over alpha 17
+## Install over alpha 18
 
-Download `libretto-0.1.0-alpha.18.apk`, open it on your phone and choose **Update**. Keep Libretto installed to preserve your downloads, bookmarks, positions and settings.
+Open **Settings → About Libretto → Check for updates** and tap **Get 0.1.0-alpha.19**. Download `libretto-0.1.0-alpha.19.apk`, open it on your phone and choose **Update**. Keep Libretto installed to preserve your downloads, bookmarks, positions and settings. There’s no need to download the read-along again.
